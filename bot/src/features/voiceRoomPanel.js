@@ -5,7 +5,7 @@
 //       방장 넘기기는 무료. 초대 · 내보내기 · 차단은 서포터즈 · 부스터 권한이라 없다.
 //    방 상태 · 저장 · 권한 적용은 features/voiceRooms.js 가 ctx 로 넘긴다(서로 import 하지 않게)
 import {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, StringSelectMenuBuilder,
 } from "discord.js";
 import { perksOf } from "../itemEffects.js";
 import { SITE_URL } from "../botMessages.js";
@@ -25,8 +25,19 @@ const NAME_ERR = { empty: "이름을 적어 주세요", long: "이름이 너무 
 export const bodyOf = (name) => (String(name || "").startsWith(PREFIX) ? String(name).slice(PREFIX.length) : String(name || ""));
 const humans = (ch) => [...(ch?.members?.values?.() || [])].filter((m) => !m.user?.bot);
 
+// 📌 2026-12-05 운영자 "이모지 전부 없애기" · "권한이 없을 경우 잠금 처리로 보이기" — 버튼은 글자만.
+//    조작판은 모두가 같은 메시지를 보므로 「지금 방장」이 가진 권한(perksOf().access)으로 버튼을 잠근다(disabled — 회색 · 못 누름).
+//    방장이 없거나 조작판 금지(o.panelBlocked)면 네 버튼 모두 잠금. 방장 넘기기는 늘 열림(방장이 아니면 누를 때 안내)
+const ACTS = ["name", "limit", "lock", "hide"];
+export function panelLocks(room, ch, o = {}) {
+  const owner = room.ownerId ? ch?.guild?.members?.cache?.get(room.ownerId) : null;
+  const access = owner ? perksOf(owner).access : [];
+  return ACTS.filter((a) => o.panelBlocked || !access.includes(NEED[a].key)).join(",");
+}
+
 // 조작판 메시지 — 정보 칸(방장 · 인원 · 상태) + 버튼 두 줄. 잠금 · 숨김이 켜져 있으면 그 버튼을 파랗게(글자는 그대로)
-export function panelPayload(room, ch) {
+export function panelPayload(room, ch, o = {}) {
+  const locked = new Set(panelLocks(room, ch, o).split(",").filter(Boolean));
   const n = humans(ch).length;
   const limit = Number(ch?.userLimit) || 0;
   const embed = new EmbedBuilder()
@@ -37,13 +48,13 @@ export function panelPayload(room, ch) {
       { name: "인원", value: `${n} / ${limit ? limit : "제한 없음"}`, inline: true },
       { name: "상태", value: roomState(room), inline: true },
     );
-  const btn = (id, label, emoji, on = false) =>
-    new ButtonBuilder().setCustomId(`${ID}${id}`).setLabel(label).setEmoji(emoji).setStyle(on ? ButtonStyle.Primary : ButtonStyle.Secondary);
+  const btn = (id, label, on = false) =>
+    new ButtonBuilder().setCustomId(`${ID}${id}`).setLabel(label).setStyle(on ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(locked.has(id));
   return {
     embeds: [embed],
     components: [
-      new ActionRowBuilder().addComponents(btn("name", "이름", "✏️"), btn("limit", "인원", "👥"), btn("lock", "잠금", "🔒", room.locked), btn("hide", "숨김", "🙈", room.hidden)),
-      new ActionRowBuilder().addComponents(btn("owner", "방장 넘기기", "👑")),
+      new ActionRowBuilder().addComponents(btn("name", "이름"), btn("limit", "인원"), btn("lock", "잠금", room.locked), btn("hide", "숨김", room.hidden)),
+      new ActionRowBuilder().addComponents(btn("owner", "방장 넘기기")),
     ],
     allowedMentions: { parse: [] },
   };
@@ -111,8 +122,12 @@ export async function handlePanelInteraction(i, ctx) {
         return true;
       }
       if (act === "owner") {
-        const pick = new UserSelectMenuBuilder().setCustomId(`${ID}s:owner:${chId}`).setPlaceholder("새 방장").setMinValues(1).setMaxValues(1);
-        await say(i, "채널에 있는 사람 중에서 고르세요", { components: [new ActionRowBuilder().addComponents(pick)] });
+        // 📌 2026-12-05 운영자 "서버 전체 채널 인원이 아닌, 해당 음성채널에 있는 인원으로" — 디스코드 유저 고르기(서버 전체) 대신 이 채널 사람 목록(최대 25)
+        const cand = humans(ch).filter((m) => m.id !== i.user.id && !ctx.sanctionOf(m.id, "vcban")).slice(0, 25);
+        if (!cand.length) return await say(i, "넘길 사람이 없어요"), true;
+        const pick = new StringSelectMenuBuilder().setCustomId(`${ID}s:owner:${chId}`).setPlaceholder("새 방장").setMinValues(1).setMaxValues(1)
+          .addOptions(cand.map((m) => ({ label: String(m.displayName || m.user?.username || m.id).slice(0, 100), value: m.id })));
+        await say(i, "새 방장을 고르세요", { components: [new ActionRowBuilder().addComponents(pick)] });
         return true;
       }
       return true;
@@ -171,7 +186,7 @@ export async function handlePanelInteraction(i, ctx) {
     }
 
     // ── 방장 고르기 ──
-    if (i.isUserSelectMenu() && act === "owner") {
+    if (i.isStringSelectMenu() && act === "owner") {
       const to = i.values?.[0];
       const here = humans(ch).map((m) => m.id);
       if (!to || to === i.user.id || !here.includes(to)) return await say(i, "채널에 있는 사람만 고를 수 있어요"), true;

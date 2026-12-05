@@ -25,7 +25,7 @@ import { formatUntil } from "../botMessages.js";
 import {
   BASE_NAME, pickNumber, roomName, parseRoomNumber, nextOwner, layoutHubs, accessOverwrites, renameWaitMs, RENAME_WINDOW_MS, hubsOf, parseLimit, chatOff,
 } from "../voiceRooms/logic.js";
-import { panelPayload, handlePanelInteraction } from "./voiceRoomPanel.js";
+import { panelPayload, panelLocks, handlePanelInteraction } from "./voiceRoomPanel.js";
 
 const LOOP_MS = 60 * 1000;
 const ACTION_MS = 5 * 1000;
@@ -146,6 +146,11 @@ async function save(room, fields) {
   await VoiceRoom.updateOne({ channelId: room.channelId }, { $set: fields }).catch((e) => console.error("음성채널 저장 오류:", e?.message || e));
 }
 
+// 📌 조작판 버튼 잠금(지금 방장 권한 · 조작판 금지) — 그린 값을 적어 두고, 1분 정리 때 달라졌으면(아이템 구매 · 만료 · 제재) 다시 그린다
+const panelOpts = (room) => ({ panelBlocked: !!vcSanctionOf(room.ownerId, "vcpanel") });
+const lastLocks = new Map();
+const renderPanel = (room, ch) => { lastLocks.set(room.channelId, panelLocks(room, ch, panelOpts(room))); return panelPayload(room, ch, panelOpts(room)); };
+
 // 조작판 고치기 — 짧은 사이 여러 번이면 한 번만(입장 · 퇴장). 버튼 · 운영진 조치는 now 로 바로. 메시지가 없을 때(10008)만 새로 올린다
 function refreshPanel(channelId, now = false) {
   clearTimeout(panelTimers.get(channelId));
@@ -157,14 +162,14 @@ function refreshPanel(channelId, now = false) {
     (async () => {
       if (!room.panelMessageId) return postPanel(room, ch);
       const msg = await ch.messages.fetch(room.panelMessageId).catch((e) => (e?.code === UNKNOWN_MESSAGE ? null : undefined));
-      if (msg) await msg.edit(panelPayload(room, ch));
+      if (msg) await msg.edit(renderPanel(room, ch));
       else if (msg === null) await postPanel(room, ch);
     })().catch((e) => console.error(`음성채널 조작판 고치기 오류 (${channelId}):`, e?.message || e));
   }, now ? 0 : PANEL_DEBOUNCE_MS));
 }
 
 async function postPanel(room, ch) {
-  const msg = await ch.send(panelPayload(room, ch));
+  const msg = await ch.send(renderPanel(room, ch));
   await save(room, { panelMessageId: msg.id });
 }
 
@@ -367,6 +372,7 @@ async function reconcile() {
       }
     }
     if (Object.keys(fields).length) { await save(room, fields); refreshPanel(ch.id, true); }
+    else if (room.panelMessageId && panelLocks(room, ch, panelOpts(room)) !== lastLocks.get(ch.id)) refreshPanel(ch.id, true); // 권한 바뀜(봇 재시작 뒤 첫 정리도 한 번 — 옛 조작판을 새 모양으로)
     if (!room.panelMessageId) await postPanel(room, ch).catch(() => {});
   }
 }
@@ -565,7 +571,7 @@ export async function startVoiceRooms(client) {
     });
   });
   client.on(Events.InteractionCreate, (i) => {
-    if (!(i.isButton?.() || i.isModalSubmit?.() || i.isUserSelectMenu?.())) return;
+    if (!(i.isButton?.() || i.isModalSubmit?.() || i.isStringSelectMenu?.())) return;
     if (!String(i.customId || "").startsWith("vr:")) return;
     handlePanelInteraction(i, {
       getRoom: (id) => rooms.get(id), save, refresh: refreshPanel, applyAccess, serial, log,
