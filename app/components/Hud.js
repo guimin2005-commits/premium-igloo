@@ -58,7 +58,8 @@ export const LiveDot = ({ color = "bg-emerald-600" }) => (
 // ── 레이디얼 게이지 — 캐릭터 XP 링 (중앙에 children 배치) ─────
 /** @type {import("react").FC<any>} */
 // hideRing: 아바타 테두리를 낀 사람 — 링 자리를 테두리가 대신한다(2026-10-09, 진행도는 카드 아래 막대). 크기 · 자리는 그대로
-export const RingGauge = ({ pct = 0, size = 148, stroke = 7, children, trackClass = "rgba(0,0,0,0.07)", hideRing = false }) => {
+// snap: 전환 없이 바로 그 값으로(레벨업 — 끝까지 찬 고리를 0 으로 되돌릴 때, app/level/page.js useLevelFill)
+export const RingGauge = ({ pct = 0, size = 148, stroke = 7, children, trackClass = "rgba(0,0,0,0.07)", hideRing = false, snap = false }) => {
   const R = (120 - stroke) / 2 - 2;
   const C = 2 * Math.PI * R;
   const off = C * (1 - Math.min(100, Math.max(0, pct)) / 100);
@@ -70,7 +71,7 @@ export const RingGauge = ({ pct = 0, size = 148, stroke = 7, children, trackClas
           cx="60" cy="60" r={R} fill="none"
           stroke={ACCENT} strokeWidth={stroke} strokeLinecap="round"
           strokeDasharray={C} strokeDashoffset={off}
-          style={{ transition: "stroke-dashoffset 0.9s cubic-bezier(0.16,1,0.3,1)", filter: "drop-shadow(0 0 6px rgba(233,30,63,0.55))" }}
+          style={{ transition: snap ? "none" : "stroke-dashoffset 0.9s cubic-bezier(0.16,1,0.3,1)", filter: "drop-shadow(0 0 6px rgba(233,30,63,0.55))" }}
         />
       </svg>}
       <div className="absolute inset-0 flex items-center justify-center">{children}</div>

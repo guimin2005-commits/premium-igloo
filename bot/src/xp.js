@@ -187,6 +187,8 @@ export async function grantXp(member, amount, meta = {}) {
   const hotLog = hotXp > 0 ? hotXp + (passBoost > 0 ? Math.floor((passBoost * hotXp) / amount) : 0) : 0;
   const inc = { xp: amount };
   if (passBoost > 0) inc.passBaseXp = -passBoost;
+  // 📌 펫 키우기(2026-11-07 사이트 lib/pets.js) — 번 XP 누적(늘기만 한다). 회수(음수)는 빼지 않는다. 지급 대기열(grantQueue)은 세지 않는다
+  if (amount > 0) inc.earnedXp = amount;
   const update = {
     $inc: inc,
     $set: { username: member.user.username, displayName: member.displayName, updatedAt: new Date() },

@@ -20,6 +20,7 @@ import ProductCard, { typeLabelOf, categoryLabelOf, itemShortName } from "./Prod
 import { isBundle } from "@/lib/bundle";
 import ShopFilterBar from "./ShopFilterBar";
 import { ShopPageSk, ShopGridSk, SeasonPicksSk } from "./skeletons/Shop";
+import { Sk } from "./skeletons/Sk";
 import { priceBuckets, inBucket } from "./priceBuckets";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useArcticOrigin } from "./fromLevel";
@@ -28,14 +29,25 @@ import { InventoryPopup } from "../components/Inventory";
 import { openLogin, LOGIN_CTX } from "../components/LoginPrompt";
 import { CART_KEY, WISH_KEY, readShopList, writeShopList, useShopUid } from "./shopStore";
 import { onCartChange } from "./cardCart";
+import { toast } from "../components/Toast";
 import { saleEnded } from "@/lib/saleWindow";
-import { useAdminView } from "../components/AdminView";
+import { useAdminView, useAdminTools } from "../components/AdminView";
+import { useShowHidden, setShowHidden, itemShownToUser } from "./hiddenView";
+import { usePresence } from "../components/usePresence";
+import ArcticWallet, { WALLET_ICON, warmWallet } from "./ArcticWallet";
+
+// 📌 2026-11-14 움직임 — 처음 한 번 떠오른(ux-in) · 나타난(ux-fade) 판은 끝나면 class 를 뗀다.
+//    opacity · transform 움직임이 남아 있으면 그 안의 fixed 시트(필터 시트 등)가 판에 갇혀 독 아래로 깔릴 수 있다
+const endAnim = (cls: string) => (e: React.AnimationEvent<HTMLElement>) => { if (e.target === e.currentTarget) e.currentTarget.classList.remove(cls); };
+const endFade = endAnim("ux-fade");
+// 위로 걷히는 닫힘 — 위에서 내려온 판(카테고리 패널 · 폰 검색 시트)은 들어온 길로 되돌아간다
+const LIFT_OUT = "menuLift .18s cubic-bezier(0.4,0,1,1) forwards";
 
 // 📌 ARCTIC 본문 — /shop 라우트와 SYSTEM:LEVEL 의 ARCTIC 탭이 이 한 벌을 함께 쓴다.
 //    공개 전에는 관리자만 볼 수 있다 (레벨 대시보드 → 기본 정책 → ARCTIC 공개)
 //
 //    ARCTIC 은 제 주소 /arctic 에 산다(3차) — 전역 상단 바(ClientLayout)는 여기에도 그대로 걸린다.
-//    그래서 브랜드·쿠폰함·알림·프로필은 전역 바에 두고, 여기서는 스토어에만 있는 줄
+//    그래서 브랜드·알림·프로필은 전역 바에 두고(쿠폰 아이콘은 2026-11-15 상단 바에서 없앴다 — 프로필 창 쿠폰함 · 지갑), 여기서는 스토어에만 있는 줄
 //    (유형 탭 · 검색 · 재화 · 찜 · 장바구니)만 그린다. 모바일 독·푸터는 여전히 여기 몫.
 //    embedded 는 레이아웃 차이 하나만 흡수한다 — /level 래퍼가 이미 min-h-screen 이라
 //    루트에서 한 번 더 주면 빈 화면 하나만큼 세로가 늘어난다.
@@ -119,7 +131,23 @@ export default function ArcticShopBody({
   const { admin: isAdmin } = useAdminView();
 
   const [shopPublic, setShopPublic] = useState<boolean | null>(null);
-  const [items, setItems] = useState<any[]>([]);
+  // 받은 상품 그대로(관리자는 숨김 · 판매 종료까지 ?all=1). 화면은 아래 items 를 쓴다
+  const [allItems, setItems] = useState<any[]>([]);
+  // 📌 2026-11-14 상품 목록을 못 받았는가 — 받은 적이 없을 때만 「불러오지 못했습니다」 + 다시 시도(예전엔 「조건에 맞는 상품이 없습니다」 · 홈은 「등록된 상품이 없습니다」).
+  //    한 번 받은 뒤 다시 받기(가격 바뀜)가 실패하면 보던 목록 그대로
+  const [itemsFailed, setItemsFailed] = useState(false);
+  const loadFailed = itemsFailed && allItems.length === 0;
+  // 📌 2026-11-14 관리자도 기본은 손님과 같은 상품만 — 계정 메뉴 「관리 도구」 「숨김 상품 보기」를 켜야 숨김 · 판매 종료 상품까지(./hiddenView, 배너도 같은 스위치).
+  //    거르기만 하고 다시 받지 않는다 — 켜고 끄면 그 자리에서 바뀐다. 장바구니 정리 기준(cartValidIds)은 받은 목록 그대로
+  const showHidden = useShowHidden();
+  const seeHidden = isAdmin && showHidden;
+  const items = useMemo(() => (seeHidden || !isAdmin ? allItems : allItems.filter(itemShownToUser)), [allItems, seeHidden, isAdmin]);
+  useAdminTools(isAdmin ? [{
+    key: "arctic-show-hidden",
+    label: "숨김 상품 보기",
+    on: showHidden,
+    run: () => { setShowHidden(!showHidden); return showHidden ? "숨김 상품과 배너를 가립니다" : "숨김 상품과 배너를 함께 봅니다"; },
+  }] : null);
   const [myXp, setMyXp] = useState<number | null>(null);
   const [myPoint, setMyPoint] = useState<number | null>(null);
   const [myLevel, setMyLevel] = useState(0);
@@ -132,7 +160,11 @@ export default function ArcticShopBody({
   const [typeFilter, setTypeFilter] = useState("all");
   // 📌 홈(브랜드·배너·추천) / 상품(전체 목록) 두 화면으로 나눈다
   const [view, setView] = useState<"home" | "products">("home");
-  const goProducts = (t = "all") => { setView("products"); setTypeFilter(t); setWishOnly(false); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  // 📌 2026-11-14 맨 위로 — 홈 ↔ 상품 화면이 바뀌는 때는 바로 올리고 새 판이 흐리게 나타난다(아래 ux-fade). 부드러운 스크롤과 판 교체가 겹쳐 덜컹였다.
+  //    같은 화면 안(탭 · 검색)은 예전처럼 부드럽게
+  //    ("auto" = 바로 — 사이트에 전역 부드러운 스크롤이 없다. "instant" 는 옛 브라우저가 값 오류를 던진다)
+  const toTop = (swap: boolean) => window.scrollTo({ top: 0, behavior: swap ? "auto" : "smooth" });
+  const goProducts = (t = "all") => { const swap = showing !== "products"; setView("products"); setTypeFilter(t); setWishOnly(false); toTop(swap); };
   // 고른 가격 구간의 v (./priceBuckets), 없으면 "all" — 탭이 바뀌어 그 탭 구간에 없으면 풀린다
   const [priceFilter, setPriceFilter] = useState("all");
   const [inStockOnly, setInStockOnly] = useState(false);
@@ -165,8 +197,9 @@ export default function ArcticShopBody({
     if (recentOn) setRecents((prev) => [t, ...prev.filter((x) => x !== t)].slice(0, 8));
     setSearchOpen(false);
     setShowMobileSearch(false);
+    const swap = showing !== "products";
     setView("products");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    toTop(swap);
   };
   const clearSearch = () => { setQuery(""); setSubmitted(""); };
   const toggleRecent = () => {
@@ -188,15 +221,39 @@ export default function ArcticShopBody({
 
   // 📌 장바구니 — 로컬에 보관해 새로고침해도 유지 ([{ itemId, qty }])
   const [cart, setCart] = useState<{ itemId: string; qty: number; days?: number }[]>([]);
-  const [cartToast, setCartToast] = useState("");
 
   // 스토어 줄 — 모바일 검색 시트
   //  (알림·프로필은 전역 상단 바가 가져갔다 · 필터 시트는 ShopFilterBar 가 들고 있다)
   const [showMobileSearch, setShowMobileSearch] = useState(false);
   // 모바일 "카테고리 ▾" 칩 패널 — 바깥을 누르거나 Esc 면 닫힌다
   const [catOpen, setCatOpen] = useState(false);
+  // 📌 2026-11-14 닫힐 때도 움직이게 — 꺼져도 잠깐(0.18s) 그려 두고 들어온 길로 걷힌다(../components/usePresence)
+  const catFx = usePresence(catOpen);
+  const searchFx = usePresence(showMobileSearch);
   const catBtnRef = useRef<HTMLButtonElement>(null);
   const catPanelRef = useRef<HTMLDivElement>(null);
+  // 📌 2026-11-14 상단 다듬기(운영자 「상단 UI 개선」 → 시안 「이대로 넣어」) — 스토어 줄이 전역 바 밑으로 지나가면(docked) 탭 줄이 한 줄로 접혀 전역 바 밑에 붙는다.
+  //    예전엔 스토어 줄이 본문과 같이 흘러가 내리면 검색 · 탭 · 장바구니가 통째로 사라졌다. 원래 줄은 제자리라 문서 높이가 그대로(화면이 안 튄다).
+  //    /level 안에 끼워 쓸 때(embedded)는 붙이지 않는다
+  const storeEndRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [docked, setDocked] = useState(false);
+  useEffect(() => {
+    if (embedded) return;
+    let raf = 0;
+    const check = () => {
+      raf = 0;
+      const end = storeEndRef.current;
+      if (!end) return;
+      const hb = document.querySelector("header")?.getBoundingClientRect().bottom ?? 60;
+      setDocked(end.getBoundingClientRect().top <= hb);
+    };
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(check); };
+    check();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => { window.removeEventListener("scroll", onScroll); window.removeEventListener("resize", onScroll); if (raf) cancelAnimationFrame(raf); };
+  }, [embedded]);
   useEffect(() => {
     if (!catOpen) return;
     const onDown = (e: PointerEvent) => {
@@ -252,26 +309,22 @@ export default function ArcticShopBody({
     if (!isLoggedIn) return openLogin({ context: LOGIN_CTX.arcticBuy });
     // 📌 세트(lib/bundle.js)는 바로 구매만 — 장바구니 결제(api/shop/checkout)가 받지 않는다
     if (isBundle(item)) {
-      setCartToast("세트는 바로 구매만 할 수 있습니다");
-      setTimeout(() => setCartToast(""), 1800);
+      toast("세트는 바로 구매만 할 수 있습니다", "err");
       return;
     }
     if (ownedItemIds.has(item._id)) {
-      setCartToast("이미 구매하신 상품입니다");
-      setTimeout(() => setCartToast(""), 1800);
+      toast("이미 구매하신 상품입니다", "err");
       return;
     }
     // 이미 담겨 있으면 다시 눌러 뺀다 (상품은 1인 1개라 수량 개념이 없다)
     if (cart.some((c) => c.itemId === item._id)) {
       setCart((prev) => prev.filter((c) => c.itemId !== item._id));
-      setCartToast(`${itemShortName(item)} 상품을 장바구니에서 삭제했습니다`);
-      setTimeout(() => setCartToast(""), 1800);
+      toast(`${itemShortName(item)} 상품을 장바구니에서 삭제했습니다`, "cart", { strong: itemShortName(item) });
       return;
     }
     const days = daysFor(item);
     setCart((prev) => [...prev, { itemId: item._id, qty: 1, days }]);
-    setCartToast(`${itemShortName(item)}${days > 0 ? ` (${durationLabel(days)})` : ""} 상품을 장바구니에 담았습니다`);
-    setTimeout(() => setCartToast(""), 1800);
+    toast(`${itemShortName(item)}${days > 0 ? ` (${durationLabel(days)})` : ""} 상품을 장바구니에 담았습니다`, "cart", { strong: itemShortName(item) });
   };
 
   const setQty = (itemId: string, qty: number) =>
@@ -287,6 +340,10 @@ export default function ArcticShopBody({
 
   // 📌 찜 — 로컬에 보관 (상품 id 목록 — state 는 위 장바구니 옆에 둔다, 같이 읽는다)
   const [wishOnly, setWishOnly] = useState(false);
+  // 📌 2026-11-15 지갑(./ArcticWallet — 잔액 두 칸 + 쿠폰). 폰 상점 줄 지갑 아이콘 · PC 왼쪽 잔액 칸(xl) · PC 오른쪽 지갑 아이콘(md~xl)에서 연다. anchor = PC 창이 붙을 단추
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [walletAnchor, setWalletAnchor] = useState<HTMLElement | null>(null);
+  const toggleWallet = (e: React.MouseEvent<HTMLElement>) => { setWalletAnchor(e.currentTarget); setWalletOpen((v) => !v); };
   const [invOpen, setInvOpen] = useState(false); // 인벤토리 팝업 — 옛 주소 /arctic/inventory 는 ?panel=bag 로 여기서 연다
 
   // 하위 페이지 하단바에서 찜·검색을 누르면 ?panel= 로 넘어온다
@@ -380,8 +437,7 @@ export default function ArcticShopBody({
     // 📌 2026-10-04 로그인 전에는 상품을 보기만 — 찜 · 담기 · 구매는 로그인 창(ARCTIC · 구매)
     if (!isLoggedIn) return openLogin({ context: LOGIN_CTX.arcticBuy });
     setWish((prev) => (prev.includes(item._id) ? prev.filter((x) => x !== item._id) : [...prev, item._id]));
-    setCartToast(wish.includes(item._id) ? `${itemShortName(item)} 상품의 찜을 해제했습니다` : `${itemShortName(item)} 상품을 찜했습니다`);
-    setTimeout(() => setCartToast(""), 1600);
+    toast(wish.includes(item._id) ? `${itemShortName(item)} 상품의 찜을 해제했습니다` : `${itemShortName(item)} 상품을 찜했습니다`, "heart", { strong: itemShortName(item) });
   };
 
   // 📌 상단 이미지 배너 — 관리자가 노출 위치(홈 · 시즌 탭)를 골라 등록, 한 장에 7초씩 자동 전환.
@@ -413,12 +469,14 @@ export default function ArcticShopBody({
   }, [status, isAdmin]);
   // 켜진 테마(차례대로 · 최대 2개 — lib/shopThemes THEME_ON_MAX) — 배너 자리 두 벌이 이 차례를 따른다
   const onList = useMemo(() => onThemes(themes), [themes]);
-  // 그 테마 탭이 보이는가 — 손님은 그 테마 상품이 하나라도 있을 때(관리자는 숨김 상품까지 — 목록에 실린 상품 기준), 관리자는 비어 있어도
-  const themeShown = useCallback((key: string) => isAdmin || items.some((it) => it.theme === key), [isAdmin, items]);
+  // 그 테마 탭이 보이는가 — 손님은 그 테마 상품이 하나라도 있을 때, 「숨김 상품 보기」를 켠 관리자는 비어 있어도
+  //    (2026-11-14 — 스위치를 끈 관리자는 손님과 같다: 숨김 상품뿐인 테마 탭이 빈 탭으로 서지 않게)
+  const themeShown = useCallback((key: string) => seeHidden || items.some((it) => it.theme === key), [seeHidden, items]);
   const themeTabs = useMemo(() => onList.filter((t) => themeShown(t.key)).map((t) => ({ v: t.key, l: t.name })), [onList, themeShown]);
   // 📌 없는 테마 탭(지운 · 꺼진 · 상품 없는 테마 — ?type= 로 들어왔거나 보던 중 바뀜)이면 전체로. 테마 목록 · 상품을 다 받은 뒤에만
   const isThemeTab = !TYPE_VALUES.has(typeFilter);
-  if (isThemeTab && themesReady && !isLoading && !themeTabs.some((t) => t.v === typeFilter)) setTypeFilter("all");
+  //    상품을 못 받은 동안(loadFailed)은 그대로 둔다 — 다시 시도로 받으면 보던 탭이 남게
+  if (isThemeTab && themesReady && !isLoading && !loadFailed && !themeTabs.some((t) => t.v === typeFilter)) setTypeFilter("all");
   // 📌 테마 탭 첫 화면 — 맨 위 그 테마 배너(노출 위치 = 테마 키 · 시즌 탭과 같은 자리 · 같은 한 벌). 켜진 테마는 둘까지라 두 벌을 처음부터 받아 둔다
   //    (탭을 열 때 늦게 떠 아래가 밀리지 않게). 탭이 숨어 있으면 부르지 않는다. 넘김은 그 탭이 보일 때만
   const themeTop = isThemeTab && showing === "products" && !submitted.trim();
@@ -464,21 +522,25 @@ export default function ArcticShopBody({
 
   // 세션 확정 후 조회 — 공개 전에는 관리자 세션이 있어야 200이 온다
   const [itemsReload, setItemsReload] = useState(0);
-  // 관리자는 숨김 상품까지 함께 본다 (카드에 '숨김' 배지 표시)
+  // 관리자는 숨김 상품까지 함께 받는다 — 보이는 건 「숨김 상품 보기」를 켰을 때만(위 items · 카드에 '숨김' 배지 표시)
   useEffect(() => {
     if (status === "loading") return;
     fetch(`/api/shop/items${isAdmin ? "?all=1" : ""}`, { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => {
-        const list = Array.isArray(d?.data) ? d.data : [];
-        setItems(list);
+        const ok = !!d?.success && Array.isArray(d?.data);
+        const list = ok ? d.data : [];
+        setItems((prev) => (ok ? list : prev));
+        setItemsFailed(!ok);
         // 📌 유저 화면으로 보는 중이면 유저와 같은 목록이라 정리도 유저처럼 돈다(숨김 · 판매 종료 상품이 빠지고 토스트 한 번)
         //    📌 세트(lib/bundle.js)는 장바구니에 둘 수 없다 — 기준에서 빼 두면 아래 정리가 담겨 있던 세트를 뺀다
-        if (d?.success && Array.isArray(d?.data)) setCartValidIds(new Set(list.filter((i: { type?: string }) => !isBundle(i)).map((i: { _id: string }) => String(i._id))));
+        if (ok) setCartValidIds(new Set(list.filter((i: { type?: string }) => !isBundle(i)).map((i: { _id: string }) => String(i._id))));
       })
-      .catch(() => {})
+      .catch(() => setItemsFailed(true))
       .finally(() => setIsLoading(false));
   }, [status, isAdmin, itemsReload]);
+  // 다시 시도 — 뼈대부터 다시(받는 동안 「0개」 · 빈 화면이 비치지 않게)
+  const retryItems = () => { setItemsFailed(false); setIsLoading(true); setItemsReload((k) => k + 1); };
 
   // 📌 목록에 없는(삭제·숨김) 상품 · 같은 상품 중복은 장바구니에서 뺀다 — 안 그러면 개수 배지에 유령 "1" 이 남는다.
   //    목록을 제대로 받았을 때만 정리한다 (실패로 장바구니를 날리지 않게). 저장은 위 저장 effect 가 한다.
@@ -503,8 +565,7 @@ export default function ArcticShopBody({
     const listed = new Set(items.map((i) => String(i._id)));
     const gone = new Set(cart.filter((c) => c && !listed.has(String(c.itemId))).map((c) => String(c.itemId))).size;
     if (!gone) return;
-    setCartToast(`판매가 끝난 상품 ${gone}개를 뺐습니다`);
-    setTimeout(() => setCartToast(""), 1800);
+    toast(`판매가 끝난 상품 ${gone}개를 뺐습니다`, "info");
   }, [cartLoaded, cartValidIds]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { loadMine(); }, [loadMine]);
@@ -532,7 +593,7 @@ export default function ArcticShopBody({
   //    한 번이라도 맞지 않는 구간이 걸린 채 그려지지 않고, 다른 탭에 갔다 돌아와도 옛 구간이 되살아나지 않는다
   const priceBucket = buckets.find((b) => b.v === priceFilter) || null;
   // 📌 상품을 받기 전(isLoading)에는 풀지 않는다 — 주소에서 되살린 구간(뒤로 왔을 때)이 빈 목록에 걸려 먼저 풀리지 않게(2026-10-31)
-  if (!isLoading && priceFilter !== "all" && !priceBucket) setPriceFilter("all");
+  if (!isLoading && !loadFailed && priceFilter !== "all" && !priceBucket) setPriceFilter("all");
 
   const visible = useMemo(() => {
     // 📌 카드 가격은 기본 무제한. 가격 필터 · "살 수 있는 것만" 을 켜면 그 조건을 통과하는 기간(무제한 > 가장 긴 기간)의 값을 건다 —
@@ -562,6 +623,8 @@ export default function ArcticShopBody({
   //    시즌 상품이 적으면 null → 바로 격자 (ArcticSeason)
   const seasonPlain = seasonTop && !priceBucket && !inStockOnly && !affordableOnly && !wishOnly && sort === "recommended";
   const seasonCur = useMemo(() => (seasonPlain ? seasonPicks(visible) : null), [seasonPlain, visible]);
+  // 목록 격자의 key — 보는 조건이 바뀔 때만 새로 세운다(아래 shop-grid-in)
+  const listKey = [typeFilter, submitted.trim(), sort, priceFilter, inStockOnly ? 1 : 0, affordableOnly ? 1 : 0, wishOnly ? 1 : 0].join("|");
 
   // 📌 이미 장바구니에 있는 상품을 '구매'로 누르면, 낱개 구매인지
   //    장바구니와 함께 결제할지 먼저 물어본다 (모르고 따로 사는 걸 막는다)
@@ -711,7 +774,13 @@ export default function ArcticShopBody({
     const openType = qType && (TYPE_VALUES.has(qType) || isThemeKey(qType)) ? qType : showing === "products" ? typeFilter : "";
     const openSearch = !!(searchParams.get("q") || submitted.trim());
     const openList = openSearch || (!!openType && openType !== "season" && TYPE_VALUES.has(openType)) || (!openType && (searchParams.get("view") === "products" || showing === "products"));
-    return <ShopPageSk className={`w-full flex-1 bg-white ${embedded ? "" : "min-h-screen"}`} body={openList ? "list" : openType === "season" ? "season" : openType && isThemeKey(openType) ? "theme" : "home"} search={openSearch} back={!!origin} slot={topSlot} />;
+    //    📌 2026-11-14 폰 하단바도 같은 자리에 미리 — 뼈대 동안 비어 있다가 다 불러온 뒤 툭 나타났다(상품 상세 · 장바구니 뼈대는 이미 세워 둔다)
+    return (
+      <>
+        <ShopPageSk className={`w-full flex-1 bg-white ${embedded ? "" : "min-h-screen"}`} body={openList ? "list" : openType === "season" ? "season" : openType && isThemeKey(openType) ? "theme" : "home"} search={openSearch} back={!!origin} slot={topSlot} />
+        {!embedded && <ArcticDock activeKey={openList || openType ? "" : "home"} />}
+      </>
+    );
   }
   // 📌 공개 전 상점은 관리자로 보는 중일 때만 연다 — 유저 화면이면 유저처럼 준비 중 화면(서버 getShopAccess 도 같은 판정)
   if (!shopPublic && !isAdmin) {
@@ -756,7 +825,7 @@ export default function ArcticShopBody({
   // ── 스토어 줄 부품 (PC 두 줄 · 모바일 한 줄이 같이 쓴다) ──
   const tabOn = (v: string) => (v === "home" ? showing === "home" : showing === "products" && typeFilter === v);
   const pickTab = (v: string) => {
-    if (v === "home") { setView("home"); clearSearch(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+    if (v === "home") { const swap = showing !== "home"; setView("home"); clearSearch(); toTop(swap); }
     else goProducts(v);
   };
   // 유형 탭 — 고른 것만 빨간 밑줄. 고르든 말든 굵기 · 크기 · 여백이 같다(탭 줄이 안 움직이게)
@@ -764,9 +833,9 @@ export default function ArcticShopBody({
     const on = tabOn(t.v);
     return (
       <button key={t.v} onClick={() => pickTab(t.v)}
-        className={`relative shrink-0 h-full flex items-center text-[14px] md:text-[15px] font-extrabold transition-colors ${on ? "text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
+        className={`relative shrink-0 h-full -mx-1.5 px-1.5 flex items-center text-[14px] md:text-[15px] font-extrabold transition-colors ${on ? "text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
         {t.l}
-        {on && <span className="absolute left-0 right-0 -bottom-px h-[2px] bg-[#e91e3f]" />}
+        {on && <span className="absolute left-1.5 right-1.5 -bottom-px h-[2px] bg-[#e91e3f]" />}
       </button>
     );
   };
@@ -782,41 +851,109 @@ export default function ArcticShopBody({
       </svg>
     </button>
   );
-  // 📌 PC 첫 줄 좌우 칸의 최소 폭 = 오른쪽 도구 폭. 아이콘 3개(36) + 사이 8 = 124, xl 는 재화 188 + 선(좌우 12 · 1) 을 더해 337.
-  //    좌우가 같은 최소 폭이라 검색창이 정가운데에 남는다 (도구 모양을 바꾸면 이 값도 같이)
-  //    재화는 xl 부터 — lg(1024~) 에 두면 좌우 337 씩 빠져 검색창이 300px 로 줄었다
-  const storeSide = isLoggedIn ? "min-w-[124px] xl:min-w-[337px]" : "";
+  const walletButton = (cls = "") => (
+    <button type="button" onClick={toggleWallet} onPointerDown={() => warmWallet()} aria-label="지갑" title="지갑" aria-expanded={walletOpen}
+      className={`relative flex items-center justify-center w-9 h-9 rounded-full transition-colors text-[#5a5a5a] hover:text-[#131313] hover:bg-black/[0.05] outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 ${cls}`}>
+      <svg className="w-[19px] h-[19px]" fill="none" viewBox="0 0 24 24" strokeWidth={1.7} stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" d={WALLET_ICON} />
+      </svg>
+    </button>
+  );
+  // 📌 PC 첫 줄 좌우 칸의 최소 폭 — 2026-11-14 재화는 왼쪽 칸(188), 오른쪽은 아이콘 3개(36) + 사이 8 = 124.
+  //    2026-11-15 md~xl 은 왼쪽 재화 칸이 없어 오른쪽에 지갑 아이콘이 하나 더(4개 = 168) — 좌우 같은 최소 폭이라 검색창은 그대로 가운데
+  //    좌우가 같은 최소 폭이라 검색창이 정가운데에 남는다 (도구 모양을 바꾸면 이 값도 같이). 재화는 xl 부터(lg 에 두면 검색창이 너무 줄었다)
+  const storeSide = isLoggedIn ? "min-w-[168px] xl:min-w-[188px]" : "";
+  // 소지 — 보는 값이라 조용하게, 글자만. 2026-11-14 검색 줄 왼쪽 빈 칸으로(예전엔 오른쪽 아이콘 옆에 몰려 있었다)
+  //    📌 폭 고정 — 자릿수가 늘어도 칸이 그대로다(메모: tabs-never-move). 1억 XP · 10만 빙옥까지 한 칸에 든다
+  const balances = isLoggedIn ? (
+    // 📌 2026-11-15 운영자 "보유 XP 및 빙옥 표현 방식이 너무 구려" → 시안 1번(라벨 위 · 숫자 아래 두 칸 + 사이 세로 선) 「ㄱ」
+    //    라벨(11px 회색)은 처음부터 진짜 글자, 숫자(16px 검정)만 잔액을 받기 전엔 뼈대 — 같은 자리 · 같은 높이(../skeletons/Shop 과 같은 틀)
+    //    📌 2026-11-15 누르면 지갑(잔액 + 쿠폰)이 이 칸 아래로 열린다 — 끝에 작은 ⌄. 칸 자리 · 폭은 그대로(px-2 만큼 -mx-2)
+    <button type="button" onClick={toggleWallet} onPointerDown={() => warmWallet()} aria-label="지갑 열기" aria-expanded={walletOpen}
+      className="hidden xl:inline-flex w-[204px] shrink-0 items-center whitespace-nowrap overflow-hidden text-left rounded-xl px-2 -mx-2 py-1 -my-1 hover:bg-black/[0.03] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40">
+      {([["보유 XP", myXp, 74], ["빙옥", myXp == null ? null : (myPoint ?? 0), 30]] as const).map(([label, v, skW], k) => (
+        <React.Fragment key={label}>
+          {k > 0 && <span aria-hidden className="mx-4 w-px h-7 bg-[#ededed]" />}
+          {/* XP 칸은 폭을 잡아 둔다(84px ≈ 7자리) — 숫자가 뼈대에서 글자로 바뀌어도 빙옥 칸이 안 밀린다 */}
+          <span className={`flex flex-col ${k === 0 ? "min-w-[84px]" : ""}`}>
+            <span className="text-[11px] leading-[14px] font-bold text-[#8a8a8a]">{label}</span>
+            <span className="h-5 flex items-center text-[16px] leading-5 font-black text-[#131313] tracking-[-0.01em] tabular-nums">
+              {v == null ? <Sk className="h-3.5 rounded-sm" style={{ width: skW }} /> : v.toLocaleString()}
+            </span>
+          </span>
+        </React.Fragment>
+      ))}
+      <svg aria-hidden className={`ml-2 w-3 h-3 shrink-0 text-[#8a8a8a] transition-transform duration-200 ${walletOpen ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" strokeWidth={2.6} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" /></svg>
+    </button>
+  ) : null;
+  // 찜 · 장바구니 — 같은 모양: 테두리 아이콘 + 빨간 개수 점. 개수가 바뀌면 점이 한 번 튄다(검색 줄 · 접힌 줄이 같이 쓴다)
+  const wishLink = (
+    <Link href="/arctic/wish" aria-label={`찜한 상품 보기${wish.length ? ` (${wish.length})` : ""}`}
+      className="relative flex items-center justify-center w-9 h-9 rounded-full transition-colors text-[#5a5a5a] hover:text-[#131313] hover:bg-black/[0.05]">
+      <svg className="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.heart} />
+      </svg>
+      {wish.length > 0 && (
+        <span key={wish.length} className="count-pop absolute top-0 right-0 min-w-[16px] h-4 px-1 rounded-full bg-[#e91e3f] text-white text-[9px] font-black flex items-center justify-center tabular-nums">{wish.length}</span>
+      )}
+    </Link>
+  );
+  const cartLink = (
+    <Link href="/arctic/cart" aria-label={`장바구니${cartCount ? ` (${cartCount})` : ""}`}
+      className="relative flex items-center justify-center w-9 h-9 rounded-full text-[#5a5a5a] hover:text-[#131313] hover:bg-black/[0.05] transition-colors">
+      <span>
+        <svg className="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 3h1.386c.51 0 .955.343 1.087.835l.383 1.437M7.5 14.25a3 3 0 00-3 3h15.75m-12.75-3h11.218c1.121-2.3 2.1-4.684 2.924-7.138a60.114 60.114 0 00-16.536-1.84M7.5 14.25L5.106 5.272M6 20.25a.75.75 0 11-1.5 0 .75.75 0 011.5 0zm12.75 0a.75.75 0 11-1.5 0 .75.75 0 011.5 0z" />
+        </svg>
+      </span>
+      {cartCount > 0 && (
+        <span key={cartCount} className="count-pop absolute top-0 right-0 min-w-[16px] h-4 px-1 rounded-full bg-[#e91e3f] text-white text-[9px] font-black flex items-center justify-center tabular-nums">{cartCount}</span>
+      )}
+    </Link>
+  );
+  // PC 유형 탭(홈 · 유형 9 · | · 시즌 · 테마) — 원래 줄 · 접힌 줄이 같이 쓴다
+  const pcTabs = [{ v: "home", l: "홈" }, ...TYPES, ...themeTabs].map((t) => (
+    <React.Fragment key={t.v}>
+      {/* 시즌 스토어는 유형 탭과 한 칸 떨어뜨린다 */}
+      {t.v === "season" && <span aria-hidden className="shrink-0 w-px h-4 bg-[#e0e0e0]" />}
+      {tabButton(t)}
+    </React.Fragment>
+  ));
+  // 접힌 줄의 돋보기 — 맨 위로 부드럽게 올라가 검색창에 커서
+  const dockSearch = () => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.setTimeout(() => searchInputRef.current?.focus({ preventScroll: true }), 420);
+  };
 
   return (
     <div className={`w-full flex-1 bg-white text-[#131313] ${embedded ? "" : "min-h-screen"}`}>
-      {/* ── 스토어 줄 — ARCTIC 표기와 브랜드 · 쿠폰함 · 알림 · 프로필은 전역 상단 바가 갖고 있다.
+      {/* ── 스토어 줄 — ARCTIC 표기와 브랜드 · 알림 · 프로필은 전역 상단 바가 갖고 있다(쿠폰 아이콘은 없음 — 프로필 창 · 지갑).
              PC(md~) 두 줄: ① 가운데 검색 · 오른쪽 재화 · 인벤토리 · 찜 · 장바구니 ② 가운데 유형 탭.
              모바일 한 줄: 돌아갈 길 · 홈 · 전체 · 시즌 | 카테고리 ▾ (나머지 유형은 칩 패널). 검색은 독에서 연다. ── */}
       <div className="relative w-full bg-white border-b border-[#ededed]">
-        {/* ① PC — 검색 · 재화 · 도구
-             📌 좌우 칸은 flex-1 basis-0 에 같은 최소 폭(오른쪽 도구가 차지하는 폭)을 준다 → 검색창은 늘 정가운데.
-                검색창은 560px 에서 시작해 좌우 최소 폭이 모자랄 때만 줄어든다. 재화 칸이 폭 고정이라 자릿수가 바뀌어도 안 움직인다 */}
+        {/* ① PC — 재화 · 검색 · 도구
+             📌 좌우 칸은 flex-1 basis-0 에 같은 최소 폭을 준다 → 검색창은 늘 정가운데.
+                2026-11-14 다듬기: 재화는 왼쪽 빈 칸으로(오른쪽은 인벤토리 · 찜 · 장바구니만), 검색창은 굵은 검정 테두리 대신 연회색 채운 칸(누르면 흰 바탕 + 먹 테) */}
         <div className="hidden md:flex max-w-7xl mx-auto px-6 h-[60px] items-center">
-          <div aria-hidden className={`flex-1 basis-0 ${storeSide}`} />
+          <div className={`flex-1 basis-0 ${storeSide} flex items-center`}>{balances}</div>
 
           <div className="relative basis-[560px] min-w-0">
-            <div className="relative h-10 rounded-full border-2 border-[#131313] bg-white overflow-hidden">
-              <input type="text" value={query}
+            <div className="relative h-11 rounded-full bg-[#f2f2f2] overflow-hidden transition-[background-color,box-shadow] duration-200 hover:bg-[#ebebeb] focus-within:bg-white focus-within:shadow-[inset_0_0_0_1.5px_#131313]">
+              <svg className="absolute left-[17px] top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-[#8a8a8a] pointer-events-none" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.search} />
+              </svg>
+              <input ref={searchInputRef} type="text" value={query}
                 onChange={(e) => { setQuery(e.target.value); setSearchOpen(true); }}
                 onFocus={() => setSearchOpen(true)}
                 onBlur={() => setSearchOpen(false)}
                 onKeyDown={(e) => { if (e.key === "Enter") submitSearch(); if (e.key === "Escape") setSearchOpen(false); }}
                 placeholder="상품, 유형, 역할 검색"
-                className="absolute inset-0 w-full h-full bg-transparent pl-4 pr-10 text-[13px] text-[#131313] outline-none placeholder:text-[#a3a3a3]" />
-              {query ? (
+                className="absolute inset-0 w-full h-full bg-transparent pl-[46px] pr-10 text-[14px] text-[#131313] outline-none placeholder:text-[#8a8a8a]" />
+              {query && (
                 <button onClick={clearSearch} aria-label="검색어 지우기"
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#a3a3a3] hover:text-[#131313] transition-colors outline-none">
                   <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.close} /></svg>
                 </button>
-              ) : (
-                <svg className="absolute right-3.5 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-[#131313] pointer-events-none" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.search} />
-                </svg>
               )}
             </div>
             {searchOpen && searchPanelOf(true)}
@@ -824,42 +961,12 @@ export default function ArcticShopBody({
 
           <div className={`flex-1 basis-0 ${storeSide} flex items-center justify-end`}>
             {isLoggedIn && (
-              <>
-                {/* 소지 — 보는 값이라 조용하게. 도구와는 가는 선으로 나눈다.
-                    📌 폭 고정 · 오른쪽 정렬 — 자릿수가 늘어도 칸이 그대로다(메모: tabs-never-move). 1억 XP · 10만 빙옥까지 한 칸에 든다 */}
-                <span className="hidden xl:inline-flex w-[188px] shrink-0 justify-end items-baseline gap-3 text-[12px] font-bold text-[#5a5a5a] tabular-nums whitespace-nowrap overflow-hidden">
-                  <span>{(myXp ?? 0).toLocaleString()}<span className="ml-[3px] text-[9.5px] text-[#a3a3a3]">XP</span></span>
-                  <span>{(myPoint ?? 0).toLocaleString()}<span className="ml-[3px] text-[9.5px] text-[#a3a3a3]">빙옥</span></span>
-                </span>
-                <span className="hidden xl:block shrink-0 w-px h-4 mx-3 bg-[#e0e0e0]" />
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {invButton}
-
-                  {/* 찜 · 장바구니 — 같은 모양: 테두리 아이콘 + 빨간 개수 점. 개수가 바뀌면 점이 한 번 튄다 */}
-                  <Link href="/arctic/wish" aria-label={`찜한 상품 보기${wish.length ? ` (${wish.length})` : ""}`}
-                    className="relative flex items-center justify-center w-9 h-9 rounded-full transition-colors text-[#5a5a5a] hover:text-[#131313] hover:bg-black/[0.05]">
-                    <svg className="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.heart} />
-                    </svg>
-                    {wish.length > 0 && (
-                      <span key={wish.length} className="count-pop absolute top-0 right-0 min-w-[16px] h-4 px-1 rounded-full bg-[#e91e3f] text-white text-[9px] font-black flex items-center justify-center tabular-nums">{wish.length}</span>
-                    )}
-                  </Link>
-
-                  <Link href="/arctic/cart" aria-label={`장바구니${cartCount ? ` (${cartCount})` : ""}`}
-                    className="relative flex items-center justify-center w-9 h-9 rounded-full text-[#5a5a5a] hover:text-[#131313] hover:bg-black/[0.05] transition-colors">
-                    <span>
-                      <svg className="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 3h1.386c.51 0 .955.343 1.087.835l.383 1.437M7.5 14.25a3 3 0 00-3 3h15.75m-12.75-3h11.218c1.121-2.3 2.1-4.684 2.924-7.138a60.114 60.114 0 00-16.536-1.84M7.5 14.25L5.106 5.272M6 20.25a.75.75 0 11-1.5 0 .75.75 0 011.5 0zm12.75 0a.75.75 0 11-1.5 0 .75.75 0 011.5 0z" />
-                      </svg>
-                    </span>
-                    {cartCount > 0 && (
-                      <span key={cartCount} className="count-pop absolute top-0 right-0 min-w-[16px] h-4 px-1 rounded-full bg-[#e91e3f] text-white text-[9px] font-black flex items-center justify-center tabular-nums">{cartCount}</span>
-                    )}
-                  </Link>
-                </div>
-              </>
+              <div className="flex items-center gap-2 shrink-0">
+                {walletButton("xl:hidden")}
+                {invButton}
+                {wishLink}
+                {cartLink}
+              </div>
             )}
           </div>
         </div>
@@ -870,13 +977,7 @@ export default function ArcticShopBody({
         <div className="hidden md:block max-w-7xl mx-auto px-6">
           <div className="overflow-x-auto overflow-y-hidden no-bar">
             <nav className="w-max mx-auto flex items-center gap-7 h-[46px]">
-              {[{ v: "home", l: "홈" }, ...TYPES, ...themeTabs].map((t) => (
-                <React.Fragment key={t.v}>
-                  {/* 시즌 스토어는 유형 탭과 한 칸 떨어뜨린다 */}
-                  {t.v === "season" && <span aria-hidden className="shrink-0 w-px h-4 bg-[#e0e0e0]" />}
-                  {tabButton(t)}
-                </React.Fragment>
-              ))}
+              {pcTabs}
             </nav>
           </div>
         </div>
@@ -913,14 +1014,14 @@ export default function ArcticShopBody({
               <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
             </svg>
           </button>
-          {isLoggedIn && <div className="ml-auto shrink-0">{invButton}</div>}
+          {isLoggedIn && <div className="ml-auto shrink-0 flex items-center gap-0.5">{walletButton()}{invButton}</div>}
         </div>
 
         {/* 모바일 — 카테고리 칩 패널. 줄 아래에 겹쳐 띄운다 (유형 줄은 그대로)
              📌 본문을 밀어내면 바깥 탭(pointerdown)에 닫히는 순간 본문이 패널 높이만큼 올라와, 손가락 밑에 들어온 다른 카드가 눌렸다 */}
-        {catOpen && (
+        {catFx.shown && (
           <div ref={catPanelRef} id="arctic-cat-panel" className="md:hidden absolute left-0 right-0 top-full z-30 bg-white border-y border-[#ededed] px-5 py-3 shadow-[0_24px_48px_-24px_rgba(0,0,0,0.22)]"
-            style={{ animation: "menuDrop 0.22s cubic-bezier(0.16,1,0.3,1)" }}>
+            style={catFx.leaving ? { animation: LIFT_OUT, pointerEvents: "none" } : { animation: "menuDrop 0.22s cubic-bezier(0.16,1,0.3,1)" }}>
             <div className="flex flex-wrap gap-2">
               {PANEL_TYPES.map((t) => {
                 const on = tabOn(t.v);
@@ -936,30 +1037,90 @@ export default function ArcticShopBody({
             </div>
           </div>
         )}
+        {/* 스토어 줄 끝 — 이 선이 전역 바 밑으로 지나가면 아래 접힌 줄이 붙는다(docked) */}
+        <div ref={storeEndRef} aria-hidden className="absolute left-0 right-0 bottom-0 h-0" />
       </div>
+
+      {/* ── 내렸을 때 — 탭 줄 한 줄이 전역 바(fixed, 내리면 PC 60 · 폰 56) 밑에 붙는다. 원래 스토어 줄은 제자리라 화면이 안 튄다.
+             PC: 가운데 유형 탭 · 오른쪽 돋보기(맨 위 검색창으로) · 찜 · 장바구니 / 폰: 홈 · 전체 · 시즌 | 카테고리(맨 위로 가서 칩 패널) · 인벤토리
+             📌 2026-11-15 운영자 "블러 적용 안 되어 있고, 들어갔다 나오는 애니메이션도 부자연스러워"
+                — 판은 전역 바와 같은 반투명 흰 판 + 블러(bg-white/95 · backdrop-blur-md).
+                — 움직임은 전역 바 밑선에서 줄이 펼쳐져 내려오고(0.32s 감속) 걷힐 땐 그 밑으로 말려 올라간다(0.2s 가속).
+                  투명도는 건드리지 않는다 — 0에서 올리면 블러가 옅게 깔려 늦게 걸려 보인다(globals .overlay-in).
+                  바깥 칸이 overflow-hidden 으로 잘라 줄이 전역 바 뒤에 숨지 않게 한다(숨으면 전역 바 블러가 그 글자를 비춘다).
+                숨어 있을 땐 inert(누를 수도 · 탭으로 갈 수도 없다) ── */}
+      {!embedded && (
+        <div inert={!docked} className={`fixed left-0 right-0 top-14 md:top-[60px] z-[35] overflow-hidden ${docked ? "" : "pointer-events-none"}`}>
+        <div
+          className="bg-white/95 backdrop-blur-md border-b border-[#ededed] motion-reduce:!transition-none"
+          style={{
+            transform: docked ? "translateY(0)" : "translateY(-100%)",
+            transition: docked ? "transform .32s cubic-bezier(.22,1,.36,1)" : "transform .2s cubic-bezier(.4,0,1,1)",
+          }}>
+          <div className="hidden md:flex max-w-7xl mx-auto px-6 h-[50px] items-center">
+            <div aria-hidden className={`flex-1 basis-0 ${storeSide}`} />
+            <div className="min-w-0 h-full overflow-x-auto overflow-y-hidden no-bar">
+              <nav className="w-max mx-auto flex items-center gap-7 h-full">{pcTabs}</nav>
+            </div>
+            <div className={`flex-1 basis-0 ${storeSide} flex items-center justify-end gap-2`}>
+              <button type="button" onClick={dockSearch} aria-label="검색"
+                className="flex items-center justify-center w-9 h-9 rounded-full text-[#5a5a5a] hover:text-[#131313] hover:bg-black/[0.05] transition-colors">
+                <svg className="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.search} /></svg>
+              </button>
+              {isLoggedIn && <>{wishLink}{cartLink}</>}
+            </div>
+          </div>
+          <div className="md:hidden px-5 h-[52px] flex items-center gap-3">
+            <nav className="flex items-center gap-3 overflow-x-auto overflow-y-hidden no-bar h-full min-w-0">
+              {[...MOBILE_TABS, ...themeTabs].map((t) => tabButton(t))}
+            </nav>
+            <span aria-hidden className="shrink-0 w-px h-4 bg-[#e0e0e0]" />
+            <button type="button" onClick={() => { window.scrollTo({ top: 0, behavior: "smooth" }); window.setTimeout(() => setCatOpen(true), 380); }}
+              className={`shrink-0 w-[84px] h-full flex items-center whitespace-nowrap text-[14px] font-extrabold transition-colors ${catType ? "text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
+              <span className="relative h-full flex items-center">
+                {catType ? catType.l : "카테고리"}
+                {catType && <span className="absolute left-0 right-0 bottom-0 h-px bg-[#e91e3f]" />}
+              </span>
+              <svg className="ml-1 w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2.6} stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+              </svg>
+            </button>
+            {isLoggedIn && <div className="ml-auto shrink-0 flex items-center gap-0.5">{walletButton()}{invButton}</div>}
+          </div>
+        </div>
+        </div>
+      )}
 
       {topSlot}
 
-      {/* ── 홈 — 배너 · 유형 타일 · 두 갈래 큐레이션 · 이번 주 (ArcticHome) ── */}
+      {/* ── 홈 — 배너 · 유형 타일 · 두 갈래 큐레이션 · 이번 주 (ArcticHome) ──
+             📌 2026-11-14 홈 ↔ 상품 화면이 바뀌면 새 판이 흐리게 나타난다(ux-fade — 끝나면 class 를 뗀다) */}
       {showing === "home" && (
+        <div className="ux-fade" onAnimationEnd={endFade}>
         <ArcticHome
           items={items} isLoading={isLoading} isAdmin={isAdmin} isLoggedIn={isLoggedIn}
+          failed={loadFailed} onRetry={retryItems}
           myXp={myXp} myPoint={myPoint} myLevel={myLevel} ownedItemIds={ownedItemIds}
           banners={homeBanner.banners} bannersLoaded={homeBanner.loaded} bannerIdx={homeBanner.idx} setBannerIdx={homeBanner.setIdx} bannerRatio={homeBanner.ratio} fitRatio={homeBanner.fitRatio}
           renderCard={renderCard} goProducts={goProducts} openEdit={() => router.push("/admin/shop?tab=products&new=1")}
           adminTools={
             // 📌 「유저 화면」 미리보기 토글은 계정 메뉴 「유저 화면으로 보기」로 옮겼다(사이트 전체 · 새로고침해도 유지)
+            //    상태 글자 「비공개」와 링크 「공개로 바꾸기」를 따로(「 · 」로 잇지 않는다)
             !shopPublic && isAdmin ? (
-              <Link href="/admin/shop?open=settings" className="text-[12px] font-bold text-[#e91e3f] hover:text-[#d01634] underline underline-offset-4 transition-colors">
-                비공개 · 공개로 바꾸기
-              </Link>
+              <>
+                <span className="text-[12px] font-bold text-[#e91e3f]">비공개</span>
+                <Link href="/admin/shop?open=settings" className="text-[12px] font-bold text-[#e91e3f] hover:text-[#d01634] underline underline-offset-4 transition-colors">
+                  공개로 바꾸기
+                </Link>
+              </>
             ) : null
           }
         />
+        </div>
       )}
 
       {/* ── 상품 · 검색 · 필터 ── */}
-      {showing === "products" && (<>
+      {showing === "products" && (<div className="ux-fade" onAnimationEnd={endFade}>
       {/* 시즌 탭 — 맨 위 시즌 배너(노출 위치 '시즌 탭'). 홈과 같은 한 벌 · 같은 규칙(없으면 이 자리 없음) */}
       {seasonTop && (
         <BannerSlider banners={seasonBanner.banners} bannerIdx={seasonBanner.idx} setBannerIdx={seasonBanner.setIdx}
@@ -990,7 +1151,7 @@ export default function ArcticShopBody({
           value={{ price: priceBucket ? priceBucket.v : "all", inStock: inStockOnly, afford: affordableOnly }}
           onChange={(v) => { setPriceFilter(v.price); setInStockOnly(v.inStock); setAffordableOnly(v.afford); }}
           showAfford={isLoggedIn}
-          count={visible.length}
+          count={isLoading ? null : visible.length}
           sort={sort}
           sorts={SORTS}
           onSort={setSort}
@@ -1009,6 +1170,15 @@ export default function ArcticShopBody({
             {seasonPlain && <SeasonPicksSk />}
             <ShopGridSk />
           </>
+        ) : loadFailed ? (
+          // 📌 2026-11-14 못 받았으면 「조건에 맞는 상품이 없습니다」가 아니라 실패 + 다시 시도
+          <div role="alert" className="py-24 flex flex-col items-center text-center break-keep">
+            <p className="text-[15px] font-black text-[#131313]">불러오지 못했습니다</p>
+            <button type="button" onClick={retryItems}
+              className="mt-5 h-10 px-5 inline-flex items-center rounded-full border border-[#e0e0e0] bg-white hover:border-[#131313] text-[13px] font-bold text-[#131313] transition-colors">
+              다시 시도
+            </button>
+          </div>
         ) : visible.length === 0 ? (
           <div className="py-24 text-center break-keep">
             <p className="text-sm font-bold text-[#5a5a5a]">{typeFilter === "season" && !items.some((it) => isPointOnly(it)) ? "시즌 상품 준비 중입니다." : "조건에 맞는 상품이 없습니다."}</p>
@@ -1016,13 +1186,15 @@ export default function ArcticShopBody({
         ) : (<>
           {/* 시즌 탭 기본 상태 — 두 갈래 큐레이션 + '전체' 머리, 그 아래 전체 격자 */}
           {seasonCur && <SeasonPicks picks={seasonCur} renderCard={renderCard} />}
-          {/* 📌 칸 수 — 카드 폭이 PC · 태블릿 약 220~230px(국내 쇼핑몰 기준)이 되게: 폰 2 · 태블릿 3 · lg 4 · xl 5 (예전 3열은 카드가 386px 라 너무 컸다) */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-3 gap-y-7 sm:gap-x-4 lg:gap-x-5 lg:gap-y-9">
+          {/* 📌 칸 수 — 카드 폭이 PC · 태블릿 약 220~230px(국내 쇼핑몰 기준)이 되게: 폰 2 · 태블릿 3 · lg 4 · xl 5 (예전 3열은 카드가 386px 라 너무 컸다)
+                 📌 2026-11-14 탭 · 필터 · 정렬 · 검색을 바꾸면 격자를 새로 세워(key) 카드가 차례로 떠오른다(shop-grid-in — 앞 12장만 30ms 씩 늦춤, 아래 style).
+                    같은 조건에서 값만 바뀌는 때(구매 뒤 재고 등)는 그대로 */}
+          <div key={listKey} className="shop-grid-in grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-3 gap-y-7 sm:gap-x-4 lg:gap-x-5 lg:gap-y-9">
             {visible.map((it) => renderCard(it))}
           </div>
         </>)}
       </section>
-      </>)}
+      </div>)}
 
 
       {/* ── 장바구니에 이미 담긴 상품을 '구매'로 눌렀을 때 ── */}
@@ -1063,25 +1235,27 @@ export default function ArcticShopBody({
       )}
 
       <InventoryPopup open={invOpen} onClose={() => setInvOpen(false)} />
+      <ArcticWallet open={walletOpen} onClose={() => setWalletOpen(false)} anchor={walletAnchor} xp={myXp} point={myXp == null ? null : (myPoint ?? 0)} />
 
       {/* ── 모바일 하단바 — 하위 페이지와 같은 공용 컴포넌트를 쓴다.
              ARCTIC 탭에서는 ClientLayout 이 전역 독을 숨기므로 겹치지 않는다. */}
       <ArcticDock
         activeKey={showMobileSearch || submitted ? "search" : showing === "home" ? "home" : ""}
-        cartCount={cartCount}
+        cartCount={isLoading || loadFailed ? undefined /* 받는 중 · 못 받았으면 화면 줄 수(0) 대신 저장소 값 — ArcticDock 이 읽는다 */ : cartCount}
         wishCount={wish.length}
         onSelect={(key) => {
-          if (key === "home") { setView("home"); clearSearch(); window.scrollTo({ top: 0, behavior: "smooth" }); return true; }
+          if (key === "home") { const swap = showing !== "home"; setView("home"); clearSearch(); toTop(swap); return true; }
           if (key === "search") { setShowMobileSearch(true); return true; }
           return false; // 장바구니·내 정보는 이동 (로그인 전이면 독이 로그인 창을 연다 — ArcticDock)
         }}
       />
 
       {/* ── 모바일 검색 시트 ── */}
-      {showMobileSearch && (
-        <div className="md:hidden fixed inset-0 z-[145] bg-black/40 backdrop-blur-sm" onClick={() => setShowMobileSearch(false)}>
+      {/* 📌 2026-11-14 닫힐 때도 — 위에서 내려온 시트는 위로 걷히고 바탕은 흐려진다(usePresence searchFx) */}
+      {searchFx.shown && (
+        <div className={`md:hidden fixed inset-0 z-[145] bg-black/40 backdrop-blur-sm ${searchFx.leaving ? "ux-out-bg" : ""}`} onClick={() => setShowMobileSearch(false)}>
           <div className="bg-white px-5 pt-5 pb-6 rounded-b-3xl shadow-lg" onClick={(e) => e.stopPropagation()}
-            style={{ animation: "menuDrop 0.26s cubic-bezier(0.16,1,0.3,1)" }}>
+            style={{ animation: searchFx.leaving ? LIFT_OUT : "menuDrop 0.26s cubic-bezier(0.16,1,0.3,1)" }}>
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
                 <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#a3a3a3] pointer-events-none" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
@@ -1102,24 +1276,8 @@ export default function ArcticShopBody({
         </div>
       )}
 
-      {/* 토스트 — 상단 중앙에서 튀어나오듯 등장 */}
-      {cartToast && (
-        <div key={cartToast} className="fixed top-20 left-1/2 z-[150] pointer-events-none" style={{ animation: "toastPop 0.42s cubic-bezier(0.16,1,0.3,1)" }}>
-          <div className="-translate-x-1/2 flex items-center gap-2.5 px-5 py-3 bg-[#131313] text-white rounded-full shadow-[0_14px_36px_rgba(0,0,0,0.32)]">
-            <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2.2} stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 3h1.386c.51 0 .955.343 1.087.835l.383 1.437M7.5 14.25a3 3 0 00-3 3h15.75m-12.75-3h11.218c1.121-2.3 2.1-4.684 2.924-7.138a60.114 60.114 0 00-16.536-1.84M7.5 14.25L5.106 5.272M6 20.25a.75.75 0 11-1.5 0 .75.75 0 011.5 0zm12.75 0a.75.75 0 11-1.5 0 .75.75 0 011.5 0z" />
-            </svg>
-            <span className="text-[12px] font-bold whitespace-nowrap">{cartToast}</span>
-          </div>
-        </div>
-      )}
       {/* 상점 전용 마이크로 애니메이션 */}
       <style dangerouslySetInnerHTML={{ __html: `
-        @keyframes toastPop {
-          0%   { opacity: 0; transform: translateY(-14px) scale(0.92); }
-          55%  { opacity: 1; transform: translateY(2px) scale(1.02); }
-          100% { opacity: 1; transform: translateY(0) scale(1); }
-        }
         @keyframes cartBump {
           0%, 100% { transform: scale(1); }
           40%      { transform: scale(1.18); }
@@ -1142,6 +1300,10 @@ export default function ArcticShopBody({
           0%   { opacity: 0; transform: translateY(-8px) scale(0.96); }
           100% { opacity: 1; transform: translateY(0) scale(1); }
         }
+        @keyframes menuLift { to { opacity: 0; transform: translateY(-8px) scale(0.98); } }
+        .shop-grid-in > * { animation: uxIn .2s cubic-bezier(0.16,1,0.3,1) both; }
+        ${Array.from({ length: 11 }, (_, i) => `.shop-grid-in > :nth-child(${i + 2}) { animation-delay: ${(i + 1) * 30}ms; }`).join("\n        ")}
+        @media (prefers-reduced-motion: reduce) { .shop-grid-in > * { animation: none; } }
       `}} />
 
       {/* ── 구매 모달 ── */}

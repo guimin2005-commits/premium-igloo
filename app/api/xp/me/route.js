@@ -18,7 +18,8 @@ import { fetchMemberRoleInfo } from "@/lib/discordMember";
 import { serverMemberCount } from "@/lib/serverMembers";
 import { rankTotalOf } from "@/lib/rankBoards";
 import { ownedItems } from "@/lib/ownedItems";
-import { OWN_PURCHASE_QUERY, OWN_PURCHASE_FIELDS, PERK_ITEM_FIELDS } from "@/lib/itemPerks";
+import { OWN_PURCHASE_QUERY, OWN_PURCHASE_FIELDS, PERK_ITEM_FIELDS, withDraftBadgeLook } from "@/lib/itemPerks";
+import { petInfoOf, pickPet } from "@/lib/pets";
 import { perksOfItems, discountedCost, pickCardSkin, pickCardScene, pickCardBar, pickAvatarFrame, pickBadges, PERK_KEYS, cashbackRuleOf, withSeasonFrame, withSeasonSkin, normalizeEffects } from "@/lib/itemEffects";
 import { buildEnhanceView } from "@/lib/enhance";
 import { normPick } from "@/lib/relic/meta";
@@ -156,6 +157,8 @@ export async function GET() {
     // 📌 레벨 막대(2026-10-31) — 고른 막대 · 안 골랐으면 입은 배경의 짝 막대 · "none" 이면 기본(""). cardBarPick 은 고른 값 그대로(인벤토리 착용 표시)
     const cardBar = pickCardBar(perks.cardBars, doc?.cardBarPick || "");
     const cardBarPick = String(doc?.cardBarPick || "");
+    // 📌 펫(2026-11-07) — 고른 것만, 더 이상 없으면 null(카드 위에서 내려온다). 자란 값은 lib/pets.js
+    const pet = petInfoOf(doc, pickPet(perks.pets, doc?.petPick || ""));
     // 📌 2026-11-02 연속 출석 · 보호막 · 최고 레벨 · 오늘 음성 — 카드 「연속 출석」 칸 · 기록 화면(app/level/RecordView.js)
     //    연속은 마지막 출석이 오늘 · 어제일 때만 이어진 것으로 본다(봇 attend.js 와 같은 판정 — 그 전이면 다음 출석이 1일부터라 0).
     //    기록이 0 인 옛 문서는 봇처럼 1일로 본다. 보호막 = 아직 안 쓴 streakShield 구매 건 수(봇이 하나씩 consumedAt 으로 소모)
@@ -171,7 +174,8 @@ export async function GET() {
     const alive = doc?.lastAttendDate === today || doc?.lastAttendDate === yesterday || (streakShields > 0 && doc?.lastAttendDate === dayBefore(yesterday));
     const attendStreak = alive ? Math.max(1, toInt(doc?.attendStreak)) : 0;
     // 📌 프로필 배지 — 유저가 인벤토리에서 단 것(badgePick) 중 지금 가진 것만(최대 3). 안 골랐거나 전부 뗐으면 [] (2026-10-04 자동으로 달지 않음)
-    const badges = pickBadges(allBadges, doc?.badgePick);
+    // 테스트 사이트(초안 모드)면 배지 겉모습만 초안 값으로(lib/itemPerks withDraftBadgeLook — 실사이트는 그대로)
+    const badges = await withDraftBadgeLook(pickBadges(allBadges, doc?.badgePick));
     // 📌 아바타 테두리 — 카드 스킨과 같은 규칙(고른 것만, 더 이상 없으면 "")
     const avatarFrame = pickAvatarFrame(withSeasonFrame(perks.avatarFrames, doc), doc?.avatarFramePick || ""); // 시즌 티어 테두리(seasonFrame)도 가진 것
     // 📌 유물(2026-11-02) — 고른 값(relicPick) 중 지금 가진 유물만. 없거나 더 이상 없으면 null(카드는 다른 꾸미기 그대로)
@@ -219,6 +223,8 @@ export async function GET() {
         // 지금 보이는 레벨 막대 키("" 이면 기본 막대) · 고른 값("" 안 고름 · "none" 기본 · 키)
         cardBar,
         cardBarPick,
+        // 낀 펫 { key, art, stage, stageLabel, growth, next, pct } · 없으면 null
+        pet,
         // 연속 출석(지금 이어진 일수 — 끊겼으면 0) · 최고 연속 · 남은 연속 보호막 · 최고 도달 레벨 · 오늘 음성 분(봇 voiceTodayMin, 날이 바뀌었으면 0)
         attendStreak,
         attendBestStreak: Math.max(attendStreak, toInt(doc?.attendBestStreak)),
@@ -236,7 +242,11 @@ export async function GET() {
         rolesSynced: heldRoles !== null,
         // 📌 지금 핫타임(lib/hotTime — 관리 › 레벨 설정 「핫타임」) — 레벨 화면 카드 아래 핫타임 띠(app/level/HotTime.js — 2026-10-25 머리 줄에서 옮김). 꺼짐 · 기간 밖이면 on false
         //    from · until — 띠의 남은 시간 · 기간 진행 줄
-        hotTime: (() => { const h = hotTimeState(setting, now.getTime()); return { on: h.on, mult: h.mult, weekend: h.weekend, name: h.name, from: h.from, until: h.until }; })(),
+        //    📌 2026-11-14 핫타임 일정 — 시간대가 있는 일정이면 오늘 그 시간대(windowFrom · windowUntil)로 센다(운영자 "오늘 24:00까지 이런 건 빼자" — 글 없이 숫자만)
+        hotTime: (() => {
+          const h = hotTimeState(setting, now.getTime());
+          return { on: h.on, mult: h.mult, weekend: h.weekend, name: h.name, from: h.windowFrom ?? h.from, until: h.windowUntil ?? h.until };
+        })(),
         // 진행률 표시용: 현재 레벨 구간 내 진행 XP / 구간 총 XP
         levelProgress: {
           current: Math.max(0, xp - currentCum),

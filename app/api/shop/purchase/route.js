@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { connectToDatabase } from "@/lib/mongodb";
-import { authOptions } from "@/lib/authOptions";
+import { authOptions, isVerifiedNow } from "@/lib/authOptions";
 import { getShopAccess } from "@/lib/shopAccess";
 import { salePrice, isTimed, durationPrice } from "@/lib/shopPricing";
 import { getLevelByXp } from "@/lib/leveling";
@@ -226,7 +226,8 @@ export async function POST(request) {
     }
     // 📌 서버 인증(디스코드 인증 역할 — lib/authOptions isVerified) 회원만 구매한다(약관 'ARCTIC 서버 인증 회원만'). 관리자는 통과(「유저 화면으로 보기」 중이면 유저처럼 — lib/adminViewServer).
     //    화면은 인증 전 유저를 /verify 로 보내지만(app/ClientLayout) API 를 직접 부르면 그대로 사졌다 — 장바구니 결제와 같은 검사
-    if (session.user.isVerified !== true && !(await isAdminViewer(session))) {
+    //    쿠키 값은 묵을 수 있어 디스코드에 직접 묻는다(lib/authOptions isVerifiedNow — 확인 못 하면 쿠키 값)
+    if (!(await isVerifiedNow(session)) && !(await isAdminViewer(session))) {
       return NextResponse.json({ success: false, message: "서버 인증 후 이용할 수 있습니다." }, { status: 403 });
     }
     // 📌 점검 중에는 구매를 서버에서 막는다 (관리자는 통과)

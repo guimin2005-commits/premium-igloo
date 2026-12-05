@@ -16,7 +16,7 @@ import { BORDER_TIERS, renderBorder, toSvg, staticSvg } from "./gen-avatar-borde
 import { renderEmblem } from "./gen-tier-emblems.mjs";
 
 const N = 128, C = 64, HOLE = 24, RP = HOLE / 0.92;
-const CUT = RP - 0.6;
+const CUT = RP - 1.6; // 2026-11-15 등급 테 안쪽 끝까지 — 받침이 테 폭을 다 덮어 테가 받침 뒤로 들어간다(RP - 0.6 이면 테 안쪽 한 칸이 받침 위를 가로질러 따로 붙인 것처럼 보였다)
 const PIX = 1; // 받침 칸 크기(2 로 키워 봤으나 사진이 엠블럼 가운데를 가려 어두운 아래만 남아 뭉개짐 — 1) // 받침 · 별이 끝나는 반지름 — 사진 가장자리에 반 칸 걸쳐 틈 없이, 그 안은 사진 뒤
 const U = RP / 23.25; // 시안(.claude/mockups/src/tier-emblemframe) 단위 → 칸
 const SY = 0.7; // 받침 세로 두께 — 날개 폭은 그대로 두고 세로로만 눌러 얇게("받침 전체 두께 줄여")
@@ -157,6 +157,62 @@ function arcCells(R, a0, a1) {
   return kept;
 }
 
+// 📌 등급 테(2026-11-15 "2차로 진행") — 사진 가장자리를 두르는 얇은 등급 금속 테. 사진 쪽으로 걸쳐 바깥 크기는 그대로, 테가 받침 앞.
+//   마스터부터 안쪽 한 칸은 결 색(이글루는 세 빛). 사진 둘레에 흩어져 있던 반짝이는 뺀다(테가 대신)
+// 테에 박힌 것 — 등급이 오를수록 늘고 커진다(2026-11-15 "다른 등급들도 밋밋하긴 하지"): 징 → 옆 징 → 보석 → 물림쇠. gems: [꼭대기에서 벌어진 각(0 아니면 좌우 한 쌍), 가로 반, 세로 반, 색(M 금속 징 · J 등급 보석 · I 이글루 하늘 보석)] · span: 물림쇠 각
+const TOP_GEM = {
+  bronze: { gems: [[0, 2.2, 3, "M"]] }, silver: { gems: [[0, 2.2, 3, "M"], [42, 1.9, 2.2, "M"]] },
+  gold: { gems: [[0, 2.2, 3.2, "J"]] }, platinum: { gems: [[0, 2.2, 3.2, "J"], [42, 1.9, 2.2, "M"]] },
+  diamond: { span: 14, gems: [[0, 2.5, 3.6, "J"]] }, master: { span: 18, gems: [[0, 2.6, 3.8, "J"]] },
+  grandmaster: { span: 20, gems: [[0, 2.8, 4.1, "J"]] }, challenger: { span: 22, gems: [[0, 3, 4.4, "J"]] },
+  igloo: { span: 24, gems: [[0, 3.2, 4.8, "I"]] },
+};
+function addRing(g, T) {
+  const c = g.c, M = T.M, J = T.J, hi = !!LINES[T.key];
+  g.roles.fx.forEach((st) => st.forEach((k) => { const [x, y] = k.split(",").map(Number); c[y][x] = null; })); g.roles.fx = [];
+  const solid = (x, y) => { const v = c[y]?.[x]; return !!v && !v.includes("|"); };
+  const ring = [];
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const dx = x + 0.5 - C, dy = y + 0.5 - C, r = Math.hypot(dx, dy);
+    if (r < RP - 1.6 || r >= RP + 0.9 || solid(x, y)) continue; // 받침이 앞 — 받침 그림은 한 칸도 건드리지 않는다
+    const a = Math.abs((Math.atan2(dx, dy) * 180) / Math.PI), inner = hi && r < RP - 0.6; // a: 0 아래 → 180 위(좌우 대칭)
+    ring.push([x, y, a / 180, inner, inner ? (T.prism ? T.prism[a < 70 ? 0 : a < 125 ? 1 : 2] : J.m) : dx + dy < -8 ? M.l : dx + dy > 16 ? M.d : M.m]);
+  }
+  // 테가 받침 뒤로 들어가는 자리 — 받침에 맞닿은 테 칸은 진한 외곽(받침 쪽이 아니라 테 쪽을 눌러 받침 그림은 그대로)
+  const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const edge = new Set(ring.filter(([x, y]) => nb.some(([p, q]) => solid(x + p, y + q))).map(([x, y]) => x + "," + y));
+  g.ring = [];
+  for (const [x, y, u, inner, col] of ring) {
+    g.roles.glow.delete(x + "," + y);
+    if (edge.has(x + "," + y)) c[y][x] = M.o; else { c[y][x] = col; g.ring.push([x, y, u, inner]); }
+  }
+  // 📌 이글루만 — 꼭대기에 박은 보석(2026-11-15 "이글루는 위에 뭐라도 박아줘야 · 테가 너무 밋밋"). 테에 물린 금 물림쇠(양옆으로 가늘어짐) + 받침 별 · 옆 보석과 같은 하늘 보석.
+  //   머리 위로 솟는 장식이 아니라 테에 박힌 것(모자 · 왕관 · 뿔은 반려 이력) — 테 밖으로 3칸까지만
+  if (TOP_GEM[T.key]) {
+    const K = T.keyM || M, tg = TOP_GEM[T.key];
+    const PAL = { M: { o: M.o, d: M.d, m: M.m, l: M.l, h: M.h }, J, I: { o: "#241048", d: "#5a3cc0", m: "#8fe0ff", l: "#d8f6ff", h: "#ffffff" } };
+    const drop = new Set(); g.topGem = [];
+    if (tg.span) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const dx = x + 0.5 - C, dy = y + 0.5 - C, r = Math.hypot(dx, dy), a = Math.abs((Math.atan2(dx, -dy) * 180) / Math.PI); // a: 꼭대기에서 벌어진 각
+      if (a > tg.span) continue;
+      const w = 1 - a / tg.span, lo = RP - 1.6, hiR = RP + 0.9 + (w > 0.45 ? 1 : 0); // 가운데 쪽은 한 칸 두껍게
+      if (r < lo - (w > 0.45 ? 0 : -1) || r >= hiR + 1) continue;
+      c[y][x] = r >= hiR ? K.o : r >= hiR - 1 ? K.h : r >= lo + 1 ? K.l : K.m; drop.add(x + "," + y); g.roles.glow.delete(x + "," + y);
+    }
+    for (const [ang, rx, ry, pal] of tg.gems) for (const sgn of ang ? [-1, 1] : [1]) {
+      const P = PAL[pal], rr = RP + 0.4, cx = C + sgn * Math.sin(rad(ang)) * rr, cy = C - Math.cos(rad(ang)) * rr;
+      for (let y = Math.floor(cy - ry - 2); y <= Math.ceil(cy + ry + 2); y++) for (let x = Math.floor(cx - rx - 2); x <= Math.ceil(cx + rx + 2); x++) {
+        const dx = (x + 0.5 - cx) / rx, dy = (y + 0.5 - cy) / ry, k = Math.abs(dx) + Math.abs(dy);
+        if (k > 1 + 0.9 / Math.max(rx, ry)) continue;
+        c[y][x] = k > 0.98 ? P.o : dy < -0.15 ? (dx < 0 ? P.h : P.l) : dy < 0.3 ? (dx < 0 ? P.l : P.m) : P.d; drop.add(x + "," + y); g.roles.glow.delete(x + "," + y);
+        if (k <= 0.98 && !ang && pal !== "M") g.topGem.push([x, y]);
+      }
+    }
+    g.ring = g.ring.filter(([x, y]) => !drop.has(x + "," + y));
+  }
+  return g;
+}
+
 function addSide(g, T) {
   const sd = LINES[T.key]; if (!sd) return g;
   const c = g.c, M = T.M, J = T.J;
@@ -268,6 +324,22 @@ function addSide(g, T) {
     for (const [x0, y] of gc) for (const x of both(x0)) if (!baseSet.has(x + "," + y) && !inPhoto(x, y) && c[y][x]) cells.push([x, y, "#ffffff"]);
     add([[t0 - EPS, 0], [t0 + 0.01, 0.9], [t0 + 0.05, 0.3], [PEAK - 0.006, 0.3], [PEAK + 0.004, 1], [PEAK + 0.07, 0.35], [t1, 0.3], [t1 + 0.04, 0], [0.78 + i * 0.06, 0], [0.84 + i * 0.06, 0.55], [0.9 + i * 0.06, 0]], cells);
   });
+  // 등급 테 — ① 받침에서 빛 두 줄기가 테 양쪽을 타고 올라(지나간 자리는 결 색으로 물듦) PEAK 에 꼭대기에서 부딪친다
+  //   ③ 부딪친 빛이 테를 타고 빠르게 되돌아 내려와(결 색을 걷으며) D1 에 받침 보석에서 한 번 더 터진다 — 오름 · 부딪침 · 되돌아 터짐 두 박
+  const D0 = PEAK + 0.07, D1 = PEAK + 0.2, RS = 18;
+  if (g.ring.length) {
+    const u0 = Math.min(...g.ring.map((q) => q[2])), r0 = 0.02, dt = (PEAK - 0.012 - r0) / RS, dd = (D1 - D0) / RS;
+    for (let k = 0; k < RS; k++) {
+      const seg = g.ring.filter(([, , u]) => { const w = (u - u0) / (1 - u0); return w >= k / RS && (w < (k + 1) / RS || k === RS - 1); });
+      const t0 = r0 + dt * k, td = D0 + dd * (RS - 1 - k);
+      const tint = T.key === "igloo" ? PR[Math.min(2, Math.floor((k * 3) / RS))] : J.l;
+      add([[0, 0], [t0 - EPS, 0], [t0 + dt, 0.8], [PEAK + 0.02, 1], [td, 0.85], [td + 0.02, 0], [1, 0]], seg.map(([x, y, , inner]) => [x, y, inner ? "#ffffff" : tint]));
+      add(on(t0, t0 + dt * 1.6, 1, dt * 1.6), seg.map(([x, y]) => [x, y, "#ffffff"]));
+      add(on(td, td + dd * 1.6, 1, dd * 1.6), seg.map(([x, y]) => [x, y, "#ffffff"]));
+    }
+  }
+  // 꼭대기 보석(이글루) — 두 빛이 부딪칠 때 하얗게 켜지고, 쉴 때 한 번 은은하게
+  if (g.topGem?.length) add([[PEAK - 0.006, 0], [PEAK + 0.004, 1], [PEAK + 0.08, 0.35], [D0 + 0.06, 0], [0.8, 0], [0.86, 0.5], [0.92, 0]], g.topGem.map(([x, y]) => [x, y, "#ffffff"]));
   // ② 터짐 — 네 갈래 빛(가운데 흰 → 결 밝은 색, 대각선은 짧게). 선 끝마다 · 받침 보석 하나
   const flare = (cx, cy, L) => {
     const out = [], Ld = L >= 4 ? Math.floor(L * 0.45) : 0; // 작은 빛은 대각선 없이 + 모양
@@ -285,7 +357,8 @@ function addSide(g, T) {
     add(on(pop + 0.025, pop + 0.05, 1, 0.004), at2.flatMap(([px, py]) => flare(px, py, 1)));
   }
   const stars = tips.filter((t) => t[2] === 0).flatMap(([x, y]) => [[x + 0.5, y + 0.5, AN.tip], [N - 0.5 - x, y + 0.5, AN.tip]]);
-  if (g.gem) stars.push([g.gem[0], g.gem[1], AN.core]);
+  stars.push([C, C - RP + 0.5, AN.tip + 1]); // 꼭대기 — 두 빛이 부딪치는 자리
+  if (g.gem) for (const [sc, t0, t1] of [[0.45, D1 - 0.012, D1 + 0.006], [1, D1 + 0.006, D1 + 0.05], [0.65, D1 + 0.05, D1 + 0.09], [0.35, D1 + 0.09, D1 + 0.125]]) add(on(t0, t1, 1, 0.004), flare(g.gem[0], g.gem[1], Math.max(1, Math.round(AN.core * sc))));
   for (const [sc, t0, t1] of [[0.45, PEAK - 0.012, PEAK + 0.006], [1, PEAK + 0.006, PEAK + 0.05], [0.65, PEAK + 0.05, PEAK + 0.09], [0.35, PEAK + 0.09, PEAK + 0.125]])
     add(on(t0, t1, 1, 0.004), stars.flatMap(([x, y, L]) => flare(x, y, Math.max(1, Math.round(L * sc)))));
   // 테두리 전체 번쩍 — 진한 칸 전부(빛무리 · 반짝이 빼고)를 한 번 하얗게
@@ -293,7 +366,7 @@ function addSide(g, T) {
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const v = c[y][x]; if (v && !v.includes("|") && !g.roles.fx.some((st) => st.has(x + "," + y))) flash.push([x, y, "#ffffff"]); }
   add([[PEAK - 0.004, 0], [PEAK + 0.004, AN.flash], [PEAK + 0.04, 0]], flash);
   // ③ 흩어짐 — 선 끝마다 바깥으로, 받침 보석은 아래로 부채꼴. 5 걸음(첫 걸음은 + 모양), 이글루는 알갱이마다 오로라 색
-  const steps = Array.from({ length: 5 }, () => []);
+  let steps = Array.from({ length: 5 }, () => []);
   const shoot = (cx, cy, base, offs, spd) => offs.forEach((o, j) => {
     const th = rad(base + o);
     for (let st = 0; st < 5; st++) {
@@ -304,8 +377,10 @@ function addSide(g, T) {
     }
   });
   for (const [x, y] of stars.slice(0, 2)) shoot(x, y, (Math.atan2(y - C, x - C) * 180) / Math.PI, AN.sparks, 1.7);
-  if (g.gem) shoot(g.gem[0], g.gem[1], 90, [-70, -35, 0, 35, 70], 1.9);
+  shoot(C, C - RP + 0.5, -90, [-64, -32, 0, 32, 64], 1.5);
   steps.forEach((cells, st) => add(on(PEAK + 0.015 + st * 0.03, PEAK + 0.045 + st * 0.03, st < 4 ? 1 : 0.6, 0.006), cells));
+  if (g.gem) { steps = Array.from({ length: 5 }, () => []); shoot(g.gem[0], g.gem[1], 90, [-70, -35, 0, 35, 70], 1.9); steps.forEach((cells, st) => add(on(D1 + 0.015 + st * 0.03, D1 + 0.045 + st * 0.03, st < 4 ? 1 : 0.6, 0.006), cells)); }
+  if (g.gem) add([[D1 - 0.004, 0], [D1 + 0.004, AN.flash * 0.7], [D1 + 0.04, 0]], flash);
   // 빛무리 · 금속 빛 띠도 같은 박자(toSvg) — 모을 때 차오르고 터질 때 가장 밝게, 빛 띠는 터진 직후 훑는다
   g.cycle = { period: CYCLE, shine: [PEAK + 0.03, PEAK + 0.24], glow: [[0, 0.5], [PEAK - 0.02, 0.75], [PEAK + 0.01, 1], [0.62, 0.6], [1, 0.5]] };
   return g;
@@ -414,7 +489,7 @@ export function renderFrame(T0) {
   }
   const gem = STAR[T.key] ? [best.g.gem[0], Math.max(best.g.gem[1], C + RP + 3.5)] : best.g.gem; // 받침 보석(별) 가운데 — 움직임의 터짐 자리
   const g = { c, roles, S: best.S, extra, gem, orbitSteps: ORBIT_STEPS, orbitPeriod: RING[T.key]?.period };
-  return LINES[T.key] ? addSide(g, T) : g;
+  return addSide(addRing(g, T), T);
 }
 
 // 그림이 가운데에서 뻗는 거리(칸) [위, 아래, 옆, 옆(테두리 몸만)] — 앞의 셋은 빛무리 · 반짝이까지, 넷째는 반투명 빛무리 · 반짝이를 뺀 테두리 몸.

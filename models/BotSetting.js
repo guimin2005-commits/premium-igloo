@@ -50,6 +50,22 @@ const BotSettingSchema = new mongoose.Schema({
   afkCheckMinMin: { type: Number, default: 20 },
   afkCheckMaxMin: { type: Number, default: 60 },
   afkCheckReplyMin: { type: Number, default: 5 },
+  // 📌 2026-11-15 음성 방(봇 bot/src/features/voiceRooms.js) — TempVoice 대신 봇이 방을 만든다. 끄면 새 방만 안 만들고, 이미 만든 방은 비면 지운다.
+  //    voiceRoomHubId: 들어오면 방이 생기는 음성 채널(만들기 채널). 방은 그 채널의 카테고리에 「🎧┆VOICE #번호」로 생긴다
+  voiceRoomOn: { type: Boolean, default: false },
+  voiceRoomHubId: { type: String, default: "" },
+  //    관리 › 음성채널 › 설정 — 기본 이름(「🎧┆」 뒤, {번호} 필수) · 새 채널 인원(0 = 제한 없음) · 이름 금칙어 · 빈 채널 지우기까지 초(0 = 바로)
+  voiceRoomBaseName: { type: String, default: "VOICE #{번호}" },
+  voiceRoomDefaultLimit: { type: Number, default: 0 },
+  voiceRoomBannedWords: { type: [String], default: [] },
+  voiceRoomDeleteDelaySec: { type: Number, default: 0 },
+  //    📌 만들기 채널 여러 개 — [{ hubId, baseName, limit }](비면 위 한 칸 설정을 쓴다 — 봇 voiceRooms/logic.js hubsOf)
+  voiceRoomHubs: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  //    자동 생성 금지 — 금칙어 이름 N번(24시간 안) → D일 · 경고 N회(30일 안) → D일. N 0 = 끔
+  voiceRoomWordHits: { type: Number, default: 3 },
+  voiceRoomWordBanDays: { type: Number, default: 1 },
+  voiceRoomWarnHits: { type: Number, default: 3 },
+  voiceRoomWarnBanDays: { type: Number, default: 7 },
   // 📌 2026-10-14 핫타임(lib/hotTime.js · 봇 hotTime.js) — 기간 [hotTimeFrom, hotTimeUntil) 안에는 채팅 · 음성 「기본 XP + 강화 + 음성 등급 가산」 × 배수.
   //    금 · 토 · 일(KST)은 hotTimeWeekendMult, 그 밖의 날은 hotTimeWeekdayMult. 역할 버프 · 채널 · 기간제 부스트 · 아이템 효과에는 안 붙는다
   hotTimeOn: { type: Boolean, default: false },
@@ -57,7 +73,10 @@ const BotSettingSchema = new mongoose.Schema({
   hotTimeFrom: { type: Date, default: null },
   hotTimeUntil: { type: Date, default: null },
   hotTimeWeekdayMult: { type: Number, default: 1.5 },
-  hotTimeWeekendMult: { type: Number, default: 2 },   // 일일 출석 인정 기준 — 음성 접속 누적 분       // 출석 1회 지급량
+  hotTimeWeekendMult: { type: Number, default: 2 },
+  // 📌 2026-11-14 핫타임 일정(관리 › 일정 · app/api/admin/hot-times) — 여러 개를 미리 등록. 한 줄 = { id, name, on, from, until, weekdayMult, weekendMult, time: { from, to } | null }.
+  //    목록이 있으면(빈 배열 포함) 위 hotTime* 칸은 읽지 않는다(lib/hotTime.js hotTimeEntries — 봇도 같은 블록). 봇은 lean 으로 읽어 스키마 없이도 받는다
+  hotTimes: { type: [mongoose.Schema.Types.Mixed], default: undefined },   // 일일 출석 인정 기준 — 음성 접속 누적 분       // 출석 1회 지급량
   // 📌 연속 출석 보너스 — 기본 꺼짐. days 일 연속 달성 시 xp·point 지급, repeat 면 days 의 배수마다 (bot/src/attend.js)
   attendStreakEnabled: { type: Boolean, default: false },
   attendStreakRules: { type: [AttendStreakRuleSchema], default: [] },

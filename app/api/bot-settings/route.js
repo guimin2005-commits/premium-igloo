@@ -216,6 +216,53 @@ const PATCH_FIELDS = {
   expiryReminderHours: intIn("만료 알림 시점", 1, 168),
   // 시즌 전환 › RANKER — 시즌 결산 RANKER 역할("" = 역할 주지 않음)
   rankerRoleId: snowflake("RANKER 역할"),
+  // 📌 2026-11-15 관리 › 음성채널 — 봇 음성 방 만들기(bot/src/features/voiceRooms.js) 켜기 · 만들기 채널("" = 지정 안 함)
+  voiceRoomOn: boolOnly("음성채널 사용"),
+  voiceRoomHubId: snowflake("만들기 채널"),
+  //    기본 이름 — 「🎧┆」 뒤 본문 틀, {번호} 한 번 필수 · 40자까지(앞에 붙여 넣은 「🎧┆」는 걷는다)
+  voiceRoomBaseName: (v) => {
+    if (typeof v !== "string") return badValue("기본 이름 값이 올바르지 않습니다.");
+    const s = v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/^(🎧┆|┆|\s)+/u, "").replace(/\s+/g, " ").trim();
+    if (!s) return badValue("기본 이름을 입력해 주세요.");
+    if ((s.match(/\{번호\}/g) || []).length !== 1) return badValue("기본 이름에 {번호}를 한 번 넣어 주세요.");
+    return [...s].length > 40 ? badValue("기본 이름은 40자까지 쓸 수 있습니다.") : { value: s };
+  },
+  voiceRoomDefaultLimit: intIn("새 채널 인원", 0, 99),
+  //    금칙어 — 줄마다 하나, 띄어쓰기 · 빈 줄 걷기 · 겹침 하나로 · 200개 · 한 개 30자까지
+  voiceRoomBannedWords: (v) => {
+    if (!Array.isArray(v)) return badValue("금칙어 값이 올바르지 않습니다.");
+    const out = [];
+    for (const w of v) {
+      const s = String(w ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
+      if (!s || out.some((x) => x.toLowerCase() === s.toLowerCase())) continue;
+      if ([...s].length > 30) return badValue("금칙어는 하나에 30자까지 쓸 수 있습니다.");
+      out.push(s);
+    }
+    return out.length > 200 ? badValue("금칙어는 200개까지 넣을 수 있습니다.") : { value: out };
+  },
+  voiceRoomDeleteDelaySec: intIn("빈 채널 지우기", 0, 600),
+  //    📌 만들기 채널 여러 개 — 5개까지, 줄마다 { hubId(숫자), baseName({번호} 한 번 · 40자 · 다른 줄과 다르게), limit(0~99) }
+  voiceRoomHubs: (v) => {
+    if (!Array.isArray(v) || v.length > 5) return badValue("만들기 채널은 5개까지 넣을 수 있습니다.");
+    const out = [];
+    for (const h of v) {
+      const hubId = String(h?.hubId ?? "").trim();
+      if (!/^\d{1,32}$/.test(hubId)) return badValue("만들기 채널을 골라 주세요.");
+      if (out.some((x) => x.hubId === hubId)) return badValue("같은 만들기 채널이 두 번 들어 있습니다.");
+      const baseName = String(h?.baseName ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/^(🎧┆|┆|\s)+/u, "").replace(/\s+/g, " ").trim();
+      if ((baseName.match(/\{번호\}/g) || []).length !== 1) return badValue("기본 이름에 {번호}를 한 번 넣어 주세요.");
+      if ([...baseName].length > 40) return badValue("기본 이름은 40자까지 쓸 수 있습니다.");
+      if (out.some((x) => x.baseName === baseName)) return badValue("만들기 채널마다 기본 이름을 다르게 해 주세요.");
+      const limit = Math.floor(Number(h?.limit));
+      if (!Number.isFinite(limit) || limit < 0 || limit > 99) return badValue("새 채널 인원은 0~99로 입력해 주세요.");
+      out.push({ hubId, baseName, limit });
+    }
+    return { value: out };
+  },
+  voiceRoomWordHits: intIn("금칙어 자동 금지 횟수", 0, 20),
+  voiceRoomWordBanDays: intIn("금칙어 자동 금지 기간", 1, 365),
+  voiceRoomWarnHits: intIn("경고 자동 금지 횟수", 0, 20),
+  voiceRoomWarnBanDays: intIn("경고 자동 금지 기간", 1, 365),
 };
 
 export async function PATCH(request) {

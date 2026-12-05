@@ -16,6 +16,55 @@ import { itemTypeColor } from "@/lib/items";
 import { openLogin } from "../components/LoginPrompt";
 import { readShopList, CART_KEY, WISH_KEY } from "../arctic/shopStore";
 import { nickOf } from "@/lib/nick";
+import { Sk, SkWrap } from "../arctic/skeletons/Sk";
+
+// 📌 2026-11-14 로딩 뼈대 — 받기 전에 「Lv.0」 · XP 0 · 빙옥 0 이 먼저 보이던 것. 잉크 머리 안은 어두운 바탕이라 Sk(옅은 검정) 대신 옅은 흰 칸
+const InkSk = ({ className = "", i = 0 }: { className?: string; i?: number }) => (
+  <span aria-hidden className={`block animate-pulse bg-white/10 ${className}`} style={{ animationDelay: `${i * 90}ms` }} />
+);
+
+// 세션을 읽는 동안 — 다 불러온 화면과 같은 틀(잉크 머리 + 묶음 줄 목록)
+function ProfileSkeleton() {
+  return (
+    <main className="w-full flex-1 flex flex-col relative text-[#131313]">
+      <section className="w-full max-w-4xl mx-auto px-6 pt-8 pb-20 flex-1">
+        <SkWrap>
+          <div className="rounded-3xl bg-[#131313] px-6 py-6 md:px-8 md:py-7">
+            <div className="flex flex-wrap items-center gap-x-5 md:gap-x-6 gap-y-5">
+              <InkSk className="shrink-0 w-20 h-20 md:w-24 md:h-24 rounded-full" />
+              <div className="min-w-0 flex-1 basis-[180px]">
+                <InkSk i={1} className="h-[26px] md:h-[30px] w-40 max-w-full rounded" />
+                <InkSk i={2} className="mt-2 h-4 w-28 rounded" />
+                <InkSk i={2} className="mt-3 h-5 w-24 rounded-full" />
+              </div>
+              <div className="w-full sm:w-auto sm:ml-auto flex gap-8 pt-4 sm:pt-0 border-t border-white/10 sm:border-t-0">
+                <div>
+                  <InkSk i={3} className="h-3 w-12 rounded" />
+                  <InkSk i={3} className="mt-2 h-[22px] md:h-[26px] w-24 rounded" />
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="mt-10 grid grid-cols-1 gap-y-9">
+            {[3, 2].map((n, g) => (
+              <div key={g}>
+                <Sk i={4 + g * 3} className="h-[15px] w-14 rounded mb-1" />
+                <div className="border-t border-black/[0.08]">
+                  {Array.from({ length: n }, (_, r) => (
+                    <div key={r} className="flex items-center gap-3 py-3.5 border-b border-black/[0.06]">
+                      <Sk i={5 + g * 3 + r} className="w-9 h-9 rounded-xl shrink-0" />
+                      <Sk i={5 + g * 3 + r} className="h-4 w-20 rounded" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </SkWrap>
+      </section>
+    </main>
+  );
+}
 
 // 📌 내 정보 — A(잉크 헤더) + D(묶음 줄 목록).
 //    줄은 전부 '해당하는 곳'으로 간다. 알림·문의·구인 내역은 /profile/notice · /profile/inquiry · /profile/recruit 로 분리했고,
@@ -49,6 +98,8 @@ export default function MyInfoPage() {
   const [shopOrders, setShopOrders] = useState<any[]>([]);
   const [shopWallet, setShopWallet] = useState<any[]>([]);
   const [shopMe, setShopMe] = useState<any>(null);
+  // 내 XP · 레벨을 받았는지 — 받기 전엔 그 자리 뼈대, 못 받으면 「—」
+  const [meState, setMeState] = useState<"loading" | "ok" | "err">("loading");
   const [shopWish, setShopWish] = useState<string[]>([]);
   const [shopCart, setShopCart] = useState<{ itemId: string; qty: number }[]>([]);
   const [pendingInquiries, setPendingInquiries] = useState(0);
@@ -89,8 +140,11 @@ export default function MyInfoPage() {
     if (status !== "authenticated") return;
     fetch("/api/xp/me", { cache: "no-store" })
       .then((r) => r.json())
-      .then((me) => { if (me?.success) setShopMe(me.data); })
-      .catch(() => {});
+      .then((me) => {
+        if (me?.success) { setShopMe(me.data); setMeState("ok"); }
+        else setMeState("err");
+      })
+      .catch(() => setMeState("err"));
   }, [status]);
 
   // ARCTIC 개수는 볼 수 있는 사람에게만 요청한다
@@ -148,13 +202,13 @@ export default function MyInfoPage() {
     if (to[tab]) router.replace(to[tab]);
   }, [searchParams, router]);
 
-  if (status === "loading") return <div className="min-h-[60vh] flex items-center justify-center text-[#8a8a8a]">로딩 중...</div>;
+  if (status === "loading") return <ProfileSkeleton />;
   if (status === "unauthenticated") {
     return (
       <main className="w-full text-[#131313] flex-1 flex flex-col justify-center items-center px-6 py-40 text-center break-keep">
         <h2 className="text-2xl font-black text-[#131313] mb-4 tracking-tight">로그인 필요</h2>
         <p className="text-[#5a5a5a] mb-8 text-sm">내 정보를 확인하시려면 로그인이 필요합니다.</p>
-        <button onClick={() => openLogin()} className="w-full py-4 bg-[#5865F2] hover:bg-[#4752C4] text-white font-bold rounded-xl transition-all shadow-lg shadow-[#5865F2]/20 outline-none focus:outline-none">
+        <button onClick={() => openLogin()} className="w-full py-4 bg-[#5865F2] hover:bg-[#4752C4] text-white font-bold rounded-xl transition-all shadow-lg shadow-[#5865F2]/20 outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/25">
           Discord 로그인
         </button>
       </main>
@@ -172,7 +226,7 @@ export default function MyInfoPage() {
   const rows: Row[] = [
     { k: "inquiry", g: "account", l: "1:1 문의", icon: ICON_PATHS.chat, href: `/profile/inquiry${q}`, n: pendingInquiries },
     { k: "recruit", g: "account", l: "구인 지원", icon: ICON_PATHS.briefcase, href: `/profile/recruit${q}`, n: pendingApplies },
-    // 📌 쿠폰함은 계정 묶음 — 보상 코드 등록도 여기서 하고, 상단 바 쿠폰 아이콘처럼 상점 공개와 상관없이 연다(개수는 상점을 볼 수 있을 때만 읽는다)
+    // 📌 쿠폰함은 계정 묶음 — 보상 코드 등록도 여기서 하고, 프로필 창 쿠폰함처럼 상점 공개와 상관없이 연다(개수는 상점을 볼 수 있을 때만 읽는다)
     { k: "coupons", g: "account", l: "쿠폰함", icon: ICON_PATHS.ticket, href: `/profile/coupons${q}`, n: canSeeShop ? shopWallet.length : undefined },
   ];
   // 📌 인벤토리 줄은 뺐다(사용자 요청) — 레벨 대시보드 카드 · ARCTIC 상점 줄의 가방 단추가 같은 팝업을 연다
@@ -224,11 +278,13 @@ export default function MyInfoPage() {
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={session?.user?.image || ""} alt="" className="absolute rounded-full bg-white/10 object-cover"
                     style={canSeeLevel ? { inset: 10, width: "calc(100% - 20px)", height: "calc(100% - 20px)" } : { inset: 0, width: "100%", height: "100%" }} />
-                  {canSeeLevel && (
-                    <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 inline-flex items-center h-6 px-2.5 rounded-full bg-[#e91e3f] text-white text-[12px] font-black tabular-nums whitespace-nowrap ring-[3px] ring-[#131313]">
+                  {canSeeLevel && (meState === "loading" ? (
+                    <span aria-hidden className="absolute -bottom-2 left-1/2 -translate-x-1/2 block h-6 w-12 rounded-full bg-[#3a3a3a] ring-[3px] ring-[#131313] animate-pulse" />
+                  ) : meState === "ok" && (
+                    <span className="ux-fade absolute -bottom-2 left-1/2 -translate-x-1/2 inline-flex items-center h-6 px-2.5 rounded-full bg-[#e91e3f] text-white text-[12px] font-black tabular-nums whitespace-nowrap ring-[3px] ring-[#131313]">
                       Lv.{lv.toLocaleString()}
                     </span>
-                  )}
+                  ))}
                 </div>
 
                 {/* 이름 · 등급 줄 · 배지 */}
@@ -249,14 +305,16 @@ export default function MyInfoPage() {
                       </span>
                     )}
                   </div>
-                  {canSeeLevel && (
-                    <Link href="/level" className="mt-1.5 inline-flex items-center gap-x-1.5 gap-y-0.5 flex-wrap text-[12px] md:text-[13px] font-bold text-white/65 hover:text-white tabular-nums transition-colors">
+                  {canSeeLevel && (meState === "loading" ? (
+                    <InkSk i={1} className="mt-1.5 h-[18px] w-28 rounded" />
+                  ) : meState === "ok" && (
+                    <Link href="/level" className="ux-fade mt-1.5 inline-flex items-center gap-x-1.5 gap-y-0.5 flex-wrap text-[12px] md:text-[13px] font-bold text-white/65 hover:text-white tabular-nums transition-colors rounded outline-none focus-visible:ring-2 focus-visible:ring-white/50">
                       <span aria-hidden className="w-2 h-2 rounded-full shrink-0" style={{ background: tierPaint(tier) }}></span>
                       <span className="text-white">{tier.name}</span>
                       <span aria-hidden>·</span>
                       <span>서버 #{shopMe?.rank ?? "—"}</span>
                     </Link>
-                  )}
+                  ))}
                   <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
                     <VerifyBadge isVerified={isVerified} hasScrimRole={hasScrimRole} dark />
                     {isBooster && (
@@ -278,7 +336,11 @@ export default function MyInfoPage() {
                 <div className="w-full sm:w-auto sm:ml-auto flex gap-8 pt-4 sm:pt-0 border-t border-white/10 sm:border-t-0">
                   <div>
                     <p className="text-[11px] font-bold text-white/50">보유 XP</p>
-                    <p className="mt-1 text-[22px] md:text-[26px] font-black tracking-[-0.02em] tabular-nums leading-none">{(shopMe?.xp ?? 0).toLocaleString()}</p>
+                    {meState === "loading" ? (
+                      <InkSk i={2} className="mt-1 h-[22px] md:h-[26px] w-24 rounded" />
+                    ) : (
+                      <p className={`mt-1 text-[22px] md:text-[26px] font-black tracking-[-0.02em] tabular-nums leading-none ${meState === "ok" ? "ux-fade" : ""}`}>{meState === "ok" ? (shopMe?.xp ?? 0).toLocaleString() : "—"}</p>
+                    )}
                     {canSeeLevel && lp?.required > 0 && (
                       <p className="mt-1.5 text-[11px] font-bold text-white/45 tabular-nums">다음 레벨까지 {lp.needToNext.toLocaleString()}</p>
                     )}
@@ -286,7 +348,11 @@ export default function MyInfoPage() {
                   {canSeeShop && (
                     <div>
                       <p className="text-[11px] font-bold text-white/50">빙옥</p>
-                      <p className="mt-1 text-[22px] md:text-[26px] font-black tracking-[-0.02em] tabular-nums leading-none">{(shopMe?.point ?? 0).toLocaleString()}</p>
+                      {meState === "loading" ? (
+                        <InkSk i={2} className="mt-1 h-[22px] md:h-[26px] w-16 rounded" />
+                      ) : (
+                        <p className={`mt-1 text-[22px] md:text-[26px] font-black tracking-[-0.02em] tabular-nums leading-none ${meState === "ok" ? "ux-fade" : ""}`}>{meState === "ok" ? (shopMe?.point ?? 0).toLocaleString() : "—"}</p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -312,11 +378,11 @@ export default function MyInfoPage() {
                       </span>
                       <span className="text-[14px] font-bold text-[#131313]">내전 채널 권한</span>
                       <button type="button" onClick={() => router.push("/verify")}
-                        className="ml-auto shrink-0 h-8 px-3.5 rounded-full bg-[#e91e3f] hover:bg-[#d01634] text-white text-[11px] font-bold transition-colors outline-none focus:outline-none">획득</button>
+                        className="ml-auto shrink-0 h-8 px-3.5 rounded-full bg-[#e91e3f] hover:bg-[#d01634] text-white text-[11px] font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/25">획득</button>
                     </div>
                   )}
                   {list.map((r) => (
-                    <RowShell key={r.k} r={r} className="w-full flex items-center gap-3 py-3.5 border-b border-black/[0.06] text-left outline-none focus:outline-none group">
+                    <RowShell key={r.k} r={r} className="w-full flex items-center gap-3 py-3.5 border-b border-black/[0.06] text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#131313]/25 group">
                       <span className="w-9 h-9 rounded-xl bg-black/[0.045] group-hover:bg-black/[0.09] flex items-center justify-center shrink-0 text-[#131313] transition-colors">
                         <svg viewBox="0 0 24 24" className="w-[19px] h-[19px]" fill="none" stroke="currentColor" strokeWidth={1.7}><path strokeLinecap="round" strokeLinejoin="round" d={r.icon} /></svg>
                       </span>

@@ -6,8 +6,31 @@ import { useParams, useRouter } from "next/navigation";
 import { Reveal } from "../../components/Lux";
 import { RenderFormattedText } from "../../components/FormattedText";
 import { useAdminView } from "../../components/AdminView";
+import { Sk, SkWrap } from "../../arctic/skeletons/Sk";
 
 /* 📌 이벤트 한 건 = 한 페이지 (규칙 1: 읽는 것은 페이지). 화이트 & 블랙 — 소식 상세와 같은 껍데기. */
+
+// 📌 2026-11-14 로딩 뼈대 — 글과 같은 틀(돌아가기 줄 · 태그 · 기간 · 제목 · 링크 복사 줄 · 배너 · 본문)
+const DetailSkeleton = () => (
+  <main className="flex-1 w-full flex flex-col text-[#131313]">
+    <article className="w-full px-5 md:px-8 pt-10 pb-24 md:pb-20">
+      <SkWrap className="max-w-[820px] mx-auto">
+        <div className="flex items-center gap-3 mb-6">
+          <Sk className="h-4 w-16 rounded" />
+          <span className="h-px flex-1 bg-[#ededed]" />
+        </div>
+        <Sk i={1} className="h-[14px] w-32 rounded mb-4" />
+        <Sk i={1} className="h-[30px] md:h-[40px] w-4/5 rounded" />
+        <div className="flex items-center gap-3 mt-5 pb-5 border-b border-[#ededed]">
+          <Sk i={2} className="ml-auto h-[27px] w-[70px] rounded-full" />
+        </div>
+        <Sk i={3} className="mt-7 w-full aspect-[16/7]" />
+        <Sk i={4} className="mt-7 h-4 w-full rounded" />
+        <Sk i={4} className="mt-3 h-4 w-3/4 rounded" />
+      </SkWrap>
+    </article>
+  </main>
+);
 
 export default function EventDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -26,7 +49,7 @@ export default function EventDetailPage() {
       .finally(() => setLoading(false));
   }, [id]);
 
-  if (loading) return <div className="min-h-[60vh] flex items-center justify-center text-[#8a8a8a] text-sm">로딩 중...</div>;
+  if (loading) return <DetailSkeleton />;
 
   if (!post) {
     return (

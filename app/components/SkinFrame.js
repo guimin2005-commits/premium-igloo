@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { STRING_SKINS } from "@/lib/cardSkins";
 import { sceneMetaOf } from "@/lib/cardScenes";
+import LiveSkin from "./LiveSkin";
 const dia = (x, y, r) => `M${x} ${y - r}L${x + r} ${y}L${x} ${y + r}L${x - r} ${y}Z`;
 // 네 갈래 반짝임(오목한 별)
 const star4 = (x, y, r) => `M${x} ${y - r}Q${x} ${y} ${x + r} ${y}Q${x} ${y} ${x} ${y + r}Q${x} ${y} ${x - r} ${y}Q${x} ${y} ${x} ${y - r}Z`;
@@ -189,14 +190,26 @@ export default function SkinFrame({ skin, scene = "" }) {
   const onScene = !!sceneMetaOf(scene);
   const body = useMemo(() => (box && box.w > 60 && box.h > 60 ? deco(skin, box.w, box.h, onScene ? { ...box, onScene } : box) : null), [skin, box, onScene]);
   const split = body && !React.isValidElement(body) && body.base ? body : null;
+  // 📌 칸이 장마다 바뀌는 테두리(lib/cardSkins live — 시즌 3 다이아몬드 링) — 움직임 줄이기가 아니면 캔버스로, 그 밖에는 멈춘 그림
+  const live = Object.prototype.hasOwnProperty.call(STRING_SKINS, skin) ? STRING_SKINS[skin].live : null;
+  const [motionOk, setMotionOk] = useState(false);
+  useEffect(() => {
+    const q = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const on = () => setMotionOk(!q.matches);
+    on();
+    q.addEventListener("change", on);
+    return () => q.removeEventListener("change", on);
+  }, []);
   return (
     <>
       <div ref={ref} aria-hidden data-scene={scene || undefined} className="absolute inset-0 pointer-events-none">
-        {body && (
+        {body && (live && motionOk ? (
+          <LiveSkin live={live} box={box} />
+        ) : (
           <svg width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} className="absolute inset-0 block">
             {split ? split.base : body}
           </svg>
-        )}
+        ))}
       </div>
       {/* 글자 겹(relative z-10) 위 · 로그인 전 덮개(z-20) 아래 */}
       {split && (

@@ -4,7 +4,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { CART_KEY, shopKeyOf, readShopList, writeShopList } from "./shopStore";
 
 // 📌 상품 카드(ProductCard)의 장바구니 단추 — 2026-10-11 운영자 "장바구니 단추 ㄱ"(10/5 A안).
-//    카드가 혼자 담고 빼므로 저장 · 알림 · 보유 · 토스트를 여기 한 곳에 둔다(카드는 상점 목록 · 홈 · 상품 상세의 다른 상품이 같이 쓴다).
+//    카드가 혼자 담고 빼므로 저장 · 알림 · 보유를 여기 한 곳에 둔다(토스트는 공용 ../components/Toast)(카드는 상점 목록 · 홈 · 상품 상세의 다른 상품이 같이 쓴다).
 //    📌 장바구니는 계정마다(./shopStore — iglooShopCart:<id>). 바꾸면 storage 이벤트를 이 탭에도 쏜다 —
 //       다른 탭은 브라우저가 같은 이벤트를 쏘므로, 듣는 쪽(ArcticStoreBar · 카드끼리 · onCartChange 를 붙인 화면)은 한 갈래로 듣는다.
 export type CartRow = { itemId: string; qty: number; days?: number };
@@ -86,22 +86,4 @@ export function useCardOrders(uid: string, on: boolean) {
     };
   }, [uid, on]);
   return useSyncExternalStore(sub, () => (on && uid && held && held.uid === uid ? held.rows : null), () => null);
-}
-
-// 📌 토스트 — 카드마다 따로 띄우면 연달아 누를 때 겹친다. 한 장만 두고, 마지막에 누른 카드(owner)가 그린다
-type Toast = { owner: string; msg: string; n: number };
-let toast: Toast | null = null;
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
-const toastSubs = new Set<() => void>();
-const emitToast = () => toastSubs.forEach((f) => f());
-export function flashCartToast(owner: string, msg: string) {
-  toast = { owner, msg, n: (toast?.n || 0) + 1 };
-  if (toastTimer) clearTimeout(toastTimer);
-  const mine = toast;
-  toastTimer = setTimeout(() => { if (toast === mine) { toast = null; emitToast(); } }, 1800);
-  emitToast();
-}
-const subToast = (fn: () => void) => { toastSubs.add(fn); return () => { toastSubs.delete(fn); }; };
-export function useCartToast(owner: string) {
-  return useSyncExternalStore(subToast, () => (toast && toast.owner === owner ? toast : null), () => null);
 }

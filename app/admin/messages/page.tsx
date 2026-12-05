@@ -673,7 +673,7 @@ export default function AdminBotMessagesPage() {
                     </span>
                     <div className="ml-auto flex items-center gap-1.5 shrink-0">
                       <Btn variant="ghost" size="sm" onClick={askReset} disabled={(!item.custom && !dirty) || resetting}>기본값으로</Btn>
-                      <Btn variant="secondary" size="sm" onClick={sendTest} disabled={testing} aria-busy={testing || undefined}>테스트 발송</Btn>
+                      <Btn variant="secondary" size="sm" onClick={sendTest} busy={testing}>테스트 발송</Btn>
                     </div>
                   </div>
                 </Panel>
@@ -704,7 +704,7 @@ export default function AdminBotMessagesPage() {
                 )}
 
                 {/* 공지는 레벨 변수가 없어 등급 색을 고를 수 없다 */}
-                <EmbedPanel draft={draft} patch={patch} onCaret={onCaret} problems={problems} chg={chg} cardOn={cardOn} tierColor={tierColor} tierChip={sel !== NOTICE_KEY} onLimit={(m) => toast(m, true)} />
+                <EmbedPanel key={sel} draft={draft} patch={patch} onCaret={onCaret} problems={problems} chg={chg} cardOn={cardOn} tierColor={tierColor} tierChip={sel !== NOTICE_KEY} onLimit={(m) => toast(m, true)} />
               </div>
 
               {/* ── 미리보기 — 예시 값으로 그린다. PC(xl)는 오른쪽에 붙어 따라온다 ── */}

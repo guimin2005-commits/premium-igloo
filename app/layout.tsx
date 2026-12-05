@@ -3,6 +3,7 @@ import { Inter, Noto_Sans_KR } from "next/font/google";
 import "./globals.css";
 import Providers from "./Providers";
 import ClientLayout from "./ClientLayout"; // 방금 분리한 UI 파일을 불러옵니다
+import { EXPLORE_ON } from "@/lib/wip";
 
 // 📌 한글 웹폰트 — 그동안 Inter(라틴 전용)+Arial 이라 한글은 OS 기본 폰트(맑은 고딕/애플 고딕/Noto)로
 //    떨어져 사람마다 다르게 보였다. 라틴은 Inter, 한글은 Noto Sans KR 로 고정한다(globals.css body 의 순서).
@@ -49,6 +50,18 @@ export default function RootLayout({
   return (
     // 두 번째 코드의 핵심: html 태그에 suppressHydrationWarning을 추가하여 hydration 경고 방지 (next-themes 등 사용 시 필수)
     <html lang="ko" suppressHydrationWarning>
+      <head>
+        {/* 📌 2026-11-14 LEVEL PC 항해 바탕 미리 — JS 가 오기 전 첫 HTML 부터 우주 바탕(흰 화면 → 어두운 바탕 깜빡임 방지).
+               조건은 app/level/page.js 의 spacePreGuess 와 같다(지난번 항해 켜짐 · 로그인 · PC 폭). 정해지면 page.js 가 뗀다
+               EXPLORE_ON(lib/wip — 본 사이트는 아직 꺼 둠) 이 false 면 넣지 않는다 */}
+        {EXPLORE_ON && (
+          <script
+            dangerouslySetInnerHTML={{
+              __html: `try{if(location.pathname==="/level"&&localStorage.getItem("explore-on")==="1"&&localStorage.getItem("lv-signed")==="1"&&matchMedia("(min-width: 1024px)").matches)document.documentElement.classList.add("lv-space-pre")}catch(e){}`,
+            }}
+          />
+        )}
+      </head>
       <body
         // 화면 밀림 방지는 html의 scrollbar-gutter: stable로 처리 (globals.css).
         // body에 overflow를 주면 사이트 전역 sticky가 죽으므로 여기엔 절대 넣지 않는다.

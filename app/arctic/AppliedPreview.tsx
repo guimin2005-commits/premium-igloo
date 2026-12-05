@@ -119,12 +119,21 @@ const Label = ({ children }: { children: React.ReactNode }) => (
 );
 
 // 📌 bare — 바깥 윗줄 · 「적용 미리보기」 제목 없이(부스터 혜택 화면 「전용 꾸미기」처럼 부르는 쪽이 제목을 단다, 2026-10-25)
-export default function AppliedPreview({ item, user, me, bare = false }: {
+// 📌 2026-11-14 stage — 상품 상세 큰 그림 칸 모드(운영자 상세 개선 시안 .claude/mockups/arctic-item/out/cos-*.png 합격).
+//    큰 그림(stage — 부르는 쪽이 넘긴 상품 그림) 아래 [상품 | 프로필 카드 | 디스코드 | 배지] 세그먼트를 두고, 같은 칸에서 갈아 본다.
+//    상품 그림은 늘 깔려 있고(담기 비행이 그 그림에서 출발) 미리보기는 그 위를 덮는다. 고르기 줄(카드 배경 · 테두리 · 배지)은 미리보기 탭일 때 아래에.
+//    꾸미기가 아니면(미리보기할 게 없으면) 그림 칸만 그린다
+const STAGE_BOX = "relative aspect-square rounded-[20px] overflow-hidden bg-[#f2f2f2] ring-1 ring-inset ring-[#ededed]";
+type StageTab = "art" | "card" | "discord" | "badge";
+
+export default function AppliedPreview({ item, user, me, bare = false, stage }: {
   item: Item;
   user: { name?: string | null; image?: string | null } | null | undefined;
   me: unknown;
   bare?: boolean;
+  stage?: React.ReactNode;
 }) {
+  const [tab, setTab] = useState<StageTab>("art");
   // 세트면 구성의 꾸미기를 종류별로 모은다(구성 차례 그대로)
   const parts = Array.isArray(item?.bundleItems) ? item.bundleItems.filter((p) => cosOf(p)) : [];
   const skinParts = parts.filter((p) => typeof cosOf(p)?.skin === "string" && cosOf(p)?.skin);
@@ -186,7 +195,7 @@ export default function AppliedPreview({ item, user, me, bare = false }: {
   // 오늘 획득 XP 는 프로필 카드에만 — 카드를 그릴 때(카드 배경 · 카드 테두리 · 프로필 테두리)만 받는다(배지만 있는 상품은 부르지 않는다)
   const card = !!skin || !!scene || !!bar || !!frame;
   const today = useTodayXp(!!user && !!me && card);
-  if (!cos || (!card && !cos.badge)) return null;
+  if (!cos || (!card && !cos.badge)) return stage !== undefined ? <div className={STAGE_BOX}>{stage}</div> : null;
   const badges = shownBadges.map((i) => badgeOpts[i].badge);
   const chips = skinParts.length > 1; // 테두리 · 배지는 아래 줄(FrameStrip · BadgeStrip)이 맡는다
   const sceneChips = sceneParts.length > 1;
@@ -195,6 +204,66 @@ export default function AppliedPreview({ item, user, me, bare = false }: {
   const showDiscord = wantDiscord && !discordFail;
   // 로그인했으면 본인 카드(me=1 — 세션으로만 판단, 남의 값을 그릴 길은 없다), 아니면 예시 카드(공개 캐시). 카드 배경 · 프로필 테두리가 있으면 같이 낀다(서버가 아는 키만 받는다)
   const discordSrc = `/api/shop/skin-card?skin=${encodeURIComponent(skin)}${scene ? `&scene=${encodeURIComponent(scene)}` : ""}${bar ? `&bar=${encodeURIComponent(bar)}` : ""}${frame ? `&frame=${encodeURIComponent(frame)}` : ""}${user ? "&me=1" : ""}`;
+
+  // ── 그림 칸 모드(상품 상세) ──
+  if (stage !== undefined) {
+    const tabs: { k: StageTab; l: string }[] = [
+      { k: "art", l: "상품" },
+      ...(card ? [{ k: "card" as const, l: "프로필 카드" }] : []),
+      ...(showDiscord ? [{ k: "discord" as const, l: "디스코드" }] : []),
+      ...(cos.badge ? [{ k: "badge" as const, l: "배지" }] : []),
+    ];
+    const cur: StageTab = tabs.some((t) => t.k === tab) ? tab : "art";
+    return (
+      <div className="min-w-0">
+        <div className={STAGE_BOX}>
+          {stage}
+          {cur === "card" && (
+            <div className="absolute inset-0 bg-[#f2f2f2]">
+              <FitBox pad={0.9} max={1}>
+                <ProfileCardPreview who={who} skin={skin} scene={scene} bar={bar || undefined} frame={frame} />
+              </FitBox>
+            </div>
+          )}
+          {cur === "discord" && (
+            <div className="absolute inset-0 flex items-center justify-center p-[6%]" style={{ background: DISCORD_BG }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={discordSrc} alt="" draggable={false} decoding="async" onError={() => { setDiscordFail(true); setTab("art"); }}
+                className="block w-full rounded-lg bg-[#1b1b1b] select-none" style={{ aspectRatio: "1200 / 630" }} />
+            </div>
+          )}
+          {cur === "badge" && (
+            <div className="absolute inset-0 bg-[#f2f2f2]">
+              <FitBox pad={0.9} max={1.4}>
+                <BadgePreview who={who} badges={badges} />
+              </FitBox>
+            </div>
+          )}
+        </div>
+        {tabs.length > 1 && (
+          <div role="tablist" aria-label="미리보기" className="mt-3 flex p-1 rounded-xl bg-[#f2f2f2]">
+            {tabs.map((t) => (
+              <button key={t.k} type="button" role="tab" aria-selected={cur === t.k} onClick={() => { if (cur !== t.k) { setTab(t.k); tick(); } }}
+                className={`flex-1 min-w-0 h-10 rounded-[9px] text-[13px] font-extrabold whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/30 ${
+                  cur === t.k ? "bg-white text-[#131313] shadow-[0_1px_2px_rgba(0,0,0,0.08)]" : "text-[#8a8a8a] hover:text-[#131313]"
+                }`}>
+                {t.l}
+              </button>
+            ))}
+          </div>
+        )}
+        {/* 고르기 줄 — 미리보기 탭일 때만(세트 · 여러 테두리 · 배지 넷 이상) */}
+        {cur !== "art" && (sceneChips || chips || frameOpts.length > 1 || badgeN > MAX_BADGES) && (
+          <div className="mt-4">
+            {sceneChips && <div className="mb-4"><PickChips label="카드 배경" parts={sceneParts} at={Math.min(ci, sceneParts.length - 1)} onPick={(i) => { setCi(i); setDiscordFail(false); tick(); }} /></div>}
+            {chips && <div className="mb-4"><PickChips label="카드 테두리" parts={skinParts} at={Math.min(si, skinParts.length - 1)} onPick={(i) => { setSi(i); setDiscordFail(false); tick(); }} /></div>}
+            {frameOpts.length > 1 && <FrameStrip who={who} opts={frameOpts} at={fAt} onPick={(i) => { setFi(i); setFramePicked(true); setDiscordFail(false); tick(); }} />}
+            {badgeN > MAX_BADGES && <BadgeStrip opts={badgeOpts} shown={shownBadges} onPick={(i) => { setBFront((f) => [i, ...f.filter((x) => x !== i)]); tick(); }} />}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className={bare ? "" : "mt-14 pt-10 border-t border-[#ededed]"}>

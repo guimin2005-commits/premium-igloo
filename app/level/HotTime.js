@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
 import { ICON_PATHS } from "../components/Icons";
+import { usePresence, useHeld, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
 
 // 📌 핫타임 — 카드 바로 아래 띠 + 누르면 진행도 창. 2026-10-25 운영자 "핫타임 표시 상단이 아니라 카드 아래로 · 핫타임 진행 중인 느낌으로 · 클릭하면 핫타임 이벤트 진행도가 보이게"
 //    (예전엔 머리 줄 SEASON 옆 「HOT TIME ×배수」 알약). 띠 시안 .claude/mockups/hottime/hot1.png — 운영자 "ㅇㅋ ㄱ" + "불 아이콘 아쉽다 · 굳이 배경이 다를 필요가 있을까"
@@ -13,6 +14,7 @@ const HOT_CSS = `
 @keyframes hotFlame { 0%, 100% { transform: scale(1, 1); } 35% { transform: scale(0.93, 1.07); } 70% { transform: scale(1.04, 0.96); } }
 @keyframes hotEmber { 0% { transform: translateY(0); opacity: 0; } 12% { opacity: 1; } 100% { transform: translateY(-40px); opacity: 0; } }
 @keyframes hotIn { from { opacity: 0; transform: translateY(16px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes lvBgOut { to { background-color: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }
 .hot-stripes { background-image: linear-gradient(45deg, rgba(255,255,255,0.08) 25%, transparent 25%, transparent 50%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.08) 75%, transparent 75%, transparent); background-size: 32px 32px; animation: hotStripes 1.4s linear infinite; }
 .hot-flame { transform-origin: 50% 92%; animation: hotFlame 1.1s ease-in-out infinite; }
 .hot-ember { animation: hotEmber 2.4s steps(10, end) infinite; opacity: 0; }
@@ -130,6 +132,11 @@ export function HotTimeModal({ open, onClose, hot }) {
     setData(null);
     load();
   }, [open, load]);
+  // 📌 2026-11-14 닫힘 움직임 — 닫아도 0.22초 그대로 그려 두고(띠 값은 마지막 것을 쥔다) 판은 내려가며 흐려진다(폰 아래 시트는 아래로), 바탕막은 색 · 흐림만 걷힌 뒤 빠진다.
+  //    Tab 은 창 안에서만, 닫으면 연 띠로 포커스가 돌아간다 — 가두기가 연 자리를 먼저 잡도록 닫기 단추 포커스보다 앞에 둔다
+  const { shown, leaving } = usePresence(open, 220);
+  const heldHot = useHeld(hot?.on ? hot : null);
+  useFocusTrap(boxRef, open);
   // 열리면 닫기 단추에 포커스 · Esc 로 닫기
   useEffect(() => {
     if (!open) return;
@@ -161,12 +168,13 @@ export function HotTimeModal({ open, onClose, hot }) {
     return () => ro.disconnect();
   }, [open]);
   const now = useNow(open);
-  if (!open || !hot?.on) return null;
+  if (!shown || !heldHot) return null;
+  const h = open && hot?.on ? hot : heldHot;
 
-  const from = Number(data?.from ?? hot.from) || 0;
-  const until = Number(data?.until ?? hot.until) || 0;
-  const name = data?.name || hot.name || "핫타임";
-  const mult = data?.mult ?? hot.mult;
+  const from = Number(data?.from ?? h.from) || 0;
+  const until = Number(data?.until ?? h.until) || 0;
+  const name = data?.name || h.name || "핫타임";
+  const mult = data?.mult ?? h.mult;
   const pct = from && until > from ? Math.min(100, Math.max(0, ((now - from) / (until - from)) * 100)) : 0;
   const ended = until > 0 && now >= until;
 
@@ -182,8 +190,8 @@ export function HotTimeModal({ open, onClose, hot }) {
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-6"
-      style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}
+      className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-6${leaving ? " pointer-events-none" : ""}`}
+      style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)", animation: leaving ? "lvBgOut .22s ease-in forwards" : undefined }}
       onClick={onClose}
     >
       <div
@@ -193,7 +201,7 @@ export function HotTimeModal({ open, onClose, hot }) {
         aria-label={name}
         onClick={(e) => e.stopPropagation()}
         className="relative w-full sm:max-w-[600px] max-h-[88dvh] sm:max-h-[min(800px,92vh)] overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white text-[#131313] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] flex flex-col"
-        style={{ animation: "hotIn .32s cubic-bezier(0.16,1,0.3,1)" }}
+        style={{ animation: leaving ? (typeof window !== "undefined" && window.matchMedia?.("(max-width: 639.98px)").matches ? OUT_DOWN : OUT_ANIM) : "hotIn .32s cubic-bezier(0.16,1,0.3,1)" }}
       >
         <style>{HOT_CSS}</style>
 

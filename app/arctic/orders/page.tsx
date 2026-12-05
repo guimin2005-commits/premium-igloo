@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
-import Link from "next/link";
+import { ICON_PATHS } from "../../components/Icons";
 import ArcticStoreBar from "../ArcticStoreBar";
 import ArcticDock from "../ArcticDock";
 import ArcticFooter from "../ArcticFooter";
@@ -12,6 +12,10 @@ import { splitItemName } from "@/lib/itemName";
 import { useGuestShopLogin } from "../useGuestShopLogin";
 import { BUNDLE_LABEL } from "../ProductCard";
 import { OrdersSkeleton } from "../skeletons/Orders";
+import EmptyShelf from "../EmptyShelf";
+
+// 처음 한 번 떠오른 뒤에는 class 를 뗀다(transform 이 남지 않게)
+const endIn = (e: React.AnimationEvent<HTMLElement>) => { if (e.target === e.currentTarget) e.currentTarget.classList.remove("ux-in"); };
 
 // 📌 세트 구성 건(bundleName — lib/bundle.js)은 한 결제가 같은 orderId + 같은 itemId(세트 상품 id)라 주문 묶음(lib/orderGroups.js)이 이미 한 줄로 모은다.
 //    그 줄은 세트 이름을 제목으로, 아래에 구성 아이템 이름(같은 아이템 여러 개는 ×N)을 적는다. 순서는 건 id 순(결제 API 가 구성 순서대로 만든다)
@@ -27,14 +31,14 @@ const bundleNamesOf = (rows: readonly OrderRow[]) => {
     if (hit) hit.n += 1;
     else out.push({ key, name: shortOf(r) || "아이템", n: 1 });
   }
-  return out.map((x) => (x.n > 1 ? `${x.name} ×${x.n}` : x.name)).join(" · ");
+  return out.map((x) => (x.n > 1 ? `${x.name} ×${x.n}` : x.name)).join(", ");
 };
 
 const STATUS_META: Record<string, { label: string; cls: string; desc: string }> = {
-  pending: { label: "처리 대기", cls: "bg-[#fdf3e3] text-[#a8763a]", desc: "지급·발송을 준비하고 있습니다" },
+  pending: { label: "처리 대기", cls: "bg-[#fdf3e3] text-[#a8763a]", desc: "지급과 발송을 준비하고 있습니다" },
   completed: { label: "완료", cls: "bg-[#e8f3e6] text-[#3f7a35]", desc: "지급이 완료되었습니다" },
   cancelled: { label: "취소", cls: "bg-[#fdeaea] text-[#d01634]", desc: "취소되어 XP가 환불되었습니다" },
-  refunded: { label: "환불", cls: "bg-[#fdeaea] text-[#d01634]", desc: "환불되어 XP·빙옥을 돌려드렸습니다" },
+  refunded: { label: "환불", cls: "bg-[#fdeaea] text-[#d01634]", desc: "환불되어 XP와 빙옥을 돌려드렸습니다" },
   expired: { label: "기간 만료", cls: "bg-[#f2f2f2] text-[#8a8a8a]", desc: "이용 기간이 끝났습니다" },
 };
 // 돌려받은 건 — '사용한 XP'에서 빼고 금액에 취소선을 긋는다
@@ -56,19 +60,25 @@ export default function OrdersPage() {
   const [myXp, setMyXp] = useState<number | null>(null);
   const [filter, setFilter] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+  // 📌 2026-11-14 내역을 못 받았으면 「아직 구매한 상품이 없습니다」 대신 「불러오지 못했습니다」 + 다시 시도. 로그인 전(401)은 예전처럼 빈 내역(위에 로그인 창)
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const retry = () => { setLoadFailed(false); setIsLoading(true); setReloadKey((k) => k + 1); };
   // 📌 2026-10-04 로그인 전 — 예전 '로그인이 필요합니다' 면 대신 빈 내역 위에 로그인 창(장바구니 · 찜 · 결제와 같게), 닫으면 상점 메인으로
   useGuestShopLogin();
 
   useEffect(() => {
     if (status === "loading") return;
     Promise.all([
-      fetch("/api/shop/purchase", { cache: "no-store" }).then((r) => r.json()).catch(() => ({ data: [] })),
+      fetch("/api/shop/purchase", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
       fetch("/api/xp/me", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
     ]).then(([ord, me]) => {
-      setOrders(Array.isArray(ord?.data) ? ord.data : []);
+      const ok = !!ord?.success && Array.isArray(ord?.data);
+      setOrders(ok ? ord.data : []);
+      setLoadFailed(!ok && status === "authenticated");
       if (me?.success) setMyXp(me.data.xp);
     }).finally(() => setIsLoading(false));
-  }, [status]);
+  }, [status, reloadKey]);
 
   // 📌 주문 묶음 — 한 결제의 같은 상품(1개 단위 여러 개)은 한 줄 "수량 N"(lib/orderGroups.js). 상태로 거른 뒤 묶는다
   const shown = useMemo(
@@ -83,16 +93,17 @@ export default function OrdersPage() {
   const inPoint = (o: any) => !!o.pointOnly || (!(paidXpOf(o) > 0) && o.paidPoint > 0);
   const pendingCount = groupOrders(orders.filter((o) => o.status === "pending")).length;
 
+  // 📌 켜진 칩은 먹색 — 상점의 다른 칩(카테고리 패널 · 필터 시트)과 같은 색(예전엔 여기만 빨강)
   const chip = (active: boolean) =>
     `px-3.5 py-1.5 rounded-full text-[12px] font-bold border transition-colors ${
-      active ? "bg-[#e91e3f] text-white border-[#e91e3f]" : "bg-white text-[#5a5a5a] border-[#ededed] hover:border-[#a3a3a3]"
+      active ? "bg-[#131313] text-white border-[#131313]" : "bg-white text-[#5a5a5a] border-[#ededed] hover:border-[#a3a3a3]"
     }`;
 
   // 📌 2026-11-01 로딩 뼈대 — 경로 줄 · 푸터 · 하단바는 다 불러온 화면과 같은 자리에 진짜로, 본문만 뼈대(./skeletons/Orders.tsx)
   if (status === "loading" || isLoading) {
     return (
       <div className="w-full flex-1 bg-white text-[#131313] min-h-screen">
-        <ArcticStoreBar crumbs={[{ label: "구매 내역" }]} width="max-w-4xl" />
+        <ArcticStoreBar crumbs={[{ label: "구매 내역" }]} width="max-w-5xl" />
         <OrdersSkeleton />
         <ArcticFooter />
         <ArcticDock />
@@ -102,8 +113,9 @@ export default function OrdersPage() {
 
   return (
     <div className="w-full flex-1 bg-white text-[#131313] min-h-screen">
-      <ArcticStoreBar crumbs={[{ label: "구매 내역" }]} width="max-w-4xl" />
-      <section className="max-w-4xl mx-auto px-6 pt-10 pb-24">
+      <ArcticStoreBar crumbs={[{ label: "구매 내역" }]} width="max-w-5xl" />
+      {/* 📌 뼈대 → 내용은 처음 한 번 4px 떠오르며(ux-in) */}
+      <section className="ux-in max-w-5xl mx-auto px-6 pt-10 pb-24" onAnimationEnd={endIn}>
 
         <h1 className="text-3xl md:text-4xl font-black tracking-tighter mb-8">구매 내역</h1>
 
@@ -132,19 +144,24 @@ export default function OrdersPage() {
           </div>
         )}
 
-        {shown.length === 0 ? (
-          <div className="py-24 text-center break-keep bg-white rounded-2xl border border-[#ededed]">
-            <p className="text-sm font-bold text-[#131313] mb-1.5">
-              {orders.length === 0 ? "아직 구매한 상품이 없습니다" : "해당 상태의 주문이 없습니다"}
-            </p>
-            <p className="text-xs text-[#8a8a8a] mb-7">
-              {orders.length === 0 ? "ARCTIC에서 XP로 역할과 혜택을 만나보세요." : "다른 상태를 선택해보세요."}
-            </p>
-            {orders.length === 0 && (
-              <Link href="/arctic" className="inline-block px-8 py-3.5 bg-[#e91e3f] hover:bg-[#d01634] text-white text-sm font-bold rounded-full transition-colors">
-                상품 보러가기
-              </Link>
-            )}
+        {/* 📌 2026-11-14 빈 화면은 찜 · 장바구니와 같은 한 벌(../EmptyShelf — 설명문 없이 한 줄 + 「상품 둘러보기」).
+               상태 칩으로 거른 결과가 비면 같은 모양에서 단추만 뺀다(다른 칩을 누르면 된다) */}
+        {loadFailed ? (
+          <div role="alert" className="py-24 flex flex-col items-center text-center break-keep">
+            <p className="text-[15px] font-black text-[#131313]">불러오지 못했습니다</p>
+            <button type="button" onClick={retry}
+              className="mt-5 h-10 px-5 inline-flex items-center rounded-full border border-[#e0e0e0] bg-white hover:border-[#131313] text-[13px] font-bold text-[#131313] transition-colors">
+              다시 시도
+            </button>
+          </div>
+        ) : orders.length === 0 ? (
+          <EmptyShelf icon="cart" title="아직 구매한 상품이 없습니다" />
+        ) : shown.length === 0 ? (
+          <div className="py-24 flex flex-col items-center text-center break-keep">
+            <span aria-hidden className="w-14 h-14 rounded-full bg-[#f2f2f2] flex items-center justify-center text-[#a3a3a3]">
+              <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.cart} /></svg>
+            </span>
+            <p className="mt-5 text-[15px] font-black text-[#131313]">해당 상태의 주문이 없습니다</p>
           </div>
         ) : (
           <div className="bg-white rounded-2xl border border-[#ededed] overflow-hidden divide-y divide-[#ededed]">
@@ -163,12 +180,15 @@ export default function OrdersPage() {
                       <h3 className="text-sm font-bold text-[#131313] truncate">{bundle ? o.bundleName : shortOf(o)}</h3>
                       {/* 세트 — 구성 아이템 이름들 */}
                       {bundle && <p className="text-[12px] font-bold text-[#5a5a5a] mt-0.5 break-keep">{bundleNamesOf(o.rows || [])}</p>}
-                      {/* 여러 개 산 줄 — 수량과 쓴 · 돌려받은 개수. 한 개짜리 소모권은 썼으면 "사용함" (세트는 위에 구성이 있어 수량을 적지 않는다) */}
-                      <p className="text-[11px] text-[#a3a3a3] mt-0.5 tabular-nums">
-                        {fmtDate(o.createdAt)}
-                        {o.qty > 1 && !bundle && ` · 수량 ${o.qty}`}
-                        {sum && ` · ${sum}`}
-                        {o.qty === 1 && o.consumedAt && " · 사용함"}
+                      {/* 여러 개 산 줄 — 수량과 쓴 · 돌려받은 개수. 한 개짜리 소모권은 썼으면 "사용함" (세트는 위에 구성이 있어 수량을 적지 않는다)
+                          📌 2026-11-14 조각끼리 「 · 」로 잇지 않고 칸 사이 여백으로 나눈다(orderSummary 가 이어 준 조각도 나눠서) */}
+                      <p className="text-[11px] text-[#a3a3a3] mt-0.5 tabular-nums flex flex-wrap gap-x-2.5">
+                        {[
+                          fmtDate(o.createdAt),
+                          ...(o.qty > 1 && !bundle ? [`수량 ${o.qty}`] : []),
+                          ...(sum ? String(sum).split(" · ") : []),
+                          ...(o.qty === 1 && o.consumedAt ? ["사용함"] : []),
+                        ].map((t, i) => <span key={i}>{t}</span>)}
                       </p>
                     </div>
                     <div className="text-right shrink-0">
@@ -186,17 +206,17 @@ export default function OrdersPage() {
 
                   {o.contact && (
                     <div className="mt-3 text-[11px] text-[#5a5a5a] bg-[#f2f2f2] rounded-lg px-3 py-2 whitespace-pre-wrap break-words">
-                      <span className="font-bold text-[#8a8a8a]">수령 정보 · </span>{o.contact}
+                      <span className="font-bold text-[#8a8a8a] mr-2">수령 정보</span>{o.contact}
                     </div>
                   )}
                   {o.adminNote && (
                     <div className="mt-2 text-[11px] text-[#3f7a35] bg-[#e8f3e6] rounded-lg px-3 py-2">
-                      <span className="font-bold">운영진 메모 · </span>{o.adminNote}
+                      <span className="font-bold mr-2">운영진 메모</span>{o.adminNote}
                     </div>
                   )}
                   {o.error && (
                     <div className="mt-2 text-[11px] text-[#d01634] bg-[#fdeaea] rounded-lg px-3 py-2">
-                      지급 실패 · {o.error} — 운영진에게 문의해주세요.
+                      <span className="font-bold mr-2">지급 실패</span>{o.error} — 운영진에게 문의해주세요.
                     </div>
                   )}
                 </div>

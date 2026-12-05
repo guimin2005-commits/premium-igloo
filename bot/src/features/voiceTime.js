@@ -27,6 +27,7 @@ import { relieveMute, voiceRate, voiceHotRate, payVoiceCycle } from "./voiceXp.j
 import { idleMinutes } from "./activity.js";
 import { noteXpStop, stopUntilOf, notStopped } from "../xpStop.js";
 import { config } from "../config.js";
+import { hubsOf } from "../voiceRooms/logic.js";
 
 const FLUSH_MS = 20_000;
 // 한 구간 상한 — 기록할 때마다 끊으므로 보통 20초 남짓. 프로세스가 멈췄다 깨어나 긴 공백이 한 번에 들어오지 않게
@@ -81,6 +82,8 @@ function multOf(vs) {
   if (!member || member.user?.bot || !channel) return 0;
   if (kstToday() < VOICE_TIME_START) return 0;
   if (channel.id === vs.guild?.afkChannelId) return 0;
+  // 📌 2026-11-15 음성채널 만들기 채널(features/voiceRooms.js — 여러 개)은 거쳐 가는 곳 — XP · 음성 시간 없음
+  if (hubsOf(getSettings()).some((h) => h.hubId === channel.id)) return 0;
   if (getChannelPolicy(channel).excluded) return 0;
   if (vs.selfDeaf || vs.serverDeaf) return 0;
   return Math.max(0, Number(relieveMute(getMuteMultiplier(vs), member, getSettings())) || 0);

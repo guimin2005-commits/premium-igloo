@@ -1,0 +1,92 @@
+"use client";
+
+// 📌 효과음 크기(2026-11-13 운영자 "효과음 수치 조절 가능한 기능을 넣으라구" — 모두에게, 대시보드에서) — LEVEL 상단 바 알림 종 왼쪽 ♪
+//    누르면 작은 창: 「효과음」 + 끄기 단추 + 10칸 막대(기본 7 = 예전 크기). 바꾸면 바로 들려 준다(짧은 소리). 이 기기에 기억(lib/sfx setSfx)
+//    창은 알림 창과 같은 판(hdr-pop — LEVEL 우주 바탕이면 globals.css 가 어둡게 입힌다). 막대 색은 바탕을 보고 고른다
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { getSfx, setSfx, subscribeSfx, playTone, SFX_STEPS } from "@/lib/sfx";
+
+const NOTE = "M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z";
+
+export default function SfxVolume({ light = true, scrolled = false }) {
+  const [open, setOpen] = useState(false);
+  const [s, setS] = useState({ vol: 7, off: false });
+  const [pos, setPos] = useState(null);
+  const [dark, setDark] = useState(!light);
+  const btnRef = useRef(null), panelRef = useRef(null), dragRef = useRef(false);
+  useEffect(() => { setS(getSfx()); return subscribeSfx(setS); }, []);
+  // 자리 — 알림 창과 같이(좁은 화면은 화면 폭에 맞춤)
+  useEffect(() => {
+    if (!open) return undefined;
+    const update = () => {
+      const r = btnRef.current?.getBoundingClientRect();
+      if (r) setPos({ top: r.bottom + 10, right: Math.max(12, window.innerWidth - r.right), narrow: window.innerWidth < 640 });
+    };
+    update();
+    setDark(!light || !!document.querySelector(".lv-space"));
+    const away = (e) => { if (btnRef.current?.contains(e.target) || panelRef.current?.contains(e.target)) return; setOpen(false); };
+    const esc = (e) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, { passive: true });
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("resize", update); window.removeEventListener("scroll", update); document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open, light]);
+
+  const hear = () => setTimeout(() => playTone(880, 0.07, "sine", 0.035), 30); // 바뀐 크기로 한 번
+  const toggle = () => { setOpen((o) => !o); playTone(open ? 523 : 660, 0.06, "sine", 0.03); };
+  const pick = (v) => {
+    const n = Math.max(1, Math.min(SFX_STEPS, v));
+    if (n === s.vol && !s.off) return;
+    setSfx({ vol: n, off: false });
+    hear();
+  };
+  const fromX = (e) => { const r = e.currentTarget.getBoundingClientRect(); pick(Math.ceil(((e.clientX - r.left) / Math.max(1, r.width)) * SFX_STEPS)); };
+  const mute = () => { const off = !s.off; setSfx({ off }); if (!off) hear(); };
+  const on = (i) => !s.off && i < s.vol;
+  const C = dark ? { on: "#ffffff", off: "rgba(255,255,255,0.14)", ring: "rgba(255,255,255,0.16)", ink: "#f2f2f4", dim: "rgba(255,255,255,0.4)" } : { on: "#131313", off: "#e6e6e6", ring: "#e6e6e6", ink: "#131313", dim: "#b5b5b5" };
+
+  return (
+    <div className="relative flex items-center">
+      <button ref={btnRef} type="button" onClick={toggle} aria-label="효과음 크기" aria-expanded={open} title="효과음"
+        className={`relative transition-[padding,color] duration-500 ease-out outline-none focus:outline-none ${open ? "text-[#e91e3f]" : light ? "text-[#5a5a5a] hover:text-[#131313]" : "text-gray-400 hover:text-white"} ${scrolled ? "p-1.5" : "p-2"}`}>
+        <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={`transition-all duration-500 ${scrolled ? "w-[18px] h-[18px]" : "w-5 h-5"}`}>
+          <path d={NOTE} strokeLinecap="round" strokeLinejoin="round" />
+          {s.off && <path d="M3 3l18 18" strokeLinecap="round" />}
+        </svg>
+      </button>
+      {open && pos && createPortal(
+        <div ref={panelRef} role="dialog" aria-label="효과음 크기"
+          style={pos.narrow ? { position: "fixed", top: pos.top, left: 12, right: 12, zIndex: 45 } : { position: "fixed", top: pos.top, right: pos.right, zIndex: 45 }}
+          className={`hdr-pop sm:w-[264px] rounded-2xl border overflow-hidden overlay-in backdrop-blur-xl ${light ? "bg-white/95 border-[#ededed] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "bg-[#141414]/90 border-white/[0.08] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.8)]"}`}>
+          <div className={`px-5 h-12 flex items-center border-b ${light ? "border-[#ededed]" : "border-white/[0.07]"}`}>
+            <span className="text-[14px] font-black" style={{ color: C.ink }}>효과음</span>
+          </div>
+          <div className="px-5 pt-4 pb-5 flex items-center gap-4">
+            <button type="button" onClick={mute} aria-label={s.off ? "효과음 켜기" : "효과음 끄기"} aria-pressed={!s.off}
+              className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40"
+              style={{ boxShadow: `inset 0 0 0 1px ${C.ring}`, color: s.off ? C.dim : C.ink }}>
+              <svg aria-hidden viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M11 5 6 9H3v6h3l5 4V5Z" />
+                {s.off ? <path d="M16 9l5 6M21 9l-5 6" /> : <><path d="M16.5 9a4 4 0 0 1 0 6" /><path d="M19 6.5a7.5 7.5 0 0 1 0 11" /></>}
+              </svg>
+            </button>
+            <span role="slider" tabIndex={0} aria-label="효과음 크기" aria-valuemin={1} aria-valuemax={SFX_STEPS} aria-valuenow={s.vol}
+              className="flex items-end gap-[3px] h-6 py-0 cursor-pointer touch-none outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 rounded-sm"
+              onPointerDown={(e) => { dragRef.current = true; e.currentTarget.setPointerCapture?.(e.pointerId); fromX(e); }}
+              onPointerMove={(e) => { if (dragRef.current) fromX(e); }}
+              onPointerUp={() => { dragRef.current = false; }}
+              onPointerCancel={() => { dragRef.current = false; }}
+              onKeyDown={(e) => { const d = e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 0; if (d) { e.preventDefault(); pick(s.vol + d); } }}>
+              {Array.from({ length: SFX_STEPS }, (_, i) => (
+                <i key={i} className="block" style={{ width: 8, height: 6 + i * 2, background: on(i) ? C.on : C.off, transition: "background-color .12s" }} />
+              ))}
+            </span>
+          </div>
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}

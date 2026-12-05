@@ -2,10 +2,9 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useSearchParams } from "next/navigation";
-import Dropdown from "../../components/Dropdown";
-import ItemIcon from "../../components/ItemIcon";
-import { itemTypeLabel, itemTypeColor } from "@/lib/items";
+import { RewardLines, RewardChips } from "../RewardLines";
 import { POINT_RATE, xpToPoint } from "@/lib/pointRate";
+import { docKeyOf, todayKst } from "@/lib/levelSessions";
 import {
   AdminPage,
   Panel,
@@ -50,7 +49,13 @@ import {
 //        (📌 2026-10-17 공용 useToast 로 — 소리는 예전 그대로: 성공 · 실패 · 목록만 바뀐 조작은 짧은 틱)
 //    주소 ?sec=basic|tiers — 그 패널로 한 번 내려간다(기능 검색 바로가기)
 
-type RewardKind = "xp" | "point" | "role" | "item";
+// 📌 11/15 「fuel」 — 시즌 3 항해 연료(받으면 바로 항해 연료 · 최대 칸을 넘어도 쌓임). 한 칸 최대 99
+//    「tank」 — 연료 탱크 업그레이드(늘리는 칸, 최대 6 · 이미 최대면 그만큼 연료)
+type RewardKind = "xp" | "point" | "fuel" | "tank" | "role" | "item";
+const PASS_KINDS: RewardKind[] = ["xp", "point", "fuel", "tank", "role", "item"];
+const FUEL_MAX = 99;
+const TANK_MAX = 6;
+const isAmountKind = (k: string) => k === "xp" || k === "point" || k === "fuel" || k === "tank";
 // 📌 days — 아이템 보상의 기간(일). 0 = 무기한, 아이템이 아닌 보상은 늘 0 (서버 lib/seasonPass.js normalizeReward 와 같은 모양)
 type Reward = { kind: RewardKind; amount: number; roleId: string; roleName: string; itemId: string; itemName: string; days: number };
 // 📌 tid — 서버가 발급하는 티어 고유 식별자("t7"). 유저 수령 기록이 이 값으로 남으므로
@@ -82,12 +87,6 @@ const MAX_NUM = 1_000_000_000;
 // 아이템 보상 기간 상한(일) — lib/seasonPass.js 의 MAX_REWARD_DAYS 와 같아야 한다(넘으면 서버가 저장을 돌려보낸다)
 const MAX_DAYS = 3650;
 
-const KIND_OPTIONS: { v: RewardKind; l: string }[] = [
-  { v: "xp", l: "XP" },
-  { v: "point", l: "빙옥" },
-  { v: "role", l: "역할" },
-  { v: "item", l: "아이템" },
-];
 const BULK_MODES: { v: Bulk["mode"]; l: string }[] = [
   { v: "add", l: "XP씩 늘리기" },
   { v: "pct", l: "%씩 늘리기" },
@@ -114,7 +113,7 @@ const parseAmount = (raw: string) => {
   const s = String(raw ?? "")
     .toLowerCase()
     .replace(/[\s,_]/g, "")
-    .replace(/(xp|빙옥)$/, "");
+    .replace(/(xp|빙옥|연료|칸)$/, "");
   if (!s) return NaN;
   let total = 0;
   let rest = s;
@@ -133,7 +132,7 @@ const fmtNum = (n: number) => n.toLocaleString("ko-KR");
 // 필요 XP 값의 문제 — 괜찮으면 빈 문자열
 const needError = (n: number) =>
   !Number.isFinite(n)
-    ? "필요 XP를 읽을 수 없습니다 (예: 5만 · 50k)"
+    ? "필요 XP를 읽을 수 없습니다 (예: 5만, 50k)"
     : n < 1
       ? "필요 XP는 1 이상이어야 합니다"
       : n > MAX_NUM
@@ -210,7 +209,7 @@ const bulkPlan = (b: Bulk, current: number): { needs: number[]; error?: undefine
   const steps: number[] = [];
   if (b.mode === "add") {
     const inc = parseAmount(b.add || "0");
-    if (!Number.isFinite(inc) || inc < 0) return { error: "늘릴 양을 0 이상으로 입력해 주세요 (예: 0 · 1000 · 1천)." };
+    if (!Number.isFinite(inc) || inc < 0) return { error: "늘릴 양을 0 이상으로 입력해 주세요 (예: 0, 1000, 1천)." };
     for (let i = 0; i < count; i++) steps.push(start + inc * i);
   } else {
     const pct = Number(String(b.pct).replace(/[\s%]/g, ""));
@@ -236,7 +235,7 @@ const enterKey = (e: ReactKeyboardEvent<HTMLInputElement>, fn: () => void) => {
 };
 
 const normReward = (r: any): Reward | null =>
-  (["xp", "point", "role", "item"] as string[]).includes(r?.kind)
+  (PASS_KINDS as string[]).includes(r?.kind)
     ? {
         kind: r.kind,
         amount: toInt(r?.amount),
@@ -259,16 +258,18 @@ const normRewards = (v: any): Reward[] => {
 const rewardLabel = (r: Reward, roleNameOf: (id: string) => string, itemOf: (id: string) => any) => {
   if (r.kind === "xp") return `XP ${r.amount.toLocaleString()}`;
   if (r.kind === "point") return `빙옥 ${r.amount.toLocaleString()}`;
-  if (r.kind === "role") return `역할 · ${roleNameOf(r.roleId) || r.roleName || "미지정"}`;
+  if (r.kind === "fuel") return `연료 ${r.amount.toLocaleString()}`;
+  if (r.kind === "tank") return `연료 탱크 +${r.amount}칸`;
+  if (r.kind === "role") return `역할 ${roleNameOf(r.roleId) || r.roleName || "미지정"}`;
   if (r.kind === "item") {
     const it = itemOf(r.itemId);
-    return `아이템 · ${it?.name || r.itemName || "미지정"}${r.days > 0 ? ` · ${r.days.toLocaleString()}일` : ""}`;
+    return `${it?.name || r.itemName || "미지정"}${r.days > 0 ? ` ${r.days.toLocaleString()}일` : ""}`;
   }
   return "-";
 };
 // 칸 하나(보상 목록)를 한 줄로 — 저장 줄의 변경 목록용
 const listLabel = (list: Reward[], roleNameOf: (id: string) => string, itemOf: (id: string) => any) =>
-  list.length ? list.map((r) => rewardLabel(r, roleNameOf, itemOf)).join(" · ") : "없음";
+  list.length ? list.map((r) => rewardLabel(r, roleNameOf, itemOf)).join(", ") : "없음";
 
 // 저장 여부를 비교할 지문 — 서버로 나가는 값만 담는다 (로컬 전용 key 는 빼야 헛된 "변경됨"이 안 뜬다)
 //    보상의 아이템 기간(days)도 free · paid 안에 들어 있어, 기간만 바꿔도 저장 줄이 뜬다
@@ -328,8 +329,9 @@ function NoteLine({
 //    포커스 동안만 입력 글자를 따로 들고 있다가("5만" 그대로 보이게) 벗어날 때 숫자로 바꾼다.
 //    ↑ ↓ 는 위 · 아래 티어 칸으로(떠나는 칸은 목록에 반영), Esc 는 고치기 전 값으로.
 //    모듈 스코프에 둔다 — 페이지 함수 안에서 정의하면 렌더마다 새 컴포넌트가 되어 타이핑 도중 포커스가 날아간다.
+// 📌 2026-11-15 상자 대신 밑줄 — 표에 입력 상자 15개가 늘어서던 것. 점선 = 고칠 수 있음, 누르면 실선
 const NEED_INPUT =
-  "w-28 h-8 px-2.5 rounded-lg border bg-white text-[13px] font-black text-right tabular-nums text-[#131313] outline-none transition-colors focus:ring-2 focus:ring-[#131313]/10";
+  "w-28 h-8 px-1 rounded-none border-0 border-b bg-transparent text-[14px] font-black text-right tabular-nums text-[#131313] outline-none transition-colors";
 
 function NeedInput({
   tierKey,
@@ -431,190 +433,9 @@ function NeedInput({
         }
       }}
       className={`${NEED_INPUT} ${
-        bad || warn ? "border-[#e91e3f] focus:border-[#e91e3f]" : "border-[#a3a3a3] hover:border-[#131313] focus:border-[#131313]"
+        bad || warn ? "border-[#e91e3f] text-[#d01634]" : "border-dashed border-[#c4c4c4] hover:border-solid hover:border-[#131313] focus:border-solid focus:border-[#131313]"
       }`}
     />
-  );
-}
-
-// ── 보상 편집 블록 ────────────────────────────
-// 📌 상세 칸 안에서 입력값을 다루므로 반드시 모듈 스코프에 둔다.
-//    페이지 함수 안에서 정의하면 렌더마다 새 컴포넌트가 되어 타이핑 도중 포커스가 날아간다.
-// 📌 공용 Dropdown 의 밝은 테마는 테두리가 옅고(#ededed) 키가 커서(py-3) — 관리자 입력칸(inputClass)과
-//    같은 높이 · 테두리로 맞춘다. Dropdown 파일은 다른 화면도 쓰므로 여기서 덮어쓰기만 한다.
-const DROPDOWN_BTN = "!px-3 !py-2 min-h-10 !border-[#a3a3a3] hover:!border-[#131313] focus-visible:!border-[#131313]";
-
-// 보상 한 줄의 값 칸 — 종류에 따라 수량 · 역할 · 아이템 (옛 한 칸 편집 부품을 줄마다 쓴다)
-//    지급 경로 안내는 표 아래 한 줄이 맡는다 — 줄마다 같은 문장을 반복하지 않는다
-//    수량 칸은 Enter 로 저장, 역할 · 아이템 고르기는 Enter 가 목록을 여닫는 키라 건드리지 않는다
-function RewardFields({
-  title,
-  value,
-  roles,
-  items,
-  onChange,
-  onEnter,
-}: {
-  title: string;
-  value: DraftReward;
-  roles: any[];
-  items: any[];
-  onChange: (next: DraftReward) => void;
-  onEnter: () => void;
-}) {
-  if (value.kind === "xp" || value.kind === "point") {
-    return (
-      <input
-        type="text"
-        value={value.amount}
-        onChange={(e) => onChange({ ...value, amount: e.target.value })}
-        onKeyDown={(e) => enterKey(e, onEnter)}
-        placeholder={value.kind === "xp" ? "예: 1000 · 1만" : "예: 50"}
-        aria-label={`${title} 수량`}
-        className={`${inputClass} tabular-nums`}
-      />
-    );
-  }
-  if (value.kind === "role") {
-    return (
-      <Dropdown
-        theme="light"
-        value={value.roleId}
-        placeholder="지급할 역할을 선택하세요"
-        buttonClassName={DROPDOWN_BTN}
-        onChange={(v) => onChange({ ...value, roleId: v, roleName: roles.find((r: any) => r.id === v)?.name || "" })}
-        options={roles.map((r: any) => ({ value: r.id, label: r.name, color: r.color }))}
-      />
-    );
-  }
-  // 📌 아이템 + 기간 — 기간 칸은 폭 고정(아이템을 고르든 말든 늘 같은 자리)이라 줄이 움직이지 않는다.
-  //    비우면 무기한, 숫자면 그 일수(1 ~ 3,650). 실물(기프트카드)은 기간이 없어 잠근다. Enter 는 수량 칸처럼 저장
-  const picked = items.find((it) => it._id === value.itemId);
-  const noDays = picked?.type === "physical";
-  return (
-    <div className="flex items-center gap-2">
-      <div className="min-w-0 flex-1">
-        <Dropdown
-          theme="light"
-          value={value.itemId}
-          placeholder={items.length ? "지급할 아이템을 선택하세요" : "등록된 아이템이 없습니다"}
-          buttonClassName={DROPDOWN_BTN}
-          onChange={(v) => {
-            const it = items.find((x) => x._id === v);
-            onChange({ ...value, itemId: v, itemName: it?.name || "", days: it?.type === "physical" ? "" : value.days });
-          }}
-          options={items.map((it: any) => ({
-            value: it._id,
-            label: it.shortName || it.name,
-            hint: it.categoryLabel || itemTypeLabel(it.type),
-            icon: <ItemIcon icon={it.icon} imageUrl={it.imageUrl} type={it.type} size={18} color={it.color || itemTypeColor(it.type)} />,
-          }))}
-        />
-      </div>
-      <span className="relative shrink-0 w-[104px]">
-        <input
-          type="text"
-          inputMode="numeric"
-          value={noDays ? "" : value.days}
-          disabled={noDays}
-          // 숫자만 — "7일" 을 쳐도 7. 0 은 무기한(빈칸)과 같다
-          onChange={(e) => onChange({ ...value, days: e.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 4) })}
-          onKeyDown={(e) => enterKey(e, onEnter)}
-          placeholder="무기한"
-          aria-label={`${title} 기간(일)`}
-          className={`${inputClass} !pr-8 text-right tabular-nums`}
-        />
-        <span
-          aria-hidden
-          className={`pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] font-bold text-[#8a8a8a] ${
-            value.days && !noDays ? "" : "invisible"
-          }`}
-        >
-          일
-        </span>
-      </span>
-    </div>
-  );
-}
-
-// 줄 조작 단추 — 폭을 고정해 첫 줄 · 끝 줄에서 단추가 꺼져도 자리가 움직이지 않는다
-const ROW_BTN = "!px-0 w-8 shrink-0";
-const RowIcon = ({ d }: { d: string }) => (
-  <svg aria-hidden viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d={d} />
-  </svg>
-);
-
-// ── 트랙 편집 — 무료 / 프리미엄 칸의 보상 목록(최대 4줄) ─────────
-//    줄마다 종류 + 값, 오른쪽 위에 위로 · 아래로 · 삭제. 받기는 칸 단위라 유저는 이 목록을 한 번에 받는다.
-function TrackEditor({
-  title,
-  tone,
-  rows,
-  roles,
-  items,
-  nextKey,
-  onChange,
-  onEnter,
-}: {
-  title: string;
-  tone: string;
-  rows: DraftReward[];
-  roles: any[];
-  items: any[];
-  nextKey: () => string;
-  onChange: (next: DraftReward[]) => void;
-  onEnter: () => void;
-}) {
-  const set = (j: number, v: DraftReward) => onChange(rows.map((r, i) => (i === j ? v : r)));
-  const move = (j: number, d: -1 | 1) => {
-    const next = [...rows];
-    [next[j], next[j + d]] = [next[j + d], next[j]];
-    onChange(next);
-  };
-  const add = () => {
-    if (rows.length >= MAX_REWARDS) return;
-    onChange([...rows, { key: nextKey(), kind: "xp", amount: "", roleId: "", roleName: "", itemId: "", itemName: "", days: "" }]);
-  };
-  return (
-    <div className="mt-5 pt-5 border-t border-[#ededed]">
-      <div className="flex items-center gap-2 mb-3">
-        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: tone }} />
-        <span className="text-[14px] font-black">{title}</span>
-        <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums">
-          {rows.length}/{MAX_REWARDS}
-        </span>
-        <Btn variant="secondary" size="sm" className="ml-auto" onClick={add} disabled={rows.length >= MAX_REWARDS}>
-          보상 추가
-        </Btn>
-      </div>
-
-      {rows.length === 0 ? (
-        <p className="py-3 text-center text-[12px] font-bold text-[#a3a3a3] bg-[#f2f2f2]">없음</p>
-      ) : (
-        rows.map((r, j) => (
-          <div key={r.key} className={j > 0 ? "mt-4 pt-4 border-t border-dashed border-[#ededed]" : ""}>
-            <div className="flex items-center gap-1 mb-2">
-              <span className="text-[12px] font-black text-[#5a5a5a] tabular-nums">보상 {j + 1}</span>
-              <span className="ml-auto inline-flex items-center gap-0.5">
-                <Btn variant="ghost" size="sm" className={ROW_BTN} aria-label={`보상 ${j + 1} 위로`} disabled={j === 0} onClick={() => move(j, -1)}>
-                  <RowIcon d="M6 15l6-6 6 6" />
-                </Btn>
-                <Btn variant="ghost" size="sm" className={ROW_BTN} aria-label={`보상 ${j + 1} 아래로`} disabled={j === rows.length - 1} onClick={() => move(j, 1)}>
-                  <RowIcon d="M6 9l6 6 6-6" />
-                </Btn>
-                <Btn variant="ghost" size="sm" className={ROW_BTN} aria-label={`보상 ${j + 1} 삭제`} onClick={() => onChange(rows.filter((_, i) => i !== j))}>
-                  <RowIcon d="M6 6l12 12M18 6L6 18" />
-                </Btn>
-              </span>
-            </div>
-            {/* 보상 종류 — 관리자 화면 공통 알약 토글 */}
-            <Segmented options={KIND_OPTIONS} value={r.kind} onChange={(v) => set(j, { ...r, kind: v as RewardKind })} className="mb-2.5" />
-            <RewardFields title={`${title} 보상 ${j + 1}`} value={r} roles={roles} items={items} onChange={(v) => set(j, v)} onEnter={onEnter} />
-          </div>
-        ))
-      )}
-    </div>
   );
 }
 
@@ -629,6 +450,18 @@ const PaneError = ({ msg }: { msg: string }) =>
 export default function AdminPassPage() {
   // 화면 가리기 전용 — 실제 방어는 /api/admin/pass 가 서버에서 한 번 더 한다
   const { isAdmin, gate } = useAdminGuard();
+  // 📌 세션(방) 문서 — 시즌 3 처럼 지금 돌고 있지 않은 패스면 그 문서를 편집한다("" = 지금 돌고 있는 main, 옛 동작 그대로 · lib/levelSessions.js)
+  const docKey = docKeyOf("seasonPass", useSearchParams().get("session"));
+  const passApi = docKey ? `/api/admin/pass?key=${encodeURIComponent(docKey)}` : "/api/admin/pass";
+  // 📌 2026-11-07 이 패스가 맡은 시즌 · 지금 유저 화면이 읽는 패스인가(app/api/admin/pass seasonOfKey). 시즌 표 날짜가 되면 저절로 열린다
+  const [passSeason, setPassSeason] = useState<{ number: number; start: string; end: string; live: boolean } | null>(null);
+  const opensNote = (() => {
+    if (!passSeason || passSeason.live) return "";
+    const n = passSeason.number || "";
+    if (!passSeason.start) return `시즌 ${n} 날짜가 정해지면 열립니다.`;
+    if (passSeason.start > todayKst()) return `시즌 ${n} 시작일 ${passSeason.start.slice(5, 7)}.${passSeason.start.slice(8, 10)}에 열립니다.`;
+    return "지난 시즌 패스입니다.";
+  })();
 
   const [isLoading, setIsLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -770,7 +603,7 @@ export default function AdminPassPage() {
     closePanes();
     setIsLoading(true);
     Promise.all([
-      fetch("/api/admin/pass", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
+      fetch(passApi, { cache: "no-store" }).then((r) => r.json()).catch(() => null),
       fetch("/api/discord-roles", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
       fetch("/api/admin/items", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
     ])
@@ -782,6 +615,7 @@ export default function AdminPassPage() {
         setRolesFailed(roleList.length === 0);
         if (cfg?.success && cfg.config) {
           applyConfig(cfg.config);
+          setPassSeason(cfg.season || null);
           setLoadFailed(false);
         } else {
           // 📌 아직 API 가 없거나 응답이 깨졌을 때 — 화면은 열어 두되(빈 구성),
@@ -790,7 +624,7 @@ export default function AdminPassPage() {
         }
       })
       .finally(() => setIsLoading(false));
-  }, [applyConfig, closePanes]);
+  }, [applyConfig, closePanes, passApi]);
 
   useEffect(() => {
     if (isAdmin) fetchAll();
@@ -922,7 +756,7 @@ export default function AdminPassPage() {
       roleName: r.kind === "role" ? roleNameOf(r.roleId) || r.roleName : "",
       itemName: r.kind === "item" ? itemOf(r.itemId)?.name || r.itemName : "",
     });
-    const res = await fetch("/api/admin/pass", {
+    const res = await fetch(passApi, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1100,17 +934,19 @@ export default function AdminPassPage() {
         if (d.kind === "role" && !d.roleId) return fail(`${at}의 역할을 선택해 주세요.`, "pane");
         if (d.kind === "item" && !d.itemId) return fail(`${at}의 아이템을 선택해 주세요.`, "pane");
         if (d.kind === "item" && toInt(d.days) > MAX_DAYS) return fail(`${at}의 기간은 ${MAX_DAYS.toLocaleString()}일 이하로 입력해 주세요.`, "pane");
-        if (d.kind === "xp" || d.kind === "point") {
+        if (isAmountKind(d.kind)) {
           const a = parseAmount(d.amount);
           if (!Number.isFinite(a) || a < 1) return fail(`${at}의 수량을 1 이상으로 입력해 주세요.`, "pane");
           if (a > MAX_NUM) return fail(`${at}의 수량은 10억 이하로 입력해 주세요.`, "pane");
+          if (d.kind === "fuel" && a > FUEL_MAX) return fail(`${at}의 연료는 ${FUEL_MAX}칸 이하로 입력해 주세요.`, "pane");
+          if (d.kind === "tank" && a > TANK_MAX) return fail(`${at}의 탱크는 ${TANK_MAX}칸 이하로 입력해 주세요.`, "pane");
         }
       }
     }
 
     const fromDraft = (d: DraftReward): Reward => ({
       kind: d.kind,
-      amount: d.kind === "xp" || d.kind === "point" ? parseAmount(d.amount) : 0,
+      amount: isAmountKind(d.kind) ? parseAmount(d.amount) : 0,
       roleId: d.kind === "role" ? d.roleId : "",
       roleName: d.kind === "role" ? roleNameOf(d.roleId) || d.roleName : "",
       itemId: d.kind === "item" ? d.itemId : "",
@@ -1199,24 +1035,13 @@ export default function AdminPassPage() {
   const draftIdx = draft ? tiers.findIndex((t) => t.key === draft.key) : -1;
   const deleteNo = deleteKey ? tiers.findIndex((t) => t.key === deleteKey) + 1 : 0;
 
-  // 칸 하나 = 보상 목록. PC 는 한 줄에 하나씩 쌓고, 모바일 줄 카드는 " · " 로 이어 한 덩어리로 흐르게 한다
-  const rewardCell = (list: Reward[], dot: string, track: string) => (
-    <span className="inline-flex items-start gap-2 max-w-full">
-      <span className={`w-1.5 h-1.5 rounded-full shrink-0 mt-[7px] ${dot}`} />
+  // 칸 하나 = 보상 목록 — 아이템은 아이콘 + 이름 + 기간, XP · 빙옥은 숫자(../RewardLines RewardChips)
+  const roleOf = (id: string) => guildRoles.find((r: any) => r.id === id) || null;
+  const rewardCell = (list: Reward[], track: string) => (
+    <span className="flex items-start gap-2 min-w-0">
       {/* 모바일 줄 카드에는 머리줄이 없어 트랙 이름을 앞에 붙인다 */}
-      <span className="md:hidden shrink-0">{track}</span>
-      {list.length === 0 ? (
-        <span className="font-bold text-[#a3a3a3]">-</span>
-      ) : (
-        <span className="min-w-0 font-bold text-[#131313] break-keep">
-          {list.map((r, j) => (
-            <span key={j} className="md:block">
-              {j > 0 && <span className="md:hidden text-[#a3a3a3]"> · </span>}
-              {rewardLabel(r, roleNameOf, itemOf)}
-            </span>
-          ))}
-        </span>
-      )}
+      <span className="md:hidden shrink-0 w-14 text-[12px] font-bold text-[#8a8a8a] leading-[22px]">{track}</span>
+      <RewardChips list={list} itemOf={itemOf} roleOf={roleOf} />
     </span>
   );
 
@@ -1267,24 +1092,23 @@ export default function AdminPassPage() {
         );
       },
     },
-    { key: "free", label: "무료 보상", className: "!pl-8", render: ({ t }) => rewardCell(t.free, "bg-[#3f83b8]", "무료") },
-    { key: "paid", label: "프리미엄 보상", render: ({ t }) => rewardCell(t.paid, "bg-[#e91e3f]", "프리미엄") },
+    { key: "free", label: "무료", className: "!pl-8 md:w-[30%]", render: ({ t }) => rewardCell(t.free, "무료") },
+    { key: "paid", label: "프리미엄", render: ({ t }) => rewardCell(t.paid, "프리미엄") },
     {
       key: "act",
-      label: "관리",
+      label: "",
       align: "right",
-      className: "w-32",
+      className: "w-20",
       // 모바일 줄 카드는 통째로 단추라 안에 단추를 둘 수 없다 — 줄을 눌러 상세 칸에서 편집 · 삭제한다
       mobile: "hide",
       render: ({ t }) => (
-        <span className="inline-flex items-center justify-end gap-1">
-          <Btn variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); pickTier(t.key); }}>
-            편집
-          </Btn>
-          <Btn variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); askRemove(t.key); }}>
-            삭제
-          </Btn>
-        </span>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); askRemove(t.key); }}
+          className="h-8 px-1 text-[12px] font-extrabold text-[#8a8a8a] hover:text-[#d01634] hover:underline underline-offset-[3px] outline-none focus-visible:underline"
+        >
+          삭제
+        </button>
       ),
     },
   ];
@@ -1300,7 +1124,7 @@ export default function AdminPassPage() {
     <span className="font-bold text-[#d01634]">{draftNeedErr}</span>
   ) : (
     <span className="tabular-nums">
-      {draftNeed.toLocaleString()} XP · 누적 {(prevNeed + draftNeed).toLocaleString()}
+      {draftNeed.toLocaleString()} XP<span className="ml-2 text-[#8a8a8a]">누적 {(prevNeed + draftNeed).toLocaleString()}</span>
     </span>
   );
 
@@ -1323,6 +1147,11 @@ export default function AdminPassPage() {
           />
         }
       >
+        {!!opensNote && (
+          <div className="mb-5">
+            <NoteLine tone="neutral">{opensNote}</NoteLine>
+          </div>
+        )}
         {(loadFailed || (rolesFailed && !isLoading)) && (
           <div className="mb-5 space-y-3">
             {loadFailed && (
@@ -1344,11 +1173,11 @@ export default function AdminPassPage() {
 
         {/* 기본 설정 — 전체 폭(요약 숫자 칸은 티어 구성 머리로 옮겼다) */}
         <Panel id="sec-basic" title="기본 설정" flush className="mb-5 scroll-mt-24">
-          <FieldRow label="시즌 패스 사용" hint="끄면 보상표는 그대로 보이지만 수령 · 해금이 막힙니다" changed={enabledChanged}>
+          <FieldRow label="시즌 패스 사용" hint="끄면 보상표는 그대로 보이지만 수령과 해금이 막힙니다" changed={enabledChanged}>
             <Inline>
               <Switch on={enabled} onChange={() => setEnabled(!enabled)} label="시즌 패스 사용" />
               <span className={`font-bold ${enabled ? "text-[#131313]" : "text-[#5a5a5a]"}`}>
-                {enabled ? "운영 중" : "중단 (수령 불가)"}
+                {enabled ? (passSeason && !passSeason.live ? "켜 둠" : "운영 중") : "중단 (수령 불가)"}
               </span>
             </Inline>
           </FieldRow>
@@ -1401,7 +1230,8 @@ export default function AdminPassPage() {
             <>
               티어 구성
               <span className="ml-2 text-[12px] font-bold text-[#8a8a8a] tabular-nums whitespace-nowrap">
-                티어 수 {isLoading ? "—" : tiers.length.toLocaleString()} · 만렙 필요 XP {isLoading ? "—" : maxNeed.toLocaleString()}
+                {isLoading ? "—" : tiers.length.toLocaleString()}
+                <span className="ml-3">만렙 {isLoading ? "—" : maxNeed.toLocaleString()} XP</span>
               </span>
             </>
           }
@@ -1419,7 +1249,7 @@ export default function AdminPassPage() {
           {/* 보상이 빈 티어는 막지 않는다 — 저장 전에 개수만 알린다 */}
           {!isLoading && emptyTierCount > 0 && (
             <NoteLine tone="neutral" inset>
-              무료 · 프리미엄 보상이 모두 비어 있는 티어 {emptyTierCount}개 — 이대로도 저장됩니다.
+              무료와 프리미엄 보상이 모두 비어 있는 티어 {emptyTierCount}개 — 이대로도 저장됩니다.
             </NoteLine>
           )}
 
@@ -1442,7 +1272,7 @@ export default function AdminPassPage() {
           )}
 
           <p className="px-5 py-3.5 border-t border-[#ededed] text-[12px] text-[#5a5a5a] leading-relaxed break-keep">
-            XP · 역할 · 역할 있는 아이템은 봇 큐를 거쳐 30초 이내에, 빙옥 · 역할 없는 아이템은 즉시 지급됩니다.
+            XP, 역할, 역할 있는 아이템은 봇 큐를 거쳐 30초 이내에, 빙옥, 연료, 연료 탱크, 역할 없는 아이템은 즉시 지급됩니다.
             이미 수령한 티어는 보상을 바꿔도 다시 받을 수 없습니다.
           </p>
         </Panel>
@@ -1484,15 +1314,17 @@ export default function AdminPassPage() {
                 value={draft.need}
                 onChange={(e) => editDraft({ ...draft, need: e.target.value })}
                 onKeyDown={(e) => enterKey(e, saveDraft)}
-                placeholder="예: 50000 · 5만 · 50k"
+                placeholder="예: 5만, 50000"
                 className={`${inputClass} tabular-nums`}
               />
             </label>
             <p className={fieldNote}>{needHint}</p>
 
-            <TrackEditor
-              title="무료 트랙"
+            <RewardLines
+              title="무료"
               tone="#3f83b8"
+              max={MAX_REWARDS}
+              kinds={PASS_KINDS}
               rows={draft.free}
               roles={grantableRoles}
               items={regItems}
@@ -1500,9 +1332,11 @@ export default function AdminPassPage() {
               onChange={(v) => editDraft({ ...draft, free: v })}
               onEnter={saveDraft}
             />
-            <TrackEditor
-              title="프리미엄 트랙"
+            <RewardLines
+              title="프리미엄"
               tone="#e91e3f"
+              max={MAX_REWARDS}
+              kinds={PASS_KINDS}
               rows={draft.paid}
               roles={grantableRoles}
               items={regItems}
@@ -1544,7 +1378,7 @@ export default function AdminPassPage() {
                   value={bulk.start}
                   onChange={(e) => editBulk({ ...bulk, start: e.target.value })}
                   onKeyDown={(e) => enterKey(e, saveBulk)}
-                  placeholder="예: 5000 · 5천"
+                  placeholder="예: 5천, 5000"
                   aria-label="첫 티어 필요 XP"
                   className={`${inputClass} !w-36 tabular-nums`}
                 />
@@ -1567,7 +1401,7 @@ export default function AdminPassPage() {
                     value={bulk.add}
                     onChange={(e) => editBulk({ ...bulk, add: e.target.value })}
                     onKeyDown={(e) => enterKey(e, saveBulk)}
-                    placeholder="예: 0 · 1000 · 1천"
+                    placeholder="예: 1천, 1000"
                     aria-label="티어마다 늘릴 XP"
                     className={`${inputClass} !w-36 tabular-nums`}
                   />

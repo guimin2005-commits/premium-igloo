@@ -10,6 +10,7 @@ import { Reveal } from "../components/Lux";
 import { RenderFormattedText } from "../components/FormattedText";
 import { useAdminView } from "../components/AdminView";
 import { nickOf } from "@/lib/nick";
+import { toast as siteToast, toastKindOf } from "../components/Toast";
 
 // 📌 서포터즈 공지 한 건 = 한 페이지 (/supporters/notice/[id]).
 //    창(overlay)으로 띄우면 새로고침·링크 공유·뒤로 가기가 어긋나서 제 주소를 갖는 페이지로 뺐다.
@@ -20,7 +21,6 @@ import { nickOf } from "@/lib/nick";
 export type Post = { _id: string; title: string; content?: string; bannerUrl?: string; createdAt: string; publishAt?: string | null; hidden?: boolean };
 export type AckUser = { userId: string; userName: string; at?: string };
 export type AckStats = { total: number; byPost: Record<string, { count: number; users: AckUser[] }> };
-export type Toast = { id: number; msg: string; accent?: boolean };
 
 export const BLUE = "#3f83b8"; // 서포터즈 식별색 — 태그·확인 표시에만 쓴다
 export const fieldClass =
@@ -54,48 +54,14 @@ export const tone = (freq = 620, dur = 0.04) => {
 };
 tone.ctx = null as any;
 
-// 토스트 — 액션 결과 피드백. 상태는 훅이, 그리기는 ToastStack 이 맡는다
+// 토스트 — 액션 결과 피드백. 📌 2026-11-14 사이트 공통 토스트 한 벌(app/components/Toast — 위 가운데 흰 판, 그리는 건 app/ClientLayout 의 <Toaster />)로 옮겼다.
+//    예전 오른쪽 아래 상자(빨강 색 그림자)는 없앴다. accent(성공) → ok, 그 밖은 문구로 실패 · 안내를 가른다
 export const useToasts = () => {
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const idRef = useRef(0);
   const pushToast = useCallback((msg: string, accent = false) => {
-    const id = ++idRef.current;
-    setToasts((p) => [...p.slice(-3), { id, msg, accent }]);
-    setTimeout(() => setToasts((p) => p.filter((t) => t.id !== id)), 3200);
+    siteToast(msg, accent ? "ok" : toastKindOf(msg));
   }, []);
-  return { toasts, pushToast };
+  return { pushToast };
 };
-
-// 모바일 하단바 위로 띄운다. 키프레임은 쓰는 화면마다 따로 정의하지 않도록 여기 붙여 둔다
-export const ToastStack = ({ toasts }: { toasts: Toast[] }) => (
-  <>
-    <style
-      dangerouslySetInnerHTML={{
-        __html: `
-        @keyframes spToastIn {
-          from { opacity: 0; transform: translateY(12px) scale(0.97); }
-          to { opacity: 1; transform: translateY(0) scale(1); }
-        }
-      `,
-      }}
-    />
-    <div className="fixed bottom-24 md:bottom-8 right-4 md:right-6 z-[200] pointer-events-none">
-      {toasts.map((t) => (
-        <div
-          key={t.id}
-          style={{ animation: "spToastIn 0.35s cubic-bezier(0.16,1,0.3,1)" }}
-          className={`mt-2 px-5 py-3 rounded-2xl border text-xs font-bold text-right ${
-            t.accent
-              ? "bg-[#e91e3f] border-[#e91e3f] text-white shadow-[0_10px_30px_rgba(233,30,63,0.45)]"
-              : "bg-white/95 border-black/10 text-[#131313] shadow-xl"
-          }`}
-        >
-          {t.msg}
-        </div>
-      ))}
-    </div>
-  </>
-);
 
 export const CheckMark = ({ className = "w-3 h-3" }: { className?: string }) => (
   <svg aria-hidden viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="3.2">
@@ -197,7 +163,7 @@ export default function NoticeDetail({ postId }: { postId: string }) {
   const allowed = !!user && (!!user.isSupporter || isAdmin);
   const ready = authReady && allowed;
 
-  const { toasts, pushToast } = useToasts();
+  const { pushToast } = useToasts();
 
   const [post, setPost] = useState<Post | null>(null);
   const [state, setState] = useState<LoadState>("loading");
@@ -811,7 +777,6 @@ export default function NoticeDetail({ postId }: { postId: string }) {
         }}
       />
       <div className="w-full max-w-5xl mx-auto px-5 md:px-8 pt-12 md:pt-16 pb-20 flex-1">{body}</div>
-      <ToastStack toasts={toasts} />
     </main>
   );
 }

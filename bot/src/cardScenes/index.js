@@ -7,6 +7,10 @@
 //    이 파일 · <키>.js 는 화면도 import 한다 — 그림 데이터는 넣지 않는다. 봇 · 서버 이미지 카드 그림은 art.js(<키>.data.js — scripts/gen-card-scenes.mjs 가 만든다)
 import * as sc_ghost from "./sc_ghost.js";
 import * as sc_clover from "./sc_clover.js";
+import * as sc_eclipse from "./sc_eclipse.js";
+import * as sc_ecdawn from "./sc_ecdawn.js";
+import * as sc_ecrogue from "./sc_ecrogue.js";
+import * as sc_eccave from "./sc_eccave.js";
 
-export const STRING_SCENES = { sc_ghost, sc_clover };
+export const STRING_SCENES = { sc_ghost, sc_clover, sc_eclipse, sc_ecdawn, sc_ecrogue, sc_eccave };
 export const sceneMetaOf = (key) => (Object.prototype.hasOwnProperty.call(STRING_SCENES, key) ? STRING_SCENES[key].meta : null);

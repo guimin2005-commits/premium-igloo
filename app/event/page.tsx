@@ -1,10 +1,29 @@
 "use client";
 
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
+import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { Reveal } from "../components/Lux";
 import { useAdminView } from "../components/AdminView";
+import { Sk, SkWrap } from "../arctic/skeletons/Sk";
+import { toast } from "../components/Toast";
+
+// 📌 2026-11-14 로딩 뼈대 — 배너 격자와 같은 틀(16:7 배너 · 태그 · 기간 · 제목)
+const GridSkeleton = () => (
+  <SkWrap className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-10 pt-8">
+    {[0, 1].map((i) => (
+      <div key={i}>
+        <Sk i={i} className="w-full aspect-[16/7]" />
+        <div className="flex items-center gap-2.5 mt-3.5">
+          <Sk i={i + 1} className="h-[13px] w-10 rounded" />
+          <Sk i={i + 1} className="h-[13px] w-28 rounded" />
+        </div>
+        <Sk i={i + 2} className="mt-2 h-[22px] md:h-[25px] w-3/4 rounded" />
+      </div>
+    ))}
+  </SkWrap>
+);
 
 // 📌 이벤트 목록 — 화이트 & 블랙. 제목 · 밑줄 탭(개수) · 배너 격자.
 //    보이는 건 배너와 제목뿐 — 본문 미리보기는 두지 않는다(공지 목록과 같다).
@@ -27,9 +46,6 @@ export default function EventPage() {
   const [posts, setPosts] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const [toast, setToast] = useState("");
-
-  const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(""), 1800); };
 
   // 늦게 온 앞 요청(관리자 여부가 바뀌기 전 목록 등)은 버린다 — 목록이 뒤늦게 바뀌어 누르려던 칸에 다른 글이 오지 않게
   const fetchSeq = useRef(0);
@@ -50,8 +66,10 @@ export default function EventPage() {
     if (!deleteConfirmId) return;
     try {
       const res = await fetch(`/api/posts/${deleteConfirmId}`, { method: "DELETE" });
-      if (res.ok) { showToast("이벤트가 삭제되었습니다"); fetchEvents(!!isAdmin); }
-    } catch { showToast("에러 발생"); }
+      // 📌 2026-11-14 사이트 공통 토스트(app/components/Toast)
+      if (res.ok) { toast("이벤트가 삭제되었습니다", "ok"); fetchEvents(!!isAdmin); }
+      else toast("삭제하지 못했습니다", "err");
+    } catch { toast("삭제하지 못했습니다", "err"); }
     finally { setDeleteConfirmId(null); }
   };
 
@@ -142,7 +160,7 @@ export default function EventPage() {
 
         {/* 배너 격자 */}
         {isLoading ? (
-          <p className="py-20 text-center text-sm text-[#8a8a8a]">로딩 중...</p>
+          <GridSkeleton />
         ) : currentDisplayEvents.length === 0 ? (
           <p className="py-20 text-center text-sm text-[#8a8a8a]">등록된 이벤트가 없습니다.</p>
         ) : (
@@ -155,7 +173,9 @@ export default function EventPage() {
 
               return (
                 <Reveal key={event._id} delay={Math.min(listIdx, 5) * 90}>
-                  <div onClick={() => { keepTab(); router.push(`/event/${event._id}`); }} className="group cursor-pointer">
+                  {/* 📌 2026-11-14 카드가 링크(Tab 으로 간다) — 관리자 수정 · 삭제 줄은 링크 밖 */}
+                  <div className="group">
+                    <Link href={`/event/${event._id}`} onClick={keepTab} className="block outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/25 focus-visible:ring-offset-4">
                     {/* 배너 */}
                     <div className="w-full aspect-[16/7] rounded-none bg-[#f2f2f2] overflow-hidden flex items-center justify-center">
                       {event.bannerUrl ? (
@@ -178,14 +198,15 @@ export default function EventPage() {
                       {isAdmin && event.hidden && <span className="shrink-0 text-[11px] font-black text-[#a3a3a3]">숨김</span>}
                       <span className="min-w-0 group-hover:text-[#e91e3f] transition-colors">{event.title}</span>
                     </h3>
+                    </Link>
 
                     {/* 관리자 — 제목 아래 작은 글자 */}
                     {isAdmin && (
-                      <div className="mt-2 flex items-center gap-2 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
-                        <button onClick={(e) => handleEdit(event._id, e)}
+                      <div className="mt-2 flex items-center gap-2 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity">
+                        <button type="button" onClick={(e) => handleEdit(event._id, e)}
                           className="text-[11px] font-bold text-[#8a8a8a] hover:text-[#131313] transition-colors">수정</button>
                         <span className="text-[11px] text-[#a3a3a3]">·</span>
-                        <button onClick={(e) => { e.stopPropagation(); setDeleteConfirmId(event._id); }}
+                        <button type="button" onClick={(e) => { e.stopPropagation(); setDeleteConfirmId(event._id); }}
                           className="text-[11px] font-bold text-[#e91e3f] hover:text-[#d01634] transition-colors">삭제</button>
                       </div>
                     )}
@@ -208,12 +229,6 @@ export default function EventPage() {
               <button onClick={executeDelete} className="flex-1 py-3 rounded-xl bg-[#e91e3f] hover:bg-[#d01634] text-white text-[13px] font-bold transition-colors">삭제</button>
             </div>
           </div>
-        </div>
-      )}
-
-      {toast && (
-        <div className="fixed bottom-24 md:bottom-8 right-4 md:right-6 z-[200] pointer-events-none">
-          <div className="px-5 py-3 rounded-2xl bg-[#131313] text-white text-xs font-bold shadow-2xl">{toast}</div>
         </div>
       )}
     </main>

@@ -542,7 +542,23 @@ export function TextBox({
 export const Dot = () => <span aria-label="바뀜" className="ml-1.5 w-1.5 h-1.5 shrink-0 rounded-full bg-[#e91e3f]" />;
 
 // 패널 안 한 묶음 — 이름(바뀐 점 · 오른쪽 글자 수) + 입력
-export function Blk({ label, changed = false, right, children }: { label: string; changed?: boolean; right?: React.ReactNode; children: React.ReactNode }) {
+//    📌 2026-11-14 개편 6단계 — fold: 접을 수 있는 묶음(작성자 · 이미지 · 필드 · 푸터). 처음엔 채워진 것만 펼친다(filled), 이름을 누르면 접고 편다
+export function Blk({ label, changed = false, right, children, fold = false, filled = true }: { label: string; changed?: boolean; right?: React.ReactNode; children: React.ReactNode; fold?: boolean; filled?: boolean }) {
+  const [open, setOpen] = useState(!fold || filled);
+  if (fold) {
+    return (
+      <div className="border-b border-[#ededed] last:border-b-0">
+        <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="w-full flex items-center min-h-5 px-5 py-4 text-left hover:bg-[#fafafa] outline-none focus-visible:bg-[#f7f7f7]">
+          <span className="text-[13px] font-bold text-[#131313]">{label}</span>
+          {changed && <Dot />}
+          {!open && !filled && <span className="ml-2 text-[12px] font-bold text-[#a3a3a3]">비어 있음</span>}
+          {open && right != null && <span className="ml-auto pl-3 text-[11px] text-[#8a8a8a] tabular-nums">{right}</span>}
+          <svg aria-hidden viewBox="0 0 24 24" className={`${open && right != null ? "ml-2" : "ml-auto"} w-3.5 h-3.5 shrink-0 text-[#8a8a8a] transition-transform ${open ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth={2.6}><path d="m6 9 6 6 6-6" /></svg>
+        </button>
+        {open && <div className="px-5 pb-4">{children}</div>}
+      </div>
+    );
+  }
   return (
     <div className="px-5 py-4 border-b border-[#ededed] last:border-b-0">
       <div className="flex items-center min-h-5 mb-2">
@@ -658,7 +674,7 @@ export function VarChips({ vars, keyVarCount, onInsert }: { vars: VarDef[]; keyV
               // 누르는 순간 입력칸 포커스를 뺏지 않게 — 커서 자리가 그대로 남는다
               onMouseDown={(ev) => ev.preventDefault()}
               onClick={() => insertVar(v.name)}
-              className={`shrink-0 inline-flex items-center h-7 px-2.5 rounded-full border bg-white text-[12px] whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#131313]/20 ${i < keyVarCount ? "border-[#131313] text-[#131313]" : "border-[#a3a3a3] text-[#131313]"} hover:bg-[#f2f2f2]`}
+              className={`shrink-0 inline-flex items-center h-7 text-[12px] whitespace-nowrap outline-none transition-colors focus-visible:underline hover:underline underline-offset-[3px] ${i < keyVarCount ? "text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}
             >
               <span className="font-mono font-bold">{`{${v.name}}`}</span>
               <span className="ml-1.5 text-[#5a5a5a]">{v.label}</span>
@@ -732,7 +748,7 @@ export function EmbedPanel({
                   type="button"
                   onClick={() => setEmb("color", "tier")}
                   aria-pressed={e.color === "tier"}
-                  className={`inline-flex items-center h-8 px-3 rounded-full border text-[12px] font-bold outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/20 ${e.color === "tier" ? "border-[#131313] bg-[#131313] text-white" : "border-[#a3a3a3] text-[#131313] hover:border-[#131313]"}`}
+                  className={`inline-flex items-center h-8 text-[12px] font-extrabold outline-none focus-visible:underline ${e.color === "tier" ? "text-[#131313] shadow-[inset_0_-2px_0_#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}
                 >
                   <span aria-hidden className="w-2.5 h-2.5 rounded-full mr-1.5" style={{ backgroundColor: tierColor }} />
                   등급 색
@@ -775,7 +791,7 @@ export function EmbedPanel({
             {problems.color && <p className="mt-1.5 text-[12px] font-bold text-[#d01634]">{problems.color}</p>}
           </Blk>
 
-          <Blk label="작성자" changed={chg.has("작성자")}>
+          <Blk label="작성자" changed={chg.has("작성자")} fold filled={!!(e.authorName || e.authorIcon)}>
             <Sub label="이름">
               <TextBox path="embed.authorName" value={e.authorName} onChange={(v) => setText("embed.authorName", v)} onCaret={onCaret} max={LIM.authorName} label="작성자 이름" />
             </Sub>
@@ -795,7 +811,7 @@ export function EmbedPanel({
             <TextBox path="embed.description" value={e.description} onChange={(v) => setText("embed.description", v)} onCaret={onCaret} max={LIM.description} rows={5} label="설명" />
           </Blk>
 
-          <Blk label="이미지" changed={chg.has("이미지")}>
+          <Blk label="이미지" changed={chg.has("이미지")} fold filled={!!(e.thumbnail || e.image || cardOn)}>
             <Sub label="썸네일 · 오른쪽 위" err={problems.thumbnail}>
               <TextBox path="embed.thumbnail" value={e.thumbnail} onChange={(v) => setText("embed.thumbnail", v)} onCaret={onCaret} max={LIM.url} label="썸네일 주소" placeholder="https://… 또는 {avatar}" invalid={!!problems.thumbnail} />
             </Sub>
@@ -805,7 +821,7 @@ export function EmbedPanel({
             </Sub>
           </Blk>
 
-          <Blk label="필드" changed={chg.has("필드")} right={count(e.fields.length, LIM.fields)}>
+          <Blk label="필드" changed={chg.has("필드")} right={count(e.fields.length, LIM.fields)} fold filled={e.fields.length > 0}>
             {e.fields.map((f, i) => (
               <div key={f.id} className="mt-2 first:mt-0 border border-[#ededed]">
                 <div className="flex items-center h-10 pl-3 pr-1 border-b border-[#ededed] bg-[#f7f7f7]">
@@ -835,7 +851,7 @@ export function EmbedPanel({
             <Btn variant="secondary" size="sm" className={e.fields.length ? "mt-3" : ""} onClick={addField} disabled={e.fields.length >= LIM.fields}>필드 추가</Btn>
           </Blk>
 
-          <Blk label="푸터" changed={chg.has("푸터") || chg.has("시각")} right={count(e.footerText.length, LIM.footerText)}>
+          <Blk label="푸터" changed={chg.has("푸터") || chg.has("시각")} right={count(e.footerText.length, LIM.footerText)} fold filled={!!(e.footerText || e.footerIcon || e.timestamp)}>
             <TextBox path="embed.footerText" value={e.footerText} onChange={(v) => setText("embed.footerText", v)} onCaret={onCaret} max={LIM.footerText} label="푸터 글" />
             <Sub label="아이콘" err={problems.footerIcon}>
               <TextBox path="embed.footerIcon" value={e.footerIcon} onChange={(v) => setText("embed.footerIcon", v)} onCaret={onCaret} max={LIM.url} label="푸터 아이콘 주소" placeholder="https://… 또는 {site}/logo.png" invalid={!!problems.footerIcon} />

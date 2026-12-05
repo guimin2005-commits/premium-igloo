@@ -368,7 +368,7 @@ function Palette({ onClose, counts }: { onClose: () => void; counts: AdminCounts
         { key: "todo:inquiry", label: "미답변 문의", crumb: "1:1 문의", href: "/support?admin=1", icon: "chat", count: counts.inquiry },
         { key: "todo:apply", label: "심사 중 지원", crumb: "구인 지원자", href: "/recruit?admin=1", icon: "briefcase", count: counts.apply },
         { key: "todo:orders", label: "구매 처리 대기", crumb: "상점 관리 › 구매 내역", href: "/admin/shop?tab=orders", icon: "receipt", count: counts.orders },
-        { key: "todo:reports", label: "미처리 신고", crumb: "서포터즈 › 신고·피드백", href: "/admin/supporters?tab=reports", icon: "shieldCheck", count: counts.supportReports },
+        { key: "todo:reports", label: "미처리 신고", crumb: "서포터즈 › 신고", href: "/admin/supporters?tab=reports", icon: "shieldCheck", count: counts.supportReports },
       ] as Row[]).filter((r) => (r.count || 0) > 0);
       if (todo.length) out.push({ title: "확인할 일", rows: todo });
       if (!out.length) {

@@ -10,21 +10,83 @@
 //    알림 창(app/api/notifications) · 제재 창 — 음성 XP 정지/해제(app/api/admin/users/voice-stop) · XP 획득 중단 설정/해제(app/api/admin/users/xp-stop).
 //    전부 기존 API 를 target / recipient = 이 유저 ID 로 부른다(다른 화면에서 ID 를 다시 넣지 않게).
 //    주소에 ?q= · ?userId= · ?tab= 을 실어 새로고침해도 같은 화면이 다시 열린다. 이미 열린 화면에서 주소가 바뀌어도(기능 검색) 따라 연다.
+//    📌 2026-11-14 운영자 「ㄱ」(.claude/notes/admin-sanctions-contract.md 묶음 U) —
+//      들어가면 검색 없이 전체 목록(GET ?list=1 — XP 높은 순 50명씩 「더 보기」, 정렬 XP · 레벨 · 빙옥 · 최근 활동, 보기 전체 / 제재 중, 검색어는 이름 · ID 로 거르기).
+//      주소에 ?sort= · ?filter= 도 싣는다. 상세 칸 ‹ › 는 불러온 목록 안에서 넘긴다.
+//      상세 맨 위 프로필 카드(ProfileCardPreview — 서버가 대시보드 카드와 같은 결정으로 준 detail.profile) + 디스코드 상태 한 줄(타임아웃 · 차단 [해제]).
+//      제재 창 — 음성 XP 정지 · XP 획득 중단 + 경고 · 타임아웃 · 추방 · 차단(POST /api/admin/sanctions, XP 기록 없어도 된다) · 걸 때마다 알림 칸(보내기 · 받을 곳 · 제목 · 본문 자동 채움)
+//    📌 2026-11-14 운영자 「일단 ㄱ」 시안(.claude/mockups/tier-modal/시안-유저조회-제재.png · admin-mock.mjs) —
+//      도구 줄 한 줄(검색 · 정렬 글자 탭 · 오른쪽 전체 N / 제재 중 N), 표는 디스코드 ID 칸 빼고 「상태」 칸(row.flags 칩) · 최근 활동은 「10분 전」, 폰은 줄 카드.
+//      상세 — 카드(200 · 폰 140) 옆에 카드에 없는 정보만(디스코드 · 제재 · 빙옥 · 강화 · 패스 · 출석 · 마지막 출석), 예전 요약 칸 · 마지막 출석 줄은 뺐다. 탭은 밑줄 한 줄 + 내역 안 글자 탭.
+//      제재 창 — PC 는 넓은 두 칸(왼쪽 종류 「레벨」 / 「디스코드」 묶음 · 기간 · 사유, 오른쪽 알림 = 받는 사람이 보는 모습 미리보기 · 「고치기」), 폰은 한 줄 흐름. 단추 글자는 종류마다
+//    📌 2026-11-14 운영자 「ㄱ」 시안 2(.claude/mockups/admin-users-v2/시안-유저조회-개선.png · mock.mjs) —
+//      표는 칸 폭 고정(이름만 늘어남) · 「상태」 칸 없애고 칩은 이름 옆 · 레벨 옆 등급 이름 · 정렬은 열 머리(높은 순만), 상세가 열리면 빙옥 칸 · 등급 이름을 뺀다.
+//      도구 줄은 검색 · 「거르기」(등급 여럿 · 최근 활동 · 패스, 폰은 정렬도 판 안) · 전체 / 제재 중 한 줄, 켠 거르기는 아래 검은 칩. 주소 ?tier= · ?act= · ?pass=
+//      상세 탭 한 줄(XP · 빙옥 · 구매 · 인벤토리 · 역할 · 쿠폰 · 알림함) — 예전 「내역」 안 글자 탭을 펼쳤다. 지급 대기는 그 재화 탭 맨 위에 있을 때만.
+//      XP · 빙옥 내역은 한 건 한 줄(시각 · 종류 횟수 · 금액), 카드 옆 줄의 작은 글자는 값 옆으로
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
-  AdminPage, SearchInput, Segmented, Btn, SwapLabel, DataTable, DetailPane, DefRow, StatusChip, EmptyRow, ConfirmDialog, FormSheet, Inline,
-  inputClass, numClass, labelClass, useAdminGuard, useToast, type Column,
+  DateTimeInput,
+  AdminPage, SearchInput, Segmented, Btn, SwapLabel, DataTable, DetailPane, DefRow, StatusChip, EmptyRow, ConfirmDialog, FormSheet, Inline, Switch, Toolbar,
+  UnderlineTabs, FilterButton, FilterSection, ChoiceChip, ActiveFilters, useMedia, sfxTick,
+  inputClass, numClass, labelClass, useAdminGuard, useToast, type Column, type PaneNav, type UnderlineTab,
 } from "../ui";
 import Dropdown from "../../components/Dropdown";
 import ItemIcon from "../../components/ItemIcon";
 import TierEmblem from "../../components/TierEmblem";
+import { RenderFormattedText } from "../../components/FormattedText";
 import { invIconType, invTierOf } from "../../components/Inventory";
-import { itemTypeLabel, itemTypeColor } from "@/lib/items";
-import { getTier, tierPaint, tierText } from "@/lib/voiceTiers";
+import { FitBox, ProfileCardPreview, type Who, type Badge } from "../../arctic/CosmeticPreview";
+import { itemTypeLabel } from "@/lib/items";
+import { getTier, tierPaint, VOICE_TIERS } from "@/lib/voiceTiers";
+import { getCumulativeXpByLevel } from "@/lib/leveling";
+import ItemPicker from "../ItemPicker";
 
-type Row = { userId: string; username: string; displayName: string; xp: number; level: number; point: number; noXp?: boolean };
+// activeAt — 최근 활동(마지막 활동 · 없으면 문서 갱신 시각, 목록 API 만 준다)
+// 📌 2026-11-14 flags — 표 「상태」 칸 칩(app/api/admin/users docFlags · withModFlags). 예전 서버면 없다 — 칩 없이 그린다
+type RowFlags = { voiceOff?: boolean; xpStop?: string | null; timeoutUntil?: string | null; banned?: boolean; vcban?: boolean };
+type Row = { userId: string; username: string; displayName: string; xp: number; level: number; point: number; activeAt?: string | null; noXp?: boolean; flags?: RowFlags };
+// 📌 2026-11-14 기본 목록 — key: 검색어 · 정렬 · 보기(다른 목록으로 바뀐 뒤 늦게 온 더 보기를 버린다)
+//    at: 받은 시각 — 「10분 전」 · 타임아웃이 아직 걸려 있나를 이 시각으로 센다(그리는 중에 시계를 읽지 않게)
+type ListSort = "xp" | "level" | "point" | "recent";
+type ListFilter = "all" | "sanctioned";
+type ListState = { key: string; rows: Row[]; total: number; page: number; hasMore: boolean; at: number };
+// 📌 2026-11-14 보기 알약의 수 — 검색어 · 거르기(scope)마다 받은 보기의 total 만(다른 보기는 그 보기를 연 뒤에 뜬다 — 수를 세려고 따로 부르지 않는다)
+type Totals = { scope: string; all: number | null; sanctioned: number | null };
+const LIST_SORTS = [{ v: "xp", l: "XP" }, { v: "level", l: "레벨" }, { v: "point", l: "빙옥" }, { v: "recent", l: "최근 활동" }];
+const LIST_FILTERS = [{ v: "all", l: "전체" }, { v: "sanctioned", l: "제재 중" }];
+const toSort = (v: string | null): ListSort => (v === "level" || v === "point" || v === "recent" ? v : "xp");
+const toFilter = (v: string | null): ListFilter => (v === "sanctioned" ? "sanctioned" : "all");
+// 📌 2026-11-14 거르기(app/api/admin/users lookMatch) — 등급 여럿 · 최근 활동 하나 · 패스 하나
+type ActKey = "" | "today" | "7d" | "30d";
+type PassKey = "" | "bought" | "none";
+const TIER_OPTS = VOICE_TIERS.map((t) => ({ v: t.key, l: t.name, t }));
+const ACT_OPTS: { v: Exclude<ActKey, "">; l: string }[] = [{ v: "today", l: "오늘" }, { v: "7d", l: "7일 안" }, { v: "30d", l: "30일 넘게 없음" }];
+const PASS_OPTS: { v: Exclude<PassKey, "">; l: string }[] = [{ v: "bought", l: "구매함" }, { v: "none", l: "안 함" }];
+const toTiers = (v: string | null) => TIER_OPTS.map((o) => o.v).filter((k) => (v || "").split(",").includes(k)); // 등급 차례로
+const toAct = (v: string | null): ActKey => (ACT_OPTS.some((o) => o.v === v) ? (v as ActKey) : "");
+const toPass = (v: string | null): PassKey => (PASS_OPTS.some((o) => o.v === v) ? (v as PassKey) : "");
+// 목록 하나를 가르는 값 — 검색어 · 정렬 · 보기 · 거르기
+type Look = { q: string; sort: ListSort; filter: ListFilter; tiers: string[]; act: ActKey; pass: PassKey };
+const scopeOf = (l: Look) => `${l.q}\n${l.tiers.join(",")}\n${l.act}\n${l.pass}`;
+const listKeyOf = (l: Look) => `${scopeOf(l)}\n${l.sort}\n${l.filter}`;
+// 표 열 ↔ 정렬 값
+const SORT_COL: Record<ListSort, string> = { xp: "xp", level: "level", point: "point", recent: "active" };
+const COL_SORT: Record<string, ListSort> = { xp: "xp", level: "level", point: "point", active: "recent" };
+// 📌 상세 맨 위 — 프로필 카드 값(app/api/admin/users profileOf) · 디스코드 상태(lib/discordModeration memberModState) · 디스코드 제재 기록(Sanction 최근 20)
+type Profile = { avatarUrl: string | null; cardSkin: string; cardScene: string; cardBar: string; avatarFrame: string; badges: Badge[]; rank: number; total: number };
+type ModState = { present: boolean; timeoutUntil: string | null; banned: boolean; unknown?: boolean };
+// 📌 2026-11-15 음성채널 제재 셋(디스코드 조치 없음 — 봇 features/voiceRooms.js 가 막는다): vcban 생성 금지(방장도 못 됨) · vcpanel 조작판 금지 · vcjoin 입장 금지
+type VcKind = "vcban" | "vcpanel" | "vcjoin";
+type ModKind = "warn" | "timeout" | "kick" | "ban" | VcKind;
+const VC_KINDS: VcKind[] = ["vcban", "vcpanel", "vcjoin"];
+const isVcKind = (k: string): k is VcKind => (VC_KINDS as string[]).includes(k);
+type ModRow = {
+  id: string; userId: string; name: string; kind: ModKind; from: string | null; until: string | null; reason: string; by: string;
+  createdAt: string | null; liftedAt: string | null; active: boolean; notice: { sent: boolean; dmSent: boolean };
+};
 type Pass = {
   season: number; current: boolean; unlocked: boolean; seasonXp: number | null; claimed: number;
   premiumBy?: "purchase" | "booster" | null; boosterUnknown?: boolean;
@@ -42,10 +104,11 @@ type UserSum = {
 // 📌 XP 획득 중단 — status: active 막는 중 · reserved 예약 · ended 기간이 끝났지만 해제하지 않은 것(봇은 계속 제재 중으로 본다 — lib/xpStop.js xpStopRecord)
 type StopStatus = "active" | "reserved" | "ended";
 type XpStop = { from: string | null; until: string | null; by: string; reason: string; active: boolean; status: StopStatus };
+// 📌 2026-11-14 칩 글자 — 표 상태 칸 · 상세 제재 줄이 같이 쓴다(가운데 점 없이 짧게, 막는 중만 빨강)
 const STOP_META: Record<StopStatus, { chip: string; state: string; tone: Tone }> = {
-  active: { chip: "XP 획득 중단", state: "중단 중", tone: "bad" },
-  reserved: { chip: "XP 중단 예약", state: "예약", tone: "warn" },
-  ended: { chip: "중단 기간 끝남 · 해제 안 함", state: "기간 끝남 · 해제 안 함", tone: "neutral" },
+  active: { chip: "XP 중단", state: "중단 중", tone: "bad" },
+  reserved: { chip: "XP 중단 예약", state: "예약", tone: "neutral" },
+  ended: { chip: "XP 중단 끝남", state: "기간 끝남", tone: "neutral" },
 };
 // 서버가 status 를 빠뜨려도(재시작 전 서버 · xp-stop 응답) active 로 고른다
 const normStop = (s: Partial<XpStop> | null | undefined): XpStop | null =>
@@ -63,25 +126,29 @@ const normStop = (s: Partial<XpStop> | null | undefined): XpStop | null =>
 type Stack = { thing: string; name: string; count: number; pending: number };
 type Detail = {
   stacks?: Stack[];
+  profile?: Profile | null; discord?: ModState | null; mod?: ModRow[];
   user: UserSum | null;
   purchases: any[]; payouts: any[]; coupons: any[];
   notifications: any[]; inquiries: any[]; applies: any[];
   seasons: { season: number; name: string; rank: number; xp: number; level: number }[];
 };
-type TabId = "history" | "inv" | "role" | "coupon" | "inbox";
+type TabId = "xp" | "point" | "purchase" | "inv" | "role" | "coupon" | "inbox";
 type Tone = "ok" | "warn" | "bad" | "info" | "neutral" | "ink";
 
 const LIST_LIMIT = 50; // API 가 목록마다 최근 50건까지 준다
-// 📌 count — 탭 개수 자리(넓은 화면에서만)
-//    fixed: 2자리 폭을 늘 잡는다 — 늦게 읽는 탭(인벤토리 · 역할)은 개수가 떠도, 50건 상한 탭은 자릿수가 바뀌어도 이름이 밀리지 않는다
-//    fit: 숫자만큼 — 알림·문의·지원(최대 150). 상세와 함께 처음부터 있다
-//    none: 개수 없음(내역 — 원장은 쪽 단위)
-const TABS: { id: TabId; l: string; count: "fixed" | "fit" | "none" }[] = [
-  { id: "history", l: "내역", count: "none" },
-  { id: "inv", l: "인벤토리", count: "fixed" },
-  { id: "role", l: "역할", count: "fixed" },
-  { id: "coupon", l: "쿠폰", count: "fixed" },
-  { id: "inbox", l: "알림·문의·지원", count: "fit" },
+// 📌 탭 개수 자리
+//    slot 2: 2자리 폭을 늘 잡는다 — 늦게 읽는 탭(인벤토리 · 역할)은 개수가 떠도, 50건 상한 탭은 자릿수가 바뀌어도 이름이 밀리지 않는다
+//    slot 없음: 숫자만큼 — 알림함(최대 150, 맨 끝 탭이라 옆이 밀리지 않는다). 상세와 함께 처음부터 있다 · 내역은 개수 없음(원장은 쪽 단위)
+//    📌 2026-11-14 밑줄 탭 한 줄(UnderlineTabs) · 「알림·문의·지원」 → 「알림함」(안의 알림 / 문의 / 지원서 묶음은 그대로)
+//    📌 2026-11-14 시안 2 — 「내역」 안 글자 탭(XP · 빙옥 · 구매 · 지급 대기)을 한 줄로 펼쳤다. 지급 대기는 그 재화 탭 맨 위(있을 때만). 예전 주소 ?tab=history 는 XP 로
+const TABS: { id: TabId; l: string; slot?: number }[] = [
+  { id: "xp", l: "XP" },
+  { id: "point", l: "빙옥" },
+  { id: "purchase", l: "구매" }, // 개수 없음 — 서버가 최근 50건까지만 줘서 50건 넘는 사람도 「50」이 된다(XP · 빙옥처럼 비운다, 폰 한 줄 자리도 된다)
+  { id: "inv", l: "인벤토리", slot: 2 },
+  { id: "role", l: "역할", slot: 2 },
+  { id: "coupon", l: "쿠폰", slot: 2 },
+  { id: "inbox", l: "알림함" },
 ];
 const isTabId = (v: string | null): v is TabId => !!v && TABS.some((t) => t.id === v);
 // 📌 역할 탭 — 디스코드에서 지금 가진 역할(app/api/admin/users/roles). 레벨 보상 · 디스코드 관리 역할은 뗄 수 없다
@@ -184,7 +251,7 @@ const PAYOUT_STATUS: Record<string, { l: string; t: Tone }> = {
 };
 const PAYOUT_SOURCE: Record<string, string> = {
   referral: "초대", code: "코드", manual: "수동 지급", pass: "시즌 패스", quest: "퀘스트", shop: "상점",
-  supporter: "서포터즈", level: "레벨", item: "아이템", admin: "운영진", etc: "기타", "role-refund": "역할 환불",
+  supporter: "서포터즈", level: "레벨", item: "아이템", admin: "운영진", etc: "기타", "role-refund": "역할 환불", achievement: "업적",
 };
 const ITEM_TYPE: Record<string, string> = { role: "역할", perk: "혜택", item: "아이템", cosmetic: "꾸미기", physical: "실물" };
 const NOTI_TONE: Record<string, Tone> = { 경고: "bad", 제재: "warn", 안내: "info", 축하: "ok", 일반: "neutral" };
@@ -195,18 +262,127 @@ const fmt = (d: any) =>
   d ? new Date(d).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", year: "2-digit", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }) : "";
 const cur = (c: string) => (c === "point" ? "빙옥" : "XP");
 const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toLocaleString()}`;
-const joinMeta = (parts: any[]) => parts.filter(Boolean).join(" · ");
+// 📌 2026-11-14 메타 한 줄 — 가운데 점 대신 틈(8px)으로 띄운다(시안 「11. 14. 03:47  47회」). 남는 게 없으면 null
+const joinMeta = (parts: any[]): React.ReactNode => {
+  const xs = parts.filter(Boolean);
+  return xs.length ? xs.map((p, i) => <span key={i} className={i ? "ml-2" : ""}>{p}</span>) : null;
+};
+// 📌 2026-11-14 짧은 날짜 · 상대 시각(KST) — 「11. 14.」 · 「방금」 「N분 전」 「N시간 전」 「어제」 「N일 전」(7일 안), 그 밖은 날짜
+const kstParts = (ms: number) => {
+  const d = new Date(ms + 9 * 3600e3);
+  return { M: d.getUTCMonth() + 1, D: d.getUTCDate(), w: d.getUTCDay(), hm: `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}` };
+};
+const mdDot = (ms: number) => {
+  const p = kstParts(ms);
+  return `${p.M}. ${p.D}.`;
+};
+const relTime = (v: string | null | undefined, now: number) => {
+  const t = v ? Date.parse(v) : NaN;
+  if (!Number.isFinite(t)) return "—";
+  const s = Math.max(0, now - t) / 1000;
+  if (s < 60) return "방금";
+  if (s < 3600) return `${Math.floor(s / 60)}분 전`;
+  if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
+  if (s < 2 * 86400) return "어제";
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)}일 전`;
+  return mdDot(t);
+};
+// 끝 시각 미리보기 — 11. 17.(화) 03:48
+const fmtEnd = (ms: number) => {
+  const p = kstParts(ms);
+  return `${p.M}. ${p.D}.(${"일월화수목금토"[p.w]}) ${p.hm}`;
+};
+// 마지막 출석 "2026-11-14" → 「11. 14.」
+const mdOfDate = (s: string) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || "");
+  return m ? `${Number(m[2])}. ${Number(m[3])}.` : s || "—";
+};
 
 // 숫자 뒤 단위는 옅게 — 표 머리에 이미 이름이 있어 단위가 눈에 걸리지 않게
 const Unit = ({ children }: { children: React.ReactNode }) => <span className="ml-0.5 text-[11px] font-normal text-[#a3a3a3]">{children}</span>;
 
-function LevelText({ level }: { level: number }) {
+// 📌 2026-11-14 시안 2 — withName: 레벨 옆 등급 이름(작은 회색 — 상세가 닫힌 넓은 표만)
+function LevelText({ level, withName = false }: { level: number; withName?: boolean }) {
   const t = getTier(level);
   return (
     <span className="inline-flex items-center gap-1.5 tabular-nums">
       <span aria-hidden className="w-2 h-2 rounded-full shrink-0" style={{ background: tierPaint(t) }} />
       Lv.{level}
+      {withName && <span className="ml-1 text-[12px] font-bold text-[#a3a3a3]">{t.name}</span>}
     </span>
+  );
+}
+
+// 📌 2026-11-14 표 「상태」 칸 칩 — row.flags(타임아웃 ~끝 날짜 · 차단 빨강, 음성 XP 정지 회색, XP 중단은 막는 중만 빨강) + XP 기록 없음.
+//    at: 목록을 받은 시각(그 뒤 끝난 타임아웃은 뺀다)
+function FlagChips({ r, at }: { r: Row; at: number }) {
+  const f = r.flags || {};
+  const out: React.ReactNode[] = [];
+  if (f.timeoutUntil && Date.parse(f.timeoutUntil) > at) out.push(<StatusChip key="to" tone="bad">타임아웃 ~{mdDot(Date.parse(f.timeoutUntil))}</StatusChip>);
+  if (f.banned) out.push(<StatusChip key="ban" tone="bad">차단</StatusChip>);
+  if (f.vcban) out.push(<StatusChip key="vcban" tone="warn">음성채널 제재</StatusChip>);
+  if (f.voiceOff) out.push(<StatusChip key="voice">음성 XP 정지</StatusChip>);
+  const st = f.xpStop === "active" || f.xpStop === "reserved" || f.xpStop === "ended" ? f.xpStop : null;
+  if (st) out.push(<StatusChip key="stop" tone={STOP_META[st].tone}>{STOP_META[st].chip}</StatusChip>);
+  if (r.noXp) out.push(<StatusChip key="noxp">XP 기록 없음</StatusChip>);
+  return out.length ? <span className="inline-flex flex-wrap justify-end md:justify-start gap-1">{out}</span> : null;
+}
+
+// 📌 2026-11-14 상세 맨 위 카드 옆 이름 · 값 줄 — 이름 왼쪽(회색) · 값 오른쪽(굵게). 폰은 한 단계 작게
+//    📌 시안 2 — 작은 줄(sub)은 값 아래가 아니라 값 옆(한 줄에 한 칸). 폭이 모자라면 줄을 바꿔 감싼다
+function Kv({ k, sub, children }: { k: string; sub?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-2.5 py-1.5 md:py-2 border-b border-[#f0f0f0] last:border-b-0 text-[12px] md:text-[13px]">
+      <span className="shrink-0 leading-6 font-bold text-[#8a8a8a]">{k}</span>
+      <span className="min-w-0 leading-6 text-right font-black text-[#131313] tabular-nums">
+        {children}
+        {sub && <span className="ml-2 text-[11px] font-bold text-[#8a8a8a]">{sub}</span>}
+      </span>
+    </div>
+  );
+}
+
+// 📌 2026-11-14 시안 2 — XP · 빙옥 내역 한 줄(시각 · 종류 횟수 · 금액). 폰은 시각 칸을 조금 좁게
+function LedgerLine({ at, kind, count, right, rightCls = "" }: { at: string; kind: React.ReactNode; count?: React.ReactNode; right: React.ReactNode; rightCls?: string }) {
+  return (
+    <li className="flex items-center gap-2 h-[38px] text-[12px] md:text-[13px]">
+      <span className="shrink-0 w-[88px] md:w-[100px] font-medium text-[#8a8a8a] tabular-nums">{at}</span>
+      <span className="min-w-0 flex-1 truncate font-black text-[#131313]">
+        {kind}
+        {count && <span className="ml-2 text-[11px] md:text-[12px] font-medium text-[#8a8a8a] tabular-nums">{count}</span>}
+      </span>
+      <span className={`shrink-0 text-[13px] md:text-[14px] font-black tabular-nums whitespace-nowrap ${rightCls}`}>{right}</span>
+    </li>
+  );
+}
+// 내역 줄의 시각 — 11. 14. 04:22 (KST, 연도 없이)
+const fmtLedger = (d: any) => {
+  if (!d) return "";
+  const t = new Date(new Date(d).getTime() + 9 * 3600e3);
+  if (!Number.isFinite(t.getTime())) return "";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(t.getUTCMonth() + 1)}. ${p(t.getUTCDate())}. ${p(t.getUTCHours())}:${p(t.getUTCMinutes())}`;
+};
+
+// 📌 2026-11-14 제재 창 고르기 칩(타임아웃 기간 · 중단 시작) — 테 알약, 고른 것은 먹 테 두 겹. 굵기 · 크기가 같아 골라도 움직이지 않는다
+function PickChips({ options, value, onChange }: { options: { v: string; l: string }[]; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="flex flex-wrap gap-x-4">
+      {options.map((o) => {
+        const on = value === o.v;
+        return (
+          <button
+            key={o.v}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(o.v)}
+            className={`shrink-0 h-8 text-[13px] font-extrabold leading-8 whitespace-nowrap transition-colors outline-none focus-visible:underline ${on ? "text-[#131313] shadow-[inset_0_-2px_0_#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}
+          >
+            {o.l}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -250,7 +426,6 @@ const SubHead = ({ label, n }: { label: string; n: number }) => (
 //    (완료된 지급 · 구매 차감이 다 들어 있다). 구매는 구매 기록(상태 칩 · 연장 · 사용 · 오류), 대기·실패는 아직 안 들어간 지급(Payout 대기 · 처리 중 · 실패)
 type LedgerCur = "xp" | "point";
 type Ledger = { key: string; items: any[]; loading: boolean; more: string | null };
-type HistKind = "xp" | "point" | "purchase" | "payout";
 
 // 📌 XP · 빙옥 지급/제거 — POST /api/xp/grant { target: 유저 ID, amount(제거는 음수), reason, currency: "xp" | "point" }.
 //    XP 는 봇 큐가 30초 안에 반영 · 빙옥은 바로. 제거는 서버가 보유량까지만 자른다. XP 기록(UserXp)이 없는 유저는 서버가 404
@@ -275,7 +450,7 @@ const couponOff = (c: Omit<CouponOpt, "off">, now: number) =>
 const couponShort = (c: CouponOpt) => (c.type === "flat" ? `${num(c.value)} XP` : `${num(c.value)}%`);
 const couponBenefit = (c: CouponOpt) =>
   c.type === "flat" ? `${num(c.value)} XP 할인`
-    : `${num(c.value)}% 할인${(c.maxDiscount || 0) > 0 ? ` · 최대 ${num(c.maxDiscount)}` : ""}`;
+    : `${num(c.value)}% 할인${(c.maxDiscount || 0) > 0 ? ` (최대 ${num(c.maxDiscount)})` : ""}`;
 
 // 📌 알림 발송 — POST /api/notifications { recipient: 유저 ID, type, title, content } (관리 › 알림 발송과 같은 칸).
 //    DM 핑은 서버가 늘 보낸다(응답 dmSent). 서버 오류 글은 message 가 아니라 error 에 온다
@@ -283,9 +458,83 @@ type MsgForm = { type: string; title: string; content: string };
 const EMPTY_MSG: MsgForm = { type: "안내", title: "", content: "" };
 const NOTI_TYPES = Object.keys(NOTI_TONE).map((t) => ({ v: t, l: t }));
 // 📌 제재 창 — 음성 XP 정지 · XP 획득 중단을 알약으로 고른다. 창의 단추가 곧 실행(예전 음성 정지 확인 창 대신 — 창을 열고 누르는 것이 확인)
-type SanKind = "voice" | "xpstop";
-const SAN_KINDS = [{ v: "voice", l: "음성 XP 정지" }, { v: "xpstop", l: "XP 획득 중단" }];
-const SAN_MIN_H = 380; // 가장 긴 중단 설정(알약 · 시작 · 기간 · 사유 · 종료)
+//    📌 2026-11-14 경고 · 타임아웃 · 추방 · 차단을 같은 알약 줄에(POST /api/admin/sanctions { userId, action, reason, minutes?, name, notice }).
+//       새 네 가지는 XP 기록이 없어도 된다(추방 · 차단 뒤엔 봇이 XP 기록을 지운다) — 음성 XP 정지 · XP 획득 중단은 예전처럼 XP 기록이 있어야 한다
+type SanKind = "voice" | "xpstop" | ModKind;
+const SAN_KINDS = [
+  { v: "voice", l: "음성 XP 정지" }, { v: "xpstop", l: "XP 획득 중단" },
+  { v: "warn", l: "경고" }, { v: "timeout", l: "타임아웃" }, { v: "kick", l: "추방" }, { v: "ban", l: "차단" },
+  { v: "vcban", l: "생성 금지" }, { v: "vcpanel", l: "조작판 금지" }, { v: "vcjoin", l: "입장 금지" },
+];
+const XP_KINDS = ["voice", "xpstop"];
+const isModKind = (k: string): k is ModKind => k === "warn" || k === "timeout" || k === "kick" || k === "ban" || isVcKind(k);
+const MOD_DONE: Record<ModKind, string> = { warn: "경고를 기록했습니다.", timeout: "타임아웃을 적용했습니다.", kick: "추방했습니다.", ban: "차단했습니다.", vcban: "음성채널 생성을 금지했습니다.", vcpanel: "음성채널 조작판을 금지했습니다.", vcjoin: "음성채널 입장을 금지했습니다." };
+// 📌 2026-11-14 시안 — 종류는 「레벨」 / 「디스코드」 두 묶음(테 네모 단추, 고른 것 먹 · 추방 · 차단은 빨강), 아래 실행 단추 글자는 종류마다
+const SAN_GROUPS: { l: string; kinds: SanKind[] }[] = [
+  { l: "레벨", kinds: ["voice", "xpstop"] },
+  { l: "디스코드", kinds: ["warn", "timeout", "kick", "ban"] },
+  // 📌 2026-11-15 운영자 「둘 다」 — 관리 › 음성채널 「생성 금지」와 같은 기록(Sanction kind vcban)
+  { l: "음성채널", kinds: ["vcban", "vcpanel", "vcjoin"] },
+];
+const SAN_LABEL = Object.fromEntries(SAN_KINDS.map((o) => [o.v, o.l])) as Record<SanKind, string>;
+const SAN_GO: Record<SanKind, string> = { voice: "정지하기", xpstop: "중단하기", warn: "경고 보내기", timeout: "타임아웃 걸기", kick: "추방하기", ban: "차단하기", vcban: "금지하기", vcpanel: "금지하기", vcjoin: "금지하기" };
+// 📌 음성채널 제재 기간 — 일(0 = 기간 없음)
+const VC_PICKS = [{ v: "1", l: "1일" }, { v: "3", l: "3일" }, { v: "7", l: "7일" }, { v: "30", l: "30일" }, { v: "0", l: "기간 없음" }];
+// 실행 단추 — 가장 긴 「타임아웃 걸기」 폭을 늘 잡아 종류를 바꿔도 단추 줄이 그대로(폰은 취소와 반씩)
+const SAN_BTN = "flex-1 md:flex-none md:w-[132px]";
+const SAN_LAB = "block mb-2 text-[12px] font-bold text-[#8a8a8a]";
+// 📌 창 본문 최소 높이 — PC 두 칸은 520(가장 긴 XP 획득 중단 설정 · 알림 미리보기 기준 추정), 폰 한 줄은 730(늘 판 끝까지 — 종류를 바꿔도 판 높이가 그대로, 넘치면 안에서 스크롤)
+// 알림 미리보기의 종류 글자 — 유저 알림함 상세(app/profile/notice/[id]/page.tsx NOTI_TYPE_STYLES)와 같은 색
+const NOTICE_TYPE_STYLE: Record<string, string> = {
+  경고: "bg-[#e91e3f]/10 text-[#e91e3f] border-[#e91e3f]/25",
+  제재: "bg-[#fdf1e3] text-[#a8763a] border-[#f0dcc0]",
+};
+// 📌 타임아웃 — 지금부터, 디스코드 끝 28일(= 40320분, lib/discordModeration.js TIMEOUT_MAX_MIN). 고르기 + 직접(분 · 시간 · 일)
+const TIMEOUT_MAX_MIN = 40320;
+const TO_PICKS = [{ v: "60", l: "1시간" }, { v: "1440", l: "1일" }, { v: "4320", l: "3일" }, { v: "10080", l: "7일" }, { v: "40320", l: "28일" }, { v: "custom", l: "직접" }];
+const TO_UNITS = [{ v: "m", l: "분" }, { v: "h", l: "시간" }, { v: "d", l: "일" }];
+const TO_MUL: Record<string, number> = { m: 1, h: 60, d: 1440 };
+const toUnitMax = (u: string) => Math.floor(TIMEOUT_MAX_MIN / (TO_MUL[u] || 1));
+const durText = (min: number) => (min % 1440 === 0 ? `${min / 1440}일` : min % 60 === 0 ? `${min / 60}시간` : `${min}분`);
+// 📌 알림 칸(걸 때만 — 해제에는 없음) — 보내기 · 받을 곳(알림함 + DM / 알림함만) · 제목 · 본문.
+//    제목 · 본문은 종류 · 사유 · 기간으로 자동 채움(.claude/mockups/supporters/sanction-musun.cjs NOTICE 결), 한 번 고치면(edited) 그 뒤로는 자동 채움을 멈춘다
+type NoticeForm = { send: boolean; dm: boolean; title: string; content: string; edited: boolean };
+const EMPTY_NOTICE: NoticeForm = { send: true, dm: true, title: "", content: "", edited: false };
+const NOTICE_TO = [{ v: "dm", l: "알림함 + DM" }, { v: "inbox", l: "알림함만" }];
+// 알림 본문의 시각 — 11/8 03:30 (KST)
+const mdhm = (ms: number) => {
+  const d = new Date(ms + 9 * 3600e3);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+};
+// 디스코드 상태 줄의 끝 시각 — 11. 11. 03:30 (KST)
+const fmtMd = (v: string | number) => {
+  const d = new Date(new Date(v).getTime() + 9 * 3600e3);
+  return `${d.getUTCMonth() + 1}. ${d.getUTCDate()}. ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+};
+// what: 조치 줄 { 이름, 값 } — 값은 ==강조== 로 감싼다
+function autoNotice(kind: SanKind, name: string, reason: string, what: { k: string; v: string }) {
+  const why = reason.trim();
+  return {
+    title: kind === "warn" ? "운영정책 위반에 따른 경고 안내" : "이용약관 위반에 따른 제재 조치 안내",
+    content: [
+      `${name ? `${name}님` : "회원님"}의 운영정책 위반 사항을 확인하였습니다.`,
+      "",
+      "이에 운영정책에 의거하여 아래와 같이 조치합니다.",
+      "",
+      "**[__상세 조치 내용__]**",
+      ...(why ? [`**위반 사유:** ${why}`] : []),
+      `**${what.k}:** ==${what.v}==`,
+    ].join("\n"),
+  };
+}
+// 알림 결과 한 문장 — n: 응답의 notice({ inboxId, dmSent } · 보내지 않았으면 null)
+type Note = { text: string; bad: boolean };
+const NO_NOTE: Note = { text: "", bad: false };
+const noticeNote = (n: { inboxId?: string | null; dmSent?: boolean } | null | undefined, dm: boolean): Note =>
+  !n ? { text: "알림은 보내지 못했습니다.", bad: true }
+    : !n.inboxId ? { text: "알림 저장에 실패했습니다.", bad: true }
+    : dm && !n.dmSent ? { text: "알림을 저장했습니다. DM 발송 실패", bad: true }
+    : { text: "알림을 보냈습니다.", bad: false };
 // 📌 XP 획득 중단 — POST /api/admin/users/xp-stop { userId, on: true, from: "now" | ISO, days, reason } · { userId, on: false }(해제).
 //    2026-10-04 운영자 "회수 + 타임아웃 3일 + 그 뒤 5일 전체 XP 획득 중단" — 시작은 지금 · 지정 시각(KST), 기간은 일 단위. 끝나면 막기는 저절로 풀리고,
 //    기록은 [해제]로 지운다(지우기 전까지 봇은 제재 중으로 본다)
@@ -312,6 +561,17 @@ const putUrl = (patch: Record<string, string | null>) => {
   window.history.replaceState(null, "", qs ? `/admin/users?${qs}` : "/admin/users");
 };
 
+// 📌 2026-11-14 디스코드 타임아웃 끝 · 차단 — 디스코드 값(모르면 살아 있는 기록 mod 로). 타임아웃은 끝 시각이 at(상세를 받은 때)보다 뒤일 때만.
+//    상세 칸 디스코드 줄 · 목록 줄 상태 칸(조치 뒤 다시 읽은 상세로 맞춘다)이 같이 쓴다
+const liveModOf = (d: Detail | null, at: number) => {
+  const ds = d?.discord || null;
+  const mod = d?.mod || [];
+  // 📌 2026-11-15 음성채널 제재 — 디스코드 값이 아니라 기록(mod)으로만(종류마다 가장 최근 살아 있는 것)
+  const vcs = VC_KINDS.map((k) => mod.find((m) => m.kind === k && m.active)).filter(Boolean) as ModRow[];
+  if (ds && !ds.unknown) return { timeoutTil: ds.timeoutUntil && Date.parse(ds.timeoutUntil) > at ? ds.timeoutUntil : null, banned: !!ds.banned, vcs };
+  return { timeoutTil: mod.find((m) => m.kind === "timeout" && m.active)?.until || null, banned: mod.some((m) => m.kind === "ban" && m.active), vcs };
+};
+
 export default function AdminUsersPage() {
   const { isAdmin, gate } = useAdminGuard();
   const { toast, toastEl } = useToast();
@@ -319,18 +579,31 @@ export default function AdminUsersPage() {
   const spQ = (sp.get("q") || "").trim();
   const spUid = (sp.get("userId") || "").trim();
   const tq = sp.get("tab");
-  const tab: TabId = isTabId(tq) ? tq : "history";
-  const setTab = (t: TabId) => putUrl({ tab: t === "history" ? null : t });
+  const tab: TabId = isTabId(tq) ? tq : "xp";
+  const setTab = (t: TabId) => putUrl({ tab: t === "xp" ? null : t });
+  // 📌 2026-11-14 목록 정렬 · 보기 · 거르기 — 주소가 원본(loadList 가 먼저 주소를 바꾸고 읽는다)
+  const spSort = toSort(sp.get("sort"));
+  const spFilter = toFilter(sp.get("filter"));
+  const tiersKey = toTiers(sp.get("tier")).join(",");
+  const spAct = toAct(sp.get("act"));
+  const spPass = toPass(sp.get("pass"));
+  const look: Look = useMemo(
+    () => ({ q: spQ, sort: spSort, filter: spFilter, tiers: tiersKey ? tiersKey.split(",") : [], act: spAct, pass: spPass }),
+    [spQ, spSort, spFilter, tiersKey, spAct, spPass],
+  );
+  const wide = useMedia("(min-width: 768px)"); // 폰은 정렬을 거르기 판 맨 위에(PC 는 표 열 머리)
 
   const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [results, setResults] = useState<Row[] | null>(null); // null = 아직 찾지 않음
-  const searchedRef = useRef(""); // 마지막으로 찾은 검색어 — 주소 따라가기가 같은 검색을 다시 하지 않게
+  const [list, setList] = useState<ListState | null>(null); // null = 아직 못 읽음
+  const [totals, setTotals] = useState<Totals>({ scope: "", all: null, sanctioned: null });
+  const [listBusy, setListBusy] = useState(true); // 첫 목록은 들어오자마자 읽는다 — 읽기 전 한 번 「다시 시도」가 비치지 않게
+  const listKeyRef = useRef<string | null>(null); // 마지막으로 읽은 목록(검색어 · 정렬 · 보기) — 주소 따라가기가 같은 목록을 다시 읽지 않게
+  const listReqRef = useRef(0); // 늦게 온 이전 목록 응답을 버린다
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [detailAt, setDetailAt] = useState(0); // 상세를 받은 시각 — 디스코드 타임아웃이 아직 걸려 있나 가른다(그리는 중에 시계를 읽지 않게)
   const [detailErr, setDetailErr] = useState("");
-  const [histKind, setHistKind] = useState<HistKind>("xp");
   const [ledger, setLedger] = useState<Ledger | null>(null); // key = "<userId>:<currency>"
   const reqRef = useRef(0); // 빠르게 다른 줄을 누르면 늦게 온 이전 응답을 버린다
   const [spendBusy, setSpendBusy] = useState(""); // 1개 사용 중인 묶음 키
@@ -362,43 +635,73 @@ export default function AdminUsersPage() {
       if (my !== reqRef.current) return;
       if (!r.ok || !d?.success) throw new Error(d?.error || "불러오지 못했습니다.");
       setDetail(d.data);
+      setDetailAt(Date.now());
     } catch (e: any) {
       if (my === reqRef.current) setDetailErr(e?.message || "불러오지 못했습니다.");
     }
   }, []);
 
-  const runSearch = useCallback(async (term: string, keepUser: string | null = null) => {
-    const t = term.trim();
-    if (!t) return;
-    searchedRef.current = t;
-    setSearching(true);
+  // 📌 2026-11-14 목록 — GET /api/admin/users?list=1&sort=&filter=&page=(&q=) → { data, total, page, hasMore }(50명씩).
+  //    첫 쪽(page 0)은 갈아 끼우고 더 보기는 이어 붙인다(같은 사람은 한 번). 주소(q · sort · filter)를 먼저 바꿔 주소 따라가기가 같은 목록을 다시 읽지 않게 한다
+  //    검색어로 한 명만 나오면 바로 연다(주소로 연 유저는 그대로 두고, 이미 열려 있는 그 유저면 다시 읽지 않는다 — 예전 검색과 같다)
+  //    📌 2026-11-14 시안 2 — 거르기(tier · act · pass)도 주소 · 요청에 싣는다
+  const loadList = useCallback(async (lk: Look, page: number, keepUser: string | null = null) => {
+    const { q, sort, filter } = lk;
+    const key = listKeyOf(lk);
+    listKeyRef.current = key;
+    const my = ++listReqRef.current;
+    if (page === 0) {
+      putUrl({
+        q: q || null, sort: sort === "xp" ? null : sort, filter: filter === "all" ? null : filter,
+        tier: lk.tiers.join(",") || null, act: lk.act || null, pass: lk.pass || null,
+      });
+    }
+    setListBusy(true);
     try {
-      const r = await fetch(`/api/admin/users?q=${encodeURIComponent(t)}`, { cache: "no-store" });
-      const d = await r.json();
-      if (!r.ok || !d?.success) throw new Error(d?.error || "검색에 실패했습니다.");
+      const p = new URLSearchParams({ list: "1", sort, filter, page: String(page) });
+      if (q) p.set("q", q);
+      if (lk.tiers.length) p.set("tier", lk.tiers.join(","));
+      if (lk.act) p.set("act", lk.act);
+      if (lk.pass) p.set("pass", lk.pass);
+      const r = await fetch(`/api/admin/users?${p.toString()}`, { cache: "no-store" });
+      const d = await r.json().catch(() => null);
+      if (my !== listReqRef.current) return;
+      if (!r.ok || !d?.success) throw new Error(d?.error || "목록을 불러오지 못했습니다.");
       const rows: Row[] = Array.isArray(d.data) ? d.data : [];
-      setResults(rows);
-      // 한 명만 나오면 바로 연다 (주소로 연 유저는 그대로 두고, 이미 열려 있는 그 유저면 다시 읽지 않는다)
-      const single = !keepUser && rows.length === 1 && rows[0].userId !== selectedRef.current ? rows[0].userId : null;
-      if (single) openUser(single);
-      putUrl({ q: t, userId: keepUser || single || selectedRef.current });
+      const total = Math.max(0, Number(d.total) || 0);
+      const at = Date.now();
+      setList((prev) => {
+        const base = page > 0 && prev?.key === key ? prev.rows : [];
+        const seen = new Set(base.map((x) => x.userId));
+        return { key, rows: [...base, ...rows.filter((x) => !seen.has(x.userId))], total, page, hasMore: !!d.hasMore, at };
+      });
+      // 📌 2026-11-14 보기 알약의 수 — 같은 검색어 · 거르기면 다른 보기의 수는 그대로 두고, 바뀌면 다른 보기는 비운다
+      const scope = scopeOf(lk);
+      setTotals((prev) => ({ ...(prev.scope === scope ? prev : { scope, all: null, sanctioned: null }), [filter]: total }));
+      if (page === 0 && q) {
+        const single = !keepUser && rows.length === 1 && rows[0].userId !== selectedRef.current ? rows[0].userId : null;
+        if (single) {
+          openUser(single);
+          putUrl({ userId: single });
+        }
+      }
     } catch (e: any) {
-      toast(e?.message || "검색에 실패했습니다.", true);
+      if (my === listReqRef.current) toast(e?.message || "목록을 불러오지 못했습니다.", true);
     } finally {
-      setSearching(false);
+      if (my === listReqRef.current) setListBusy(false);
     }
   }, [toast, openUser]);
 
-  // 📌 주소의 ?q= · ?userId= 를 따라간다 — 처음 열 때, 그리고 이미 열린 화면에서 기능 검색이 주소를 바꿀 때(router.push).
-  //    화면이 스스로 맞춘 주소(putUrl)는 지금 값과 같아 아무것도 하지 않는다
+  // 📌 주소의 ?q= · ?sort= · ?filter= · ?userId= 를 따라간다 — 처음 열 때(검색어 없으면 전체 목록), 그리고 이미 열린 화면에서 기능 검색이 주소를 바꿀 때(router.push).
+  //    화면이 스스로 맞춘 주소(putUrl)는 지금 목록과 같아 아무것도 하지 않는다
   useEffect(() => {
     if (!isAdmin) return;
     if (spUid && spUid !== selectedRef.current) openUser(spUid);
-    if (spQ && spQ !== searchedRef.current) {
-      setQuery(spQ);
-      runSearch(spQ, spUid || null);
+    if (listKeyOf(look) !== listKeyRef.current) {
+      setQuery(look.q);
+      loadList(look, 0, spUid || null);
     }
-  }, [isAdmin, spQ, spUid, openUser, runSearch]);
+  }, [isAdmin, look, spUid, openUser, loadList]);
 
   // 역할 회수
   const [roleRevoke, setRoleRevoke] = useState<HeldRole | null>(null);
@@ -456,10 +759,10 @@ export default function AdminUsersPage() {
     }
   }, []);
 
-  // 내역 탭의 XP · 빙옥을 열 때 · 유저나 재화를 바꿀 때 첫 쪽을 읽는다
-  const ledgerCur: LedgerCur | null = histKind === "xp" || histKind === "point" ? histKind : null;
+  // XP · 빙옥 탭을 열 때 · 유저나 재화를 바꿀 때 첫 쪽을 읽는다
+  const ledgerCur: LedgerCur | null = tab === "xp" || tab === "point" ? tab : null;
   useEffect(() => {
-    if (tab !== "history" || !ledgerCur || !selectedId || ledger?.key === `${selectedId}:${ledgerCur}`) return;
+    if (!ledgerCur || !selectedId || ledger?.key === `${selectedId}:${ledgerCur}`) return;
     loadLedger(selectedId, ledgerCur, null);
   }, [tab, selectedId, ledgerCur, ledger?.key, loadLedger]);
 
@@ -491,9 +794,13 @@ export default function AdminUsersPage() {
       if (my !== reqRef.current || selectedRef.current !== id) return;
       if (r.ok && d?.success) {
         setDetail(d.data);
-        // 검색 결과 표의 같은 줄도 — 환불로 바뀐 XP · 빙옥 · 레벨이 옆 요약과 같게
+        setDetailAt(Date.now());
+        // 목록 표의 같은 줄도 — 환불로 바뀐 XP · 빙옥 · 레벨이 옆 요약과 같게
+        //    📌 2026-11-14 상태 칸 칩(flags)도 — 제재 · 해제 뒤 다시 읽은 상세로(XP 기록이 지워졌으면 숫자는 그대로 두고 칩만)
         const su: UserSum | null = d.data?.user || null;
-        if (su) setResults((rs) => (rs ? rs.map((x) => (x.userId === id ? { ...x, xp: su.xp, point: su.point, level: su.level } : x)) : rs));
+        const lm = liveModOf(d.data, Date.now());
+        const flags: RowFlags = { voiceOff: !!su?.voiceXpOff, xpStop: normStop(su?.xpStop)?.status ?? null, timeoutUntil: lm.timeoutTil, banned: lm.banned };
+        setList((ls) => (ls ? { ...ls, rows: ls.rows.map((x) => (x.userId === id ? { ...x, ...(su ? { xp: su.xp, point: su.point, level: su.level, noXp: false } : {}), flags } : x)) } : ls));
       }
     } catch {
       // 보던 상세를 그대로 둔다
@@ -533,7 +840,7 @@ export default function AdminUsersPage() {
         purchases: usedId ? prev.purchases.map((p: any) => (String(p._id) === usedId ? { ...p, consumedAt: new Date().toISOString() } : p)) : prev.purchases,
       } : prev));
       if (r.ok && d?.success) {
-        toast(`${s.name} 1개를 사용했습니다 · 남은 수량 ${Number(d.data.left) || 0}개`);
+        toast(`${s.name} 1개를 사용했습니다. 남은 수량 ${Number(d.data.left) || 0}개`);
         reloadInv(userId);
       } else toast(d?.message || "처리에 실패했습니다.", true);
     } catch {
@@ -588,6 +895,11 @@ export default function AdminUsersPage() {
     if (!actBusy) setAct(null);
   }, [actBusy]);
   const hasXp = !!detail?.user;
+  // 목록 줄 · 상세 이름(서버 별명 → 계정 이름) — 상세 칸 머리 · 창 이름 · 알림 본문 · 제재 기록 이름(name)이 같이 쓴다
+  const listRows = list?.rows || [];
+  const row = listRows.find((r) => r.userId === selectedId) || null;
+  const u = detail?.user || null;
+  const paneTitle = u?.displayName || u?.username || row?.displayName || row?.username || selectedId || "";
 
   // ── 지급 창 — XP · 빙옥 · 쿠폰 · 아이템. 창은 페이지 끝에서 그린다 ──
   const [giveKind, setGiveKind] = useState<GiveKind>("xp");
@@ -714,7 +1026,7 @@ export default function AdminUsersPage() {
     const id = selectedId;
     if (!id || !grantReady || !grantPick) return;
     const reason = grantForm.reason.trim();
-    if (TOOL_NOTE_RE.test(reason)) return toast("'역할 이전' · '역할 환불' · '역할 정리'로 시작하는 사유는 쓸 수 없습니다.", true);
+    if (TOOL_NOTE_RE.test(reason)) return toast("'역할 이전', '역할 환불', '역할 정리'로 시작하는 사유는 쓸 수 없습니다.", true);
     setActBusy(true);
     try {
       const r = await fetch("/api/admin/items/grant", {
@@ -777,9 +1089,9 @@ export default function AdminUsersPage() {
       if (r.ok && d?.success) {
         // 알림함 저장은 됐는데 DM 만 실패할 수 있다 — 어디까지 갔는지 알린다
         if (d.dmSent) toast("알림을 발송했습니다.");
-        else toast("알림을 저장했습니다 · DM 발송 실패", true);
+        else toast("알림을 저장했습니다. DM 발송 실패", true);
         setAct(null);
-        refreshDetail(id); // 알림·문의·지원 탭
+        refreshDetail(id); // 알림함 탭
       } else toast(d?.error || d?.message || "발송에 실패했습니다.", true);
     } catch {
       toast("서버와 통신 중 오류가 발생했습니다.", true);
@@ -788,16 +1100,87 @@ export default function AdminUsersPage() {
     }
   };
 
-  // ── 제재 창 — 음성 XP 정지 · XP 획득 중단 ──
+  // ── 제재 창 — 음성 XP 정지 · XP 획득 중단 · 경고 · 타임아웃 · 추방 · 차단 ──
   //    sanBusy: 도는 단추 — 그 단추 글자만 "처리 중…"으로(폭 고정)
   const voiceOff = !!detail?.user?.voiceXpOff;
   const xpStopNow = normStop(detail?.user?.xpStop);
   const [sanKind, setSanKind] = useState<SanKind>("voice");
   const [sanBusy, setSanBusy] = useState(false);
-  // 📌 음성 XP 정지 · 해제 — POST /api/admin/users/voice-stop { userId, off }
+  // 📌 2026-11-14 디스코드 상태(detail.discord) — 모르면(unknown) 막지 않는다(서버가 조치 전에 다시 확인한다).
+  //    타임아웃은 끝 시각이 상세를 받은 때보다 뒤일 때만 걸린 것으로 본다. 차단은 디스코드 값, 디스코드를 못 읽었으면 살아 있는 기록(mod)으로
+  const ds = detail?.discord || null;
+  const { timeoutTil, banned, vcs } = liveModOf(detail, detailAt);
+  const vcNow = (k: string) => vcs.find((m) => m.kind === k) || null;
+  const inGuild = !ds || !!ds.unknown || ds.present;
+  // 사유(경고 · 타임아웃 · 추방 · 차단은 필수 1~200자 — 디스코드 감사 로그에도 같은 글, 음성 XP 정지는 알림 본문에만) · 타임아웃 기간 · 알림 칸 · 추방 · 차단 확인 창
+  const [sanReason, setSanReason] = useState("");
+  const [toPick, setToPick] = useState("60");
+  const [toNum, setToNum] = useState("");
+  const [toUnit, setToUnit] = useState("h");
+  const [vcDays, setVcDays] = useState("7"); // 음성채널 제재 기간(일, 0 = 기간 없음)
+  const [notice, setNotice] = useState<NoticeForm>(EMPTY_NOTICE);
+  const [noticeEdit, setNoticeEdit] = useState(false); // 📌 2026-11-14 알림 칸 — 미리보기(기본) ↔ 고치기(제목 · 본문 칸)
+  const [sanConfirm, setSanConfirm] = useState(false);
+  // 📌 XP 획득 중단 — 걸린 기록(지금 · 예약 · 기간 끝남)이 있으면 그 내용과 [해제], 없으면 새로 설정(바꾸려면 해제한 뒤 다시 설정)
+  //    stopClock: 창을 연 시각 — "지금" 시작의 종료 미리보기 · 지난 기간 판정에 쓴다(실제 시작은 서버가 받은 때). 타임아웃 끝 미리보기도 이 시각부터
+  const [stop, setStop] = useState<StopForm>({ start: "now", at: "", days: "", reason: "" });
+  const [stopClock, setStopClock] = useState(0);
+  const stopDays = Math.trunc(Number(stop.days));
+  const stopFrom = stop.start === "now" ? stopClock : fromKstInput(stop.at);
+  const stopEnd = stop.days.trim() !== "" && stopDays >= 1 && stopDays <= STOP_MAX_DAYS && Number.isFinite(stopFrom) ? stopFrom + stopDays * 86400000 : NaN;
+  const stopReady = !!selectedId && hasXp && !xpStopNow && Number.isFinite(stopEnd) && stopEnd > stopClock && !actBusy;
+  // 타임아웃 길이(분) — 고르기 값 또는 직접(수 × 단위), 1분 ~ 28일
+  const toCustom = toPick === "custom";
+  const toMin = toCustom ? (toNum.trim() === "" ? NaN : Math.trunc(Number(toNum)) * (TO_MUL[toUnit] || 1)) : Number(toPick);
+  const toOk = Number.isFinite(toMin) && toMin >= 1 && toMin <= TIMEOUT_MAX_MIN;
+  const toEnd = toOk ? stopClock + toMin * 60000 : NaN;
+  // 알림 자동 채움 — 종류마다 조치 줄
+  const what: { k: string; v: string } =
+    sanKind === "voice" ? { k: "조치", v: "음성 XP 정지" }
+      : sanKind === "xpstop" ? { k: "XP 획득 중단", v: Number.isFinite(stopEnd) ? `${stopDays}일(${mdhm(stopFrom)} ~ ${mdhm(stopEnd)} KST)` : "XP 획득 중단" }
+      : sanKind === "warn" ? { k: "조치", v: "경고" }
+      : sanKind === "timeout" ? { k: "계정 이용 제한", v: toOk ? `TIME OUT ${durText(toMin)}(${mdhm(stopClock)} ~ ${mdhm(toEnd)} KST)` : "TIME OUT" }
+      : sanKind === "kick" ? { k: "조치", v: "서버 추방" }
+      : isVcKind(sanKind) ? { k: `음성채널 ${SAN_LABEL[sanKind]}`, v: vcDays === "0" ? "기간 없음" : `${vcDays}일(${mdhm(stopClock)} ~ ${mdhm(stopClock + Number(vcDays) * 86400000)} KST)` }
+      : { k: "조치", v: "서버 차단" };
+  // 이름을 모르면(ID 로만 연 XP 기록 없는 유저) 「회원님」
+  const auto = autoNotice(sanKind, paneTitle !== selectedId ? paneTitle : "", sanKind === "xpstop" ? stop.reason : sanReason, what);
+  const noticeTitle = notice.edited ? notice.title : auto.title;
+  const noticeContent = notice.edited ? notice.content : auto.content;
+  // 📌 2026-11-14 미리보기 종류 글자 — 서버가 보내는 알림 종류와 같다(app/api/admin/sanctions — 경고만 「경고」, 나머지 「제재」)
+  const noticeType = sanKind === "warn" ? "경고" : "제재";
+  // 한 번 고치면 지금 보이는 자동 글을 바탕으로 두고 그 뒤로는 손대지 않는다
+  const editNotice = (patch: Partial<Pick<NoticeForm, "title" | "content">>) =>
+    setNotice((n) => ({ ...n, title: n.edited ? n.title : auto.title, content: n.edited ? n.content : auto.content, ...patch, edited: true }));
+  const noticeOut = () => ({ send: notice.send, dm: notice.dm, title: noticeTitle.trim(), content: noticeContent.trim() });
+  const noticeReady = !notice.send || (!!noticeTitle.trim() && !!noticeContent.trim());
+  // 알림 칸은 걸 때만(해제 · 이미 차단된 사람에는 없음)
+  const noticeOn = (sanKind === "voice" && !voiceOff) || (sanKind === "xpstop" && !xpStopNow) || (isModKind(sanKind) && !(sanKind === "ban" && banned));
+  // 📌 새 네 가지 — 사유 필수, 타임아웃 · 추방 · 차단은 서버에 있는 사람만(서버가 다시 확인 — NOT_MEMBER)
+  const reasonOk = sanReason.trim().length >= 1;
+  const modReady = !!selectedId && !actBusy && isModKind(sanKind) && reasonOk && noticeReady
+    && (sanKind === "warn" || isVcKind(sanKind) || (inGuild && (sanKind !== "timeout" || toOk) && !(sanKind === "ban" && banned)));
+
+  // 📌 음성 XP 정지 · XP 획득 중단 뒤 알림 — POST /api/admin/sanctions { action: "notice", userId, name, notice } (기록 없이 알림만)
+  const sendNoticeAfter = async (id: string, out: ReturnType<typeof noticeOut>): Promise<Note> => {
+    if (!out.send) return NO_NOTE;
+    try {
+      const r = await fetch("/api/admin/sanctions", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "notice", userId: id, name: paneTitle, notice: out }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d?.success) return { text: "알림 발송에 실패했습니다.", bad: true };
+      return noticeNote(d.data?.notice, out.dm);
+    } catch {
+      return { text: "알림 발송에 실패했습니다.", bad: true };
+    }
+  };
+  // 📌 음성 XP 정지 · 해제 — POST /api/admin/users/voice-stop { userId, off }. 정지가 되면 알림 칸대로 알림
   const runVoice = async (off: boolean) => {
     const id = selectedId;
-    if (!id || !hasXp || actBusy) return;
+    if (!id || !hasXp || actBusy || (off && !noticeReady)) return;
+    const out = noticeOut();
     setActBusy(true);
     setSanBusy(true);
     try {
@@ -807,7 +1190,8 @@ export default function AdminUsersPage() {
       });
       const d = await r.json().catch(() => null);
       if (r.ok && d?.success) {
-        toast(d.message || "처리했습니다.");
+        const note = off && d.data?.off ? await sendNoticeAfter(id, out) : NO_NOTE;
+        toast(`${d.message || "처리했습니다."}${note.text ? ` ${note.text}` : ""}`, note.bad);
         setAct(null);
         // 칩 · 단추는 그 자리에서 바꾸고, 상세는 조용히 다시 읽는다
         const now = !!d.data?.off;
@@ -821,17 +1205,11 @@ export default function AdminUsersPage() {
       setSanBusy(false);
     }
   };
-  // 📌 XP 획득 중단 — 걸린 기록(지금 · 예약 · 기간 끝남)이 있으면 그 내용과 [해제], 없으면 새로 설정(바꾸려면 해제한 뒤 다시 설정)
-  //    stopClock: 창을 연 시각 — "지금" 시작의 종료 미리보기 · 지난 기간 판정에 쓴다(실제 시작은 서버가 받은 때)
-  const [stop, setStop] = useState<StopForm>({ start: "now", at: "", days: "", reason: "" });
-  const [stopClock, setStopClock] = useState(0);
-  const stopDays = Math.trunc(Number(stop.days));
-  const stopFrom = stop.start === "now" ? stopClock : fromKstInput(stop.at);
-  const stopEnd = stop.days.trim() !== "" && stopDays >= 1 && stopDays <= STOP_MAX_DAYS && Number.isFinite(stopFrom) ? stopFrom + stopDays * 86400000 : NaN;
-  const stopReady = !!selectedId && hasXp && !xpStopNow && Number.isFinite(stopEnd) && stopEnd > stopClock && !actBusy;
+  // XP 획득 중단 설정 · 해제 — 설정이 되면 알림 칸대로 알림
   const runStop = async (on: boolean) => {
     const id = selectedId;
-    if (!id || actBusy || (on && !stopReady)) return;
+    if (!id || actBusy || (on && (!stopReady || !noticeReady))) return;
+    const out = noticeOut();
     setActBusy(true);
     setSanBusy(true);
     try {
@@ -841,7 +1219,8 @@ export default function AdminUsersPage() {
       const r = await fetch("/api/admin/users/xp-stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const d = await r.json().catch(() => null);
       if (r.ok && d?.success) {
-        toast(d.message || "처리했습니다.");
+        const note = on ? await sendNoticeAfter(id, out) : NO_NOTE;
+        toast(`${d.message || "처리했습니다."}${note.text ? ` ${note.text}` : ""}`, note.bad);
         setAct(null);
         // 칩은 그 자리에서 바꾸고, 상세는 조용히 다시 읽는다
         const next = on ? normStop(d.data && typeof d.data === "object" ? d.data : null) : null;
@@ -855,17 +1234,97 @@ export default function AdminUsersPage() {
       setSanBusy(false);
     }
   };
+  // 📌 2026-11-14 경고 · 타임아웃 · 추방 · 차단 — POST /api/admin/sanctions { userId, action, reason, minutes?, name, notice }.
+  //    응답 data.notice({ inboxId, dmSent } · 안 보냈으면 null) — 어디까지 갔는지 함께 알린다. 실패는 error(400 · 403 서열 · 404 서버에 없음 · 502 디스코드)
+  const runMod = async () => {
+    const id = selectedId;
+    const kind = sanKind;
+    if (!id || !isModKind(kind) || !modReady) return;
+    const out = noticeOut();
+    setActBusy(true);
+    setSanBusy(true);
+    try {
+      const r = await fetch("/api/admin/sanctions", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: id, action: kind, reason: sanReason.trim(), name: paneTitle, ...(kind === "timeout" ? { minutes: toMin } : {}), ...(isVcKind(kind) ? { days: Number(vcDays) } : {}), notice: out }),
+      });
+      const d = await r.json().catch(() => null);
+      setSanConfirm(false);
+      if (r.ok && d?.success) {
+        const note = out.send ? noticeNote(d.data?.notice, out.dm) : NO_NOTE;
+        toast(`${MOD_DONE[kind]}${note.text ? ` ${note.text}` : ""}`, note.bad);
+        setAct(null);
+        // 디스코드 상태 · 제재 기록 · (추방 · 차단이면 봇이 지운) XP 기록을 조용히 다시 읽는다
+        refreshDetail(id);
+      } else {
+        // 📌 2026-11-14 추방 · 차단은 알림을 먼저 보낸다 — 조치가 실패해도 알림이 갔으면(data.notice) 함께 알리고 알림 탭을 다시 읽는다
+        const sent = !!(d?.data?.notice?.inboxId || d?.data?.notice?.dmSent);
+        toast(`${d?.error || d?.message || "처리에 실패했습니다."}${sent ? " 알림은 이미 보냈습니다." : ""}`, true);
+        if (sent) refreshDetail(id);
+      }
+    } catch {
+      setSanConfirm(false);
+      toast("서버와 통신 중 오류가 발생했습니다.", true);
+    } finally {
+      setActBusy(false);
+      setSanBusy(false);
+    }
+  };
   const openSanction = () => {
     const now = Date.now();
     setStopClock(now);
     setStop({ start: "now", at: kstInput(now), days: "", reason: "" });
-    // 중단 기록만 있으면 그쪽부터(기간이 끝난 것도 — [해제]가 바로 보이게)
-    setSanKind(xpStopNow && !voiceOff ? "xpstop" : "voice");
+    setSanReason("");
+    setToPick("60");
+    setToNum("");
+    setToUnit("h");
+    setNotice(EMPTY_NOTICE);
+    setNoticeEdit(false);
+    setSanConfirm(false);
+    // XP 기록이 없으면 경고부터(예전 두 가지는 못 고른다), 중단 기록만 있으면 그쪽부터(기간이 끝난 것도 — [해제]가 바로 보이게)
+    setSanKind(!hasXp ? "warn" : xpStopNow && !voiceOff ? "xpstop" : "voice");
     setAct("sanction");
   };
-  // Enter · Ctrl+S — 중단 설정 칸에서만(정지 · 해제는 단추로만)
+  const pickSan = (v: string) => {
+    const k = SAN_KINDS.find((o) => o.v === v)?.v as SanKind | undefined;
+    if (!k) return;
+    if (!hasXp && XP_KINDS.includes(k)) return toast("XP 기록이 없는 유저입니다.", true);
+    setSanKind(k);
+  };
+  // Enter · Ctrl+S — 중단 설정 · 새 네 가지(정지 · 해제는 단추로만). 추방 · 차단은 확인 창을 한 번 더
   const submitSanction = () => {
     if (sanKind === "xpstop" && !xpStopNow) void runStop(true);
+    else if (isModKind(sanKind) && modReady) {
+      if (sanKind === "kick" || sanKind === "ban") setSanConfirm(true);
+      else void runMod();
+    }
+  };
+
+  // 📌 2026-11-14 타임아웃 · 차단 해제(상세 디스코드 줄 · 차단된 사람의 제재 창) — POST /api/admin/sanctions { userId, action: untimeout | unban, name }, 알림 없음
+  const [lift, setLift] = useState<"timeout" | "ban" | VcKind | null>(null);
+  const [liftBusy, setLiftBusy] = useState(false);
+  const runLift = async () => {
+    const id = selectedId;
+    const k = lift;
+    if (!id || !k || liftBusy) return;
+    setLiftBusy(true);
+    try {
+      const r = await fetch("/api/admin/sanctions", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: id, action: k === "ban" ? "unban" : isVcKind(k) ? `un${k}` : "untimeout", name: paneTitle }),
+      });
+      const d = await r.json().catch(() => null);
+      if (r.ok && d?.success) {
+        toast(k === "ban" ? "차단을 해제했습니다." : isVcKind(k) ? `음성채널 ${SAN_LABEL[k]}를 해제했습니다.` : "타임아웃을 해제했습니다.");
+        setLift(null);
+        setAct(null);
+        refreshDetail(id);
+      } else toast(d?.error || d?.message || "처리에 실패했습니다.", true);
+    } catch {
+      toast("서버와 통신 중 오류가 발생했습니다.", true);
+    } finally {
+      setLiftBusy(false);
+    }
   };
 
   const closeUser = useCallback(() => {
@@ -884,73 +1343,123 @@ export default function AdminUsersPage() {
     putUrl({ userId: r.userId });
   };
 
+  // 📌 2026-11-14 시안 — 디스코드 ID 칸은 빼고(상세 머리에 있다) 「상태」 칸, 최근 활동은 상대 시각(목록을 받은 때 기준). 이름 옆 @계정 이름은 늘
+  const listAt = list?.at || 0;
+  const nameOf = (r: Row) => r.displayName || r.username || (r.noXp ? r.userId : "") || "—";
+  // 📌 2026-11-14 시안 2 — 칸 폭 고정(이름만 늘어나고 숫자는 오른쪽에 모인다) · 「상태」 칸 없애고 칩은 이름 옆 · 정렬은 열 머리(sortValue — 서버 순서와 같은 값).
+  //    상세가 열리면(목록이 좁아짐) 빙옥 칸 · 등급 이름 · XP 단위를 빼고 칸을 좁힌다. 이름 칸은 최대 폭을 잡아 긴 이름이 표를 밀지 않게(넘치면 …)
+  const paneOpen = !!selectedId;
   const columns: Column<Row>[] = [
     {
       key: "name",
       label: "이름",
-      mobile: "title",
       render: (r) => (
-        <span className="inline-flex items-center gap-2 min-w-0 max-w-full">
-          <span className="truncate font-bold">{r.displayName || r.username || "—"}</span>
-          {r.username && r.username !== r.displayName && <span className="truncate text-[12px] font-normal text-[#8a8a8a]">@{r.username}</span>}
-          {r.noXp && <StatusChip className="shrink-0">XP 기록 없음</StatusChip>}
+        <span className={`flex items-center gap-1.5 min-w-0 ${paneOpen ? "max-w-[260px]" : "max-w-[620px]"}`}>
+          <span className="truncate font-black text-[#131313]">{nameOf(r)}</span>
+          {r.username && <span className="min-w-0 truncate text-[12px] font-bold text-[#8a8a8a]">@{r.username}</span>}
+          <span className="shrink-0 ml-1 empty:hidden"><FlagChips r={r} at={listAt} /></span>
         </span>
       ),
     },
-    { key: "id", label: "디스코드 ID", render: (r) => <span className="tabular-nums text-[#5a5a5a]">{r.userId}</span> },
-    { key: "level", label: "레벨", align: "right", render: (r) => (r.noXp ? "—" : <LevelText level={r.level} />) },
-    { key: "xp", label: "XP", align: "right", render: (r) => (r.noXp ? "—" : <span className="tabular-nums">{num(r.xp)}<Unit>XP</Unit></span>) },
-    { key: "point", label: "빙옥", align: "right", render: (r) => (r.noXp ? "—" : <span className="tabular-nums">{num(r.point)}<Unit>빙옥</Unit></span>) },
+    {
+      key: "level", label: "레벨", className: paneOpen ? "w-[92px]" : "w-[200px]",
+      sortValue: (r) => (r.noXp ? null : r.level),
+      render: (r) => (r.noXp ? "—" : <span className="font-bold"><LevelText level={r.level} withName={!paneOpen} /></span>),
+    },
+    {
+      key: "xp", label: "XP", align: "right", className: paneOpen ? "w-[124px]" : "w-[170px]",
+      sortValue: (r) => (r.noXp ? null : r.xp),
+      render: (r) => (r.noXp ? "—" : <span className="font-bold tabular-nums">{num(r.xp)}{!paneOpen && <Unit>XP</Unit>}</span>),
+    },
+    ...(paneOpen ? [] : [{
+      key: "point", label: "빙옥", align: "right" as const, className: "w-[110px]",
+      sortValue: (r: Row) => (r.noXp ? null : r.point),
+      render: (r: Row) => (r.noXp ? "—" : <span className="font-bold tabular-nums">{num(r.point)}</span>),
+    }]),
+    {
+      key: "active", label: "최근 활동", align: "right", className: paneOpen ? "w-[96px]" : "w-[130px]",
+      sortValue: (r) => Date.parse(r.activeAt || "") || null,
+      render: (r) => <span className="tabular-nums text-[#8a8a8a]">{relTime(r.activeAt, listAt)}</span>,
+    },
   ];
+  // 📌 2026-11-14 거르기 — 고르면 바로 다시 읽는다(첫 쪽부터). 등급은 여럿(등급 차례로 맞춘다), 최근 활동 · 패스는 하나(다시 누르면 끔)
+  const setLook = (patch: Partial<Look>) => {
+    sfxTick();
+    loadList({ ...look, ...patch }, 0);
+  };
+  const lookCount = look.tiers.length + (look.act ? 1 : 0) + (look.pass ? 1 : 0);
+  const clearLook = () => setLook({ tiers: [], act: "", pass: "" });
+  const toggleTier = (k: string) => setLook({ tiers: toTiers((look.tiers.includes(k) ? look.tiers.filter((x) => x !== k) : [...look.tiers, k]).join(",")) });
+  const activeFilters = [
+    ...look.tiers.map((k) => ({ key: `tier:${k}`, label: TIER_OPTS.find((o) => o.v === k)?.l || k, onRemove: () => toggleTier(k) })),
+    ...(look.act ? [{ key: "act", label: ACT_OPTS.find((o) => o.v === look.act)?.l || look.act, onRemove: () => setLook({ act: "" }) }] : []),
+    ...(look.pass ? [{ key: "pass", label: `패스 ${PASS_OPTS.find((o) => o.v === look.pass)?.l || look.pass}`, onRemove: () => setLook({ pass: "" }) }] : []),
+  ];
+  const emptyText = spQ ? "검색 결과가 없습니다." : lookCount ? "조건에 맞는 유저가 없습니다." : spFilter === "sanctioned" ? "제재 중인 유저가 없습니다." : "유저가 없습니다.";
 
   // ── 상세 칸 ──
-  const row = results?.find((r) => r.userId === selectedId) || null;
-  const u = detail?.user || null;
-  const paneTitle = u?.displayName || u?.username || row?.displayName || row?.username || selectedId || "";
+  // 📌 2026-11-14 ‹ › — 불러온 목록 안에서 넘긴다(목록에 없는 유저를 주소로 열었으면 「–」, › 는 첫 줄로)
+  const navIndex = selectedId ? listRows.findIndex((r) => r.userId === selectedId) : -1;
+  const nav: PaneNav | undefined = listRows.length
+    ? {
+        index: navIndex,
+        total: listRows.length,
+        onPrev: () => { if (navIndex > 0) pickRow(listRows[navIndex - 1]); },
+        onNext: () => { if (navIndex < listRows.length - 1) pickRow(listRows[navIndex + 1]); },
+      }
+    : undefined;
   const paneUsername = u?.username || row?.username || "";
-  const tier = getTier(u?.level || 0);
+  // 📌 2026-11-14 프로필 카드의 사람 — 대시보드 카드와 같은 값(진행은 lib/leveling 누적 XP, 오늘 획득은 모름 「—」)
+  const profile = detail?.profile || null;
+  const who: Who | null = profile
+    ? (() => {
+        const lv = Math.max(0, Math.floor(Number(u?.level) || 0));
+        const xp = Number(u?.xp) || 0;
+        const base = getCumulativeXpByLevel(lv);
+        const nextCum = getCumulativeXpByLevel(lv + 1);
+        return {
+          name: paneTitle, image: profile.avatarUrl || "", level: lv, rank: Number(profile.rank) || 0, total: Number(profile.total) || 0, xp,
+          cur: Math.max(0, xp - base), req: Math.max(1, nextCum - base), need: Math.max(0, nextCum - xp),
+          attendCount: u?.attendCount || 0, voiceSeconds: u?.voiceSeconds || 0, badges: Array.isArray(profile.badges) ? profile.badges : [], today: null,
+        };
+      })()
+    : null;
+  const warnCount = (detail?.mod || []).filter((m) => m.kind === "warn").length;
   const counts: Record<TabId, number | null> = {
-    history: null, // 원장은 쪽 단위라 개수를 달지 않는다
+    xp: null, // 원장은 쪽 단위라 개수를 달지 않는다
+    point: null,
+    purchase: null,
     inv: invMine ? invMine.items.length : null,
     role: roleState && roleState.key === selectedId && !roleState.loading ? roleState.roles.length : null,
     coupon: detail ? detail.coupons.length : null,
     inbox: detail ? detail.notifications.length + detail.inquiries.length + detail.applies.length : null,
   };
 
-  const summary: { l: string; v: string; s?: React.ReactNode }[] = u
-    ? [
-        { l: "XP", v: num(u.xp) },
-        { l: "빙옥", v: num(u.point) },
-        { l: "레벨", v: `Lv.${u.level}`, s: <span style={tierText(tier)}>{tier.name}</span> },
-        { l: "강화", v: `${u.chatEnhance} · ${u.voiceEnhance}`, s: "채팅 · 음성" },
-        {
-          l: "패스",
-          // 서버 부스터는 사지 않아도 프리미엄이 열린다 — 구매 해금과 나눠 보인다
-          v: !u.pass.current ? "—"
-            : u.pass.premiumBy === "booster" ? "부스터 해금"
-            : u.pass.unlocked ? "해금"
-            : u.pass.boosterUnknown ? "확인 불가"
-            : "미해금",
-          s: u.pass.current ? `시즌 XP ${num(u.pass.seasonXp)} · 수령 ${u.pass.claimed}` : u.pass.season ? `시즌 ${u.pass.season} 기록` : "기록 없음",
-        },
-        { l: "출석", v: `${num(u.attendCount)}일`, s: `연속 ${u.attendStreak} · 최고 ${u.attendBestStreak}` },
-      ]
-    : [];
+  // 📌 2026-11-14 예전 요약 칸(XP · 빙옥 · 레벨 · 강화 · 패스 · 출석)은 뺐다 — XP · 레벨은 카드 · 목록에, 나머지는 카드 옆 줄(Kv)로.
+  //    패스: 서버 부스터는 사지 않아도 프리미엄이 열린다 — 구매 해금과 나눠 보인다
+  const passText = !u ? "—"
+    : !u.pass.current ? "—"
+    : u.pass.premiumBy === "booster" ? "부스터 해금"
+    : u.pass.unlocked ? "해금"
+    : u.pass.boosterUnknown ? "확인 불가"
+    : "미해금";
+  // 제재 줄 칩 — 레벨 쪽 제재(음성 XP 정지 · XP 획득 중단). 디스코드 타임아웃 · 차단은 디스코드 줄에 [해제]와 함께
+  const sanChips: React.ReactNode[] = [
+    ...(u?.voiceXpOff ? [<StatusChip key="voice">음성 XP 정지</StatusChip>] : []),
+    ...(xpStopNow ? [<StatusChip key="stop" tone={STOP_META[xpStopNow.status].tone}>{STOP_META[xpStopNow.status].chip}</StatusChip>] : []),
+    ...vcs.flatMap((m) => [
+      <StatusChip key={m.kind} tone="warn">음성채널 {SAN_LABEL[m.kind as VcKind]}{m.until ? ` ~${fmtMd(m.until)}` : ""}</StatusChip>,
+      <Btn key={`${m.kind}-lift`} variant="ghost" size="sm" className="!h-6 !px-2" onClick={() => setLift(m.kind as VcKind)}>해제</Btn>,
+    ]),
+  ];
+  const liftBtn = (k: "timeout" | "ban") => (
+    <Btn variant="ghost" size="sm" className="!h-6 !px-2" onClick={() => setLift(k)}>해제</Btn>
+  );
 
   const tabBody = (() => {
     if (!detail) return null;
-    if (tab === "history") {
-      // 대기·실패 — 아직 지갑에 안 들어간 지급(완료된 지급은 원장에 있다)
-      const waiting = detail.payouts.filter((p) => p?.status !== "paid");
-      const opts = [
-        { v: "xp", l: "XP" },
-        { v: "point", l: "빙옥" },
-        { v: "purchase", l: "구매" },
-        { v: "payout", l: "대기·실패", ...(waiting.length ? { n: waiting.length } : {}) },
-      ];
-      let body: React.ReactNode;
-      if (histKind === "purchase") {
-        body = (
+    if (tab === "purchase") {
+      return (
           <List items={detail.purchases} empty="구매 없음">
             {detail.purchases.map((p: any) => {
               const st = PURCHASE_STATUS[p.status] || { l: p.status || "—", t: "neutral" as Tone };
@@ -982,10 +1491,16 @@ export default function AdminUsersPage() {
               );
             })}
           </List>
-        );
-      } else if (histKind === "payout") {
-        body = (
-          <List items={waiting} empty="대기 · 실패 없음">
+      );
+    }
+    if (tab === "xp" || tab === "point") {
+      // 📌 2026-11-14 시안 2 — 지급 대기(예전 「대기·실패」 · 「지급 대기」 글자 탭): 아직 지갑에 안 들어간 이 재화의 지급(대기 · 처리 중 · 실패).
+      //    있을 때만 맨 위에(완료된 지급은 원장에 있다). 재화가 빙옥이 아니면 XP 쪽
+      const waiting = detail.payouts.filter((p) => p?.status !== "paid" && (p?.currency === "point" ? "point" : "xp") === tab);
+      const waitBlock = waiting.length > 0 && (
+        <div className="mb-3">
+          <SubHead label="지급 대기" n={waiting.length} />
+          <List items={waiting} compact capped={false}>
             {waiting.map((p: any) => {
               const st = PAYOUT_STATUS[p.status] || { l: p.status || "—", t: "neutral" as Tone };
               const amt = Number(p.amount) || 0;
@@ -1002,40 +1517,39 @@ export default function AdminUsersPage() {
               );
             })}
           </List>
-        );
-      } else {
-        // XP · 빙옥 원장 — 50줄씩, 더 보기로 이어 받는다
-        const lg = ledgerCur && ledger && ledger.key === `${selectedId}:${ledgerCur}` ? ledger : null;
-        body = !lg || (lg.loading && lg.items.length === 0) ? (
-          <p className="py-10 text-center text-[13px] text-[#8a8a8a]">불러오는 중…</p>
-        ) : (
-          <>
-            <List items={lg.items} empty="내역 없음" capped={false}>
-              {lg.items.map((e: any, i: number) => {
-                const amt = Number(e?.amount) || 0;
-                return (
-                  <Line
-                    key={`${e?.kind || ""}:${e?.at || ""}:${i}`}
-                    title={e?.label || "—"}
-                    meta={joinMeta([fmt(e?.at), e?.count > 1 && `${num(e.count)}회`])}
-                    right={<>{signed(amt)}<Unit>{cur(e?.currency || ledgerCur || "xp")}</Unit></>}
-                    rightCls={amt < 0 ? "text-[#d01634]" : ""}
-                  />
-                );
-              })}
-            </List>
-            {lg.more && (
-              <div className="pt-3 flex justify-center">
-                <Btn variant="secondary" size="sm" disabled={lg.loading} onClick={() => selectedId && ledgerCur && loadLedger(selectedId, ledgerCur, lg.more)}>더 보기</Btn>
-              </div>
-            )}
-          </>
-        );
-      }
+        </div>
+      );
+      // XP · 빙옥 원장 — 50줄씩, 더 보기로 이어 받는다. 📌 시안 2 — 한 건 한 줄(LedgerLine: 시각 · 종류 횟수 · 금액)
+      const lg = ledgerCur && ledger && ledger.key === `${selectedId}:${ledgerCur}` ? ledger : null;
       return (
         <>
-          <Segmented options={opts} value={histKind} onChange={(v) => setHistKind(v as HistKind)} className="mb-3" />
-          {body}
+          {waitBlock}
+          {!lg || (lg.loading && lg.items.length === 0) ? (
+            <p className="py-10 text-center text-[13px] text-[#8a8a8a]">불러오는 중…</p>
+          ) : (
+            <>
+              <List items={lg.items} empty="내역 없음" capped={false}>
+                {lg.items.map((e: any, i: number) => {
+                  const amt = Number(e?.amount) || 0;
+                  return (
+                    <LedgerLine
+                      key={`${e?.kind || ""}:${e?.at || ""}:${i}`}
+                      at={fmtLedger(e?.at)}
+                      kind={e?.label || "—"}
+                      count={e?.count > 1 ? `${num(e.count)}회` : undefined}
+                      right={<>{signed(amt)}<Unit>{cur(e?.currency || ledgerCur || "xp")}</Unit></>}
+                      rightCls={amt < 0 ? "text-[#d01634]" : ""}
+                    />
+                  );
+                })}
+              </List>
+              {lg.more && (
+                <div className="pt-3 flex justify-center">
+                  <Btn variant="secondary" size="sm" disabled={lg.loading} onClick={() => selectedId && ledgerCur && loadLedger(selectedId, ledgerCur, lg.more)}>더 보기</Btn>
+                </div>
+              )}
+            </>
+          )}
         </>
       );
     }
@@ -1215,7 +1729,7 @@ export default function AdminUsersPage() {
               <span className="min-w-0 flex-1 truncate text-[14px] font-bold">{r.name}</span>
               {r.rewardLevel != null && <StatusChip className="shrink-0">레벨 보상 Lv.{r.rewardLevel}</StatusChip>}
               {r.managed && <StatusChip className="shrink-0">디스코드 관리</StatusChip>}
-              {r.item && <StatusChip tone="info" className="shrink-0 max-w-[40%] truncate">보유 · {r.item}</StatusChip>}
+              {r.item && <StatusChip tone="info" className="shrink-0 max-w-[40%] truncate">보유 {r.item}</StatusChip>}
               <Btn variant="secondary" size="sm" className="shrink-0" disabled={locked || roleBusy} onClick={() => setRoleRevoke(r)}>회수</Btn>
             </li>
           );
@@ -1225,49 +1739,158 @@ export default function AdminUsersPage() {
   })();
 
   const noXpTitle = detail && !hasXp ? "XP 기록 없음" : undefined;
+  const listNow = listKeyOf(look);
 
   return (
     <AdminPage section="운영" title="유저 조회">
-      {/* 검색 한 줄 — 모바일도 입력칸 옆에 단추 (줄바꿈 없이) */}
-      <form onSubmit={(e) => { e.preventDefault(); runSearch(query); }} className="flex items-center gap-2 mb-4">
-        <SearchInput value={query} onChange={setQuery} placeholder="이름 · 디스코드 ID" className="flex-1 min-w-0 sm:flex-none" />
-        <Btn type="submit" disabled={searching || !query.trim()}>검색</Btn>
-      </form>
+      {/* 📌 2026-11-14 도구 줄 한 줄 — 검색(이름 · ID 로 거르기 · Enter, 지우면 전체 목록) · 거르기, 오른쪽 보기 알약(전체 N / 제재 중 N — 받은 보기만 수).
+             📌 시안 2 — 정렬 글자 탭은 표 열 머리로(폰은 거르기 판 맨 위). 상세가 열려 목록이 좁아져도 한 줄(검색 칸이 줄어든다).
+             모바일은 검색이 한 줄을 다 쓰고 그 아래 거르기 · 보기. 켠 거르기는 그 아래 검은 칩(누르면 끔) */}
+      <Toolbar
+        className="sm:flex-nowrap"
+        right={
+          <Segmented
+            options={LIST_FILTERS.map((f) => ({ ...f, n: (totals.scope === scopeOf(look) ? totals[f.v as ListFilter] : null) ?? undefined }))}
+            value={spFilter}
+            onChange={(v) => { if (v !== spFilter) loadList({ ...look, filter: toFilter(v) }, 0); }}
+          />
+        }
+      >
+        <form onSubmit={(e) => { e.preventDefault(); loadList({ ...look, q: query.trim() }, 0); }} className="w-full sm:w-auto sm:flex-1 sm:min-w-[140px] sm:max-w-[280px]">
+          <SearchInput
+            value={query}
+            onChange={(v) => {
+              setQuery(v);
+              if (!v.trim() && spQ) loadList({ ...look, q: "" }, 0);
+            }}
+            placeholder="이름 또는 디스코드 ID"
+            className="sm:!w-full"
+          />
+        </form>
+        <FilterButton count={lookCount} onClear={clearLook}>
+          {!wide && (
+            <FilterSection label="정렬">
+              {LIST_SORTS.map((o) => (
+                <ChoiceChip key={o.v} on={spSort === o.v} onClick={() => { if (o.v !== spSort) setLook({ sort: toSort(o.v) }); }}>{o.l}</ChoiceChip>
+              ))}
+            </FilterSection>
+          )}
+          <FilterSection label="등급">
+            {TIER_OPTS.map((o) => (
+              <ChoiceChip key={o.v} on={look.tiers.includes(o.v)} onClick={() => toggleTier(o.v)}>
+                <span aria-hidden className="w-2 h-2 rounded-full shrink-0" style={{ background: tierPaint(o.t) }} />
+                {o.l}
+              </ChoiceChip>
+            ))}
+          </FilterSection>
+          <FilterSection label="최근 활동">
+            {ACT_OPTS.map((o) => (
+              <ChoiceChip key={o.v} on={look.act === o.v} onClick={() => setLook({ act: look.act === o.v ? "" : o.v })}>{o.l}</ChoiceChip>
+            ))}
+          </FilterSection>
+          <FilterSection label="패스">
+            {PASS_OPTS.map((o) => (
+              <ChoiceChip key={o.v} on={look.pass === o.v} onClick={() => setLook({ pass: look.pass === o.v ? "" : o.v })}>{o.l}</ChoiceChip>
+            ))}
+          </FilterSection>
+        </FilterButton>
+      </Toolbar>
+      <ActiveFilters items={activeFilters} onClear={clearLook} className="-mt-1" />
 
-      {results && (
-        <DataTable
-          columns={columns}
-          rows={results}
-          rowKey={(r) => r.userId}
-          onRowClick={pickRow}
-          selectedKey={selectedId}
-          empty="검색 결과가 없습니다."
-        />
+      {list ? (
+        <>
+          {/* PC 는 표, 폰은 줄 카드(시안 — 이름 @계정 / Lv · XP · 빙옥, 오른쪽 최근 활동 + 상태 칩) */}
+          <div className="hidden md:block">
+            <DataTable
+              columns={columns}
+              rows={list.rows}
+              rowKey={(r) => r.userId}
+              onRowClick={pickRow}
+              selectedKey={selectedId}
+              empty={emptyText}
+              sortState={{ key: SORT_COL[spSort], dir: "desc" }}
+              onSortChange={(next) => {
+                // 높은 순만 — 다른 열을 누르면 그 열로, 지금 열을 다시 누른 것(오름 · 기본으로 가는 차례)은 그대로 둔다
+                const s = next ? COL_SORT[next.key] : null;
+                if (s && s !== spSort) setLook({ sort: s });
+              }}
+            />
+          </div>
+          <div className="md:hidden">
+            {list.rows.length === 0 ? (
+              <EmptyRow>{emptyText}</EmptyRow>
+            ) : (
+              <div className="divide-y divide-[#ededed] border-y border-[#ededed]">
+                {list.rows.map((r) => (
+                  <button
+                    key={r.userId}
+                    type="button"
+                    onClick={() => pickRow(r)}
+                    className={`w-full flex items-center gap-3 px-1 py-2.5 text-left ${r.userId === selectedId ? "bg-[#f2f2f2]" : "active:bg-[#f7f7f7]"}`}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline gap-1.5 min-w-0">
+                        <span className="min-w-0 truncate text-[14px] font-black text-[#131313]">{nameOf(r)}</span>
+                        {r.username && <span className="min-w-0 truncate text-[12px] font-bold text-[#8a8a8a]">@{r.username}</span>}
+                      </span>
+                      {!r.noXp && (
+                        <span className="mt-0.5 flex items-center text-[12px] font-bold text-[#5a5a5a] tabular-nums whitespace-nowrap">
+                          <LevelText level={r.level} />
+                          <span className="ml-2 text-[#8a8a8a]">{num(r.xp)} XP</span>
+                          <span className="ml-2 text-[#8a8a8a]">{num(r.point)} 빙옥</span>
+                        </span>
+                      )}
+                    </span>
+                    <span className="shrink-0 max-w-[45%] flex flex-col items-end">
+                      <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums">{relTime(r.activeAt, listAt)}</span>
+                      <span className="mt-1 empty:hidden"><FlagChips r={r} at={listAt} /></span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {/* 불러온 수 / 전체 · 더 보기(50명씩) — 다른 목록을 읽는 동안은 잠근다 */}
+          {list.rows.length > 0 && (
+            <div className="mt-4 flex items-center justify-center gap-3">
+              <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums">{num(list.rows.length)} / {num(list.total)}</span>
+              {list.hasMore && (
+                <Btn variant="secondary" className="w-[116px]" disabled={listBusy || list.key !== listNow} onClick={() => loadList(look, list.page + 1)}>
+                  더 보기
+                </Btn>
+              )}
+            </div>
+          )}
+        </>
+      ) : listBusy ? (
+        <p className="py-10 text-center text-[13px] text-[#8a8a8a]">불러오는 중…</p>
+      ) : (
+        <div className="py-10 text-center">
+          <Btn variant="secondary" size="sm" onClick={() => loadList(look, 0)}>다시 시도</Btn>
+        </div>
       )}
 
       {/* 📌 상세 칸 아래 동작 줄(footer) — 칸이 열릴 때부터 늘 있다(상세를 읽는 동안은 잠금만). 다 읽은 뒤 줄이 생기며 본문 높이가 바뀌지 않게.
-             단추 셋(지급 · 알림 · 제재) — 모바일은 폭을 나눠 갖고, PC 는 글자 폭. 잠금은 예전 단추 그대로(XP 기록 없음이면 지급 · 제재) */}
+             단추 셋(지급 · 알림 · 제재) — 모바일은 폭을 나눠 갖고, PC 는 글자 폭. 잠금은 예전 단추 그대로(XP 기록 없음이면 지급),
+             📌 2026-11-14 제재는 XP 기록이 없어도 연다(경고 · 타임아웃 · 추방 · 차단 — 예전 두 가지만 창 안에서 잠근다) */}
       <DetailPane
         open={!!selectedId}
         onClose={closeUser}
         width={560}
-        badge={
-          detail && (!u || u.needsRoleSync || u.voiceXpOff || xpStopNow) ? (
-            <span className="inline-flex flex-wrap gap-1.5">
-              {!u && <StatusChip>XP 기록 없음</StatusChip>}
-              {u?.needsRoleSync && <StatusChip tone="warn">역할 맞춤 대기</StatusChip>}
-              {u?.voiceXpOff && <StatusChip tone="bad">음성 XP 정지</StatusChip>}
-              {xpStopNow && <StatusChip tone={STOP_META[xpStopNow.status].tone}>{STOP_META[xpStopNow.status].chip}</StatusChip>}
-            </span>
-          ) : undefined
-        }
+        nav={nav}
+        // 📌 2026-11-14 머리는 이름 · 「@계정 이름  디스코드 ID」만(예전 머리 칩 — XP 기록 없음 · 역할 맞춤 대기 · 음성 XP 정지 · XP 중단 — 은 카드 옆 줄로 옮겼다)
         title={paneTitle}
-        sub={<span className="tabular-nums">{paneUsername && `@${paneUsername} · `}{selectedId}</span>}
+        sub={
+          <span className="tabular-nums">
+            {paneUsername && <span className="mr-2">@{paneUsername}</span>}
+            <span>{selectedId}</span>
+          </span>
+        }
         footer={selectedId ? (
           <div className={FOOT_ROW}>
             <Btn variant="secondary" className={FOOT_BTN} disabled={!hasXp} title={noXpTitle} onClick={openGive}>지급</Btn>
             <Btn variant="secondary" className={FOOT_BTN} disabled={!detail} onClick={openMsg}>알림</Btn>
-            <Btn variant="secondary" className={FOOT_BTN} disabled={!hasXp} title={noXpTitle} onClick={openSanction}>제재</Btn>
+            <Btn variant="secondary" className={FOOT_BTN} disabled={!detail} onClick={openSanction}>제재</Btn>
           </div>
         ) : undefined}
       >
@@ -1280,51 +1903,78 @@ export default function AdminUsersPage() {
           <p className="py-10 text-center text-[13px] text-[#8a8a8a]">불러오는 중…</p>
         ) : (
           <>
-            {/* 요약 숫자 — 2열(모바일) · 3열, 칸 사이 선은 1px 틈 */}
-            {u && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-px bg-[#ededed] rounded-2xl border border-[#ededed] overflow-hidden">
-                {summary.map((c) => (
-                  <div key={c.l} className="px-4 py-3.5 bg-white min-w-0">
-                    <p className="text-[12px] font-bold text-[#5a5a5a]">{c.l}</p>
-                    <p className="mt-1 text-[18px] font-black tracking-[-0.02em] tabular-nums leading-tight truncate">{c.v}</p>
-                    {c.s && <p className="mt-1 text-[12px] text-[#8a8a8a] tabular-nums truncate">{c.s}</p>}
-                  </div>
-                ))}
+            {/* 📌 2026-11-14 맨 위(시안) — 왼쪽 실제 프로필 카드(PC 200 · 폰 140 폭, FitBox 로 줄인다 — 칸 크기를 먼저 잡아 사진이 늦게 와도 밀리지 않는다),
+                   오른쪽 카드에 없는 정보만 이름 · 값 줄로. 디스코드 줄에 타임아웃 · 차단 [해제], 제재 줄에 음성 XP 정지 · XP 중단(경고 횟수는 제재 기록 최근 20 안) */}
+            <div className="flex items-start gap-4 md:gap-5">
+              {who && profile && (
+                <div className="relative shrink-0 w-[140px] h-[218px] md:w-[200px] md:h-[312px]">
+                  <FitBox pad={1} max={1}>
+                    <ProfileCardPreview who={who} skin={profile.cardSkin || ""} scene={profile.cardScene || ""} bar={profile.cardBar || ""} frame={profile.avatarFrame || ""} />
+                  </FitBox>
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <Kv k="디스코드">
+                  <span className="inline-flex flex-wrap items-center justify-end gap-1">
+                    {banned ? (
+                      <>
+                        <StatusChip tone="bad">차단됨</StatusChip>
+                        {liftBtn("ban")}
+                      </>
+                    ) : timeoutTil ? (
+                      <>
+                        <StatusChip tone="bad">타임아웃 ~{fmtMd(timeoutTil)}</StatusChip>
+                        {liftBtn("timeout")}
+                      </>
+                    ) : !ds || ds.unknown ? (
+                      <StatusChip>확인 불가</StatusChip>
+                    ) : (
+                      <StatusChip tone={ds.present ? "ok" : "neutral"}>{ds.present ? "서버에 있음" : "서버에 없음"}</StatusChip>
+                    )}
+                    {u?.needsRoleSync && <StatusChip tone="warn">역할 맞춤 대기</StatusChip>}
+                  </span>
+                </Kv>
+                <Kv k="제재" sub={sanChips.length && warnCount > 0 ? `경고 ${warnCount}회` : undefined}>
+                  {sanChips.length ? (
+                    <span className="inline-flex flex-wrap items-center justify-end gap-1">{sanChips}</span>
+                  ) : warnCount > 0 ? (
+                    `경고 ${warnCount}회`
+                  ) : (
+                    <span className="text-[#a3a3a3]">없음</span>
+                  )}
+                </Kv>
+                {u ? (
+                  <>
+                    <Kv k="빙옥">{num(u.point)}</Kv>
+                    <Kv k="강화" sub={`음성 ${u.voiceEnhance}`}>채팅 {u.chatEnhance}</Kv>
+                    <Kv k="패스" sub={u.pass.current ? `시즌 XP ${num(u.pass.seasonXp)}` : undefined}>{passText}</Kv>
+                    <Kv k="출석" sub={`연속 ${u.attendStreak} 최고 ${u.attendBestStreak}`}>{num(u.attendCount)}일</Kv>
+                    <Kv k="마지막 출석">{mdOfDate(u.lastAttendDate)}</Kv>
+                  </>
+                ) : (
+                  <Kv k="XP"><span className="text-[#a3a3a3]">기록 없음</span></Kv>
+                )}
+                {detail.seasons.length > 0 && (
+                  <Kv k="시즌 순위">
+                    <span className="inline-flex flex-wrap items-center justify-end gap-1">
+                      {detail.seasons.map((s) => (
+                        <StatusChip key={s.season} tone="ink">시즌 {s.season} {s.rank}위</StatusChip>
+                      ))}
+                    </span>
+                  </Kv>
+                )}
               </div>
-            )}
-            {(u || detail.seasons.length > 0) && (
-              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-[#8a8a8a] tabular-nums">
-                {detail.seasons.map((s) => (
-                  <StatusChip key={s.season} tone="ink">시즌 {s.season} · {s.rank}위</StatusChip>
-                ))}
-                {u && <span>{joinMeta([u.lastAttendDate && `마지막 출석 ${u.lastAttendDate.replace(/-/g, ".")}`, u.voiceSeconds > 0 && `음성 ${num(Math.floor(u.voiceSeconds / 3600))}시간`])}</span>}
-              </div>
-            )}
+            </div>
 
-            {/* 하위 탭 다섯 — 이름 · 굵기가 탭을 골라도 같아 칸이 그대로(고른 탭은 흰 알약만).
-                📌 폭 실측(굵게 12px): 이름 합 ≈ 내역 24 · 인벤토리 48 · 역할 24 · 쿠폰 24 · 알림·문의·지원 80 = 200, 칸 여백 8 × 5.
-                   모바일(sm 미만)은 글자 폭 + 남는 폭 균등(flex-auto) — 320: 272 ≥ 240. sm 이상은 5등분(PC 상세 560: (560 − 1 − 40 − 10 − 8) / 5 ≈ 100 ≥ 80 + 개수 15) */}
-            <div className="sticky top-0 z-[1] -mx-5 px-5 pt-5 pb-2 bg-white">
-              <div role="tablist" className="flex sm:grid sm:grid-cols-5 p-1 rounded-full bg-[#f2f2f2]">
-                {TABS.map((t) => {
-                  const on = tab === t.id;
-                  const n = counts[t.id];
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={on}
-                      onClick={() => setTab(t.id)}
-                      className={`min-w-0 flex-auto h-8 px-1 inline-flex items-center justify-center gap-0.5 rounded-full text-[12px] font-bold whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/30 ${on ? "bg-white text-[#131313] ring-1 ring-black/[0.06]" : "text-[#5a5a5a] hover:text-[#131313]"}`}
-                    >
-                      {t.l}
-                      {t.count === "fixed" && <span className={`hidden sm:inline-block shrink-0 w-[13px] text-left text-[10px] tabular-nums ${on ? "text-[#8a8a8a]" : "text-[#a3a3a3]"}`}>{n ?? ""}</span>}
-                      {t.count === "fit" && n != null && <span className={`hidden sm:inline text-[10px] tabular-nums ${on ? "text-[#8a8a8a]" : "text-[#a3a3a3]"}`}>{n}</span>}
-                    </button>
-                  );
-                })}
-              </div>
+            {/* 📌 2026-11-14 탭 한 줄 — 밑줄 탭(시안 「내역 인벤토리 N 역할 N 쿠폰 N 알림함 N」). 굵기가 같고 개수 자리는 2자리를 늘 잡아(slot) 골라도 · 늦게 떠도 밀리지 않는다.
+                   칸을 내려도 탭은 위에 붙는다 */}
+            <div className="sticky top-0 z-[1] -mx-5 px-5 pt-4 bg-white">
+              <UnderlineTabs
+                tabs={TABS.map((t): UnderlineTab => ({ id: t.id, l: t.l, n: counts[t.id], slot: t.slot }))}
+                dense
+                value={tab}
+                onChange={(id) => { if (isTabId(id)) setTab(id); }}
+              />
             </div>
             <div className="pt-2">{tabBody}</div>
           </>
@@ -1339,7 +1989,12 @@ export default function AdminUsersPage() {
         busy={roleBusy}
         onCancel={() => setRoleRevoke(null)}
         onConfirm={revokeRole}
-        body={roleRevoke ? <p className="break-keep">{detail?.user?.displayName || detail?.user?.username || selectedId} · {roleRevoke.name}</p> : null}
+        body={roleRevoke ? (
+          <>
+            <p className="font-bold text-[#131313] break-keep">{detail?.user?.displayName || detail?.user?.username || selectedId}</p>
+            <p className="mt-1 break-keep">{roleRevoke.name}</p>
+          </>
+        ) : null}
       />
       <ConfirmDialog
         open={!!invRevoke}
@@ -1376,7 +2031,7 @@ export default function AdminUsersPage() {
                   <span className="tabular-nums">/ {num(rv.max)}</span>
                 </Inline>
               )}
-              {parts.length > 0 && <p className="mt-2 tabular-nums">{parts.map((g) => `${g.l} ${num(g.n)}`).join(" · ")}</p>}
+              {parts.length > 0 && <p className="mt-2 tabular-nums">{joinMeta(parts.map((g) => `${g.l} ${num(g.n)}`))}</p>}
               {(xp > 0 || point > 0) && (
                 <p className="mt-1 font-bold text-[#131313] tabular-nums">환불 {joinMeta([xp > 0 && `${num(xp)} XP`, point > 0 && `${num(point)} 빙옥`])}</p>
               )}
@@ -1448,7 +2103,7 @@ export default function AdminUsersPage() {
                   placeholder={couponList ? (couponList.length ? "쿠폰 선택" : "등록된 쿠폰 없음") : couponListErr ? "불러오지 못했습니다" : "불러오는 중…"}
                   options={(couponList || []).map((c) => ({
                     value: c._id,
-                    label: c.name ? `${c.code} · ${c.name}` : c.code,
+                    label: c.name ? `${c.code} ${c.name}` : c.code,
                     hint: couponHeld.has(c._id) ? "보유 중" : c.off || couponShort(c),
                   }))}
                 />
@@ -1462,17 +2117,12 @@ export default function AdminUsersPage() {
             <>
               <div className="mb-4 min-w-0">
                 <p className={labelClass}>아이템</p>
-                <Dropdown
-                  theme="light"
-                  buttonClassName={DD}
-                  maxHeight={220}
+                <ItemPicker
+                  items={grantItems || []}
                   value={grantForm.itemId}
+                  label="지급할 아이템"
+                  emptyText={grantItems ? "등록된 아이템 없음" : grantItemsErr ? "불러오지 못했습니다" : "불러오는 중…"}
                   onChange={(v) => setGrantForm((f) => ({ ...f, itemId: v, qty: "1" }))}
-                  placeholder={grantItems ? (grantItems.length ? "아이템 선택" : "등록된 아이템 없음") : grantItemsErr ? "불러오지 못했습니다" : "불러오는 중…"}
-                  options={(grantItems || []).map((it) => ({
-                    value: it._id, label: it.shortName || it.name, hint: it.categoryLabel || itemTypeLabel(it.type),
-                    icon: <ItemIcon icon={it.icon} imageUrl={it.imageUrl} type={it.type} size={18} color={it.color || itemTypeColor(it.type)} />,
-                  }))}
                 />
               </div>
               <div className="mb-4 min-w-0">
@@ -1518,88 +2168,307 @@ export default function AdminUsersPage() {
         body={moneyConfirm ? (
           <>
             <p className="font-bold text-[#131313] break-keep">{paneTitle}</p>
-            <p className="mt-1 tabular-nums">−{num(moneyAmount)} {moneyUnit} · 보유 {num(moneyHeld)}</p>
+            <p className="mt-1 tabular-nums">−{num(moneyAmount)} {moneyUnit}<span className="ml-2 text-[#8a8a8a]">보유 {num(moneyHeld)}</span></p>
           </>
         ) : null}
       />
 
-      {/* 📌 제재 창 — 알약(음성 XP 정지 · XP 획득 중단). 창 아래 단추가 곧 실행(정지 · 해제 · 설정).
-             XP 획득 중단은 걸린 기록(지금 · 예약 · 기간 끝남 · 해제 안 함)이 있으면 그 내용과 [해제], 없으면 새로 설정(시작 · 기간 · 사유 · 종료 미리보기).
-             지정 시각 칸은 늘 두고 잠그기만 해서 칸이 밀리지 않는다. 시각은 KST */}
+      {/* 📌 제재 창 — 창 아래 단추가 곧 실행. XP 획득 중단은 걸린 기록(지금 · 예약 · 기간 끝남 · 해제 안 함)이 있으면 그 내용과 [해제], 없으면 새로 설정(시작 · 기간 · 사유 · 끝 미리보기).
+             지정 시각 칸은 늘 두고 잠그기만 해서 칸이 밀리지 않는다. 시각은 KST.
+             📌 2026-11-14 새 네 가지 — 사유 필수(1~200자), 타임아웃은 기간 고르기 + 직접(분 · 시간 · 일, 최대 28일) · 끝 미리보기, 추방 · 차단은 확인 창을 한 번 더.
+               서버에 없는 사람(디스코드 상태)은 타임아웃 · 추방 · 차단을 잠그고, 이미 차단된 사람의 차단 칸은 그 상태와 [해제]. XP 기록이 없으면 예전 두 가지 단추는 흐리게(누르면 알림)
+             📌 2026-11-14 시안 — PC(768 이상)는 넓은 두 칸 창(960 — FormSheet flush): 왼쪽 종류 두 묶음(「레벨」 / 「디스코드」) · 지금 상태 · 기간 · 사유,
+               오른쪽(옅은 회색 판) 알림 — 보내기 · 받을 곳, 「받는 사람에게 보이는 모습」 = 유저 알림함 상세와 같은 렌더(RenderFormattedText) 미리보기, 「고치기」로 제목 · 본문 칸(자동 채움은 고치면 멈춤).
+               폰은 한 줄 흐름(종류 · 기간 · 사유 · 알림). 실행 단추 글자는 종류마다(SAN_GO), 추방 · 차단은 빨강. 본문 최소 높이로 종류를 바꿔도 창 높이가 그대로 */}
       <FormSheet
         open={act === "sanction"}
         onClose={closeAct}
         title="제재"
-        sub={paneTitle}
+        sub={
+          <>
+            <span>{paneTitle}</span>
+            {paneUsername && <span className="ml-2 text-[#8a8a8a]">@{paneUsername}</span>}
+          </>
+        }
         busy={actBusy}
         onSubmit={submitSanction}
+        width={960}
+        flush
         footer={
           <>
-            <Btn variant="secondary" onClick={closeAct}>{sanKind === "xpstop" && !xpStopNow ? "취소" : "닫기"}</Btn>
+            <Btn variant="secondary" className="flex-1 md:flex-none" onClick={closeAct}>
+              {(sanKind === "xpstop" && !xpStopNow) || (isModKind(sanKind) && !(sanKind === "ban" && banned)) ? "취소" : "닫기"}
+            </Btn>
             {sanKind === "voice" ? (
-              <Btn variant={voiceOff ? "primary" : "danger"} className={MAIN_BTN} disabled={!hasXp} onClick={() => runVoice(!voiceOff)}>
-                <SwapLabel swap={sanBusy} to="처리 중…">{voiceOff ? "해제" : "정지"}</SwapLabel>
+              <Btn className={SAN_BTN} disabled={!hasXp || (!voiceOff && !noticeReady)} onClick={() => runVoice(!voiceOff)}>
+                <SwapLabel swap={sanBusy} to="처리 중…">{voiceOff ? "해제" : SAN_GO.voice}</SwapLabel>
               </Btn>
-            ) : xpStopNow ? (
-              <Btn className={MAIN_BTN} disabled={!hasXp} onClick={() => runStop(false)}>
-                <SwapLabel swap={sanBusy} to="처리 중…">해제</SwapLabel>
-              </Btn>
+            ) : sanKind === "xpstop" ? (
+              xpStopNow ? (
+                <Btn className={SAN_BTN} disabled={!hasXp} onClick={() => runStop(false)}>
+                  <SwapLabel swap={sanBusy} to="처리 중…">해제</SwapLabel>
+                </Btn>
+              ) : (
+                <Btn type="submit" className={SAN_BTN} disabled={!stopReady || !noticeReady}>
+                  <SwapLabel swap={sanBusy} to="처리 중…">{SAN_GO.xpstop}</SwapLabel>
+                </Btn>
+              )
+            ) : sanKind === "ban" && banned ? (
+              <Btn className={SAN_BTN} onClick={() => setLift("ban")}>해제</Btn>
             ) : (
-              <Btn type="submit" variant="danger" className={MAIN_BTN} disabled={!stopReady}>
-                <SwapLabel swap={sanBusy} to="처리 중…">설정</SwapLabel>
+              <Btn type="submit" variant={sanKind === "kick" || sanKind === "ban" ? "danger" : "primary"} className={SAN_BTN} disabled={!modReady}>
+                <SwapLabel swap={sanBusy} to="처리 중…">{SAN_GO[sanKind]}</SwapLabel>
               </Btn>
             )}
           </>
         }
       >
-        <div style={{ minHeight: SAN_MIN_H }}>
-          <Segmented options={SAN_KINDS} value={sanKind} onChange={(v) => setSanKind(v === "xpstop" ? "xpstop" : "voice")} className="mb-4" />
-          {sanKind === "voice" ? (
-            <dl className="mb-3">
-              <DefRow k="상태"><StatusChip tone={voiceOff ? "bad" : "neutral"}>{voiceOff ? "정지 중" : "정상"}</StatusChip></DefRow>
-              {voiceOff && u?.voiceXpOffAt && <DefRow k="정지"><span className="tabular-nums">{fmt(u.voiceXpOffAt)}</span></DefRow>}
-              {voiceOff && u?.voiceXpOffBy && <DefRow k="설정">{u.voiceXpOffBy}</DefRow>}
-            </dl>
-          ) : xpStopNow ? (
-            <dl className="mb-3">
-              <DefRow k="상태"><StatusChip tone={STOP_META[xpStopNow.status].tone}>{STOP_META[xpStopNow.status].state}</StatusChip></DefRow>
-              <DefRow k="시작"><span className="tabular-nums">{xpStopNow.from ? fmt(xpStopNow.from) : "—"}</span></DefRow>
-              <DefRow k="종료"><span className="tabular-nums">{xpStopNow.until ? fmt(xpStopNow.until) : "—"}</span></DefRow>
-              {xpStopNow.by && <DefRow k="설정">{xpStopNow.by}</DefRow>}
-              {xpStopNow.reason && <DefRow k="사유">{xpStopNow.reason}</DefRow>}
-            </dl>
-          ) : (
-            <>
-              <div className="mb-4 min-w-0">
-                <p className={labelClass}>시작</p>
-                <Segmented options={STOP_START} value={stop.start} onChange={(v) => setStop((f) => ({ ...f, start: v === "at" ? "at" : "now" }))} />
-                <input type="datetime-local" aria-label="시작 시각" disabled={stop.start !== "at"}
-                  value={stop.at}
-                  onChange={(e) => setStop((f) => ({ ...f, at: e.target.value }))}
-                  className={`${inputClass} mt-2 tabular-nums sm:!w-60`} />
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+          <div className="flex flex-col md:flex-row min-h-[730px] md:min-h-[520px]">
+            {/* 왼쪽 — 종류 두 묶음 · 지금 상태 · 기간 · 사유 */}
+            <div className="shrink-0 md:w-1/2 min-w-0 px-5 md:px-6 pt-5 pb-6">
+              {SAN_GROUPS.map((g, gi) => (
+                <div key={g.l} className={`md:flex md:items-start ${gi ? "mt-3" : ""}`}>
+                  <p className="shrink-0 md:w-14 md:mr-3.5 mb-1.5 md:mb-0 md:pt-[9px] text-[12px] font-bold text-[#8a8a8a]">{g.l}</p>
+                  <div className="min-w-0 flex flex-wrap gap-1.5">
+                    {g.kinds.map((k) => {
+                      const on = sanKind === k;
+                      const off = !on && !hasXp && XP_KINDS.includes(k);
+                      const red = k === "kick" || k === "ban";
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          aria-pressed={on}
+                          aria-disabled={off || undefined}
+                          onClick={() => pickSan(k)}
+                          className={`shrink-0 h-9 text-[14px] font-extrabold leading-9 whitespace-nowrap transition-colors outline-none focus-visible:underline ${
+                            on ? (red ? "text-[#d01634] shadow-[inset_0_-2px_0_#e91e3f]" : "text-[#131313] shadow-[inset_0_-2px_0_#131313]")
+                              : off ? "text-[#8a8a8a] opacity-40 cursor-default"
+                              : "text-[#5a5a5a] hover:text-[#131313]"
+                          }`}
+                        >
+                          {SAN_LABEL[k]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+              <div className="mt-5">
+                {sanKind === "voice" ? (
+                  <>
+                    <dl>
+                      <DefRow k="상태"><StatusChip tone={voiceOff ? "bad" : "neutral"}>{voiceOff ? "정지 중" : "정상"}</StatusChip></DefRow>
+                      {voiceOff && u?.voiceXpOffAt && <DefRow k="정지"><span className="tabular-nums">{fmt(u.voiceXpOffAt)}</span></DefRow>}
+                      {voiceOff && u?.voiceXpOffBy && <DefRow k="설정">{u.voiceXpOffBy}</DefRow>}
+                    </dl>
+                    {/* 정지할 때만 — 알림 본문의 위반 사유(음성 XP 정지 기록에는 남지 않는다) */}
+                    {!voiceOff && (
+                      <div className="mt-4 min-w-0">
+                        <p className={SAN_LAB}>사유</p>
+                        <input type="text" maxLength={200} value={sanReason} aria-label="사유"
+                          onChange={(e) => setSanReason(e.target.value)}
+                          className={inputClass} />
+                      </div>
+                    )}
+                  </>
+                ) : sanKind === "xpstop" ? (
+                  xpStopNow ? (
+                    <dl>
+                      <DefRow k="상태"><StatusChip tone={STOP_META[xpStopNow.status].tone}>{STOP_META[xpStopNow.status].state}</StatusChip></DefRow>
+                      <DefRow k="시작"><span className="tabular-nums">{xpStopNow.from ? fmt(xpStopNow.from) : "—"}</span></DefRow>
+                      <DefRow k="종료"><span className="tabular-nums">{xpStopNow.until ? fmt(xpStopNow.until) : "—"}</span></DefRow>
+                      {xpStopNow.by && <DefRow k="설정">{xpStopNow.by}</DefRow>}
+                      {xpStopNow.reason && <DefRow k="사유">{xpStopNow.reason}</DefRow>}
+                    </dl>
+                  ) : (
+                    <>
+                      <div className="min-w-0">
+                        <p className={SAN_LAB}>시작</p>
+                        <PickChips options={STOP_START} value={stop.start} onChange={(v) => setStop((f) => ({ ...f, start: v === "at" ? "at" : "now" }))} />
+                        <DateTimeInput aria-label="시작 시각" disabled={stop.start !== "at"}
+                          value={stop.at}
+                          onChange={(e) => setStop((f) => ({ ...f, at: e.target.value }))}
+                          className={`${inputClass} mt-2 tabular-nums sm:!w-60`} />
+                      </div>
+                      <div className="mt-4 min-w-0">
+                        <p className={SAN_LAB}>기간</p>
+                        <Inline>
+                          <input type="number" min={1} max={STOP_MAX_DAYS} aria-label="일수" placeholder="일수" value={stop.days}
+                            onChange={(e) => setStop((f) => ({ ...f, days: e.target.value === "" ? "" : String(Math.min(STOP_MAX_DAYS, Math.max(1, Math.trunc(Number(e.target.value)) || 1))) }))}
+                            className={numClass} />
+                          일
+                        </Inline>
+                        <p className="mt-2.5 text-[13px] font-bold text-[#8a8a8a] tabular-nums">끝<b className="ml-1.5 text-[#131313]">{Number.isFinite(stopEnd) ? fmtEnd(stopEnd) : "—"}</b></p>
+                      </div>
+                      <div className="mt-4 min-w-0">
+                        <p className={SAN_LAB}>사유</p>
+                        <input type="text" maxLength={100} value={stop.reason} aria-label="사유"
+                          onChange={(e) => setStop((f) => ({ ...f, reason: e.target.value }))}
+                          className={inputClass} />
+                      </div>
+                    </>
+                  )
+                ) : (
+                  <>
+                    {/* 디스코드 상태 — 걸 수 없거나 이미 걸린 때만 한 줄(차단됨 · 서버에 없음 · 지금 타임아웃) */}
+                    {sanKind !== "warn" && !isVcKind(sanKind) && (banned || !inGuild || (sanKind === "timeout" && !!timeoutTil)) && (
+                      <dl className="mb-4">
+                        {banned ? (
+                          <DefRow k="상태"><StatusChip tone="bad">차단됨</StatusChip></DefRow>
+                        ) : !inGuild ? (
+                          <DefRow k="상태"><StatusChip>서버에 없음</StatusChip></DefRow>
+                        ) : (
+                          <DefRow k="현재"><span className="tabular-nums">타임아웃 ~{timeoutTil ? fmt(timeoutTil) : "—"}</span></DefRow>
+                        )}
+                      </dl>
+                    )}
+                    {!(sanKind === "ban" && banned) && (
+                      <>
+                        {/* 타임아웃 기간 — 고르기 칩, 「직접」이면 수 · 단위 칸(그 단위의 끝 28일까지), 끝 시각은 창을 연 때부터 */}
+                        {/* 📌 2026-11-15 음성채널 제재 — 걸려 있으면 지금 끝과 [해제], 다시 걸면 새 기간으로 바뀐다 */}
+                        {isVcKind(sanKind) && (
+                          <div className="mb-4 min-w-0">
+                            {vcNow(sanKind) && (
+                              <dl className="mb-4">
+                                <DefRow k="현재">
+                                  <span className="inline-flex items-center gap-2 tabular-nums">{vcNow(sanKind)?.until ? `~${fmt(vcNow(sanKind)?.until as string)}` : "기간 없음"}
+                                    <Btn variant="ghost" size="sm" className="!h-6 !px-2" onClick={() => setLift(sanKind)}>해제</Btn>
+                                  </span>
+                                </DefRow>
+                              </dl>
+                            )}
+                            <p className={SAN_LAB}>기간</p>
+                            <PickChips options={VC_PICKS} value={vcDays} onChange={setVcDays} />
+                            <p className="mt-2.5 text-[13px] font-bold text-[#8a8a8a] tabular-nums">끝<b className="ml-1.5 text-[#131313]">{vcDays === "0" ? "기간 없음" : fmtEnd(stopClock + Number(vcDays) * 86400000)}</b></p>
+                          </div>
+                        )}
+                        {sanKind === "timeout" && (
+                          <div className="mb-4 min-w-0">
+                            <p className={SAN_LAB}>기간</p>
+                            <PickChips options={TO_PICKS} value={toPick} onChange={setToPick} />
+                            {toCustom && (
+                              <Inline className="mt-2">
+                                <input type="number" min={1} max={toUnitMax(toUnit)} aria-label="길이" placeholder="길이" autoFocus
+                                  value={toNum}
+                                  onChange={(e) => setToNum(e.target.value === "" ? "" : String(Math.min(toUnitMax(toUnit), Math.max(1, Math.trunc(Number(e.target.value)) || 1))))}
+                                  className={numClass} />
+                                <Segmented options={TO_UNITS} value={toUnit}
+                                  onChange={(v) => {
+                                    setToUnit(v);
+                                    // 단위를 바꾸면 그 단위의 끝(28일)까지로 자른다
+                                    setToNum((n) => (n === "" ? "" : String(Math.min(toUnitMax(v), Math.max(1, Math.trunc(Number(n)) || 1)))));
+                                  }} />
+                              </Inline>
+                            )}
+                            <p className="mt-2.5 text-[13px] font-bold text-[#8a8a8a] tabular-nums">끝<b className="ml-1.5 text-[#131313]">{Number.isFinite(toEnd) ? fmtEnd(toEnd) : "—"}</b></p>
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className={SAN_LAB}>사유</p>
+                          <input type="text" maxLength={200} value={sanReason} aria-label="사유"
+                            onChange={(e) => setSanReason(e.target.value)}
+                            className={inputClass} />
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
               </div>
-              <div className="mb-4 min-w-0">
-                <p className={labelClass}>기간</p>
-                <Inline>
-                  <input type="number" min={1} max={STOP_MAX_DAYS} aria-label="일수" placeholder="일수" value={stop.days}
-                    onChange={(e) => setStop((f) => ({ ...f, days: e.target.value === "" ? "" : String(Math.min(STOP_MAX_DAYS, Math.max(1, Math.trunc(Number(e.target.value)) || 1))) }))}
-                    className={numClass} />
-                  일
-                </Inline>
+            </div>
+            {/* 오른쪽 — 알림(걸 때만 — 해제 · 이미 차단된 사람에는 잠긴 스위치만). 끄면 미리보기 · 칸을 둔 채 흐리게 */}
+            <div className="flex-1 min-w-0 px-5 md:px-6 pt-5 pb-6 bg-[#fafafa] border-t md:border-t-0 md:border-l border-[#ededed]">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+                <span className="text-[14px] font-black text-[#131313]">알림</span>
+                {noticeOn ? (
+                  <>
+                    <Switch on={notice.send} onChange={(v) => setNotice((n) => ({ ...n, send: v }))} label="알림 보내기" />
+                    <Segmented options={NOTICE_TO} value={notice.dm ? "dm" : "inbox"} disabled={!notice.send}
+                      onChange={(v) => setNotice((n) => ({ ...n, dm: v === "dm" }))} className="ml-auto" />
+                  </>
+                ) : (
+                  <Switch on={false} onChange={() => {}} disabled label="알림 보내기" />
+                )}
               </div>
-              <div className="mb-4 min-w-0">
-                <p className={labelClass}>사유</p>
-                <input type="text" maxLength={100} value={stop.reason} aria-label="사유"
-                  onChange={(e) => setStop((f) => ({ ...f, reason: e.target.value }))}
-                  className={inputClass} />
-              </div>
-              <dl className="mb-3">
-                <DefRow k="종료"><span className="tabular-nums">{Number.isFinite(stopEnd) ? fmt(stopEnd) : "—"}</span></DefRow>
-              </dl>
-            </>
-          )}
+              {noticeOn && (
+                <>
+                  <div className="mt-4 mb-2 flex items-center justify-between gap-3">
+                    <span className="text-[12px] font-bold text-[#8a8a8a]">받는 사람에게 보이는 모습</span>
+                    <button type="button" disabled={!notice.send} onClick={() => setNoticeEdit((v) => !v)}
+                      className="shrink-0 rounded text-[12px] font-bold text-[#131313] underline underline-offset-[3px] outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/30 disabled:opacity-40">
+                      {noticeEdit ? "미리보기" : "고치기"}
+                    </button>
+                  </div>
+                  <div className={notice.send ? "" : "opacity-40"}>
+                    {noticeEdit ? (
+                      <>
+                        <div className="min-w-0">
+                          <p className={SAN_LAB}>제목</p>
+                          <input type="text" maxLength={100} value={noticeTitle} aria-label="알림 제목" disabled={!notice.send}
+                            onChange={(e) => editNotice({ title: e.target.value })}
+                            className={inputClass} />
+                        </div>
+                        <div className="mt-4 min-w-0">
+                          <p className={SAN_LAB}>본문</p>
+                          <textarea rows={9} maxLength={2000} value={noticeContent} aria-label="알림 본문" disabled={!notice.send}
+                            onChange={(e) => editNotice({ content: e.target.value })}
+                            className={`${inputClass} block resize-none leading-relaxed`} />
+                        </div>
+                      </>
+                    ) : (
+                      // 유저 알림함 상세(app/profile/notice/[id]/page.tsx)와 같은 종류 글자 · 발신 · 제목 · 본문 렌더
+                      <div className="rounded-[14px] border border-[#ededed] bg-white px-4 md:px-[18px] py-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-[10px] font-black tracking-wider border px-2 py-1 rounded ${NOTICE_TYPE_STYLE[noticeType]}`}>{noticeType}</span>
+                          <span className="text-[11px] font-bold text-[#8a8a8a]">고급 이글루 운영팀</span>
+                        </div>
+                        <p className="mt-2.5 text-[15px] font-black text-[#131313] leading-snug break-keep">{noticeTitle.trim() || "—"}</p>
+                        <div className="mt-2.5 text-[13px] text-[#5a5a5a] leading-relaxed break-keep">
+                          <RenderFormattedText text={noticeContent} />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
         </div>
       </FormSheet>
+      {/* 📌 2026-11-14 추방 · 차단 확인 — 이름 · 사유 · 알림 받을 곳 */}
+      <ConfirmDialog
+        open={sanConfirm}
+        danger
+        title={sanKind === "ban" ? "차단" : "추방"}
+        confirmLabel={sanKind === "ban" ? "차단" : "추방"}
+        busy={actBusy}
+        onCancel={() => setSanConfirm(false)}
+        onConfirm={runMod}
+        body={sanConfirm ? (
+          <>
+            <p className="font-bold text-[#131313] break-keep">{paneTitle}</p>
+            <p className="mt-1 break-keep">{sanReason.trim()}</p>
+            <p className="mt-1">{notice.send ? (notice.dm ? "알림함 + DM" : "알림함만") : "알림 없음"}</p>
+          </>
+        ) : null}
+      />
+      {/* 📌 2026-11-14 타임아웃 · 차단 해제 확인 */}
+      <ConfirmDialog
+        open={!!lift}
+        title={lift === "ban" ? "차단 해제" : lift && isVcKind(lift) ? `음성채널 ${SAN_LABEL[lift]} 해제` : "타임아웃 해제"}
+        confirmLabel="해제"
+        busy={liftBusy}
+        onCancel={() => setLift(null)}
+        onConfirm={runLift}
+        body={lift ? (
+          <>
+            <p className="font-bold text-[#131313] break-keep">{paneTitle}</p>
+            {lift === "timeout" && timeoutTil && <p className="mt-1 tabular-nums">~ {fmt(timeoutTil)}</p>}
+            {lift && isVcKind(lift) && vcNow(lift) && <p className="mt-1 tabular-nums">{vcNow(lift)?.until ? `~ ${fmt(vcNow(lift)?.until as string)}` : "기간 없음"}</p>}
+          </>
+        ) : null}
+      />
 
       {/* 📌 알림 창 — 관리 › 알림 발송과 같은 칸(종류 · 제목 · 내용). 수신자는 이 유저 ID, DM 핑은 서버가 늘 보낸다 */}
       <FormSheet

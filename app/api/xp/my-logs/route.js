@@ -6,6 +6,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { authOptions } from "@/lib/authOptions";
 import XpLog from "@/models/XpLog";
 import Payout from "@/models/Payout";
+import WalletLog from "@/models/WalletLog";
 import { stripAdminTag } from "@/lib/admins";
 
 // KST 기준 오늘 00:00 / 이번 달 1일 00:00 (UTC Date로 반환) — leaderboard의 kstMonthStart와 동일 방식
@@ -33,9 +34,11 @@ const PAYOUT_SOURCE = {
   quest: "퀘스트 보상",
   pass: "시즌 패스 보상",
   "event-pass": "이벤트 패스 보상",
+  explore: "항해", // 📌 2026-11-07 시즌 3 항해(lib/explore.js EXPLORE_SOURCE)
   goedam: "괴담회 추첨",
   booster: "부스터 보상",
   invite: "친구 초대",
+  achievement: "업적 보상",
   code: "쿠폰 보상",
   supporter: "서포터즈 보상",
   referral: "초대 보상",
@@ -62,7 +65,7 @@ export async function GET() {
     const paceStart = new Date(Date.now() - 7 * 86400000);
     const PACE_BUCKET_MS = 5 * 60 * 1000;
 
-    const [logs, sums, pays, paySums, paceAgg] = await Promise.all([
+    const [logs, sums, pays, paySums, paceAgg, pointPays] = await Promise.all([
       XpLog.find({ userId }, { amount: 1, reason: 1, channelName: 1, createdAt: 1 })
         .sort({ createdAt: -1 })
         .limit(FEED_LIMIT)
@@ -112,6 +115,12 @@ export async function GET() {
         },
         { $group: { _id: null, buckets: { $sum: "$act" }, xp: { $sum: { $cond: [{ $eq: ["$act", 1] }, "$xp", 0] } } } },
       ]),
+      // 📌 2026-11-14 운영자 "퀘스트 깼을 때 … 획득 피드에 올라오거나" — 퀘스트 빙옥 보상은 큐(Payout)를 타지 않고 원장(WalletLog quest-point)에만 남는다.
+      //    피드 줄로만 섞는다 — 「오늘」 XP 합 · 막대에는 넣지 않는다(XP 가 아니다)
+      WalletLog.find({ userId, kind: "quest-point", currency: "point", amount: { $gt: 0 } }, { amount: 1, label: 1, createdAt: 1 })
+        .sort({ createdAt: -1 })
+        .limit(FEED_LIMIT)
+        .lean(),
     ]);
     // 활동 속도 — { xp: 활동 XP 합, minutes: 채팅 · 음성 XP 를 받은 5분 칸 × 5 } (칸이 없으면 0 — 화면이 「—」)
     const pace = { xp: Math.max(0, paceAgg[0]?.xp || 0), minutes: (paceAgg[0]?.buckets || 0) * 5 };
@@ -145,6 +154,15 @@ export async function GET() {
         channelName: "",
         label: stripAdminTag(String(p.reason || "").trim()) || PAYOUT_SOURCE[p.source] || "지급",
         createdAt: p.at,
+      })),
+      // 빙옥 보상 줄 — currency 로 화면이 단위를 「빙옥」으로 적는다
+      ...pointPays.map((w) => ({
+        amount: w.amount,
+        reason: "payout",
+        currency: "point",
+        channelName: "",
+        label: String(w.label || "").trim() || "퀘스트 보상",
+        createdAt: w.createdAt,
       })),
     ]
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))

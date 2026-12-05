@@ -6,6 +6,22 @@ import { useParams, useSearchParams } from "next/navigation";
 import { LuxStyles } from "../../../components/Lux";
 import BackLink from "../../../components/BackLink";
 import ArcticDock from "../../../arctic/ArcticDock";
+import { Sk, SkWrap } from "../../../arctic/skeletons/Sk";
+
+// 📌 2026-11-14 로딩 뼈대 — 상세와 같은 틀(상태 알약 · 제목 · 접수일시 칸 · 본문)
+const DetailSkeleton = () => (
+  <SkWrap>
+    <div className="flex items-center gap-2 mb-3">
+      <Sk className="h-[22px] w-14 rounded" />
+      <Sk className="h-[13px] w-16 rounded" />
+    </div>
+    <Sk i={1} className="h-8 md:h-9 w-3/4 rounded mb-6" />
+    <Sk i={2} className="h-[41px] rounded-lg mb-8" />
+    <Sk i={3} className="h-3 w-16 rounded mb-2" />
+    <Sk i={3} className="h-4 w-full rounded" />
+    <Sk i={4} className="mt-2.5 h-4 w-2/3 rounded" />
+  </SkWrap>
+);
 
 // 📌 문의 상세 — 읽는 것은 페이지. 목록(/profile/inquiry)에서 온다.
 export default function InquiryDetailPage() {
@@ -34,11 +50,11 @@ export default function InquiryDetailPage() {
       <article className="w-full max-w-3xl mx-auto px-6 pt-8 pb-20">
         <BackLink href={`/profile/inquiry${q}`} label="1:1 문의" />
         {item === undefined ? (
-          <p className="text-[#a3a3a3] text-sm py-12 text-center">데이터 로딩 중...</p>
+          <DetailSkeleton />
         ) : item === null ? (
           <p className="py-14 text-center text-sm text-[#8a8a8a] break-keep">문의를 찾을 수 없습니다.</p>
         ) : (
-          <>
+          <div className="ux-fade">
             <div className="flex items-center gap-2 mb-3">
               <span className={`text-[10px] font-black tracking-wider border px-2 py-1 rounded ${pending ? "bg-[#e91e3f]/10 text-[#e91e3f] border-[#e91e3f]/25" : "bg-[#e6f0fa] text-[#2f6fb0] border-[#c9dff2]"}`}>{item.status}</span>
               <span className="text-[11px] text-[#a3a3a3] font-medium">[{item.mainType || "일반 문의"}]</span>
@@ -58,7 +74,7 @@ export default function InquiryDetailPage() {
                 <p className="text-[15px] text-[#5a5a5a] leading-relaxed break-keep whitespace-pre-wrap">{item.answer}</p>
               </div>
             )}
-          </>
+          </div>
         )}
       </article>
       {fromArctic && <ArcticDock activeKey="me" />}

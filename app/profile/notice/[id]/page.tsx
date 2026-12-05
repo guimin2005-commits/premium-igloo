@@ -10,6 +10,22 @@ import BackLink from "../../../components/BackLink";
 import ArcticDock from "../../../arctic/ArcticDock";
 import { inboxRowOf } from "@/lib/inboxKinds";
 import { nickOf } from "@/lib/nick";
+import { Sk, SkWrap } from "../../../arctic/skeletons/Sk";
+
+// 📌 2026-11-14 로딩 뼈대 — 상세와 같은 틀(종류 알약 · 제목 · 수신/발신 칸 · 본문)
+const DetailSkeleton = () => (
+  <SkWrap>
+    <div className="flex items-center gap-2 mb-4">
+      <Sk className="h-[22px] w-12 rounded" />
+      <Sk className="ml-auto h-[13px] w-32 rounded" />
+    </div>
+    <Sk i={1} className="h-8 md:h-9 w-3/4 rounded mb-6" />
+    <Sk i={2} className="h-[82px] rounded-lg mb-8" />
+    <Sk i={3} className="h-4 w-full rounded" />
+    <Sk i={3} className="mt-2.5 h-4 w-11/12 rounded" />
+    <Sk i={4} className="mt-2.5 h-4 w-2/3 rounded" />
+  </SkWrap>
+);
 
 const NOTI_TYPE_STYLES: Record<string, string> = {
   경고: "bg-[#e91e3f]/10 text-[#e91e3f] border-[#e91e3f]/25",
@@ -46,7 +62,8 @@ export default function NoticeDetailPage() {
   const row = item ? inboxRowOf(item) : null;
   const bot = item?.source === "bot";
   const detail: { name: string; value: string }[] = Array.isArray(item?.detail) ? item.detail.filter((x: any) => x?.name && x?.value) : [];
-  const sender = bot || item?.source === "site" ? "고급 이글루" : `고급 이글루 운영팀${item?.sentBy ? ` (${item.sentBy})` : ""}`;
+  // 📌 발신은 「고급 이글루 운영팀」만 — 보낸 관리자 별명 · 계정 이름을 괄호로 붙이지 않는다(운영 규칙)
+  const sender = bot || item?.source === "site" ? "고급 이글루" : "고급 이글루 운영팀";
 
   return (
     <main className="w-full flex-1 flex flex-col text-[#131313]">
@@ -54,11 +71,11 @@ export default function NoticeDetailPage() {
       <article className="w-full max-w-3xl mx-auto px-6 pt-8 pb-20">
         <BackLink href={`/profile/notice${q}`} label="알림함" />
         {item === undefined ? (
-          <p className="text-[#a3a3a3] text-sm py-12 text-center">데이터 로딩 중...</p>
+          <DetailSkeleton />
         ) : item === null || !row ? (
           <p className="py-14 text-center text-sm text-[#8a8a8a] break-keep">알림을 찾을 수 없습니다.</p>
         ) : (
-          <>
+          <div className="ux-fade">
             <div className="flex items-center gap-2 mb-4">
               {item.kind ? (
                 <span className="text-[10px] font-black tracking-wider border px-2 py-1 rounded bg-[#f2f2f2] text-[#5a5a5a] border-[#ededed]">{row.label}</span>
@@ -89,7 +106,7 @@ export default function NoticeDetailPage() {
                 {row.link.label}
               </Link>
             )}
-          </>
+          </div>
         )}
       </article>
       {fromArctic && <ArcticDock activeKey="me" />}

@@ -59,6 +59,16 @@ const UserXpSchema = new mongoose.Schema({
   //    📌 2026-10-17 레벨업 아이템 효과는 이 값을 넘은 레벨만 준다(다시 오른 레벨엔 안 줌). 관리자 초기화가 0 으로 비운다 — 시즌 XP 초기화 때도 같이 비울 것
   //    레벨 업 퀘스트 · 레벨업 알림은 이 값을 보지 않는다 — 다시 오른 레벨도 매번 센다(시작 레벨 0 → 1 은 제외). 업적 레벨(lib/achievements)은 max(level, 이 값)
   maxLevel: { type: Number, default: 0 },
+  // 📌 평생 활동 횟수(업적 — 2026-11-07) — features/activityTotals.js 가 지난 날짜의 ActivityStat 몫을 옮겨 쌓는다. actRolledDay = 여기까지 옮긴 KST 날짜. 사이트 models/UserXp.js 와 같은 칸
+  msgTotal: { type: Number, default: 0 },
+  reactedTotal: { type: Number, default: 0 },
+  dawnTotal: { type: Number, default: 0 },
+  actRolledDay: { type: String, default: undefined },
+  // 📌 펫(2026-11-07 사이트 lib/pets.js) — earnedXp: grantXp 가 쌓는 번 XP(늘기만 한다). 나머지는 사이트가 쓴다(착용 app/api/xp/pet). 사이트 models/UserXp.js 와 같은 칸
+  earnedXp: { type: Number, default: 0 },
+  petPick: { type: String, default: "" },
+  petBaseXp: { type: Number, default: 0 },
+  petGrown: { type: mongoose.Schema.Types.Mixed, default: undefined },
 
   // 사이트에서 XP·레벨을 바꿨을 때 레벨 역할을 다시 맞추도록 세우는 표시
   needsRoleSync: { type: Boolean, default: false },
@@ -88,6 +98,9 @@ const UserXpSchema = new mongoose.Schema({
   cardBarPick: { type: String, default: "" },
   // 고른 아바타 테두리 — "" 안 고름 · "none" 끔 · 테두리 키(등급 키) (models/UserXp.js 와 같은 칸). /인벤토리 '착용' 표시에 읽는다
   avatarFramePick: { type: String, default: "" },
+  // 고른 유물(2026-11-02 「사건의 지평선」) — { key, core, frame, border, bg, bar } (models/UserXp.js 와 같은 칸 · 사이트가 쓴다). /레벨 · 레벨업 카드가 읽는다(botMessages withSkin)
+  //    default: undefined — upsert 가 빈 값을 만들지 않게
+  relicPick: { type: new mongoose.Schema({ key: String, core: String, frame: Number, border: Number, bg: Number, bar: Number, icon: Number }, { _id: false }), default: undefined }, // icon — 카드 단추 아이콘 0 기본 · 1~3(2026-11-03)
   // 시즌 티어 테두리 — 시즌 결산(features/seasonSettle.js settleFrames)이 「시즌 끝 순간 등급」을 적는다(아이언은 ""). 다음 결산이 덮어쓴다 (models/UserXp.js 와 같은 칸)
   //    default: undefined — upsert 가 빈 값을 만들지 않게
   seasonFrame: { type: new mongoose.Schema({ season: Number, frame: String, at: Date }, { _id: false }), default: undefined },
@@ -253,6 +266,18 @@ const BotSettingSchema = new mongoose.Schema({
   attendChannelId: { type: String, default: "" },
   // 📌 공지 채널 — 사이트 공지를 봇이 보내는 곳(features/noticeAnnounce.js). 비우면 보내지 않고 실패로 남긴다. models/BotSetting.js 와 같아야 한다
   noticeChannelId: { type: String, default: "" },
+  // 📌 2026-11-15 음성 방(features/voiceRooms.js) — 켜면 만들기 채널에 들어온 사람에게 방을 만들어 준다. models/BotSetting.js 와 같아야 한다
+  voiceRoomOn: { type: Boolean, default: false },
+  voiceRoomHubId: { type: String, default: "" },
+  voiceRoomBaseName: { type: String, default: "VOICE #{번호}" }, // 기본 이름(「🎧┆」 뒤) — {번호} 필수
+  voiceRoomDefaultLimit: { type: Number, default: 0 }, // 새 채널 인원(0 = 제한 없음)
+  voiceRoomBannedWords: { type: [String], default: [] }, // 이름에 들어가면 거절
+  voiceRoomDeleteDelaySec: { type: Number, default: 0 }, // 빈 채널 지우기까지(0 = 바로)
+  voiceRoomHubs: { type: [mongoose.Schema.Types.Mixed], default: [] }, // 만들기 채널 여러 개 [{ hubId, baseName, limit }]
+  voiceRoomWordHits: { type: Number, default: 3 }, // 금칙어 이름 N번(24시간) → 자동 생성 금지(0 = 끔)
+  voiceRoomWordBanDays: { type: Number, default: 1 },
+  voiceRoomWarnHits: { type: Number, default: 3 }, // 경고 N회(30일) → 자동 생성 금지(사이트 제재 API 가 건다, 0 = 끔)
+  voiceRoomWarnBanDays: { type: Number, default: 7 },
   // 📌 서포터즈 — 봇은 읽지 않지만 사이트와 같은 문서라 스키마를 맞춰 둔다
   //    (models/BotSetting.js 와 이름·기본값이 반드시 같아야 한다 — 빠지면 upsert 때 기본값이 사라진다)
   supporterRoleId:      { type: String, default: "" },      // 서포터즈 역할 — 관리자가 /admin/bot 역할 탭에서 지정
@@ -398,10 +423,14 @@ const PayoutSchema = new mongoose.Schema({
   //    시즌 기준선을 로그로 되짚을 때(views/pass.js · 사이트 lib/season.js seasonStartBaseXp) amount 와 함께 더해야 가속분이 사라지지 않는다. models/Payout.js 와 같은 칸
   passBoost: { type: Number, default: 0 },
   error: { type: String, default: "" },
+  // 📌 2026-11-15 관리 지급 칸 「받은 사람에게 DM」(XP · 빙옥) — features/payoutDm.js 가 paid 가 된 뒤 한 통. models/Payout.js 와 같아야 한다
+  grantDm: { type: Boolean, default: false },
+  grantDmAt: { type: Date, default: null },
+  grantDmError: { type: String, default: "" },
   createdAt: { type: Date, default: Date.now },
   paidAt: { type: Date },
 });
-export const Payout = mongoose.models.Payout || mongoose.model("Payout", PayoutSchema);
+export const Payout =mongoose.models.Payout || mongoose.model("Payout", PayoutSchema);
 
 // 코드 사용 시 지급할 역할 — 봇이 처리 (코드 자체는 사이트에서 검증)
 const CodeGrantSchema = new mongoose.Schema({
@@ -807,6 +836,82 @@ BoosterStepSchema.index({ userId: 1, months: 1 }, { unique: true });
 export const BoosterStep = mongoose.models.BoosterStep || mongoose.model("BoosterStep", BoosterStepSchema);
 
 // 📌 2026-10-25 Atlas 연결 한도(500)에 닿아 본 사이트가 DB 를 못 잡음 — 봇도 기본 100개 대신 작게(20초마다 bulkWrite 정도라 충분)
+// 📌 2026-11-15 음성 방 — 봇이 만든 방 하나(features/voiceRooms.js). 봇만 쓴다
+//    num: 방 번호(자리 순서 · 기본 이름) · ownerId: 방장 · panelMessageId: 방 채팅의 조작판 메시지 · locked/hidden: 잠금 · 숨김
+//    renames: 이름 바꾼 시각(최근 것만 — 디스코드 10분 2번 제한) · joined: { userId: 들어온 ms }(방장 넘김 — 가장 오래 있던 사람)
+const VoiceRoomSchema = new mongoose.Schema({
+  channelId: { type: String, required: true, unique: true },
+  guildId: { type: String, default: "" },
+  num: { type: Number, required: true },
+  ownerId: { type: String, default: "" },
+  panelMessageId: { type: String, default: "" },
+  locked: { type: Boolean, default: false },
+  hidden: { type: Boolean, default: false },
+  renames: { type: [Date], default: [] },
+  joined: { type: mongoose.Schema.Types.Mixed, default: {} },
+  // 관리 › 음성채널 목록용 — 채널 이름 · 방장 이름 · 들어온 사람 이름({ userId: 서버 별명 })
+  name: { type: String, default: "" },
+  ownerName: { type: String, default: "" },
+  names: { type: mongoose.Schema.Types.Mixed, default: {} },
+  limit: { type: Number, default: 0 }, // 인원 제한(0 = 없음)
+  hubId: { type: String, default: "" }, // 만든 만들기 채널(여러 개 — 기본 이름 · 자리 · 번호를 채널마다)
+  createdAt: { type: Date, default: Date.now },
+}, { minimize: false });
+export const VoiceRoom = mongoose.models.VoiceRoom || mongoose.model("VoiceRoom", VoiceRoomSchema);
+
+// 📌 2026-11-15 음성채널 기록 — 만듦 · 닫힘 · 이름 · 인원 · 잠금 · 숨김 · 방장(관리 › 음성채널 「기록」). 30일 뒤 자동 삭제. models/VoiceRoomLog.js 와 같은 칸
+//    kind: create · close · rename · limit · lock · unlock · hide · unhide · owner / by: owner(방장) · auto(봇이 저절로) · admin(운영진)
+const VoiceRoomLogSchema = new mongoose.Schema({
+  channelId: { type: String, index: true },
+  num: { type: Number, default: 0 },
+  name: { type: String, default: "" },
+  kind: { type: String, default: "" },
+  by: { type: String, default: "auto" },
+  userId: { type: String, default: "" },
+  userName: { type: String, default: "" },
+  detail: { type: String, default: "" },
+  at: { type: Date, default: Date.now, index: { expires: 60 * 60 * 24 * 30 } },
+});
+export const VoiceRoomLog = mongoose.models.VoiceRoomLog || mongoose.model("VoiceRoomLog", VoiceRoomLogSchema);
+
+// 📌 2026-11-15 운영진 조치 대기열 — 관리 › 음성채널에서 누른 「잠금 숨김 풀기 · 이름 되돌리기 · 채널 닫기」를 봇이 5초마다 집어 처리. 7일 뒤 자동 삭제.
+//    action: open · resetName · close / doneAt 이 있으면 끝(ok · message). models/VoiceRoomAction.js 와 같은 칸
+const VoiceRoomActionSchema = new mongoose.Schema({
+  channelId: { type: String, default: "" },
+  action: { type: String, default: "" },
+  value: { type: String, default: "" }, // owner = 새 방장 ID · limit = 인원
+  by: { type: String, default: "" },
+  doneAt: { type: Date, default: null },
+  ok: { type: Boolean, default: false },
+  message: { type: String, default: "" },
+  createdAt: { type: Date, default: Date.now, index: { expires: 60 * 60 * 24 * 7 } },
+});
+export const VoiceRoomAction = mongoose.models.VoiceRoomAction || mongoose.model("VoiceRoomAction", VoiceRoomActionSchema);
+
+// 📌 2026-11-15 음성채널 봇 상태 — 봇이 10초마다 한 줄(_id "main"). 관리 › 음성채널이 「봇 연결됨 · 설정 반영됨」을 보여 준다. models/VoiceRoomStatus.js 와 같은 칸
+//    beatAt: 마지막 신호 · settingsAt: 봇이 읽어 적용한 설정의 updatedAt · hubs: [{ hubId, name, found }] · rooms: 지금 채널 수
+const VoiceRoomStatusSchema = new mongoose.Schema({
+  _id: { type: String },
+  beatAt: { type: Date, default: null },
+  settingsAt: { type: Date, default: null },
+  on: { type: Boolean, default: false },
+  hubs: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  rooms: { type: Number, default: 0 },
+}, { minimize: false });
+export const VoiceRoomStatus = mongoose.models.VoiceRoomStatus || mongoose.model("VoiceRoomStatus", VoiceRoomStatusSchema);
+
+// 📌 2026-11-15 디스코드 제재 기록(사이트 models/Sanction.js) — 봇은 읽기만: 「음성채널 생성 금지」(kind "vcban", until null = 기간 없음, liftedAt = 해제)
+//    사이트가 쓰는 문서라 칸을 막지 않는다(strict false — 사이트 칸이 늘어도 봇이 지우지 않게, 봇은 쓰지 않는다)
+const SanctionSchema = new mongoose.Schema({
+  userId: { type: String, index: true },
+  kind: { type: String, default: "" },
+  from: { type: Date, default: null },
+  until: { type: Date, default: null },
+  reason: { type: String, default: "" },
+  liftedAt: { type: Date, default: null },
+}, { strict: false, timestamps: true });
+export const Sanction = mongoose.models.Sanction || mongoose.model("Sanction", SanctionSchema);
+
 export const connectDb = (uri) => mongoose.connect(uri, { maxPoolSize: 10, minPoolSize: 0, maxIdleTimeMS: 60_000 });
 export const disconnectDb = () => mongoose.disconnect();
 

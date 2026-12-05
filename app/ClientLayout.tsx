@@ -19,6 +19,27 @@ import { AdminViewProvider, useAdminView, useAdminToolList, AdminToolRow, UserVi
 // 서버에서는 layout effect 가 돌지 않으므로 경고 없이 effect 로 대신한다
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import { VerifyIcon, VerifyBadge } from "./components/VerifyMark";
+import SfxVolume from "./components/SfxVolume";
+import { toast as siteToast, toastKindOf, Toaster, type ToastKind } from "./components/Toast";
+import { usePresence, useFocusTrap } from "./components/usePresence";
+import { playTone } from "@/lib/sfx";
+
+// 📌 2026-11-14 헤더 창(알림 · 프로필) 안쪽 내용이 0.16s 내려오며 들어온다 — 블러 판 자체는 움직이지 않는다(transform 이 backdrop-filter 를 늦게 건다, globals .overlay-in).
+//    모바일 서랍 · 뒤 딤 움직임도 클래스로 — 움직임 줄이기를 켠 사람은 다 꺼진다
+const CHROME_CSS = `
+@keyframes hdrDrop{from{opacity:0;transform:translateY(-6px)}}
+.hdr-drop{animation:hdrDrop .16s cubic-bezier(.2,.8,.2,1) both}
+@keyframes mmFadeIn{from{opacity:0}to{opacity:1}}
+@keyframes mmFadeOut{from{opacity:1}to{opacity:0}}
+@keyframes mmSlideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}
+@keyframes mmSlideOut{from{transform:translateX(0)}to{transform:translateX(100%)}}
+.mm-bg-in{animation:mmFadeIn .26s ease-out}
+.mm-bg-out{animation:mmFadeOut .24s ease-in forwards}
+.mm-in{animation:mmSlideIn .32s cubic-bezier(0.22,1,0.36,1)}
+.mm-out{animation:mmSlideOut .26s cubic-bezier(0.4,0,1,1) forwards}
+@media (prefers-reduced-motion:reduce){.hdr-drop,.mm-bg-in,.mm-bg-out,.mm-in,.mm-out{animation:none}}
+`;
+const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 // 📌 헤더에서 내려오는 카드(알림·내 프로필)
 //    헤더 자체가 backdrop-blur를 갖고 있어, 그 안에 두면 카드가 뒤 배경을 읽지 못해 블러가 걸리지 않는다.
@@ -61,7 +82,8 @@ function HeaderPopover({
           ? { position: "fixed", top: pos.top, left: 12, right: 12, zIndex: 45 }
           : { position: "fixed", top: pos.top, right: pos.right, zIndex: 45 }
       }
-      className={className}
+      // 📌 hdr-pop — body 로 빼서 그리는 창이라 header 안 색 규칙이 닿지 않는다. LEVEL 우주 바탕(lv-space) 색은 globals.css 가 이 이름으로 입힌다
+      className={`hdr-pop ${className}`}
     >
       {children}
     </div>,
@@ -282,15 +304,11 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
     return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
   }, [gnbOpen]);
 
-  // 📌 토스트 — 로그인 취소 · 실패 안내, 비회원 문의 결과
-  const [toast, setToast] = useState("");
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(""), 3200);
+  // 📌 토스트 — 로그인 취소 · 실패 안내, 비회원 문의 결과, 알림 전체 삭제.
+  //    2026-11-14 사이트 공통 토스트 한 벌(app/components/Toast — 위 가운데 흰 판)로 옮겼다. 예전 아래 가운데 먹 알약은 없앴다
+  const showToast = useCallback((msg: string, kind?: ToastKind) => {
+    siteToast(msg, kind || toastKindOf(msg));
   }, []);
-  useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current); }, []);
   // 📌 2026-10-04 로그인 창 한 벌(app/components/LoginPrompt) — 어디서든 openLogin({ context, onClose }) 으로 연다.
   //    맥락 칩(ARCTIC · 구매 등) · 닫을 때 할 일(경매방 직접 주소 → /auction) · 연 화면을 같이 기억한다.
   //    연 화면을 벗어나면(링크 · 뒤로가기) 할 일 없이 조용히 닫는다 — 다른 화면에 남은 창이 엉뚱한 곳으로 보내지 않게
@@ -361,6 +379,7 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
   };
 
   const isShopPage = pathname === "/arctic" || pathname?.startsWith("/arctic/");
+  const isLevelPage = pathname === "/level" || !!pathname?.startsWith("/level/");
   const arcticFromLevel = routeQuery.fromLevel;
   // 📌 지금 있는 세계 — 브랜드 옆 한 칸. 줄을 따로 만들지 않는다.
   //    레벨 탭에서 ARCTIC 으로 들어왔을 때만 넓은 화면에서 앞에 "LEVEL ›" 을 붙여 돌아갈 길을 둔다
@@ -372,14 +391,18 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
       // 관리자 화면(대회 룸 포함) · 글쓰기 — 브랜드 옆에 ADMIN
       : (pathname === "/admin" || pathname?.startsWith("/admin/") || pathname === "/write")
         ? { name: "ADMIN", href: "/admin" }
-        : null;
+        // 📌 2026-11-10 서포터즈 — 페이지 머리줄(사진 · 이름 · 알약)을 걷고 브랜드 옆 한 칸으로
+        : (pathname === "/supporters" || pathname?.startsWith("/supporters/"))
+          ? { name: "SUPPORTERS", href: "/supporters" }
+          : null;
   // 📌 흰 바탕 페이지 — 화이트 & 블랙으로 옮긴 곳. 종이색 라이트와 구분한다.
   //    경매·대회·명예의 전당은 일부러 개성 있게 만든 화면이라 여기 넣지 않는다.
   // 📌 2026-10-04 "서포터즈 아직 누런 느낌 — 동일한 화이트 톤으로" — 서포터즈도 흰 바탕(#f4f3f2 종이색 걷음)
   const WHITE_ROOTS = ["/notice", "/event", "/recruit", "/faq", "/support", "/booster", "/level", "/profile", "/verify", "/policy", "/supporters"];
   // 관리자 화면(대회 룸 빼고) · 글쓰기도 흰 바탕 — 관리자 개편(2026-09)에서 종이색을 걷었다
   const isAdminWhite = (pathname === "/admin" || (!!pathname?.startsWith("/admin/") && !pathname.startsWith("/admin/room"))) || pathname === "/write";
-  const isWhitePage = isShopPage || pathname === "/" || isAdminWhite || WHITE_ROOTS.some((r) => pathname === r || !!pathname?.startsWith(r + "/"));
+  // 📌 경매는 '방' 만 흰 바탕이다 — 목록(/auction)은 검은 초대장 티켓 그대로 둔다
+  const isWhitePage = isShopPage || pathname === "/" || isAdminWhite || /^\/auction\/[^/]+$/.test(pathname || "") || WHITE_ROOTS.some((r) => pathname === r || !!pathname?.startsWith(r + "/"));
   // 알약 변형은 없앴다 — 내리면 로고 줄과 카테고리 줄이 한 줄로 접힌다
   const scrolled = scrolledRaw;
   // ARCTIC 에서 넘어온 내 정보(와 그 하위) — 스토어 독을 그대로 두므로 전역 독은 숨긴다
@@ -427,7 +450,7 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
   // 📌 카테고리 그룹화: 큰 카테고리 → 세부 카테고리 (메가 메뉴)
   const rawCategoryGroups = [
     { name: "소식", desc: "고급 이글루의 최신 소식", tagline: "고급 이글루의 소식", items: [{ name: "공지사항", path: "/notice", desc: "최신 소식과 주요 안내" }, { name: "이벤트", path: "/event", desc: "다양한 이벤트와 혜택" }, { name: "구인", path: "/recruit", desc: "스태프 및 서포터즈 모집" }] },
-    { name: "콘텐츠", desc: "서버의 핵심 콘텐츠", tagline: "서버의 핵심 콘텐츠", items: [{ name: "SYSTEM : LEVEL", path: "/level", desc: "레벨 시스템 및 XP 대시보드" }, { name: "ARCTIC", path: "/arctic", desc: "XP로 역할과 혜택을 구매" }, { name: "대회", path: "/tournament", desc: "e스포츠 리그 허브" }, { name: "경매", path: "/auction", desc: "실시간 포인트 경매 관전 및 참여" }, { name: "명예의 전당", path: "/hall-of-fame", desc: "역대 대회 우승 기록" }, { name: "부스터 혜택", path: "/booster", desc: "서버 부스터 전용 혜택 안내" }] },
+    { name: "콘텐츠", desc: "서버의 핵심 콘텐츠", tagline: "서버의 핵심 콘텐츠", items: [{ name: "SYSTEM : LEVEL", path: "/level", desc: "레벨 시스템 및 XP 대시보드" }, { name: "ARCTIC", path: "/arctic", desc: "XP로 역할과 혜택을 구매" }, { name: "대회", path: "/tournament", desc: "e스포츠 리그 허브" },{ name: "명예의 전당", path: "/hall-of-fame", desc: "역대 대회 우승 기록" }, { name: "부스터 혜택", path: "/booster", desc: "서버 부스터 전용 혜택 안내" }] },
     { name: "지원", desc: "도움이 필요하신가요?", tagline: "무엇을 도와드릴까요?", items: [{ name: "1:1 문의", path: "/support", desc: "불편 사항 및 문의 접수" }, { name: "FAQ", path: "/faq", desc: "자주 묻는 질문" }] },
   ];
 
@@ -540,6 +563,10 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
     if (isNotifOpen) document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [isNotifOpen]);
+  // 📌 헤더 창 열림 · 닫힘 — 닫혀도 잠깐 그려 두고 판을 흐리게 뺀다(usePresence). 여는 단추에 포커스를 돌려줄 자리
+  const notifPres = usePresence(isNotifOpen);
+  const notifBtnRef = useRef<HTMLButtonElement>(null);
+  const profileBtnRef = useRef<HTMLButtonElement>(null);
 
   // 📌 전체 삭제(누르면 바로) — 운영팀 알림은 서버에서 지우고(본인 것만), 문의 답변은 문의 내역에 남으니 종 목록에서만 치운다
   const [clearedAnswerIds, setClearedAnswerIds] = useState<Set<string>>(new Set());
@@ -550,13 +577,33 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
     } catch {}
   }, []);
   const visibleAnswers = notifications.filter((n) => !clearedAnswerIds.has(n._id));
+  // 📌 2026-11-14 먼저 비우고, 서버가 못 지우면 목록을 되돌린다(예전엔 실패해도 비워 새로고침하면 되살아났다). 결과는 소리 + 토스트
+  const clearingRef = useRef(false);
   const clearAllNotifs = async () => {
-    try { await fetch("/api/notifications?mine=all", { method: "DELETE" }); } catch {}
-    setAdminNotifs([]);
+    if (clearingRef.current) return;
+    clearingRef.current = true;
+    const prevAdmin = adminNotifs;
+    const prevCleared = clearedAnswerIds;
     const next = new Set(clearedAnswerIds);
     notifications.forEach((n) => next.add(n._id));
+    setAdminNotifs([]);
     setClearedAnswerIds(next);
-    try { localStorage.setItem("clearedAnswerIds", JSON.stringify(Array.from(next).slice(-300))); } catch {}
+    let ok = false;
+    try {
+      const r = await fetch("/api/notifications?mine=all", { method: "DELETE" });
+      const d = await r.json().catch(() => null);
+      ok = r.ok && !!d?.success;
+    } catch {}
+    if (ok) {
+      try { localStorage.setItem("clearedAnswerIds", JSON.stringify(Array.from(next).slice(-300))); } catch {}
+      playTone(660, 0.08);
+      showToast("알림을 모두 삭제했습니다", "ok");
+    } else {
+      setAdminNotifs(prevAdmin);
+      setClearedAnswerIds(prevCleared);
+      showToast("삭제하지 못했습니다", "err");
+    }
+    clearingRef.current = false;
   };
   // 종 목록 — 운영팀 알림 · 봇 DM 기록 · 문의 답변을 받은 시각 순으로 한 줄에(알림함과 같은 줄 — lib/inboxKinds.js · 2026-10-31 개편)
   const bellAll = [
@@ -585,6 +632,18 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
     if (isProfileOpen) { document.addEventListener("mousedown", handleClickOutside); }
     return () => { document.removeEventListener("mousedown", handleClickOutside); };
   }, [isProfileOpen]);
+  const profilePres = usePresence(isProfileOpen);
+  // 📌 Esc 로 헤더 창(알림 · 프로필)을 닫고 여는 단추로 포커스를 돌려준다
+  useEffect(() => {
+    if (!isNotifOpen && !isProfileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (isNotifOpen) { setIsNotifOpen(false); notifBtnRef.current?.focus({ preventScroll: true }); }
+      if (isProfileOpen) { setIsProfileOpen(false); profileBtnRef.current?.focus({ preventScroll: true }); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isNotifOpen, isProfileOpen]);
 
   // 로그인 오류 안내(?error=)는 RouteBody → onAuthLanding 이 토스트로 띄운다
   useEffect(() => { setMounted(true); }, []);
@@ -595,6 +654,8 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
   const menuCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeMobileMenu = () => {
     if (menuCloseTimer.current) return; // 이미 닫히는 중이면 무시
+    // 움직임 줄이기 — 밀려 들어가는 모션이 없으니 기다리지 않고 바로 닫는다
+    if (reducedMotion()) { setIsMobileMenuOpen(false); setIsMenuClosing(false); return; }
     setIsMenuClosing(true);
     menuCloseTimer.current = setTimeout(() => {
       setIsMobileMenuOpen(false);
@@ -625,6 +686,13 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [isMobileMenuOpen]);
+  // 📌 서랍 안에 Tab 을 가두고(닫히면 햄버거 단추로 돌려준다), 열리면 닫기 단추로 포커스를 옮긴다
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  useFocusTrap(drawerRef, isMobileMenuOpen);
+  useEffect(() => {
+    if (isMobileMenuOpen) drawerCloseRef.current?.focus({ preventScroll: true });
+  }, [isMobileMenuOpen]);
 
   useEffect(() => {
     if (status === "authenticated" && session?.user) {
@@ -635,17 +703,27 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
     }
   }, [status, session, pathname, router, isVerified, hasScrimRole, isVerifyPage]);
 
+  // 📌 2026-11-14 보내는 동안 다시 못 보낸다 — 단추를 연타하면 같은 문의가 두 번 접수됐다.
+  //    guestSending 은 GuestInquirySheet 단추(「보내는 중」 · disabled)에 넘긴다
+  const [guestSending, setGuestSending] = useState(false);
+  const guestSendingRef = useRef(false);
   const handleGuestInquiry = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (guestSendingRef.current) return;
+    guestSendingRef.current = true;
+    setGuestSending(true);
     const inquiryData = { user: "비회원 (게스트)", mainType: "비회원 문의", content: guestContent, email: guestEmail };
     try {
       const res = await fetch("/api/inquiry", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(inquiryData) });
-      if (res.ok) { showToast("문의가 접수되었습니다."); setIsGuestInquiryOpen(false); setGuestContent(""); setGuestEmail(""); }
+      if (res.ok) { showToast("문의가 접수되었습니다.", "ok"); setIsGuestInquiryOpen(false); setGuestContent(""); setGuestEmail(""); }
       // 📌 점검 중(503)엔 서버 문구 그대로 — 점검 화면에서도 상단의 비회원 문의는 열린다
-      else if (res.status === 503) showToast((await res.json().catch(() => null))?.message || "점검 중입니다.");
+      else if (res.status === 503) showToast((await res.json().catch(() => null))?.message || "점검 중입니다.", "err");
       else showToast("문의를 접수하지 못했습니다.");
     } catch {
       showToast("서버와 통신하지 못했습니다.");
+    } finally {
+      guestSendingRef.current = false;
+      setGuestSending(false);
     }
   };
 
@@ -666,6 +744,7 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
   return (
     <div className={`flex flex-col min-h-screen ${isWhitePage ? "bg-white" : isLightPage ? "bg-[#f4f3f2]" : "bg-[#090909]"}`}>
       <ScrollLock />
+      <style dangerouslySetInnerHTML={{ __html: CHROME_CSS }} />
       <RouteProgress pathname={pathname} />
       {/* 📌 경매방 모바일에서는 전역 헤더를 감춘다 — 경매 바가 자체 뒤로가기를 갖고 있고,
              헤더가 두 겹으로 쌓이면 내용 영역이 그만큼 좁아진다 */}
@@ -725,27 +804,23 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
                   <svg aria-hidden viewBox="0 0 24 24" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2.4}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.close} /></svg>
                 </button>
               )}
-              {/* 📌 쿠폰 등록 — 알림 옆에 두어 어디서든 바로 쓸 수 있게 (미인증 유저는 숨김) */}
-              {isVerified && (
-                <Link href="/profile/coupons" aria-label="쿠폰함" title="쿠폰함"
-                  className={`relative transition-[padding,color] duration-500 ease-out outline-none focus:outline-none ${isLightPage ? "text-[#5a5a5a] hover:text-[#131313]" : "text-gray-400 hover:text-white"} ${scrolled ? "p-1.5" : "p-2"}`}>
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className={`transition-all duration-500 ${scrolled ? "w-[18px] h-[18px]" : "w-5 h-5"}`}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.ticket} />
-                  </svg>
-                </Link>
-              )}
-
+              {/* 📌 2026-11-15 운영자 "쿠폰함 지우는 건 모든 페이지 다" — 상단 바 쿠폰 아이콘(알림 옆)은 없앴다.
+                     쿠폰함은 프로필 창(내 정보 아래) · 모바일 메뉴 · 내 정보 화면으로 간다. ARCTIC 은 지갑(app/arctic/ArcticWallet)도 쿠폰을 보여 준다 */}
+              {/* 📌 효과음 크기(2026-11-13) — LEVEL 에서만, 알림 종 왼쪽 ♪ */}
+              {pathname?.startsWith("/level") && <SfxVolume light={isLightPage} scrolled={scrolled} />}
               {/* 📌 알림 센터 종 아이콘 */}
               <div className="relative flex items-center" ref={notifRef}>
-                <button onClick={() => { setIsNotifOpen(!isNotifOpen); if (!isNotifOpen) markNotifsSeen(); }} aria-label="알림" className={`relative transition-[padding,color] duration-500 ease-out outline-none focus:outline-none ${isNotifOpen ? "text-[#e91e3f]" : isLightPage ? "text-[#5a5a5a] hover:text-[#131313]" : "text-gray-400 hover:text-white"} ${scrolled ? "p-1.5" : "p-2"}`}>
+                <button ref={notifBtnRef} type="button" onClick={() => { setIsNotifOpen(!isNotifOpen); if (!isNotifOpen) markNotifsSeen(); }} aria-label="알림" aria-haspopup="true" aria-expanded={isNotifOpen}
+                  className={`relative rounded-full transition-[padding,color] duration-500 ease-out outline-none focus-visible:ring-2 ${isLightPage ? "focus-visible:ring-[#131313]/25" : "focus-visible:ring-white/50"} ${isNotifOpen ? "text-[#e91e3f]" : isLightPage ? "text-[#5a5a5a] hover:text-[#131313]" : "text-gray-400 hover:text-white"} ${scrolled ? "p-1.5" : "p-2"}`}>
                   <svg xmlns="http://www.w3.org/2000/svg" fill={isNotifOpen ? "currentColor" : "none"} viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className={`transition-all duration-500 ${scrolled ? "w-[18px] h-[18px]" : "w-5 h-5"}`}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.bell} /></svg>
                   {unseenCount > 0 && (
                     <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#e91e3f] shadow-[0_0_6px_rgba(233,30,63,0.8)]"></span>
                   )}
                 </button>
 
-                {isNotifOpen && (
-                  <HeaderPopover anchorRef={notifRef} panelRef={notifPanelRef} className={`w-auto sm:w-[320px] rounded-2xl border overflow-hidden overlay-in backdrop-blur-xl ${isLightPage ? "bg-white/95 border-[#ededed] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "bg-[#141414]/90 border-white/[0.08] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.8)]"}`}>
+                {notifPres.shown && (
+                  <HeaderPopover anchorRef={notifRef} panelRef={notifPanelRef} className={`w-auto sm:w-[320px] rounded-2xl border overflow-hidden backdrop-blur-xl ${notifPres.leaving ? "ux-out-bg" : "overlay-in"} ${isLightPage ? "bg-white/95 border-[#ededed] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "bg-[#141414]/90 border-white/[0.08] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.8)]"}`}>
+                    <div className="hdr-drop">
                     {/* 머리 — 제목 · 새 알림 수 · 전체 삭제. 판은 프로필 창과 같은 블러 (색 번짐 없음) */}
                     <div className={`px-5 h-12 flex items-center justify-between border-b ${isLightPage ? "border-[#ededed]" : "border-white/[0.07]"}`}>
                       <span className={`text-[14px] font-black ${isLightPage ? "text-[#131313]" : "text-white"}`}>
@@ -796,12 +871,14 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
                       className={`block text-center px-5 py-3.5 text-[12px] font-black border-t transition-colors ${isLightPage ? "border-[#ededed] text-[#131313] hover:bg-[#f7f7f7]" : "border-white/[0.07] text-white hover:bg-white/[0.05]"}`}>
                       알림함 열기
                     </Link>
+                    </div>
                   </HeaderPopover>
                 )}
               </div>
 
               <div className="relative flex items-center h-full" ref={profileDropdownRef}>
-                <button onClick={() => setIsProfileOpen(!isProfileOpen)} className={`hidden md:flex items-center gap-2 rounded-full hover:bg-white/5 transition-all duration-500 outline-none focus:outline-none ${scrolled ? "p-1" : "p-1.5"}`}>
+                <button ref={profileBtnRef} type="button" onClick={() => setIsProfileOpen(!isProfileOpen)} aria-haspopup="true" aria-expanded={isProfileOpen}
+                  className={`hidden md:flex items-center gap-2 rounded-full hover:bg-white/5 transition-all duration-500 outline-none focus-visible:ring-2 ${isLightPage ? "focus-visible:ring-[#131313]/25" : "focus-visible:ring-white/50"} ${scrolled ? "p-1" : "p-1.5"}`}>
                   <img src={session.user?.image || ""} alt="Profile" className={`rounded-full bg-gray-700 transition-all duration-500 ${scrolled ? "w-7 h-7" : "w-8 h-8"}`} />
                   <div className="flex items-center gap-2 ml-1">
                     <span className={`font-bold transition-[font-size,letter-spacing] duration-500 ease-out ${isLightPage ? "text-[#131313]" : "text-white"} ${scrolled ? "text-[13px]" : "text-sm"}`}>{nickOf(session.user)}</span>{/* 📌 2026-11-01 서버 별명(조회 · 관리자 판정은 session.user.name 그대로) */}
@@ -809,8 +886,9 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
                   </div>
                 </button>
                 
-                {isProfileOpen && (
-                  <HeaderPopover anchorRef={profileDropdownRef} panelRef={profilePanelRef} className={`w-auto sm:w-[280px] rounded-2xl border overflow-hidden overlay-in backdrop-blur-xl ${isLightPage ? "bg-white/95 border-[#ededed] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "bg-[#141414]/90 border-white/[0.08] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.8)]"}`}>
+                {profilePres.shown && (
+                  <HeaderPopover anchorRef={profileDropdownRef} panelRef={profilePanelRef} className={`w-auto sm:w-[280px] rounded-2xl border overflow-hidden backdrop-blur-xl ${profilePres.leaving ? "ux-out-bg" : "overlay-in"} ${isLightPage ? "bg-white/95 border-[#ededed] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "bg-[#141414]/90 border-white/[0.08] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.8)]"}`}>
+                    <div className="hdr-drop">
                     {/* 머리 — 사진 · 이름 · 배지. 판은 색 번짐 없이 뒤가 살짝 비치는 블러 (헤더 바와 같은 결) */}
                     <div className="px-5 pt-5 pb-4 flex items-center gap-3.5">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -830,6 +908,13 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
                         <Link href="/profile" onClick={() => setIsProfileOpen(false)} className={`flex items-center gap-3 h-10 px-3 rounded-xl text-[13px] font-bold transition-colors ${isLightPage ? "text-[#131313] hover:bg-[#f2f2f2]" : "text-gray-200 hover:bg-white/[0.06]"}`}>
                           <svg aria-hidden viewBox="0 0 24 24" className={`w-[18px] h-[18px] -translate-y-px ${isLightPage ? "text-[#5a5a5a]" : "text-gray-400"}`} fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.user} /></svg>
                           내 정보
+                        </Link>
+                      )}
+                      {/* 📌 2026-11-15 상단 바 쿠폰 아이콘을 없애고 여기(내 정보 아래)로 — 예전 아이콘처럼 인증 유저만 */}
+                      {!isVerifyPage && isVerified && (
+                        <Link href="/profile/coupons" onClick={() => setIsProfileOpen(false)} className={`flex items-center gap-3 h-10 px-3 rounded-xl text-[13px] font-bold transition-colors ${isLightPage ? "text-[#131313] hover:bg-[#f2f2f2]" : "text-gray-200 hover:bg-white/[0.06]"}`}>
+                          <svg aria-hidden viewBox="0 0 24 24" className={`w-[18px] h-[18px] -translate-y-px ${isLightPage ? "text-[#5a5a5a]" : "text-gray-400"}`} fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.ticket} /></svg>
+                          쿠폰함
                         </Link>
                       )}
                       {!isVerifyPage && (isSupporter || isAdmin) && (
@@ -857,12 +942,13 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
                     <div className={`border-t px-2 py-2 ${isLightPage ? "border-[#ededed]" : "border-white/[0.07]"}`}>
                       <button type="button" onClick={() => { setIsProfileOpen(false); signOut(); }} className={`w-full h-10 px-3 rounded-xl text-left text-[13px] font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 ${isLightPage ? "text-[#d01634] hover:bg-[#e91e3f]/[0.06]" : "text-[#ff5c77] hover:bg-[#e91e3f]/10"}`}>로그아웃</button>
                     </div>
+                    </div>
                   </HeaderPopover>
                 )}
               </div>
               </>
             ) : (
-              <button onClick={() => openLoginModal(null, null, window.location.pathname)} className="flex items-center px-4 py-1.5 bg-[#5865F2] hover:bg-[#4752C4] text-white text-[13px] font-bold rounded-full transition-colors outline-none focus:outline-none">로그인</button>
+              <button onClick={() => openLoginModal(null, null, window.location.pathname)} className={`flex items-center px-4 py-1.5 bg-[#5865F2] hover:bg-[#4752C4] text-white text-[13px] font-bold rounded-full transition-colors outline-none focus-visible:ring-2 ${isLightPage ? "focus-visible:ring-[#131313]/25" : "focus-visible:ring-white/50"}`}>로그인</button>
             )}
 
             {!isVerifyPage && mounted && (
@@ -1028,6 +1114,7 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
           onContent={setGuestContent}
           onSubmit={handleGuestInquiry}
           onClose={closeLoginModal}
+          sending={guestSending}
         />
       )}
 
@@ -1082,27 +1169,23 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
         //    대신 위 useEffect에서 html에 스크롤 잠금을 걸어 sticky를 살린다.
         return (
         <div className="md:hidden fixed inset-0 z-[200]" data-scroll-lock-skip="">
-          <style dangerouslySetInnerHTML={{ __html: `
-            @keyframes mmFadeIn{from{opacity:0}to{opacity:1}}
-            @keyframes mmFadeOut{from{opacity:1}to{opacity:0}}
-            @keyframes mmSlideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}
-            @keyframes mmSlideOut{from{transform:translateX(0)}to{transform:translateX(100%)}}
-          `}} />
-
+          {/* 움직임(mm-*)은 맨 위 CHROME_CSS — 움직임 줄이기면 꺼진다 */}
           <div
-            className="absolute inset-0 bg-black/50 backdrop-blur-[6px]"
-            style={{ animation: isMenuClosing ? "mmFadeOut 0.24s ease-in forwards" : "mmFadeIn 0.26s ease-out" }}
+            className={`absolute inset-0 bg-black/50 backdrop-blur-[6px] ${isMenuClosing ? "mm-bg-out" : "mm-bg-in"}`}
             onClick={closeMobileMenu}
           />
 
           <div
-            className={`absolute right-0 top-0 bottom-0 w-[84%] max-w-[340px] rounded-l-2xl border-l flex flex-col overflow-hidden backdrop-blur-xl ${L ? "bg-white/95 border-[#ededed] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "bg-[#141414]/90 border-white/[0.08] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.8)]"}`}
-            style={{ animation: isMenuClosing ? "mmSlideOut 0.26s cubic-bezier(0.4,0,1,1) forwards" : "mmSlideIn 0.32s cubic-bezier(0.22,1,0.36,1)" }}
+            ref={drawerRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="메뉴"
+            className={`absolute right-0 top-0 bottom-0 w-[84%] max-w-[340px] rounded-l-2xl border-l flex flex-col overflow-hidden backdrop-blur-xl ${isMenuClosing ? "mm-out" : "mm-in"} ${L ? "bg-white/95 border-[#ededed] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "bg-[#141414]/90 border-white/[0.08] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.8)]"}`}
           >
             {/* ── 머리 — 브랜드 · 닫기 ── */}
             <div className={`shrink-0 flex items-center justify-between pl-5 pr-4 h-16 border-b ${L ? "border-[#ededed]" : "border-white/[0.08]"}`}>
               <span className={`text-[18px] font-black tracking-[0.02em] ${L ? "text-[#131313]" : "text-white"}`}>고급 이글루</span>
-              <button onClick={closeMobileMenu} aria-label="메뉴 닫기" className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors outline-none ${L ? "bg-[#f2f2f2] text-[#5a5a5a] active:text-[#131313] active:bg-[#e0e0e0]" : "bg-white/[0.07] text-gray-300 active:text-white"}`}>
+              <button ref={drawerCloseRef} type="button" onClick={closeMobileMenu} aria-label="메뉴 닫기" className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors outline-none focus-visible:ring-2 ${L ? "focus-visible:ring-[#131313]/25" : "focus-visible:ring-white/50"} ${L ? "bg-[#f2f2f2] text-[#5a5a5a] active:text-[#131313] active:bg-[#e0e0e0]" : "bg-white/[0.07] text-gray-300 active:text-white"}`}>
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-[18px] h-[18px]"><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.close} /></svg>
               </button>
             </div>
@@ -1170,12 +1253,9 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
         );
       })()}
 
-      {/* 토스트 — 사이트 공통 알약(가운데 아래, 모바일 독 위). 창 · 메뉴보다 위 */}
-      {toast && (
-        <div role="status" aria-live="polite" className="fixed left-1/2 -translate-x-1/2 bottom-24 md:bottom-10 z-[210] w-max max-w-[calc(100vw-2rem)] px-5 py-3 rounded-full bg-[#131313] text-white text-[12px] font-bold break-keep shadow-[0_18px_44px_-14px_rgba(0,0,0,0.4)] pointer-events-none">
-          {toast}
-        </div>
-      )}
+      {/* 📌 토스트 — 사이트 공통 한 벌(app/components/Toast, 위 가운데 흰 판). 창 · 메뉴보다 위(z 210).
+             ARCTIC 은 app/arctic/layout.tsx 가, LEVEL 은 app/level/page.js 가 제 자리에 그리므로 여기서는 그 밖의 화면만 — 한 화면에 두 줄이 겹치지 않게 */}
+      {!isShopPage && !isLevelPage && <Toaster className="top-20 z-[210]!" />}
     </div>
   );
 }

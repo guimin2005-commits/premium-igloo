@@ -19,6 +19,11 @@ const PayoutSchema = new mongoose.Schema({
   //    봇 지급 대기열의 퀘스트 보상(source "quest")만 붙는다(bot/src/features/grantQueue.js — 2026-10-04, 운영진 지급은 빼고). XpLog.passBoost 와 같은 뜻.
   //    시즌 기준선을 로그로 되짚을 때(lib/season.js passEarnedPipelines · 봇 views/pass.js) amount 와 함께 더해야 가속분이 사라지지 않는다. bot/src/db.js 와 같은 칸
   passBoost: { type: Number, default: 0 },
+  // 📌 2026-11-15 관리 지급 칸 「받은 사람에게 DM」(XP · 빙옥 지급만) — 봇 features/payoutDm.js 가 paid 가 된 뒤 「운영진 XP 빙옥 지급」 DM 한 통.
+  //    grantDmAt: 봇이 집은 때(조건부로 먼저 세운다 — 한 번만) · grantDmError: 못 보낸 까닭(no-member · dm · stale). bot/src/db.js 와 같아야 한다
+  grantDm: { type: Boolean, default: false },
+  grantDmAt: { type: Date, default: null },
+  grantDmError: { type: String, default: "" },
   createdAt: { type: Date, default: Date.now },
   paidAt: { type: Date },
 });

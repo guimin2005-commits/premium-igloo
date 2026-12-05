@@ -8,6 +8,7 @@ import { useAdminGuard } from "./ui";
 import { ICON_PATHS } from "../components/Icons";
 import { NAV_GROUPS, ADMIN_PAGES, EMPTY_COUNTS, ADMIN_COUNTS_EVENT, isNavActive, type AdminCounts } from "./adminIndex";
 import AdminSearch, { SearchBox, SearchButton } from "./AdminSearch";
+import { useAdminRoom } from "./useAdminRoom";
 
 // 📌 관리자 좌측 메뉴 (2026-09 개편 · 2026-10-17 정리 20칸 → 18칸)
 //    · 페이지만 둔다. 정책 · 역할 같은 하위 탭은 각 페이지 머리의 탭 한 줄에만 있다 —
@@ -30,6 +31,8 @@ export default function AdminNav() {
   const open = openAt === loc;
   const [searchOpen, setSearchOpen] = useState(false);
   const [counts, setCounts] = useState<AdminCounts>(EMPTY_COUNTS);
+  // 📌 세션(방) 안이면 「세션」 칸에 불만 켠다 — 2026-11-14 메뉴를 그 방 메뉴로 바꾸던 것(길을 잃음)을 그만두고, 화면 머리에 경로 줄(AdminPage)
+  const room = useAdminRoom();
 
   // 확인할 것 개수 — 처리하고 오면 줄어 있게 다시 센다
   const loadCounts = useCallback(() => {
@@ -37,7 +40,7 @@ export default function AdminNav() {
       .then((r) => r.json())
       .then((d) => {
         if (!d?.success) return null;
-        return { inquiry: toCount(d.inquiry), apply: toCount(d.apply), orders: toCount(d.orders), supportReports: toCount(d.supportReports) };
+        return { inquiry: toCount(d.inquiry), apply: toCount(d.apply), orders: toCount(d.orders), supportReports: toCount(d.supportReports), levelAlerts: toCount(d.levelAlerts) };
       })
       .catch(() => null);
   }, []);
@@ -59,8 +62,8 @@ export default function AdminNav() {
 
   if (!isAdmin) return null;
 
-  const current = ADMIN_PAGES.find((p) => isNavActive(p, pathname, searchParams));
-  const total = counts.inquiry + counts.apply + counts.orders + counts.supportReports;
+  const current = room ? ADMIN_PAGES.find((p) => p.path === "/admin/sessions") : ADMIN_PAGES.find((p) => isNavActive(p, pathname, searchParams));
+  const total = counts.inquiry + counts.apply + counts.orders + counts.supportReports + counts.levelAlerts;
 
   // 📌 대회 룸은 경기 중 화면이라 다크를 유지한다 — 메뉴도 함께 어둡게
   const dark = pathname.startsWith("/admin/room");

@@ -10,8 +10,37 @@ import { ICON_PATHS } from "../../components/Icons";
 import { useAdminView } from "../../components/AdminView";
 import { couponScopeTail } from "@/lib/shopPricing";
 import { openLogin } from "../../components/LoginPrompt";
+import { Sk, SkWrap } from "../../arctic/skeletons/Sk";
 
-// 📌 쿠폰함 — 전역 바의 쿠폰 아이콘 · 내 정보 · 모바일 메뉴가 모두 여기로 온다 (예전엔 레이아웃 위의 모달).
+// 📌 2026-11-14 로딩 뼈대 — 쿠폰 줄과 같은 틀(표 칸 · 이름 · 혜택 한 줄 · D-n)
+const NAME_W = ["46%", "58%", "40%"];
+const RowsSkeleton = () => (
+  <SkWrap>
+    {NAME_W.map((w, i) => (
+      <div key={i} className="flex items-center gap-3.5 py-4 border-b border-[#ededed]">
+        <Sk i={i} className="w-10 h-10 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <Sk i={i} className="h-[18px] rounded" style={{ width: w }} />
+          <Sk i={i} className="mt-1 h-[14px] w-3/5 rounded" />
+        </div>
+        <Sk i={i} className="shrink-0 h-[14px] w-8 rounded" />
+      </div>
+    ))}
+  </SkWrap>
+);
+
+// 불러오지 못했을 때 — 서포터즈 화면(app/supporters/page.tsx)과 같은 모양
+const LoadFail = ({ onRetry }: { onRetry: () => void }) => (
+  <div className="py-14 text-center">
+    <p className="text-sm font-bold text-[#131313]">불러오지 못했습니다</p>
+    <button type="button" onClick={onRetry}
+      className="mt-5 inline-flex items-center h-9 px-4 rounded-full bg-black/[0.04] hover:bg-black/[0.08] text-[12px] font-bold text-[#5a5a5a] hover:text-[#131313] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/25">
+      다시 시도
+    </button>
+  </div>
+);
+
+// 📌 쿠폰함 — 프로필 창(2026-11-15 상단 바 쿠폰 아이콘 대신) · 내 정보 · 모바일 메뉴가 모두 여기로 온다 (예전엔 레이아웃 위의 모달).
 //    코드 하나로 두 가지를 받는다: 할인 쿠폰은 아래 목록에 남고, 보상 코드(XP · 역할)는 입력 즉시 지급 대기로 넘어간다.
 //    그래서 ARCTIC 이 닫혀 있어도 열리는 내 정보 쪽에 둔다 (알림함 /profile/notice 와 같은 자리).
 
@@ -43,11 +72,16 @@ export default function CouponBoxPage() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
 
+  // 📌 2026-11-14 못 받으면 「보유한 쿠폰이 없습니다」로 보이던 것 — 처음 못 받으면 「불러오지 못했습니다」 + 다시 시도(받아 둔 목록이 있으면 그대로 둔다)
+  const [failed, setFailed] = useState(false);
   const load = () =>
     fetch("/api/shop/my-coupons", { cache: "no-store" })
       .then((r) => r.json())
-      .then((d) => setRows(Array.isArray(d?.data) ? d.data : []))
-      .catch(() => setRows([]));
+      .then((d) => {
+        if (Array.isArray(d?.data)) { setRows(d.data); setFailed(false); }
+        else setFailed(true);
+      })
+      .catch(() => setFailed(true));
 
   useEffect(() => { if (status === "authenticated") load(); }, [status]);
 
@@ -72,7 +106,24 @@ export default function CouponBoxPage() {
     }
   };
 
-  if (status === "loading") return <div className="min-h-[60vh] flex items-center justify-center text-[#8a8a8a]">로딩 중...</div>;
+  // 세션을 읽는 동안 — 다 불러온 화면과 같은 틀(제목 · 코드 칸 · 줄 목록)
+  if (status === "loading") {
+    return (
+      <main className="w-full flex-1 flex flex-col text-[#131313]">
+        <section className="w-full max-w-4xl mx-auto px-6 pt-8 pb-20">
+          <BackLink href={`/profile${q}`} label="내 정보" />
+          <h1 className="text-2xl md:text-3xl font-black tracking-tight mb-6">쿠폰함</h1>
+          <div className="flex gap-2.5">
+            <Sk className="flex-1 min-w-0 h-12" />
+            <Sk className="shrink-0 h-12 w-[92px] rounded-full" />
+          </div>
+          <div className="mt-10 border-t border-[#131313]">
+            <RowsSkeleton />
+          </div>
+        </section>
+      </main>
+    );
+  }
   if (status === "unauthenticated") {
     return (
       <main className="w-full flex-1 flex flex-col items-center justify-center px-6 py-40 text-center text-[#131313] break-keep">
@@ -108,11 +159,12 @@ export default function CouponBoxPage() {
         {/* 보유 쿠폰 — 할인 쿠폰만 남는다 (보상 코드는 입력 즉시 지급) */}
         <div className="mt-10 border-t border-[#131313]">
           {rows === null ? (
-            <p className="py-12 text-center text-sm text-[#8a8a8a]">불러오는 중...</p>
+            failed ? <LoadFail onRetry={() => { setFailed(false); load(); }} /> : <RowsSkeleton />
           ) : rows.length === 0 ? (
             <p className="py-14 text-center text-sm text-[#5a5a5a]">보유한 쿠폰이 없습니다.</p>
           ) : (
-            rows.map((c) => {
+            <div className="ux-fade">
+            {rows.map((c) => {
               const d = ddayOf(c.expiresAt);
               return (
                 <div key={c.id} className="flex items-center gap-3.5 py-4 border-b border-[#ededed]">
@@ -131,7 +183,8 @@ export default function CouponBoxPage() {
                   )}
                 </div>
               );
-            })
+            })}
+            </div>
           )}
         </div>
 

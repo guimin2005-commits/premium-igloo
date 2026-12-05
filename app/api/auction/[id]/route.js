@@ -254,6 +254,10 @@ export async function POST(request, { params }) {
           return NextResponse.json({ success: false, message: "호명된 선수에게만 스카우터를 사용할 수 있습니다." }, { status: 403 });
         }
         if (player.scoutedBy.includes(leaderIdx)) return NextResponse.json({ success: false, message: "이미 스카우트한 선수입니다." }, { status: 409 });
+        // 📌 2026-11-28 운영자 「0초 되면 스카우터 못 쓰게 해」 — 입찰과 같은 기준(카운트다운이 끝나면 막는다)
+        if (auction.current.endsAt && Date.now() > new Date(auction.current.endsAt).getTime()) {
+          return NextResponse.json({ success: false, message: "시간이 끝나 스카우터를 사용할 수 없습니다." }, { status: 403 });
+        }
         // 📌 황금카드(올 포지션)도 스카우터 사용 가능 — 전용 가격, 모스트만 공개
         const cost = player.isAllPos ? (S.goldenScoutCost ?? 4000) : S.scoutCost;
         if (leader.points < cost) return NextResponse.json({ success: false, message: "보유 Point가 부족합니다." }, { status: 400 });

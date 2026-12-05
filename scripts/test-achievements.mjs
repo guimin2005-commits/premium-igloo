@@ -126,6 +126,17 @@ test("활동 · 퀘스트 · 구매 · 음수 · 글자 숫자", () => {
   assert.equal(s.quests, 11);
   assert.equal(s.buys, 0);
 });
+test("평생 횟수 = UserXp 칸 + 옮기지 않은 날짜의 활동 합(봇이 아직 안 옮겼으면 합만)", () => {
+  const s = statsFromParts({ user: { msgTotal: 9500, reactedTotal: 90, dawnTotal: 70 }, act: { msg: 500, reacted: 10, dawn: 30 } });
+  assert.equal(s.msg, 10000);
+  assert.equal(s.reacted, 100);
+  assert.equal(s.dawn, 100);
+  assert.ok(isUnlocked(def("msg_10000"), s));
+  assert.ok(isUnlocked(def("reacted_100"), s));
+  assert.ok(isUnlocked(def("hidden_4"), s));
+  assert.equal(statsFromParts({ user: {}, act: { msg: 621 } }).msg, 621);
+  assert.equal(statsFromParts({ user: { msgTotal: 621 } }).msg, 621);
+});
 
 section("깨기 판정 · 진행 막대");
 test("이상 조건 — 목표에 닿으면 깬다", () => {

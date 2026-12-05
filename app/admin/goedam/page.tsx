@@ -3,9 +3,9 @@
 import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Dropdown from "../../components/Dropdown";
-import ItemIcon from "../../components/ItemIcon";
-import { itemTypeLabel, itemTypeColor } from "@/lib/items";
 import { RARITIES, rarityOf } from "@/lib/rarity";
+import { docKeyOf } from "@/lib/levelSessions";
+import { FollowSessionBtn, SessionPeriodLine, useSessionSpan } from "../sessionBits";
 import GoedamModal from "../../level/GoedamModal";
 import PromoTab from "./PromoTab";
 import WatchCountPanel from "./WatchCountPanel";
@@ -27,6 +27,7 @@ import {
   voiceDayLabel,
 } from "@/lib/goedamRules";
 import {
+  DateTimeInput,
   AdminPage,
   AdminTabs,
   Panel,
@@ -57,6 +58,7 @@ import {
   sfxTick,
   type Column,
 } from "../ui";
+import ItemPicker from "../ItemPicker";
 
 // 📌 괴담회 관리 화면 — 「방구석 심야 괴담회」(2026-10-23 · 약속 문서 .claude/mockups/goedam/SPEC.md). 저장은 app/api/admin/goedam, 계산 · 지급은 lib/goedam.js.
 //    틀은 이벤트 패스 화면(app/admin/event-pass)과 같다 — 탭 셋:
@@ -1094,9 +1096,7 @@ function GroupsTab({ tabs, desc, toast }: { tabs: ReactNode; desc: string; toast
             <div className="grid grid-cols-1 gap-3 max-w-[260px]">
               <label className="block min-w-0">
                 <span className="block mb-1 text-[12px] text-[#5a5a5a]">시작</span>
-                <input
-                  type="datetime-local"
-                  value={cfg.startsAt}
+                <DateTimeInput value={cfg.startsAt}
                   onChange={(e) => set("startsAt", e.target.value)}
                   onKeyDown={(e) => enterKey(e, save)}
                   aria-label="그룹 지원 시작 (KST)"
@@ -1105,9 +1105,7 @@ function GroupsTab({ tabs, desc, toast }: { tabs: ReactNode; desc: string; toast
               </label>
               <label className="block min-w-0">
                 <span className="block mb-1 text-[12px] text-[#5a5a5a]">종료</span>
-                <input
-                  type="datetime-local"
-                  value={cfg.endsAt}
+                <DateTimeInput value={cfg.endsAt}
                   onChange={(e) => set("endsAt", e.target.value)}
                   onKeyDown={(e) => enterKey(e, save)}
                   aria-label="그룹 지원 종료 (KST)"
@@ -1467,7 +1465,13 @@ export default function AdminGoedamPage() {
   const { isAdmin, gate } = useAdminGuard();
   const { toast, toastEl } = useToast();
   const router = useRouter();
-  const tab = tabOf(useSearchParams().get("tab"));
+  const sp = useSearchParams();
+  // 📌 세션(방) 문서 — 새 세션의 추첨이면 그 문서의 구성만 편집한다("" = 지금 괴담회, 옛 동작 그대로 · lib/levelSessions.js).
+  //    명단 · 추첨 기록 · 그룹 지원 · 홍보 DM 은 지금 괴담회 것이라 새 세션에는 탭을 내지 않는다
+  const docKey = docKeyOf("goedam", sp.get("session"));
+  const goedamApi = docKey ? `/api/admin/goedam?key=${encodeURIComponent(docKey)}` : "/api/admin/goedam";
+  const tab = docKey ? "config" : tabOf(sp.get("tab"));
+  const tabList = docKey ? TABS.slice(0, 1) : TABS;
 
   const [isLoading, setIsLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -1484,9 +1488,12 @@ export default function AdminGoedamPage() {
   // 「상점」 줄 — 저장된 추첨권 아이템을 파는 상품(없으면 null) · 명단 고르기의 음성 날(GoedamWatch 에 기록이 있는 날)
   const [shopRow, setShopRow] = useState<ShopLink | null>(null);
   const [voiceDays, setVoiceDays] = useState<string[]>([]);
-  const [eventKey, setEventKey] = useState("");
   // 📌 기본 꺼짐 — 불러오기에 실패했을 때 실수로 켜진 채 저장되는 일을 막는다(모델 기본값과 같음)
   const [cfg, setCfg] = useState<Cfg>(EMPTY_CFG);
+  // 📌 2026-11-14 추첨 기간은 세션 기간을 따른다 — 같으면 「세션 기간」 한 줄(../sessionBits)
+  const span = useSessionSpan();
+  const [ownPeriod, setOwnPeriod] = useState(false);
+  const followsSession = !!span && !ownPeriod && cfg.drawOpensAt === span.s && cfg.drawClosesAt === span.e;
   // 연출 미리보기 — 결과 등급(none = 꽝) · 종류 · 창 열림
   const [demoRarity, setDemoRarity] = useState("legendary");
   const [demoKind, setDemoKind] = useState("code");
@@ -1509,7 +1516,7 @@ export default function AdminGoedamPage() {
   useEffect(() => {
     if (!codePanePid) return;
     let live = true;
-    fetch(`/api/admin/goedam?codes=${encodeURIComponent(codePanePid)}`, { cache: "no-store" })
+    fetch(`${goedamApi}${docKey ? "&" : "?"}codes=${encodeURIComponent(codePanePid)}`, { cache: "no-store" })
       .then((r) => r.json())
       .then((j) => { if (live && j?.success && Array.isArray(j.data)) setCodeList({ pid: codePanePid, rows: j.data }); })
       .catch(() => {});
@@ -1549,7 +1556,6 @@ export default function AdminGoedamPage() {
       voice: normVoice(rawOf(p.voice)),
       prizes: rawList(p.prizes).map(normPrize),
     };
-    setEventKey(String(p.key || ""));
     setCfg(next);
     setBase(next);
     setItemStates(statesFrom(d.itemStates));
@@ -1575,7 +1581,7 @@ export default function AdminGoedamPage() {
   // 📌 읽기만 — 상태는 응답을 받은 뒤에만 바꾼다(첫 화면은 effect 에서 부른다)
   const load = useCallback(() => {
     Promise.all([
-      fetch("/api/admin/goedam", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
+      fetch(goedamApi, { cache: "no-store" }).then((r) => r.json()).catch(() => null),
       fetch("/api/discord-roles", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
       fetch("/api/admin/items", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
     ])
@@ -1595,7 +1601,7 @@ export default function AdminGoedamPage() {
         }
       })
       .finally(() => setIsLoading(false));
-  }, [applyData]);
+  }, [applyData, goedamApi]);
 
   useEffect(() => {
     if (isAdmin) load();
@@ -1675,7 +1681,7 @@ export default function AdminGoedamPage() {
   const doSave = async (c: Cfg, from: SaveFrom, okMsg: string, codes?: { key: string; list: string[] }) => {
     savingRef.current = true;
     setIsSaving(true);
-    const res = await fetch("/api/admin/goedam", {
+    const res = await fetch(goedamApi, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -2071,7 +2077,7 @@ export default function AdminGoedamPage() {
   if (tab === "promo") {
     return (
       <>
-        <PromoTab tabs={<AdminTabs tabs={TABS} current={tab} hrefOf={tabHref} />} desc={`이벤트 키 ${eventKey || "-"}`} toast={toast} />
+        <PromoTab tabs={<AdminTabs tabs={TABS} current={tab} hrefOf={tabHref} />} desc="" toast={toast} />
         {toastEl}
       </>
     );
@@ -2081,7 +2087,7 @@ export default function AdminGoedamPage() {
   if (tab === "groups") {
     return (
       <>
-        <GroupsTab tabs={<AdminTabs tabs={TABS} current={tab} hrefOf={tabHref} />} desc={`이벤트 키 ${eventKey || "-"}`} toast={toast} />
+        <GroupsTab tabs={<AdminTabs tabs={TABS} current={tab} hrefOf={tabHref} />} desc="" toast={toast} />
         {toastEl}
       </>
     );
@@ -2141,12 +2147,6 @@ export default function AdminGoedamPage() {
   const barNote = onConfig && !pane && loadFailed ? <span className="font-bold text-[#d01634]">설정을 불러오지 못해 저장이 막혀 있습니다</span> : undefined;
 
   const ticketItem = itemOf(cfg.ticketItemId);
-  const itemOptions = regItems.map((it) => ({
-    value: it._id,
-    label: it.name,
-    hint: itemStateOf(it._id) === "draft" ? `반영 전 · ${itemTypeLabel(it.type)}` : itemTypeLabel(it.type),
-    icon: <ItemIcon icon={it.icon} imageUrl={it.imageUrl} type={it.type} size={18} color={it.color || itemTypeColor(it.type)} />,
-  }));
 
   // ── 표 열 ──────────────────────────────────
   type SRow = { s: Screening; i: number };
@@ -2377,15 +2377,19 @@ export default function AdminGoedamPage() {
     <>
       <AdminPage
         section="SYSTEM : LEVEL"
-        title="괴담회"
-        desc={`이벤트 키 ${eventKey || "-"}`}
-        tabs={<AdminTabs tabs={TABS} current={tab} hrefOf={tabHref} />}
+        title={docKey ? "추첨" : "괴담회"}
+        tabs={<AdminTabs tabs={tabList} current={tab} hrefOf={tabHref} />}
         footer={
           onConfig ? (
             <SaveBar dirty={isDirty && !loadFailed && !pane} changes={changes} onSave={saveList} onReset={resetToBase} saving={isSaving} note={barNote} />
           ) : undefined
         }
       >
+        {!!docKey && (
+          <div className="mb-5">
+            <NoteLine tone="warn">유저 화면에 아직 연결되지 않은 추첨입니다. 저장해도 유저에게 보이지 않습니다.</NoteLine>
+          </div>
+        )}
         {(loadFailed || (rolesFailed && !isLoading && onConfig)) && (
           <div className="mb-5 space-y-3">
             {loadFailed && (
@@ -2406,14 +2410,16 @@ export default function AdminGoedamPage() {
             {/* 기본 설정 + 요약 — 넓은 화면에서 두 열, 좁으면 위아래 */}
             <PanelGrid className="mb-5">
               <Panel title="기본 설정" flush>
-                <FieldRow label="사용" changed={changed.enabled}>
-                  {/* 📌 켜기 잠금 — 꺼져 있을 때만 스위치를 잠근다(켜져 있으면 끄기는 늘 된다) */}
-                  <Inline>
-                    <Switch on={cfg.enabled} onChange={(v) => set("enabled", v)} disabled={!cfg.enabled && !!lockMsg} label="괴담회 사용" />
-                    <span className={`font-bold ${cfg.enabled ? "text-[#131313]" : "text-[#5a5a5a]"}`}>{cfg.enabled ? "운영 중" : "중단 (운영진 미리보기)"}</span>
-                    {!cfg.enabled && lockMsg && !isLoading && <span className="min-w-0 font-bold break-keep text-amber-700">{lockMsg}</span>}
-                  </Inline>
-                </FieldRow>
+                {!docKey && (
+                  <FieldRow label="사용" changed={changed.enabled}>
+                    {/* 📌 켜기 잠금 — 꺼져 있을 때만 스위치를 잠근다(켜져 있으면 끄기는 늘 된다) */}
+                    <Inline>
+                      <Switch on={cfg.enabled} onChange={(v) => set("enabled", v)} disabled={!cfg.enabled && !!lockMsg} label="괴담회 사용" />
+                      <span className={`font-bold ${cfg.enabled ? "text-[#131313]" : "text-[#5a5a5a]"}`}>{cfg.enabled ? "운영 중" : "중단 (운영진 미리보기)"}</span>
+                      {!cfg.enabled && lockMsg && !isLoading && <span className="min-w-0 font-bold break-keep text-amber-700">{lockMsg}</span>}
+                    </Inline>
+                  </FieldRow>
+                )}
                 <FieldRow label="제목" changed={changed.title}>
                   <input
                     type="text"
@@ -2439,13 +2445,12 @@ export default function AdminGoedamPage() {
                   />
                 </FieldRow>
                 <FieldRow label="추첨권 아이템" changed={changed.ticket}>
-                  <Dropdown
-                    theme="light"
+                  <ItemPicker
+                    items={regItems}
                     value={cfg.ticketItemId}
-                    placeholder={regItems.length ? "추첨권 아이템을 선택하세요" : "등록된 아이템이 없습니다"}
-                    buttonClassName={DROPDOWN_BTN}
+                    label="추첨권 아이템"
+                    placeholder="추첨권 아이템 고르기"
                     onChange={(v) => set("ticketItemId", v)}
-                    options={itemOptions}
                   />
                   {!!cfg.ticketItemId && itemStateOf(cfg.ticketItemId) !== "live" && (
                     <p className="mt-1.5">
@@ -2454,13 +2459,15 @@ export default function AdminGoedamPage() {
                     </p>
                   )}
                 </FieldRow>
-                <FieldRow label="추첨 기간" hint={periodHint} changed={changed.period}>
+                <FieldRow label="추첨 기간" hint={followsSession ? undefined : periodHint} changed={changed.period}>
+                  {followsSession && span ? (
+                    <SessionPeriodLine span={span} onOwn={() => setOwnPeriod(true)} />
+                  ) : (
+                  <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="block min-w-0">
                       <span className="block mb-1 text-[12px] text-[#5a5a5a]">시작</span>
-                      <input
-                        type="datetime-local"
-                        value={cfg.drawOpensAt}
+                      <DateTimeInput value={cfg.drawOpensAt}
                         onChange={(e) => set("drawOpensAt", e.target.value)}
                         onKeyDown={(e) => enterKey(e, saveList)}
                         aria-label="추첨 시작 (KST)"
@@ -2469,9 +2476,7 @@ export default function AdminGoedamPage() {
                     </label>
                     <label className="block min-w-0">
                       <span className="block mb-1 text-[12px] text-[#5a5a5a]">종료</span>
-                      <input
-                        type="datetime-local"
-                        value={cfg.drawClosesAt}
+                      <DateTimeInput value={cfg.drawClosesAt}
                         onChange={(e) => set("drawClosesAt", e.target.value)}
                         onKeyDown={(e) => enterKey(e, saveList)}
                         aria-label="추첨 종료 (KST)"
@@ -2479,6 +2484,9 @@ export default function AdminGoedamPage() {
                       />
                     </label>
                   </div>
+                  {span && <FollowSessionBtn onClick={() => { set("drawOpensAt", span.s); set("drawClosesAt", span.e); setOwnPeriod(false); }} />}
+                  </>
+                  )}
                 </FieldRow>
               </Panel>
 
@@ -2570,9 +2578,7 @@ export default function AdminGoedamPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="block min-w-0">
                       <span className="block mb-1 text-[12px] text-[#5a5a5a]">시작</span>
-                      <input
-                        type="datetime-local"
-                        value={cfg.voice.startsAt}
+                      <DateTimeInput value={cfg.voice.startsAt}
                         onChange={(e) => setVoice("startsAt", e.target.value)}
                         onKeyDown={(e) => enterKey(e, saveList)}
                         aria-label="음성 활동 시작 (KST)"
@@ -2581,9 +2587,7 @@ export default function AdminGoedamPage() {
                     </label>
                     <label className="block min-w-0">
                       <span className="block mb-1 text-[12px] text-[#5a5a5a]">종료</span>
-                      <input
-                        type="datetime-local"
-                        value={cfg.voice.endsAt}
+                      <DateTimeInput value={cfg.voice.endsAt}
                         onChange={(e) => setVoice("endsAt", e.target.value)}
                         onKeyDown={(e) => enterKey(e, saveList)}
                         aria-label="음성 활동 종료 (KST)"
@@ -2852,9 +2856,7 @@ export default function AdminGoedamPage() {
                 <span className={labelClass}>
                   시작 <Req />
                 </span>
-                <input
-                  type="datetime-local"
-                  value={sd.startsAt}
+                <DateTimeInput value={sd.startsAt}
                   onChange={(e) => {
                     // 시작을 옮기면 끝도 같은 길이만큼 따라 옮긴다(길이가 없으면 2시간)
                     const len = kstMs(sd.endsAt) - kstMs(sd.startsAt);
@@ -2869,9 +2871,7 @@ export default function AdminGoedamPage() {
                 <span className={labelClass}>
                   종료 <Req />
                 </span>
-                <input
-                  type="datetime-local"
-                  value={sd.endsAt}
+                <DateTimeInput value={sd.endsAt}
                   onChange={(e) => editDraft({ ...sd, endsAt: e.target.value })}
                   onKeyDown={(e) => enterKey(e, savePane)}
                   aria-label="종료 (KST)"
@@ -2959,16 +2959,14 @@ export default function AdminGoedamPage() {
                 {/* 개수 칸은 폭 고정(줄이 움직이지 않는다). 비우면 1개, 쌓이지 않는 아이템은 1 로 잠근다(2026-10-25 기간 칸을 바꿈 — 운영자 "일자 말고") */}
                 <div className="flex items-center gap-2">
                   <div className="min-w-0 flex-1">
-                    <Dropdown
-                      theme="light"
+                    <ItemPicker
+                      items={regItems}
                       value={pd.itemId}
-                      placeholder={regItems.length ? "지급할 아이템을 선택하세요" : "등록된 아이템이 없습니다"}
-                      buttonClassName={DROPDOWN_BTN}
+                      label="경품 아이템"
                       onChange={(v) => {
                         const it = itemOf(v);
                         editDraft({ ...pd, itemId: v, itemName: it?.name || "", count: stackableOf(v) ? pd.count : "" });
                       }}
-                      options={itemOptions}
                     />
                   </div>
                   <span className="relative shrink-0 w-[104px]">
@@ -3034,7 +3032,7 @@ export default function AdminGoedamPage() {
             {pd.kind === "code" && codeList && codeList.pid === pdPrize?.pid && codeList.rows.length > 0 && (
               <div>
                 <span className={labelClass}>등록된 코드</span>
-                <div className="max-h-56 overflow-y-auto rounded-lg border border-[#e5e5e5] divide-y divide-[#f0f0f0] bg-white">
+                <div className="max-h-56 overflow-y-auto border-y border-[#e5e5e5] divide-y divide-[#f0f0f0]">
                   {codeList.rows.map((r) => (
                     <div key={r.code} className="flex items-center gap-3 px-3 py-2">
                       <span className={`min-w-0 flex-1 truncate font-mono text-[13px] ${r.used ? "text-[#a3a3a3] line-through" : "text-[#131313]"}`}>{r.code}</span>

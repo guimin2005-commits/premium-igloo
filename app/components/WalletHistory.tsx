@@ -2,6 +2,18 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ICON_PATHS } from "./Icons";
+import { usePresence, useFocusTrap, useCountTo } from "./usePresence";
+
+// 📌 2026-11-14 창 모드 여닫기 움직임 — 로그인 창(LoginPrompt)과 같은 결: 폰은 아래에서 올라오는 시트 · PC 는 살짝 떠오르는 판,
+//    닫힐 때는 반대로(폰 아래로 · PC 내려가며 흐려짐) + 바탕막 흐려짐. 움직임 줄이기면 없음
+const SHEET_CSS = `
+@keyframes walletSheetUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes walletPanelIn { from { opacity: 0; transform: translateY(10px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+.wallet-sheet { animation: walletSheetUp .32s cubic-bezier(0.22,1,0.36,1); }
+.wallet-sheet.is-out { animation: uxOutDown .22s cubic-bezier(0.4,0,1,1) forwards; pointer-events: none; }
+@media (min-width: 640px) { .wallet-sheet { animation: walletPanelIn .26s cubic-bezier(0.16,1,0.3,1); } .wallet-sheet.is-out { animation: uxOut .18s cubic-bezier(0.4,0,1,1) forwards; } }
+@media (prefers-reduced-motion: reduce) { .wallet-sheet, .wallet-sheet.is-out { animation: none; } }
+`;
 
 // 📌 XP · 빙옥 입출금 내역 — 그 자리 팝업(화면 이동 없음).
 //    레벨 대시보드의 '내역' 단추와 관리자 유저 조회(userId 를 넘긴다)가 연다.
@@ -85,6 +97,8 @@ const signed = (n: number) => (n === 0 ? "0" : `${n > 0 ? "+" : "−"}${fmt(n)}`
 
 export default function WalletHistory({ open: openProp, onClose, initial = "xp", userId = "", title = "내역", onTone, inline = false, refreshKey, balances }: Props) {
   const open = inline || openProp;
+  // 창 모드 — 닫혀도 0.22s 그려 둔다(닫힘 움직임 동안 목록 그대로). 비우기는 다 닫힌 뒤
+  const { shown: present, leaving } = usePresence(!inline && !!openProp, 220);
   const [tab, setTab] = useState<WalletCurrency>(initial);
   const [days, setDays] = useState(DAYS_STEP); // 그 자리 모드 — 보이는 날 수
   // 그 자리 모드 — 오늘(KST) 날짜. 화면을 켜 둔 채 자정이 지나면 「오늘」 「어제」 이름을 다시 붙인다(1분마다 확인)
@@ -103,6 +117,7 @@ export default function WalletHistory({ open: openProp, onClose, initial = "xp",
   const seq = useRef(0);
   const asked = useRef<Record<WalletCurrency, boolean>>({ xp: false, point: false });
   const closeRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   useEffect(() => {
@@ -147,9 +162,9 @@ export default function WalletHistory({ open: openProp, onClose, initial = "xp",
   );
 
   // 닫을 때 비운다 — 다시 열면 처음부터 새로 읽는다(방금 강화 · 수령한 것이 바로 보이게).
-  //    열 때 비우면 옛 목록이 한 번 그려졌다 사라진다
+  //    열 때 비우면 옛 목록이 한 번 그려졌다 사라진다. 📌 닫힘 움직임(0.22s)이 끝난 뒤 비운다 — 닫히는 판이 「불러오는 중」으로 바뀌지 않게
   useEffect(() => {
-    if (!open || inline) return;
+    if (!present || inline) return;
     return () => {
       seq.current += 1;
       asked.current = { xp: false, point: false };
@@ -157,7 +172,7 @@ export default function WalletHistory({ open: openProp, onClose, initial = "xp",
       setTab(initial);
       setRound((n) => n + 1);
     };
-  }, [open, inline, initial, userId]);
+  }, [present, inline, initial, userId]);
 
   // 그 자리 모드 — refreshKey 가 바뀌면 두 탭 다 비우고 지금 탭부터 다시 읽는다(아래 읽기 효과가 round 를 보고 다시 돈다)
   useEffect(() => {
@@ -176,6 +191,8 @@ export default function WalletHistory({ open: openProp, onClose, initial = "xp",
     load(tab, null);
   }, [open, tab, load, round]);
 
+  // 📌 2026-11-14 Tab 은 창 안에서만 돌고, 닫으면 연 단추로 포커스가 돌아간다 — 아래 초점 효과보다 먼저 걸어 연 단추를 기억한다
+  useFocusTrap(dialogRef, !inline && !!openProp);
   // 열면 닫기 단추에 초점 · Esc 로 닫기 (부모가 다시 그려도 초점을 다시 뺏지 않게 open 에만 건다)
   useEffect(() => {
     if (!open || inline) return;
@@ -233,7 +250,11 @@ export default function WalletHistory({ open: openProp, onClose, initial = "xp",
     if (needMore) load(tab, page.nextBefore);
   }, [needMore, tab, page.nextBefore, load]);
 
-  if (!open) return null;
+  // 그 자리 모드 머리의 보유량 — 바뀌면 이전 값에서 굴러간다(처음 값은 바로)
+  const xpCount = useCountTo(balances?.xp);
+  const pointCount = useCountTo(balances?.point);
+
+  if (!inline && !present) return null;
 
   const pick = (v: WalletCurrency) => {
     if (v === tab) return;
@@ -450,7 +471,7 @@ export default function WalletHistory({ open: openProp, onClose, initial = "xp",
           <div role="tablist" aria-label="재화" className="flex items-baseline gap-4">
             {TABS.map((t) => {
               const on = tab === t.v;
-              const v = balances ? (t.v === "xp" ? balances.xp : balances.point) : null;
+              const v: number | null = balances ? (t.v === "xp" ? xpCount : pointCount) ?? null : null;
               const tone = on ? "text-[#131313]" : "text-[#c2c2c2] group-hover:text-[#8a8a8a]";
               return (
                 <button
@@ -475,15 +496,17 @@ export default function WalletHistory({ open: openProp, onClose, initial = "xp",
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/40 sm:p-6 overlay-in"
-      onClick={onClose}
+      className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/40 sm:p-6 overlay-in${leaving ? " ux-out-bg" : ""}`}
+      onClick={leaving ? undefined : onClose}
     >
+      <style>{SHEET_CSS}</style>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-md h-[80dvh] sm:h-[min(640px,86vh)] flex flex-col overflow-hidden bg-white border border-[#ededed] rounded-t-2xl sm:rounded-2xl shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] text-[#131313] pb-[env(safe-area-inset-bottom)] sm:pb-0"
+        className={`wallet-sheet${leaving ? " is-out" : ""} w-full sm:max-w-md h-[80dvh] sm:h-[min(640px,86vh)] flex flex-col overflow-hidden bg-white border border-[#ededed] rounded-t-2xl sm:rounded-2xl shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] text-[#131313] pb-[env(safe-area-inset-bottom)] sm:pb-0`}
       >
         {/* 머리 — 제목 · 닫기 */}
         <div className="shrink-0 flex items-center justify-between gap-3 pl-5 pr-3 pt-4 pb-3">

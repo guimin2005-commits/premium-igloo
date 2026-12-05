@@ -35,6 +35,18 @@ import {
   listGoedamCodes,
   writeGoedamConfig,
 } from "@/lib/goedam";
+import { GOEDAM_KEY } from "@/lib/goedamRules";
+import Goedam from "@/models/Goedam";
+import { SESSION_KEY_RE } from "@/lib/levelSessions";
+import { loadSession, seedOf } from "@/lib/levelSessionStore";
+
+// 📌 2026-11-07 세션(방) — ?key=<문서 키> 면 그 세션의 추첨 문서(구성만 — 명단 · 추첨 기록은 지금 괴담회 것). 안 주면 지금 괴담회(GOEDAM_KEY) 그대로.
+//    유저 화면 · 봇은 지금 괴담회만 읽으므로 다른 문서는 저장해도 유저에게 보이지 않는다. 다른 문서는 읽기만으로 만들지 않고(저장할 때 생긴다) 켜지 않는다
+const docKeyFrom = (sp) => {
+  const k = sp.get("key");
+  if (!k || k === GOEDAM_KEY) return GOEDAM_KEY;
+  return SESSION_KEY_RE.test(k) ? k : null;
+};
 
 // 📌 괴담회 설정(관리자) — 단일 문서(key GOEDAM_KEY). 이벤트 패스 설정(app/api/admin/event-pass)과 같은 규칙:
 //    · 관리자 판정은 서버(lib/apiAuth requireAdmin — getServerSession + isAdminName)
@@ -69,6 +81,8 @@ export async function GET(request) {
     if (auth.deny) return auth.deny;
     await connectToDatabase();
     const sp = new URL(request.url).searchParams;
+    const key = docKeyFrom(sp);
+    if (!key) return fail(400, "이벤트 키가 올바르지 않습니다.");
     if (sp.has("watch")) {
       const rows = await goedamRoster(String(sp.get("watch") || ""));
       if (!rows) return fail(404, "존재하지 않는 회차입니다.");
@@ -78,8 +92,17 @@ export async function GET(request) {
     // 📌 완청 횟수(명단 탭 맨 위 「완청 횟수」 — 녹화 중 테두리 줄 사람 고르기 · 2026-11-01)
     if (sp.get("watchCount") === "1") return NextResponse.json({ success: true, data: await goedamWatchCounts() });
     // 📌 code 상품의 등록된 코드 목록(상품 편집 창) — ?codes=<pid>
-    if (sp.has("codes")) return NextResponse.json({ success: true, data: await listGoedamCodes(String(sp.get("codes") || "").slice(0, 40)) });
-    return NextResponse.json({ success: true, data: await getGoedamAdmin() });
+    if (sp.has("codes")) return NextResponse.json({ success: true, data: await listGoedamCodes(String(sp.get("codes") || "").slice(0, 40), key) });
+    if (key === GOEDAM_KEY) return NextResponse.json({ success: true, data: await getGoedamAdmin() });
+    // 세션 문서 — 없으면 세션 이름 · 기간으로 빈 구성을 보여 준다(읽기만)
+    const cfg = await loadGoedamConfig(key);
+    if (!(await Goedam.exists({ key }))) {
+      const seed = seedOf(await loadSession(key));
+      if (seed.title) cfg.title = seed.title;
+      cfg.drawOpensAt = seed.startsAt;
+      cfg.drawClosesAt = seed.endsAt;
+    }
+    return NextResponse.json({ success: true, data: await getGoedamAdmin(cfg) });
   } catch (e) {
     console.error("괴담회 설정 조회 오류:", e);
     return fail(500, "조회 중 오류가 발생했습니다.");
@@ -154,11 +177,14 @@ export async function PUT(request) {
   try {
     const auth = await requireAdmin();
     if (auth.deny) return auth.deny;
+    const key = docKeyFrom(new URL(request.url).searchParams);
+    if (!key) return fail(400, "이벤트 키가 올바르지 않습니다.");
+    const isLive = key === GOEDAM_KEY;
     await connectToDatabase();
     const b = await request.json().catch(() => ({}));
 
     // 지금 문서를 먼저 읽는다 — sid/pid 를 이어서 발급하려면 nextSid · nextPid · 지금 번호가 필요하다(문서가 없으면 기본값)
-    const cur = await loadGoedamConfig();
+    const cur = await loadGoedamConfig(key);
     const $set = { updatedAt: new Date() };
 
     if (b?.title !== undefined) {
@@ -265,23 +291,23 @@ export async function PUT(request) {
     }
 
     // 📌 켜기 막기 — 저장 뒤 켜져 있으면(켜기 · 켜져 있는 동안의 저장) 추첨권 아이템이 실사이트에 있어야 한다. 끄는 저장은 늘 받는다
-    const enabledAfter = b?.enabled !== undefined ? !!b.enabled : cur.enabled;
+    const enabledAfter = isLive && (b?.enabled !== undefined ? !!b.enabled : cur.enabled);
     if (enabledAfter) {
       if (!ticketAfter) return fail(400, "추첨권 아이템을 지정한 뒤 켤 수 있습니다.");
       const st = stateOf(ticketAfter);
       if (st === "draft") return fail(400, "추첨권 아이템이 반영 전입니다 — 상점 관리에서 실사이트 반영 후 켤 수 있습니다.");
       if (st === "missing") return fail(400, "추첨권 아이템을 찾을 수 없습니다 — 다시 지정해 주십시오.");
     }
-    if (b?.enabled !== undefined) $set.enabled = !!b.enabled;
+    if (isLive && b?.enabled !== undefined) $set.enabled = !!b.enabled;
 
-    const saved = await writeGoedamConfig($set);
+    const saved = await writeGoedamConfig($set, key);
 
     // 코드 — 저장된 상품(pid 발급 뒤)의 같은 자리에 넣는다. 상품을 저장하지 않은 요청이면 codesAt 이 비어 있다
     const added = {};
     for (const [i, codes] of codesAt.entries()) {
       const p = $set.prizes?.[i];
       if (!p || p.kind !== "code" || !codes.length) continue;
-      added[p.pid] = await addGoedamCodes(p.pid, codes);
+      added[p.pid] = await addGoedamCodes(p.pid, codes, key);
     }
     return NextResponse.json({ success: true, data: { ...(await getGoedamAdmin(saved)), added } });
   } catch (e) {

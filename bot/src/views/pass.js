@@ -7,7 +7,7 @@
 import mongoose from "mongoose";
 import { isBoosterMember } from "../booster.js";
 import { UserXp, XpLog, Payout, Item } from "../db.js";
-import { currentSeason } from "../leveling.js";
+import { currentSeason, seasonPassKey } from "../leveling.js";
 import { progressBar } from "../botMessages.js";
 
 // 📌 읽기 전용 모델 — 사이트 models/SeasonPass.js 와 같은 컬렉션(seasonpasses). 인덱스 · 컬렉션을 봇이 만들지 않는다
@@ -21,7 +21,10 @@ export const SeasonPass =
     )
   );
 
-const REWARD_KINDS = ["none", "xp", "point", "role", "item"];
+// 📌 11/15 「fuel」 시즌 3 항해 연료 · 「tank」 연료 탱크 업그레이드(사이트 lib/seasonPass.js 와 같다). 봇은 보여 주기만 한다(받기는 사이트)
+const REWARD_KINDS = ["none", "xp", "point", "fuel", "tank", "role", "item"];
+const FUEL_REWARD_MAX = 99; // lib/seasonPass.js FUEL_REWARD_MAX 와 같아야 한다
+const TANK_REWARD_MAX = 6; // lib/seasonPass.js TANK_REWARD_MAX 와 같아야 한다
 const MAX_TIERS = 100;
 const MAX_REWARDS = 4; // lib/seasonPass.js 의 MAX_REWARDS 와 같아야 한다
 const MAX_REWARD_DAYS = 3650; // 📌 아이템 보상 기간 상한(일) — lib/seasonPass.js 와 같아야 한다
@@ -44,6 +47,8 @@ const rewardShort = (r) => {
   const amount = num(r?.amount);
   if (r?.kind === "xp") return `${amount.toLocaleString("ko-KR")} XP`;
   if (r?.kind === "point") return `${amount.toLocaleString("ko-KR")} 빙옥`;
+  if (r?.kind === "fuel") return `${amount.toLocaleString("ko-KR")} 연료`;
+  if (r?.kind === "tank") return `탱크 +${amount}칸`;
   if (r?.kind === "role") return r?.roleName || "역할";
   if (r?.kind === "item") return `${r?.itemName || "아이템"}${daysTail(r)}`;
   return "-";
@@ -63,8 +68,8 @@ const normalizeReward = (r) => {
     if (!itemId) return blankReward();
     return { kind, amount: 0, roleId: "", roleName: "", itemId, itemName: String(r?.itemName || "").trim(), days: num(r?.days, { max: MAX_REWARD_DAYS }) };
   }
-  if (kind === "xp" || kind === "point") {
-    const amount = num(r?.amount);
+  if (kind === "xp" || kind === "point" || kind === "fuel" || kind === "tank") {
+    const amount = num(r?.amount, kind === "fuel" ? { max: FUEL_REWARD_MAX } : kind === "tank" ? { max: TANK_REWARD_MAX } : undefined);
     if (amount <= 0) return blankReward();
     return { kind, amount, roleId: "", roleName: "", itemId: "", itemName: "", days: 0 };
   }
@@ -141,7 +146,7 @@ export async function seasonStartBaseXp(userId, xp, season, docId) {
     //    📌 2026-10-23 괴담회 추첨 XP 상품(source "goedam") · 2026-10-25 최초 부스팅 보상(source "booster")도 뺀다 — 사이트 lib/season.js PASS_NEUTRAL_SOURCES · grantQueue PASS_NEUTRAL 과 같은 글자
     //    📌 2026-10-25 친구 초대 누적 보상(source "invite")도 뺀다 — 사이트 lib/season.js PASS_NEUTRAL_SOURCES · grantQueue PASS_NEUTRAL 과 같은 글자
     Payout.aggregate([
-      { $match: { userId, status: "paid", currency: { $ne: "point" }, source: { $nin: ["pass", "role-refund", "event-pass", "goedam", "booster", "invite"] }, kind: { $ne: "reset" }, paidAt: { $gte: since } } },
+      { $match: { userId, status: "paid", currency: { $ne: "point" }, source: { $nin: ["pass", "role-refund", "event-pass", "goedam", "booster", "invite", "achievement", "explore"] }, kind: { $ne: "reset" }, paidAt: { $gte: since } } },
       { $group: { _id: null, s: { $sum: { $add: ["$amount", { $ifNull: ["$passBoost", 0] }] } } } },
     ]),
   ]);
@@ -160,7 +165,8 @@ export async function seasonStartBaseXp(userId, xp, season, docId) {
 export async function passView(userId, member = null) {
   const season = currentSeason();
   const [cfg, user] = await Promise.all([
-    SeasonPass.findOne({ key: "main" }).lean(),
+    // 📌 2026-11-07 지금 시즌의 패스 문서(시즌 2 까지 "main", 시즌 3 부터 "season-3" … — 사이트 getPassState 와 같다)
+    SeasonPass.findOne({ key: seasonPassKey(season) }).lean(),
     UserXp.findOne(
       { userId },
       // _id — 문서가 생긴 시각을 기준선 계산에 쓴다(사이트 getPassState 와 같다)

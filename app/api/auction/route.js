@@ -7,6 +7,7 @@ import { isAdminViewer } from "@/lib/adminViewServer";
 import Auction from "@/models/Auction";
 import AuctionChat from "@/models/AuctionChat";
 import { phase1RoleOf } from "@/lib/auctionGames";
+import Post from "@/models/Post";
 
 // [목록]
 export async function GET() {
@@ -80,6 +81,13 @@ export async function POST(request) {
     }));
 
     const auction = await Auction.create({ title: body.title.trim(), game: body.game || "오버워치", isTest: !!body.isTest, isPrivate: !!body.isPrivate, settings, leaders, players });
+
+    // 📌 대회 ⊃ 경매(A안, 2026-11-29) — 대회 상세 「경매 만들기」로 열린 개최면 이 대회에 묶는다(대회 하나에 경매 하나).
+    //    대회 룸 시즌은 여기서 건드리지 않는다 — 「팀 확정」이 이 대회 시즌을 연다(api/tournament/[id]/draft)
+    const tid = String(body.tournamentId || "");
+    if (/^[0-9a-f]{24}$/i.test(tid)) {
+      await Post.updateOne({ _id: tid, category: "대회" }, { $set: { tournamentAuctionId: String(auction._id) } });
+    }
     return NextResponse.json({ success: true, data: auction });
   } catch (e) {
     return NextResponse.json({ success: false, message: e.message }, { status: 500 });

@@ -51,6 +51,16 @@ export async function GET(request) {
     const limit = Math.min(PAGE_MAX, Math.max(1, Math.floor(Number(sp.get("limit")) || PAGE)));
     const before = parseCursor(sp.get("before"));
     const base = { itemId: "grant" };
+    // 📌 2026-11-15 지급·내역 — 이름 누른 유저만(userId) · 기간(since 포함 ~ until 미포함, ISO)
+    const userId = sp.get("userId");
+    if (userId && /^\d{5,25}$/.test(userId)) base.userId = userId;
+    const since = sp.get("since") ? new Date(sp.get("since")) : null;
+    const until = sp.get("until") ? new Date(sp.get("until")) : null;
+    if ((since && !isNaN(since)) || (until && !isNaN(until))) {
+      base.createdAt = {};
+      if (since && !isNaN(since)) base.createdAt.$gte = since;
+      if (until && !isNaN(until)) base.createdAt.$lt = until;
+    }
     const got = await Purchase.find(before ? { ...base, ...olderThan(before) } : base, GRANT_FIELDS)
       .sort({ createdAt: -1, _id: -1 })
       .limit(limit + 1)

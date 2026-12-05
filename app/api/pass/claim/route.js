@@ -21,6 +21,8 @@ async function claimCell({ userId, userName, userNick, state, row, track }) {
   const cell = row[track];
   if (cell.claimed) return { ok: false, status: 409, message: "이미 수령했습니다." };
   if (!row.reached) return { ok: false, status: 400, message: "아직 이 티어에 도달하지 않았습니다." };
+  // 부스터인지 확인하지 못했으면(디스코드 장애) 잠겼다고 답하지 않는다 — 해금(app/api/pass/unlock)과 같은 문구
+  if (track === "paid" && !state.unlocked && state.boosterUnknown) return { ok: false, status: 503, message: "디스코드 확인이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요." };
   if (track === "paid" && !state.unlocked) return { ok: false, status: 403, message: "프리미엄 트랙이 잠겨 있습니다." };
   if (!cell.rewards.length) return { ok: false, status: 400, message: "받을 보상이 없는 칸입니다." };
   if (!cell.claimable) return { ok: false, status: 400, message: "지금은 수령할 수 없습니다." };
@@ -223,10 +225,9 @@ export async function POST(request) {
       const granted = done.flatMap((d) => d.granted);
       // 칸 안에서 일부 보상만 못 받은 것(지워진 아이템 등)도 "덜 받음"으로 센다
       const missed = failedCells.length + done.filter((d) => d.failed.length).length;
-      const queued = granted.some((x) => x.g.queued);
       const message = missed
         ? `보상 ${granted.length}개를 받았습니다. 받지 못한 칸 ${missed}개는 잠시 후 다시 받아 주세요.${keptNoteOf(granted)}`
-        : `보상 ${granted.length}개를 받았습니다.${queued ? " 일부는 잠시 후 지급됩니다." : ""}${keptNoteOf(granted)}`;
+        : `보상 ${granted.length}개를 받았습니다.${keptNoteOf(granted)}`;
       return NextResponse.json({
         success: true,
         partial: missed > 0,
@@ -248,15 +249,13 @@ export async function POST(request) {
     if (!r.ok) return NextResponse.json({ success: false, message: r.message }, { status: r.status });
 
     const { todo, granted, failed, trackName } = r;
-    const queued = granted.some((x) => x.g.queued);
     const keptNote = keptNoteOf(granted);
+    // 📌 2026-11-07 운영자 "문구가 짜치잖아" — 봇 대기열(예약 · 잠시 후 지급) 얘기를 유저에게 하지 않는다. 지급 경로는 그대로
     const message = failed.length
       ? `보상 ${todo.length}개 중 ${granted.length}개를 받았습니다. 나머지는 잠시 후 다시 받아 주세요.${keptNote}`
       : granted.length === 1
-        ? queued
-          ? `${granted[0].r.label} 보상을 예약했습니다. 잠시 후 자동으로 지급됩니다.`
-          : `${granted[0].r.label} 보상을 받았습니다.${keptNote}`
-        : `T${row.level} ${trackName} 보상 ${granted.length}개를 받았습니다.${queued ? " 일부는 잠시 후 지급됩니다." : ""}${keptNote}`;
+        ? `${granted[0].r.label} 보상을 받았습니다.${keptNote}`
+        : `T${row.level} ${trackName} 보상 ${granted.length}개를 받았습니다.${keptNote}`;
 
     return NextResponse.json({
       success: true,

@@ -8,6 +8,9 @@
 //    「중단 기간 끝남 · 해제 안 함」(봇은 계속 제재 중으로 본다)도 여기서 [해제]로 지운다. 확인은 한 번.
 //    제재 중 첫 확인 = 기본(레벨 설정 afkCheckSanctionMin) − 제재 중 이동 횟수 × 5분, 10분이 바닥(lib/afkCheck.js · 봇 afkCheck.js 같은 식)
 //    옛 주소 ?tab=logs(이동 기록 탭)는 잠수 이동 탭으로 연다 — 이동 기록은 상세 칸 안에 있다
+//    📌 2026-11-14 디스코드 제재(models/Sanction.js — 유저 조회에서 거는 경고 · 타임아웃 · 추방 · 차단, .claude/notes/admin-sanctions-contract.md 묶음 P)
+//      「제재 중」 = UserXp 제재 줄 + 살아 있는 타임아웃 · 차단(GET 의 mod)을 사람마다 한 줄로 합친다(UserXp 가 없는 사람도 — 차단 · 추방 때 봇이 지운다).
+//      상세 칸: 디스코드 상태(서버에 있음 · 타임아웃 · 차단 — GET ?userId= 의 discord) · [타임아웃 해제] · [차단 해제](확인 한 번, 알림 없음) · 제재 기록(mod 최근 50)
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -21,10 +24,25 @@ type XpStop = { from: string | null; until: string | null; by: string; reason: s
 type UserRow = { userId: string; displayName: string; username: string; afkMoves: number; afkSanctionMoves: number; afkMovedAt: string | null; sanctioned: boolean };
 type SanctionRow = UserRow & { voiceOff: { at: string | null; by: string } | null; xpStop: XpStop | null; nextWaitMin: number };
 type Rule = { on: boolean; baseMin: number; stepMin: number; floorMin: number };
-type ListData = { rule: Rule; sanctioned: SanctionRow[]; moved: UserRow[] };
+// 📌 2026-11-14 디스코드 제재 기록 한 줄(Sanction — 서버의 SanctionRow). 목록 GET 은 살아 있는 타임아웃 · 차단만, ?userId= 는 그 사람 최근 50줄
+// 📌 2026-11-15 음성채널 제재 셋(관리 › 음성채널 · 유저 조회 제재): vcban 생성 금지(방장도 못 됨) · vcpanel 조작판 금지 · vcjoin 입장 금지
+type VcKind = "vcban" | "vcpanel" | "vcjoin";
+type ModKind = "warn" | "timeout" | "kick" | "ban" | VcKind;
+const VC_KINDS: string[] = ["vcban", "vcpanel", "vcjoin"];
+type ModRow = {
+  id: string; userId: string; name: string; kind: ModKind;
+  from: string | null; until: string | null; reason: string; by: string;
+  createdAt: string | null; liftedAt: string | null; active: boolean;
+  notice: { sent: boolean; dmSent: boolean } | null;
+};
+// lib/discordModeration.js memberModState — unknown = 디스코드에 묻지 못함
+type DiscordState = { present: boolean; timeoutUntil: string | null; banned: boolean; unknown?: boolean };
+type ListData = { rule: Rule; sanctioned: SanctionRow[]; moved: UserRow[]; mod?: ModRow[] };
 type LogRow = { id: string; channelName: string; sanctioned: boolean; waitMin: number; moves: number; sanctionMoves: number; at: string | null };
-// 상세 칸 — 고른 유저를 따로 읽는다(GET ?userId=). key 가 고른 유저가 아니면 읽는 중
-type PaneData = { key: string; user: SanctionRow | null; logs: LogRow[]; failed: boolean };
+// 상세 칸 — 고른 유저를 따로 읽는다(GET ?userId=). key 가 고른 유저가 아니면 읽는 중. at = 받은 시각(지난 타임아웃 거르기)
+type PaneData = { key: string; user: SanctionRow | null; logs: LogRow[]; mod: ModRow[]; discord: DiscordState | null; at: number; failed: boolean };
+// 「제재 중」 한 줄 = 한 사람 — UserXp 제재(su) + 살아 있는 타임아웃 · 차단(Sanction 만 있는 사람은 su 없음)
+type HeldRow = { userId: string; displayName: string; username: string; su: SanctionRow | null; timeout: ModRow | null; ban: ModRow | null; vcs: ModRow[] };
 
 // ── 이상 활동 ──
 type Period = "today" | "7d" | "30d";
@@ -96,18 +114,34 @@ const nameCell = (r: { displayName: string; username: string }) => (
 );
 // 모바일 줄 카드에서 값 앞에 붙는 이름(표 머리가 없다)
 const ml = (l: string) => <span className={`md:hidden mr-1 ${META}`}>{l}</span>;
-const sanctionChips = (r: Pick<SanctionRow, "voiceOff" | "xpStop">) => (
+// 📌 2026-11-14 디스코드 타임아웃 · 차단도 같은 칩 줄에(mod — 같은 사람이면 한 줄에 여러 개)
+const sanctionChips = (r: Pick<SanctionRow, "voiceOff" | "xpStop"> | null, mod?: { timeout: { until: string | null } | null; ban: boolean; vcs?: { kind: ModKind; until: string | null }[] }) => (
   <span className="inline-flex flex-wrap gap-1">
-    {r.voiceOff && <StatusChip tone="bad">음성 XP 정지</StatusChip>}
-    {r.xpStop && <StatusChip tone={STOP_LABEL[r.xpStop.status].tone}>{STOP_LABEL[r.xpStop.status].l}</StatusChip>}
+    {r?.voiceOff && <StatusChip tone="bad">음성 XP 정지</StatusChip>}
+    {r?.xpStop && <StatusChip tone={STOP_LABEL[r.xpStop.status].tone}>{STOP_LABEL[r.xpStop.status].l}</StatusChip>}
+    {mod?.timeout && <StatusChip tone="bad">{mod.timeout.until ? `타임아웃 ~${kst(mod.timeout.until)}` : "타임아웃"}</StatusChip>}
+    {mod?.ban && <StatusChip tone="ink">차단</StatusChip>}
+    {(mod?.vcs || []).map((v) => <StatusChip key={v.kind} tone="warn">{v.until ? `${MOD_LABEL[v.kind]} ~${kst(v.until)}` : MOD_LABEL[v.kind]}</StatusChip>)}
   </span>
 );
+const MOD_LABEL: Record<ModKind, string> = { warn: "경고", timeout: "타임아웃", kick: "추방", ban: "차단", vcban: "음성채널 생성 금지", vcpanel: "음성채널 조작판 금지", vcjoin: "음성채널 입장 금지" };
+// 기록 한 줄의 기간 — 경고 · 추방은 그 시각, 타임아웃 · 차단은 시작 ~ 끝(먼저 해제했으면 해제 시각)
+const modPeriod = (m: ModRow) =>
+  m.kind === "timeout" ? `${kst(m.from)} ~ ${kst(m.liftedAt || m.until)}`
+    : m.kind === "ban" ? `${kst(m.from)} ~${m.liftedAt ? ` ${kst(m.liftedAt)}` : ""}`
+    : VC_KINDS.includes(m.kind) ? `${kst(m.from)} ~${m.liftedAt || m.until ? ` ${kst(m.liftedAt || m.until)}` : " 기간 없음"}`
+      : kst(m.from);
 
-// 확인 창 — 해제(음성 XP 정지 · XP 획득 중단) · 이동 횟수 지우기. 열릴 때 정한 대상 그대로 보낸다
-type Act = { kind: "voice" | "xpstop" | "reset"; userId: string; name: string; line: string };
-const ACT_TITLE: Record<Act["kind"], { title: string; label: string }> = {
+// 확인 창 — 해제(음성 XP 정지 · XP 획득 중단 · 📌 2026-11-14 타임아웃 · 차단) · 이동 횟수 지우기. 열릴 때 정한 대상 그대로 보낸다
+type Act = { kind: "voice" | "xpstop" | "untimeout" | "unban" | "unvcban" | "unvcpanel" | "unvcjoin" | "reset"; userId: string; name: string; line: string };
+const ACT_TITLE: Record<Act["kind"], { title: string; label: string; done?: string }> = {
   voice: { title: "음성 XP 정지 해제", label: "해제" },
   xpstop: { title: "XP 획득 중단 해제", label: "해제" },
+  untimeout: { title: "타임아웃 해제", label: "해제", done: "타임아웃을 해제했습니다." },
+  unban: { title: "차단 해제", label: "해제", done: "차단을 해제했습니다." },
+  unvcban: { title: "음성채널 생성 금지 해제", label: "해제", done: "음성채널 생성 금지를 해제했습니다." },
+  unvcpanel: { title: "음성채널 조작판 금지 해제", label: "해제", done: "음성채널 조작판 금지를 해제했습니다." },
+  unvcjoin: { title: "음성채널 입장 금지 해제", label: "해제", done: "음성채널 입장 금지를 해제했습니다." },
   reset: { title: "이동 횟수 지우기", label: "지우기" },
 };
 
@@ -155,9 +189,17 @@ export default function AdminSanctionsPage() {
       const d = await r.json().catch(() => null);
       if (pickRef.current !== userId) return;
       if (!r.ok || !d?.success) throw new Error(d?.error || "불러오지 못했습니다.");
-      setPane({ key: userId, user: d.data?.user || null, logs: Array.isArray(d.data?.logs) ? d.data.logs : [], failed: false });
+      setPane({
+        key: userId,
+        user: d.data?.user || null,
+        logs: Array.isArray(d.data?.logs) ? d.data.logs : [],
+        mod: Array.isArray(d.data?.mod) ? d.data.mod : [],
+        discord: d.data?.discord || null,
+        at: Date.now(),
+        failed: false,
+      });
     } catch {
-      if (pickRef.current === userId) setPane({ key: userId, user: null, logs: [], failed: true });
+      if (pickRef.current === userId) setPane({ key: userId, user: null, logs: [], mod: [], discord: null, at: 0, failed: true });
     }
   }, []);
   const open = (userId: string) => {
@@ -201,7 +243,42 @@ export default function AdminSanctionsPage() {
     const s = q.trim().toLowerCase();
     return !s || r.displayName.toLowerCase().includes(s) || (r.username || "").toLowerCase().includes(s) || r.userId.includes(s);
   }, [q]);
-  const sanctioned = useMemo(() => (data?.sanctioned || []).filter(hit), [data, hit]);
+  // 📌 2026-11-14 「제재 중」 — UserXp 제재 줄(서버 차례 그대로) 뒤에 타임아웃 · 차단만 있는 사람(최근 시작 순). 같은 사람이면 한 줄
+  const held = useMemo<HeldRow[]>(() => {
+    if (!data) return [];
+    type Held = { timeout: ModRow | null; ban: ModRow | null; vcs: ModRow[] };
+    const mods = new Map<string, Held>();
+    for (const m of data.mod || []) {
+      if (m.active === false) continue;
+      const cur: Held = mods.get(m.userId) || { timeout: null, ban: null, vcs: [] };
+      // 같은 종류가 둘이면 타임아웃은 늦게 끝나는 것, 차단은 최근 것
+      if (m.kind === "timeout" && (!cur.timeout || msOf(m.until) > msOf(cur.timeout.until))) cur.timeout = m;
+      else if (m.kind === "ban" && (!cur.ban || msOf(m.from) > msOf(cur.ban.from))) cur.ban = m;
+      else if (VC_KINDS.includes(m.kind) && !cur.vcs.some((v) => v.kind === m.kind)) cur.vcs = [...cur.vcs, m]; // 종류마다 하나(목록은 최근 순)
+      else continue;
+      mods.set(m.userId, cur);
+    }
+    const rows: HeldRow[] = data.sanctioned.map((su) => ({
+      userId: su.userId, displayName: su.displayName, username: su.username, su,
+      timeout: mods.get(su.userId)?.timeout || null, ban: mods.get(su.userId)?.ban || null, vcs: mods.get(su.userId)?.vcs || [],
+    }));
+    const seen = new Set(rows.map((r) => r.userId));
+    const startOf = (x: Held) => Math.max(msOf(x.timeout?.from || null), msOf(x.ban?.from || null), ...x.vcs.map((v) => msOf(v.from)));
+    const only = [...mods.entries()]
+      .filter(([userId]) => !seen.has(userId))
+      .sort((a, b) => startOf(b[1]) - startOf(a[1]))
+      .map(([userId, x]): HeldRow => {
+        const u = data.moved.find((r) => r.userId === userId); // 이름 — 이동 기록이 있으면 그 줄, 없으면 기록에 남긴 이름
+        return {
+          userId,
+          displayName: u?.displayName || x.ban?.name || x.timeout?.name || x.vcs[0]?.name || userId,
+          username: u?.username || "",
+          su: null, timeout: x.timeout, ban: x.ban, vcs: x.vcs,
+        };
+      });
+    return [...rows, ...only];
+  }, [data]);
+  const sanctioned = useMemo(() => held.filter(hit), [held, hit]);
   const moved = useMemo(() => (data?.moved || []).filter(hit), [data, hit]);
   const actRows = useMemo(() => (actData?.rows || []).filter(hit), [actData, hit]);
 
@@ -211,15 +288,18 @@ export default function AdminSanctionsPage() {
     if (!a || busy) return;
     setBusy(true);
     try {
+      // 📌 2026-11-14 타임아웃 · 차단 해제 = 디스코드 해제 + 살아 있는 기록에 해제 표시(알림 없음). 실패 글은 error 에 온다
       const req =
         a.kind === "voice" ? { url: "/api/admin/users/voice-stop", body: { userId: a.userId, off: false } }
           : a.kind === "xpstop" ? { url: "/api/admin/users/xp-stop", body: { userId: a.userId, on: false } }
-          : { url: "/api/admin/sanctions", body: { userId: a.userId, action: "resetAfk" } };
+          : { url: "/api/admin/sanctions", body: { userId: a.userId, action: a.kind === "reset" ? "resetAfk" : a.kind } };
       const r = await fetch(req.url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req.body) });
       const d = await r.json().catch(() => null);
-      if (!r.ok || !d?.success) throw new Error(d?.message || "처리하지 못했습니다.");
+      if (!r.ok || !d?.success) throw new Error(d?.message || d?.error || "처리하지 못했습니다.");
       setAct(null);
-      toast(d.message || "처리했습니다.");
+      const dres = d.data?.discord;
+      if (dres && dres.ok === false) toast(dres.message || "디스코드에 반영하지 못했습니다.", true);
+      else toast(d.message || ACT_TITLE[a.kind].done || "처리했습니다.");
       // 이상 활동 표의 「정지」 칩은 그 자리에서(다음 읽기가 맞춘다)
       if (a.kind === "voice") {
         setShown((prev) => (prev ? { ...prev, data: { ...prev.data, rows: prev.data.rows.map((x) => (x.userId === a.userId ? { ...x, voiceOff: false } : x)) } } : prev));
@@ -234,22 +314,31 @@ export default function AdminSanctionsPage() {
 
   if (gate) return gate;
 
-  const sanctionCols: Column<SanctionRow>[] = [
+  // 📌 2026-11-14 한 줄 = 한 사람(HeldRow). 기간은 제재마다 한 줄씩(칩 차례), 잠수 칸은 UserXp 제재가 없으면 비운다(폰은 칸째 숨김)
+  const noXp = <span className="hidden md:inline">—</span>;
+  const sanctionCols: Column<HeldRow>[] = [
     { key: "user", label: "유저", mobile: "title", render: nameCell },
-    { key: "kind", label: "제재", render: sanctionChips },
+    { key: "kind", label: "제재", render: (r) => sanctionChips(r.su, { timeout: r.timeout, ban: !!r.ban, vcs: r.vcs }) },
     {
       key: "period",
       label: "기간",
-      render: (r) => (
-        <span className="tabular-nums">
-          {ml("기간")}
-          {r.xpStop ? `${kst(r.xpStop.from)} ~ ${kst(r.xpStop.until)}` : r.voiceOff ? `${kst(r.voiceOff.at)} ~` : "—"}
-        </span>
-      ),
+      render: (r) => {
+        const lines = [
+          r.su?.xpStop ? `${kst(r.su.xpStop.from)} ~ ${kst(r.su.xpStop.until)}` : r.su?.voiceOff ? `${kst(r.su.voiceOff.at)} ~` : "",
+          r.timeout ? `${kst(r.timeout.from)} ~ ${kst(r.timeout.until)}` : "",
+          r.ban ? `${kst(r.ban.from)} ~` : "",
+        ].filter(Boolean);
+        return (
+          <span className="tabular-nums">
+            {ml("기간")}
+            {lines.length ? lines.map((l, i) => <React.Fragment key={i}>{i > 0 && <br />}{l}</React.Fragment>) : "—"}
+          </span>
+        );
+      },
     },
-    { key: "moves", label: "잠수 이동", align: "right", render: (r) => <span className="tabular-nums">{ml("잠수 이동")}{r.afkSanctionMoves}회<span className={`ml-1.5 ${META}`}>전체 {r.afkMoves}회</span></span> },
-    { key: "wait", label: "다음 첫 확인", align: "right", render: (r) => <span className="font-black tabular-nums">{ml("다음 첫 확인")}{r.nextWaitMin}분</span> },
-    { key: "last", label: "마지막 이동", align: "right", render: (r) => <span className="tabular-nums">{ml("마지막 이동")}{kst(r.afkMovedAt)}</span> },
+    { key: "moves", label: "잠수 이동", align: "right", render: (r) => (r.su ? <span className="tabular-nums">{ml("잠수 이동")}{r.su.afkSanctionMoves}회<span className={`ml-1.5 ${META}`}>전체 {r.su.afkMoves}회</span></span> : noXp) },
+    { key: "wait", label: "다음 첫 확인", align: "right", render: (r) => (r.su ? <span className="font-black tabular-nums">{ml("다음 첫 확인")}{r.su.nextWaitMin}분</span> : noXp) },
+    { key: "last", label: "마지막 이동", align: "right", render: (r) => (r.su ? <span className="tabular-nums">{ml("마지막 이동")}{kst(r.su.afkMovedAt)}</span> : noXp) },
   ];
   // 잠수 이동 — 열 머리로 정렬(마지막 이동 순으로 훑어보던 옛 「이동 기록」 탭 대신)
   const movedCols: Column<UserRow>[] = [
@@ -350,7 +439,20 @@ export default function AdminSanctionsPage() {
   // 다 읽었으면 그 값(제재가 없으면 칩 없음), 읽기 전이면 목록의 제재 줄
   const su: SanctionRow | null = pd && !pd.failed ? pd.user : listSanction;
   const base: UserRow | null = pd?.user || listRow || null;
-  const paneName = base?.displayName || actRow?.displayName || pick || "";
+  // 📌 2026-11-14 디스코드 제재 — 다 읽었으면 그 사람 기록(mod)의 살아 있는 줄, 읽기 전이면 「제재 중」 표 줄
+  const heldRow = pick ? held.find((r) => r.userId === pick) || null : null;
+  const pdOk = pd && !pd.failed ? pd : null;
+  const modT = pdOk ? pdOk.mod.find((m) => m.kind === "timeout" && m.active) || null : heldRow?.timeout || null;
+  const modB = pdOk ? pdOk.mod.find((m) => m.kind === "ban" && m.active) || null : heldRow?.ban || null;
+  const modVs: ModRow[] = pdOk ? VC_KINDS.map((k) => pdOk.mod.find((m) => m.kind === k && m.active)).filter(Boolean) as ModRow[] : heldRow?.vcs || [];
+  const dc = pdOk?.discord && !pdOk.discord.unknown ? pdOk.discord : null;
+  // 끝난 타임아웃도 디스코드에 시각이 남아 있다 — 받은 시각보다 뒤일 때만
+  const dcTimeout = dc?.timeoutUntil && msOf(dc.timeoutUntil) > (pdOk?.at || 0) ? dc.timeoutUntil : null;
+  // 해제 단추 — 디스코드가 걸려 있다고 하거나 기록이 살아 있으면(디스코드에서 직접 푼 뒤 남은 기록도 여기서 지운다)
+  const tOn = !!dcTimeout || !!modT;
+  const bOn = !!dc?.banned || !!modB;
+  const tUntil = dcTimeout || modT?.until || null;
+  const paneName = base?.displayName || actRow?.displayName || heldRow?.displayName || pdOk?.mod.find((m) => m.name)?.name || pick || "";
   const paneUser = base?.username || actRow?.username || "";
   const rule = data?.rule;
   const actStats: { l: string; v: string; s?: string }[] = actRow
@@ -415,7 +517,7 @@ export default function AdminSanctionsPage() {
         width={480}
         title={paneName}
         sub={<span className="tabular-nums">{paneUser ? `@${paneUser} · ${pick}` : pick}</span>}
-        badge={su && (su.voiceOff || su.xpStop) ? sanctionChips(su) : undefined}
+        badge={(su && (su.voiceOff || su.xpStop)) || tOn || bOn || modVs.length ? sanctionChips(su, { timeout: tOn ? { until: tUntil } : null, ban: bOn, vcs: modVs }) : undefined}
         footer={pick ? (
           <>
             <Btn variant="secondary" size="sm" onClick={() => router.push(`/admin/users?userId=${encodeURIComponent(pick)}`)}>유저 조회</Btn>
@@ -428,15 +530,51 @@ export default function AdminSanctionsPage() {
       >
         {pick && (
           <>
-            {pd?.failed && !base && (
+            {pd?.failed && !base && !heldRow && (
               <div className="py-6 text-center">
                 <p className="text-[13px] text-[#d01634]">불러오지 못했습니다.</p>
                 <Btn variant="secondary" size="sm" className="mt-3" onClick={() => loadPane(pick)}>다시 시도</Btn>
               </div>
             )}
-            {!pd && !base && !actRow && <p className="py-10 text-center text-[13px] text-[#8a8a8a]">불러오는 중…</p>}
-            {(base || actRow) && (
+            {!pd && !base && !actRow && !heldRow && <p className="py-10 text-center text-[13px] text-[#8a8a8a]">불러오는 중…</p>}
+            {(base || actRow || heldRow || pdOk) && (
               <dl>
+                {/* 📌 2026-11-14 디스코드 — 지금 상태(서버에 있음 · 타임아웃 · 차단) + [타임아웃 해제] · [차단 해제](확인 한 번, 알림 없음) */}
+                <DefRow k="디스코드">
+                  <span className="flex items-start gap-2">
+                    <span className="min-w-0 flex-1 inline-flex flex-wrap gap-1">
+                      {!pd ? (
+                        <span className={`font-normal ${META}`}>불러오는 중…</span>
+                      ) : !pdOk?.discord ? (
+                        pd.failed ? <span className={`font-normal ${META}`}>불러오지 못했습니다.</span> : "—"
+                      ) : !dc ? (
+                        <StatusChip tone="warn">확인 못 함</StatusChip>
+                      ) : (
+                        <>
+                          <StatusChip tone={dc.present ? "ok" : "neutral"}>{dc.present ? "서버에 있음" : "서버에 없음"}</StatusChip>
+                          {dcTimeout && <StatusChip tone="bad">타임아웃 ~{kst(dcTimeout)}</StatusChip>}
+                          {dc.banned && <StatusChip tone="ink">차단됨</StatusChip>}
+                        </>
+                      )}
+                    </span>
+                    {(tOn || bOn) && (
+                      // 두 단추 사이는 마진으로(flex-col 의 gap 이 이 빌드에서 안 먹는 때가 있다)
+                      <span className="shrink-0 -my-1 flex flex-col items-end">
+                        {tOn && <Btn variant="secondary" size="sm" disabled={busy} onClick={() => ask("untimeout", tUntil ? `타임아웃 ~${kst(tUntil)}` : "타임아웃")}>타임아웃 해제</Btn>}
+                        {bOn && <Btn variant="secondary" size="sm" className={tOn ? "mt-1.5" : ""} disabled={busy} onClick={() => ask("unban", modB ? `차단 ${kst(modB.from)} ~` : "차단됨")}>차단 해제</Btn>}
+                      </span>
+                    )}
+                  </span>
+                </DefRow>
+                {/* 📌 2026-11-15 음성채널 제재 — 종류마다 [해제](확인 한 번, 알림 없음) */}
+                {modVs.map((v) => (
+                  <DefRow key={v.kind} k={MOD_LABEL[v.kind]}>
+                    <span className="flex items-start gap-2">
+                      <span className="min-w-0 flex-1 tabular-nums">{modPeriod(v)}{v.by ? ` · ${v.by}` : ""}</span>
+                      {rowBtn("해제", () => ask(`un${v.kind}` as Act["kind"], v.until ? `~${kst(v.until)}` : "기간 없음"))}
+                    </span>
+                  </DefRow>
+                ))}
                 {/* 제재 — 줄마다 [해제](확인 한 번). 「중단 기간 끝남 · 해제 안 함」도 여기서 지운다 */}
                 {su?.voiceOff && (
                   <DefRow k="음성 XP 정지">
@@ -467,9 +605,9 @@ export default function AdminSanctionsPage() {
             {actRow && (
               <>
                 <p className="mt-5 mb-2 text-[12px] font-bold text-[#5a5a5a]">이상 활동</p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-px bg-[#ededed] rounded-2xl border border-[#ededed] overflow-hidden">
+                <div className="grid grid-cols-2 sm:grid-cols-3 border-t border-[#ededed]">
                   {actStats.map((c) => (
-                    <div key={c.l} className="px-3.5 py-2.5 bg-white min-w-0">
+                    <div key={c.l} className="pr-3 py-2.5 min-w-0 border-b border-[#ededed]">
                       <p className="flex items-baseline gap-1.5 text-[12px] font-bold text-[#5a5a5a]">
                         {c.l}
                         {c.s && <span className="font-normal text-[#8a8a8a] tabular-nums">{c.s}</span>}
@@ -479,6 +617,30 @@ export default function AdminSanctionsPage() {
                   ))}
                 </div>
               </>
+            )}
+            {/* 📌 2026-11-14 제재 기록 — 디스코드 제재(경고 · 타임아웃 · 추방 · 차단) 최근 50줄. 아래 줄 = 건 사람 · 알림 받은 곳 */}
+            <p className="mt-5 mb-2 text-[12px] font-bold text-[#5a5a5a]">제재 기록</p>
+            {!pd ? (
+              <p className={META}>불러오는 중…</p>
+            ) : pd.mod.length ? (
+              <ul>
+                {pd.mod.map((m) => (
+                  <li key={m.id} className="py-2 border-b border-[#ededed] last:border-b-0 text-[13px]">
+                    <div className="flex items-center gap-3">
+                      <span className="w-14 shrink-0 font-bold">{MOD_LABEL[m.kind] || m.kind}</span>
+                      <span className="min-w-0 flex-1 truncate tabular-nums text-[#5a5a5a]">{modPeriod(m)}</span>
+                      {m.active ? <StatusChip tone="bad" className="shrink-0">진행 중</StatusChip> : m.liftedAt ? <StatusChip className="shrink-0">해제</StatusChip> : null}
+                    </div>
+                    {m.reason && <p className="mt-1 break-words">{m.reason}</p>}
+                    <p className={`mt-1 flex flex-wrap gap-x-3 ${META}`}>
+                      {m.by && <span>{m.by}</span>}
+                      <span>{m.notice?.sent ? (m.notice.dmSent ? "알림함 + DM" : "알림함만") : "알림 없음"}</span>
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className={META}>{pd.failed ? "불러오지 못했습니다." : "기록이 없습니다."}</p>
             )}
             {/* 이동 기록 — 이 유저의 최근 50줄(옛 「이동 기록」 탭) */}
             <p className="mt-5 mb-2 text-[12px] font-bold text-[#5a5a5a]">이동 기록</p>

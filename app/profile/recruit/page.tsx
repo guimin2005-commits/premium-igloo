@@ -7,6 +7,34 @@ import { LuxStyles } from "../../components/Lux";
 import BackLink from "../../components/BackLink";
 import ArcticDock from "../../arctic/ArcticDock";
 import { useSearchParams } from "next/navigation";
+import { Sk, SkWrap } from "../../arctic/skeletons/Sk";
+import { toast } from "../../components/Toast";
+
+// 📌 2026-11-14 로딩 뼈대 — 지원 줄과 같은 틀(제목 · 분야 한 줄 · 상태 알약)
+const RowsSkeleton = () => (
+  <SkWrap className="divide-y divide-black/[0.06]">
+    {[0, 1, 2].map((i) => (
+      <div key={i} className="py-4 px-1 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div>
+          <Sk i={i} className="h-5 w-36 rounded mb-1.5" />
+          <Sk i={i} className="h-[14px] w-44 rounded" />
+        </div>
+        <Sk i={i} className="h-[26px] w-16 rounded-full" />
+      </div>
+    ))}
+  </SkWrap>
+);
+
+// 불러오지 못했을 때 — 서포터즈 화면(app/supporters/page.tsx)과 같은 모양
+const LoadFail = ({ onRetry }: { onRetry: () => void }) => (
+  <div className="py-14 text-center">
+    <p className="text-sm font-bold text-[#131313]">불러오지 못했습니다</p>
+    <button type="button" onClick={onRetry}
+      className="mt-5 inline-flex items-center h-9 px-4 rounded-full bg-black/[0.04] hover:bg-black/[0.08] text-[12px] font-bold text-[#5a5a5a] hover:text-[#131313] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/25">
+      다시 시도
+    </button>
+  </div>
+);
 
 const FILTERS = [{ label: "전체", key: "all" }, { label: "심사 중", key: "심사 중" }, { label: "합격", key: "합격" }, { label: "불합격", key: "불합격" }];
 
@@ -19,19 +47,24 @@ export default function MyAppliesPage() {
   const [filter, setFilter] = useState("all");
   const [cancelId, setCancelId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState("");
+  // 못 받으면 빈 목록으로 보이던 것 — 「불러오지 못했습니다」 + 다시 시도
+  const [failed, setFailed] = useState(false);
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     if (status !== "authenticated" || !session?.user?.name) return;
     fetch("/api/user/applies?mine=1", { cache: "no-store" })
       .then((r) => r.json())
-      .then((d) => setRows(d?.success && Array.isArray(d.data) ? d.data.map((item: any) => ({
-        id: item._id, title: `${item.position || "스태프"} 지원서`, role: item.position || "스태프",
-        date: item.createdAt ? new Date(item.createdAt).toISOString().split("T")[0] : "날짜 없음",
-        status: item.status || "심사 중",
-      })) : []))
-      .catch(() => setRows([]));
-  }, [status, session]);
+      .then((d) => {
+        if (!(d?.success && Array.isArray(d.data))) { setFailed(true); return; }
+        setRows(d.data.map((item: any) => ({
+          id: item._id, title: `${item.position || "스태프"} 지원서`, role: item.position || "스태프",
+          date: item.createdAt ? new Date(item.createdAt).toISOString().split("T")[0] : "날짜 없음",
+          status: item.status || "심사 중",
+        })));
+      })
+      .catch(() => setFailed(true));
+  }, [status, session, tick]);
 
   const list = (rows || []).filter((rec) => {
     if (filter === "all") return true;
@@ -44,14 +77,14 @@ export default function MyAppliesPage() {
     setBusy(true);
     try {
       const res = await fetch(`/api/user/applies?id=${cancelId}`, { method: "DELETE" });
-      if (res.ok) { setRows((prev) => (prev ? prev.filter((r) => r.id !== cancelId) : prev)); setToast("지원을 취소했습니다."); }
-      else setToast((await res.json().catch(() => null))?.error || "지원 취소 중 오류가 발생했습니다.");
+      // 📌 2026-11-14 사이트 공통 토스트(app/components/Toast — 위 가운데 흰 판)
+      if (res.ok) { setRows((prev) => (prev ? prev.filter((r) => r.id !== cancelId) : prev)); toast("지원을 취소했습니다.", "ok"); }
+      else toast((await res.json().catch(() => null))?.error || "지원을 취소하지 못했습니다.", "err");
     } catch {
-      setToast("서버와 통신 중 오류가 발생했습니다.");
+      toast("서버와 통신하지 못했습니다.", "err");
     } finally {
       setBusy(false);
       setCancelId(null);
-      setTimeout(() => setToast(""), 2400);
     }
   };
 
@@ -74,11 +107,11 @@ export default function MyAppliesPage() {
 
         <div className="border-t border-black/[0.08]">
           {rows === null ? (
-            <p className="text-[#a3a3a3] text-sm py-12 text-center">데이터 로딩 중...</p>
+            failed ? <LoadFail onRetry={() => { setFailed(false); setTick((n) => n + 1); }} /> : <RowsSkeleton />
           ) : list.length === 0 ? (
             <p className="py-14 text-center text-sm text-[#8a8a8a] break-keep">해당 조건의 지원 내역이 없습니다.</p>
           ) : (
-            <div className="divide-y divide-black/[0.06]">
+            <div className="ux-fade divide-y divide-black/[0.06]">
               {list.map((rec) => (
                 <div key={rec.id} className="py-4 px-1 flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div>
@@ -109,9 +142,6 @@ export default function MyAppliesPage() {
             </div>
           </div>
         </div>
-      )}
-      {toast && (
-        <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[120] px-4 py-2.5 rounded-full bg-[#131313] text-white text-[12px] font-bold shadow-lg">{toast}</div>
       )}
       {fromArctic && <ArcticDock activeKey="me" />}
     </main>

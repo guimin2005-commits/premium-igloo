@@ -1,6 +1,7 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { usePresence, useFocusTrap } from "../components/usePresence";
 
 // 📌 이벤트 창(EventHub) — 카드 아래 「이벤트」 단추(앞으로 이벤트 창 단추 — 2026-10-24 운영자 "그게 앞으로 이벤트 창 버튼인걸로")로 여는 창 하나.
 //    이벤트마다 따로 뜨던 창(EventPassModal · GoedamModal)을 이 틀 안에 embedded 로 넣는다 — 어둠 · 크기 · 열림 움직임 · 이벤트 탭은 이 틀 몫이고,
@@ -66,7 +67,12 @@ const EVH_CSS = `
   .evh.tabs .evh-rail { display: block; flex: 0 0 280px; background: #131313; border-radius: 16px; }
   .evh.tabs .evh-rail .evh-in { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px; overflow-y: auto; scrollbar-width: none; }
 }
-@media (prefers-reduced-motion: reduce) { .evh { animation: none !important; } }
+/* 📌 2026-11-14 닫힘 — 판은 폰(~639) 아래 시트라 아래로, 그 위는 내려가며 흐려진다. 바탕막은 색 · 흐림만 걷힌 뒤 빠진다(판의 움직임과 따로) */
+@keyframes lvBgOut { to { background-color: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }
+.evh-ov.out { animation: lvBgOut .22s ease-in forwards; pointer-events: none; }
+.evh.out { animation: uxOutDown .22s cubic-bezier(0.4,0,1,1) forwards; }
+@media (min-width: 640px) { .evh.out { animation: uxOut .18s cubic-bezier(0.4,0,1,1) forwards; } }
+@media (prefers-reduced-motion: reduce) { .evh, .evh-ov.out { animation: none !important; } }
 `;
 
 const hasTabs = (tabs) => !!tabs && Array.isArray(tabs.items) && tabs.items.length > 1;
@@ -87,16 +93,43 @@ function keepInView(sc, vertical) {
 export default function EventHub({ open, tabs = null, onClose, children }) {
   const railRef = useRef(null);
   const rowRef = useRef(null);
-  const show = hasTabs(tabs);
-  const active = show ? tabs.active : null;
+  const boxRef = useRef(null);
+  // 📌 2026-11-14 닫힘 움직임 — 닫아도 0.22초 그대로 그려 두고(.out) 판은 내려가며 흐려지고 폰 시트는 아래로, 바탕막은 걷힌 뒤 빠진다.
+  //    부르는 쪽이 고른 탭을 지우며(evTab null) 닫아 안쪽 이벤트 창이 바로 비므로, 그동안은 마지막으로 열려 있던 안쪽 창 · 탭 줄을 그대로 그린다
+  //    ⚠ 쥔 것은 open 이 꺼진 첫 그림부터(shown && !open) 쓴다 — leaving 은 한 박자 늦게 켜져, 그 사이 안쪽 창이 닫혔다(open false) 다시 열리며(true) 불러오기 · 포커스가 또 돈다
+  const { shown, leaving } = usePresence(open, 220);
+  const closing = shown && !open;
+  const heldKids = useRef(children);
+  const heldTabs = useRef(tabs);
+  if (open) {
+    heldKids.current = children;
+    heldTabs.current = tabs;
+  }
+  const tb = closing ? heldTabs.current : tabs;
+  const kids = closing ? heldKids.current : children;
+  const show = hasTabs(tb);
+  const active = show ? tb.active : null;
   useLayoutEffect(() => {
     if (!open) return;
     keepInView(railRef.current, true);
     keepInView(rowRef.current, false);
   }, [open, active]);
+  // 포커스 — Tab 은 창 안에서만. 안쪽 이벤트 창이 열리며 제 닫기 단추로 포커스를 먼저 옮기므로(안쪽 효과가 먼저 돈다)
+  //    연 자리(「이벤트」 단추)는 그보다 앞(레이아웃 단계)에서 잡아 두고, 닫히면 그리로 돌려준다
+  const openerRef = useRef(null);
+  useLayoutEffect(() => {
+    if (open) openerRef.current = document.activeElement;
+  }, [open]);
+  useFocusTrap(boxRef, open);
+  useEffect(() => {
+    if (open) return;
+    const el = openerRef.current;
+    openerRef.current = null;
+    if (el && el !== document.body && typeof el.focus === "function" && document.contains(el)) el.focus({ preventScroll: true });
+  }, [open]);
 
   const list = show
-    ? tabs.items.map((t) => {
+    ? tb.items.map((t) => {
         const on = t.key === active;
         return (
           <button
@@ -105,8 +138,8 @@ export default function EventHub({ open, tabs = null, onClose, children }) {
             role="tab"
             aria-selected={on}
             aria-label={t.n > 0 ? `${t.label} · ${t.n}` : t.label}
-            disabled={!on && !!tabs.locked}
-            onClick={() => { if (!on && !tabs.locked) tabs.onPick?.(t.key); }}
+            disabled={!on && !!tb.locked}
+            onClick={() => { if (!on && !tb.locked) tb.onPick?.(t.key); }}
             className={`evt-t${on ? " on" : ""}`}
           >
             {/* 캐릭터 칸 — 띠 배너(992 × 240)의 왼쪽 끝을 56px 높이로 */}
@@ -124,9 +157,9 @@ export default function EventHub({ open, tabs = null, onClose, children }) {
   return (
     // 📌 "fixed inset-0" 글자는 전역 ScrollLock 표시(그 글자가 든 z-50 이상 오버레이가 보이면 뒤 화면을 잠근다) — 자리 · 층은 .evh-ov 가 정하지만
     //    글자가 없으면 이벤트 창이 떠 있어도 뒤 화면이 휠 · 터치로 움직였다(2026-10-24 운영자 "이벤트 탭에서 뒤에 스크롤 움직이는 거 수정"). 닫히면 display none 이라 풀린다
-    <div className={`evh-ov fixed inset-0${open ? "" : " off"}`} onClick={onClose}>
+    <div className={`evh-ov fixed inset-0${shown ? "" : " off"}${leaving ? " out" : ""}`} onClick={onClose}>
       <style>{EVH_CSS}</style>
-      <div role="dialog" aria-modal="true" aria-label="이벤트" className={`evh${show ? " tabs" : ""}`} onClick={(e) => e.stopPropagation()}>
+      <div ref={boxRef} role="dialog" aria-modal="true" aria-label="이벤트" className={`evh${show ? " tabs" : ""}${leaving ? " out" : ""}`} onClick={(e) => e.stopPropagation()}>
         {show && <div className="evh-rail"><div ref={railRef} role="tablist" aria-label="이벤트" aria-orientation="vertical" className="evh-in">{list}</div></div>}
         {show && (
           <div className="evh-top">
@@ -138,7 +171,7 @@ export default function EventHub({ open, tabs = null, onClose, children }) {
         )}
         <div className="evh-slot">
           {!show && <span aria-hidden className="evh-grab"></span>}
-          {children}
+          {kids}
         </div>
       </div>
     </div>

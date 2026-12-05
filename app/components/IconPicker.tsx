@@ -62,6 +62,7 @@ export default function IconPicker({
   inputClassName,
   className = "",
   suggest,
+  artOnly = false,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -70,13 +71,14 @@ export default function IconPicker({
   inputClassName?: string;
   className?: string;
   suggest?: string[]; // 일러스트 key — "전체" 맨 앞 "추천" 묶음(목록에 없는 key 는 버림)
+  artOnly?: boolean; // 일러스트만 고르게 — 글자 입력칸 · 일반 · 권한 탭을 뺀다(업적 창은 일러스트만 그린다)
 }) {
   const selKey = presetKeyOf(value);
   const selArt = artKeyOf(value);
   const text = selKey || selArt ? "" : value || "";
   // 처음 탭 — 고른 아이콘이 있는 묶음, 없으면 일러스트
   const [tab, setTab] = useState<string>(() =>
-    selArt ? ART_TAB : selKey ? ICON_PRESETS.find((p) => p.key === selKey)?.g || ART_TAB : ART_TAB,
+    artOnly || selArt ? ART_TAB : selKey ? ICON_PRESETS.find((p) => p.key === selKey)?.g || ART_TAB : ART_TAB,
   );
   const [group, setGroup] = useState<string>(ALL);
   const [query, setQuery] = useState("");
@@ -184,15 +186,17 @@ export default function IconPicker({
 
   return (
     <div className={className}>
-      <input
-        type="text"
-        value={text}
-        maxLength={ICON_MAX}
-        disabled={disabled}
-        placeholder="🐧"
-        onChange={(e) => onChange(e.target.value)}
-        className={inputClassName || DEFAULT_INPUT}
-      />
+      {!artOnly && (
+        <input
+          type="text"
+          value={text}
+          maxLength={ICON_MAX}
+          disabled={disabled}
+          placeholder="🐧"
+          onChange={(e) => onChange(e.target.value)}
+          className={inputClassName || DEFAULT_INPUT}
+        />
+      )}
 
       {/* 고른 아이콘 — 한 줄 · 높이 고정(안 골랐으면 빈 줄) */}
       <div className="h-7 flex items-center gap-1.5 min-w-0 text-[12px]" aria-live="polite">
@@ -211,7 +215,7 @@ export default function IconPicker({
       </div>
 
       {/* 탭 — 같은 폭 · 같은 굵기, 고른 탭은 밑줄과 글자색만 바뀐다 */}
-      <div role="tablist" className="grid border-b border-[#ededed]" style={{ gridTemplateColumns: `repeat(${TABS.length}, minmax(0, 1fr))` }}>
+      <div role="tablist" className={`${artOnly ? "hidden" : "grid"} border-b border-[#ededed]`} style={{ gridTemplateColumns: `repeat(${TABS.length}, minmax(0, 1fr))` }}>
         {TABS.map((t) => {
           const on = tab === t.id;
           return (

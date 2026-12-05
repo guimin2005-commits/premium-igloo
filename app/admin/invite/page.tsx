@@ -2,10 +2,9 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useSearchParams } from "next/navigation";
-import Dropdown from "../../components/Dropdown";
-import ItemIcon from "../../components/ItemIcon";
-import { itemTypeLabel, itemTypeColor } from "@/lib/items";
+import { RewardLines, RewardChips } from "../RewardLines";
 import {
+  DateTimeInput,
   AdminPage,
   AdminTabs,
   Panel,
@@ -129,18 +128,11 @@ const BONUS_DEF = { inviter: 2, invitee: 1 };
 const PAGE_SIZE = 50;
 const KST_MS = 9 * 60 * 60 * 1000;
 
-const KIND_OPTIONS: { v: RewardKind; l: string }[] = [
-  { v: "xp", l: "XP" },
-  { v: "point", l: "빙옥" },
-  { v: "role", l: "역할" },
-  { v: "item", l: "아이템" },
-];
-
 // 불러오기에 실패한 채로 저장하면 빈 구성이 운영 중인 설정을 통째로 덮어쓴다
 const LOAD_FAILED_MSG = "현재 설정을 불러오지 못해 저장할 수 없습니다. [다시 불러오기] 후에 저장해 주십시오.";
 // 📌 lib/eventPass.js draftItemsMessage · missingItemsMessage 와 같은 글자 — 바꾸면 같이(서버가 같은 문구로 돌려보낸다)
 const draftItemsMessage = (names: string[]) =>
-  `반영 전 아이템 ${names.length}개(${names.slice(0, 3).join(" · ")}${names.length > 3 ? ` 외 ${names.length - 3}개` : ""}) — 상점 관리에서 실사이트 반영 후 켤 수 있습니다.`;
+  `반영 전 아이템 ${names.length}개(${names.slice(0, 3).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}개` : ""}) — 상점 관리에서 실사이트 반영 후 켤 수 있습니다.`;
 const missingItemsMessage = (n: number) => `찾을 수 없는 보상 아이템 ${n}개 — 다시 고르거나 지워 주십시오.`;
 
 const toInt = (v: unknown) => {
@@ -270,10 +262,10 @@ const owesOf = (r: UseRow) => ticketStateOf(r) === "pending" || r.welcome === "p
 const rewardLabel = (r: Reward, roleNameOf: (id: string) => string, itemOf: (id: string) => RegItem | null) => {
   if (r.kind === "xp") return `XP ${r.amount.toLocaleString()}`;
   if (r.kind === "point") return `빙옥 ${r.amount.toLocaleString()}`;
-  if (r.kind === "role") return `역할 · ${roleNameOf(r.roleId) || r.roleName || "미지정"}`;
+  if (r.kind === "role") return `역할 ${roleNameOf(r.roleId) || r.roleName || "미지정"}`;
   if (r.kind === "item") {
     const it = itemOf(r.itemId);
-    return `아이템 · ${it?.name || r.itemName || "미지정"}${r.days > 0 ? ` · ${r.days.toLocaleString()}일` : ""}`;
+    return `${it?.name || r.itemName || "미지정"}${r.days > 0 ? ` ${r.days.toLocaleString()}일` : ""}`;
   }
   return "-";
 };
@@ -367,193 +359,13 @@ const UserCell = ({ name, id }: { name: string; id: string }) => (
 );
 
 // ── 보상 편집 ─────────────────────────────────
-// 📌 이벤트 패스 화면의 RewardFields · RewardEditor 를 옮긴 것(고치면 같이). 상세 칸 안에서 입력값을 다루므로 반드시 모듈 스코프에 둔다.
-//    공용 Dropdown 밝은 테마를 관리자 입력칸(inputClass)과 같은 높이 · 테두리로 덮어쓴다
-const DROPDOWN_BTN = "!px-3 !py-2 min-h-10 !border-[#a3a3a3] hover:!border-[#131313] focus-visible:!border-[#131313]";
-
-// 📌 보상 아이템 상태 표 — 반영 전(초안에만) · 찾을 수 없음(어디에도 없음). 실사이트 아이템은 표 없이(고친 초안이 있어도 지급은 실사이트 값이라 그대로)
+// 📌 보상 아이템 상태 표 — 반영 전(초안에만) · 찾을 수 없음(어디에도 없음)
 const ItemStateChip = ({ state }: { state: ItemState }) =>
   state === "live" ? null : (
     <StatusChip tone={state === "draft" ? "warn" : "bad"} className="!h-5 !px-1.5 !text-[10px] ml-1.5 align-middle">
       {state === "draft" ? "반영 전" : "찾을 수 없음"}
     </StatusChip>
   );
-
-function RewardFields({
-  title,
-  value,
-  roles,
-  items,
-  stateOf,
-  onChange,
-  onEnter,
-}: {
-  title: string;
-  value: DraftReward;
-  roles: GuildRole[];
-  items: RegItem[];
-  stateOf: (id: string) => ItemState;
-  onChange: (next: DraftReward) => void;
-  onEnter: () => void;
-}) {
-  if (value.kind === "xp" || value.kind === "point") {
-    return (
-      <input
-        type="text"
-        value={value.amount}
-        onChange={(e) => onChange({ ...value, amount: e.target.value })}
-        onKeyDown={(e) => enterKey(e, onEnter)}
-        placeholder={value.kind === "xp" ? "예: 1000 · 1만" : "예: 50"}
-        aria-label={`${title} 수량`}
-        className={`${inputClass} tabular-nums`}
-      />
-    );
-  }
-  if (value.kind === "role") {
-    return (
-      <Dropdown
-        theme="light"
-        value={value.roleId}
-        placeholder="지급할 역할을 선택하세요"
-        buttonClassName={DROPDOWN_BTN}
-        onChange={(v) => onChange({ ...value, roleId: v, roleName: roles.find((r) => r.id === v)?.name || "" })}
-        options={roles.map((r) => ({ value: r.id, label: r.name, color: r.color }))}
-      />
-    );
-  }
-  // 아이템 + 기간 — 기간 칸은 폭 고정(줄이 움직이지 않는다). 비우면 무기한, 실물은 기간이 없어 잠근다
-  //    📌 반영 전(초안에만 있는) 아이템도 고를 수 있다 — 목록 오른쪽 작은 글자에 「반영 전」. 저장은 되지만 반영 전에는 「사용」을 켤 수 없다
-  const picked = items.find((it) => it._id === value.itemId);
-  const noDays = picked?.type === "physical";
-  const lost = !!value.itemId && stateOf(value.itemId) === "missing";
-  return (
-    <>
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <Dropdown
-            theme="light"
-            value={value.itemId}
-            placeholder={items.length ? "지급할 아이템을 선택하세요" : "등록된 아이템이 없습니다"}
-            buttonClassName={DROPDOWN_BTN}
-            onChange={(v) => {
-              const it = items.find((x) => x._id === v);
-              onChange({ ...value, itemId: v, itemName: it?.name || "", days: it?.type === "physical" ? "" : value.days });
-            }}
-            options={items.map((it) => ({
-              value: it._id,
-              label: it.name,
-              hint: stateOf(it._id) === "draft" ? `반영 전 · ${itemTypeLabel(it.type)}` : itemTypeLabel(it.type),
-              icon: <ItemIcon icon={it.icon} imageUrl={it.imageUrl} type={it.type} size={18} color={it.color || itemTypeColor(it.type)} />,
-            }))}
-          />
-        </div>
-        <span className="relative shrink-0 w-[104px]">
-          <input
-            type="text"
-            inputMode="numeric"
-            value={noDays ? "" : value.days}
-            disabled={noDays}
-            onChange={(e) => onChange({ ...value, days: e.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 4) })}
-            onKeyDown={(e) => enterKey(e, onEnter)}
-            placeholder="무기한"
-            aria-label={`${title} 기간(일)`}
-            className={`${inputClass} !pr-8 text-right tabular-nums`}
-          />
-          <span
-            aria-hidden
-            className={`pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] font-bold text-[#8a8a8a] ${value.days && !noDays ? "" : "invisible"}`}
-          >
-            일
-          </span>
-        </span>
-      </div>
-      {/* 저장된 아이템이 어디에도 없다(초안을 버렸거나 지움) — 목록에 없어 고르기 칸이 비어 보인다 */}
-      {lost && (
-        <p role="alert" className="mt-1.5 text-[12px] font-bold text-[#d01634] break-keep">
-          ⚠ 찾을 수 없는 아이템입니다{value.itemName ? ` (${value.itemName})` : ""} — 다시 고르거나 지워 주십시오.
-        </p>
-      )}
-    </>
-  );
-}
-
-// 줄 조작 단추 — 폭을 고정해 첫 줄 · 끝 줄에서 단추가 꺼져도 자리가 움직이지 않는다
-const ROW_BTN = "!px-0 w-8 shrink-0";
-const RowIcon = ({ d }: { d: string }) => (
-  <svg aria-hidden viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d={d} />
-  </svg>
-);
-
-// 보상 목록(최대 4줄) — 줄마다 종류 + 값, 오른쪽 위에 위로 · 아래로 · 삭제. 유저는 단계 단위로 한 번에 받는다(「받기」)
-function RewardEditor({
-  rows,
-  roles,
-  items,
-  stateOf,
-  nextKey,
-  onChange,
-  onEnter,
-  top = false,
-}: {
-  rows: DraftReward[];
-  roles: GuildRole[];
-  items: RegItem[];
-  stateOf: (id: string) => ItemState;
-  nextKey: () => string;
-  onChange: (next: DraftReward[]) => void;
-  onEnter: () => void;
-  // 칸의 맨 위(위에 다른 입력이 없음) — 위 구분선 · 여백을 뺀다
-  top?: boolean;
-}) {
-  const set = (j: number, v: DraftReward) => onChange(rows.map((r, i) => (i === j ? v : r)));
-  const move = (j: number, d: -1 | 1) => {
-    const next = [...rows];
-    [next[j], next[j + d]] = [next[j + d], next[j]];
-    onChange(next);
-  };
-  const add = () => {
-    if (rows.length >= MAX_REWARDS) return;
-    onChange([...rows, { key: nextKey(), kind: "xp", amount: "", roleId: "", roleName: "", itemId: "", itemName: "", days: "" }]);
-  };
-  return (
-    <div className={top ? "" : "mt-5 pt-5 border-t border-[#ededed]"}>
-      <div className="flex items-center gap-2 mb-3">
-        <span className="text-[14px] font-black">보상</span>
-        <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums">
-          {rows.length}/{MAX_REWARDS}
-        </span>
-        <Btn variant="secondary" size="sm" className="ml-auto" onClick={add} disabled={rows.length >= MAX_REWARDS}>
-          보상 추가
-        </Btn>
-      </div>
-      {rows.length === 0 ? (
-        <p className="py-3 text-center text-[12px] font-bold text-[#a3a3a3] bg-[#f2f2f2]">없음</p>
-      ) : (
-        rows.map((r, j) => (
-          <div key={r.key} className={j > 0 ? "mt-4 pt-4 border-t border-dashed border-[#ededed]" : ""}>
-            <div className="flex items-center gap-1 mb-2">
-              <span className="text-[12px] font-black text-[#5a5a5a] tabular-nums">보상 {j + 1}</span>
-              <span className="ml-auto inline-flex items-center gap-0.5">
-                <Btn variant="ghost" size="sm" className={ROW_BTN} aria-label={`보상 ${j + 1} 위로`} disabled={j === 0} onClick={() => move(j, -1)}>
-                  <RowIcon d="M6 15l6-6 6 6" />
-                </Btn>
-                <Btn variant="ghost" size="sm" className={ROW_BTN} aria-label={`보상 ${j + 1} 아래로`} disabled={j === rows.length - 1} onClick={() => move(j, 1)}>
-                  <RowIcon d="M6 9l6 6 6-6" />
-                </Btn>
-                <Btn variant="ghost" size="sm" className={ROW_BTN} aria-label={`보상 ${j + 1} 삭제`} onClick={() => onChange(rows.filter((_, i) => i !== j))}>
-                  <RowIcon d="M6 6l12 12M18 6L6 18" />
-                </Btn>
-              </span>
-            </div>
-            <Segmented options={KIND_OPTIONS} value={r.kind} onChange={(v) => set(j, { ...r, kind: v as RewardKind })} className="mb-2.5" />
-            <RewardFields title={`보상 ${j + 1}`} value={r} roles={roles} items={items} stateOf={stateOf} onChange={(v) => set(j, v)} onEnter={onEnter} />
-          </div>
-        ))
-      )}
-    </div>
-  );
-}
 
 const EMPTY_BONUS: BonusCfg = { enabled: false, endsAt: "", inviter: "", invitee: "" };
 const EMPTY_CFG: Cfg = { enabled: false, startsAt: "", joinDays: "", accountDays: "", bonus: EMPTY_BONUS, welcome: [], tiers: [] };
@@ -579,7 +391,6 @@ export default function AdminInvitePage() {
   // 저장된 단계의 아이템 보상 상태(서버 itemStates — 불러오기 · 저장 응답). 아직 저장 안 한 고른 아이템은 목록의 _draft 로 가른다(itemStateOf)
   const [itemStates, setItemStates] = useState<Record<string, ItemState>>({});
   const [stats, setStats] = useState<Stats>(EMPTY_STATS);
-  const [eventKey, setEventKey] = useState("");
   // 📌 기본 꺼짐 — 불러오기에 실패했을 때 실수로 켜진 채 저장되는 일을 막는다(모델 기본값과 같음)
   const [cfg, setCfg] = useState<Cfg>(EMPTY_CFG);
   // 불러온(저장한) 한 벌 — 변경 목록 · 빨간 점 · 되돌리기의 기준
@@ -638,7 +449,6 @@ export default function AdminInvitePage() {
         })
       ),
     };
-    setEventKey(String(p.key || ""));
     setCfg(next);
     setBase(next);
     setItemStates(statesFrom(d.itemStates));
@@ -1090,23 +900,14 @@ export default function AdminInvitePage() {
     ? ""
     : needError(draftNeed) || (cfg.tiers.some((t) => t.key !== tierDraft.key && t.need === draftNeed) ? `${fmt(draftNeed)}명 단계가 이미 있습니다.` : "");
 
-  // 보상 칸 — PC 는 한 줄에 하나씩 쌓고, 모바일 줄 카드는 " · " 로 이어 한 덩어리로
-  const rewardCell = (list: Reward[]) =>
-    list.length === 0 ? (
-      <span className="font-bold text-[#a3a3a3]">
-        <span className="md:hidden">보상 </span>-
-      </span>
-    ) : (
-      <span className="min-w-0 font-bold text-[#131313] break-keep">
-        {list.map((r, j) => (
-          <span key={j} className="md:block">
-            {j > 0 && <span className="md:hidden text-[#a3a3a3]"> · </span>}
-            {rewardLabel(r, roleNameOf, itemOf)}
-            {r.kind === "item" && !!r.itemId && <ItemStateChip state={itemStateOf(r.itemId)} />}
-          </span>
-        ))}
-      </span>
-    );
+  // 보상 칸 — 아이템은 아이콘 + 이름 + 기간, XP · 빙옥은 숫자(../RewardLines RewardChips)
+  const roleOf = (id: string) => guildRoles.find((r) => r.id === id) || null;
+  const rewardCell = (list: Reward[]) => (
+    <span className="flex items-start gap-2 min-w-0">
+      <span className="md:hidden shrink-0 w-10 text-[12px] font-bold text-[#8a8a8a] leading-[22px]">보상</span>
+      <RewardChips list={list} itemOf={itemOf} roleOf={roleOf} tail={(r) => (r.kind === "item" && r.itemId ? <ItemStateChip state={itemStateOf(r.itemId)} /> : null)} />
+    </span>
+  );
 
   // ── 표 열 ──────────────────────────────────
   const tierCols: Column<TierRow>[] = [
@@ -1142,9 +943,6 @@ export default function AdminInvitePage() {
       mobile: "hide",
       render: ({ t }) => (
         <span className="inline-flex items-center justify-end gap-1">
-          <Btn variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); openTier(t); }}>
-            편집
-          </Btn>
           <Btn variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); askRemoveTier(t.key); }}>
             삭제
           </Btn>
@@ -1216,7 +1014,7 @@ export default function AdminInvitePage() {
       <AdminPage
         section="SYSTEM : LEVEL"
         title="친구 초대"
-        desc={`상시 이벤트 · 이벤트 키 ${eventKey || "-"}`}
+        desc="상시 이벤트"
         tabs={<AdminTabs tabs={TABS} current={tab} hrefOf={tabHref} />}
         footer={
           onConfig ? (
@@ -1264,9 +1062,7 @@ export default function AdminInvitePage() {
                   </Inline>
                 </FieldRow>
                 <FieldRow label="시작 시각" hint={isLoading ? undefined : startHint} changed={changed.startsAt}>
-                  <input
-                    type="datetime-local"
-                    value={cfg.startsAt}
+                  <DateTimeInput value={cfg.startsAt}
                     onChange={(e) => set("startsAt", e.target.value)}
                     onKeyDown={(e) => enterKey(e, saveList)}
                     aria-label="시작 시각 (KST)"
@@ -1315,9 +1111,7 @@ export default function AdminInvitePage() {
                   </Inline>
                 </FieldRow>
                 <FieldRow label="종료 시각" hint={isLoading ? undefined : bonusHint} changed={changed.bonusEndsAt}>
-                  <input
-                    type="datetime-local"
-                    value={cfg.bonus.endsAt}
+                  <DateTimeInput value={cfg.bonus.endsAt}
                     onChange={(e) => setBonus("endsAt", e.target.value)}
                     onKeyDown={(e) => enterKey(e, saveList)}
                     aria-label="보너스 종료 시각 (KST)"
@@ -1514,11 +1308,13 @@ export default function AdminInvitePage() {
               </span>
             </label>
             <p className={fieldNote}>{draftNeedErr ? <span className="font-bold text-[#d01634]">{draftNeedErr}</span> : " "}</p>
-            <RewardEditor
+            <RewardLines
+              title="보상"
+              max={MAX_REWARDS}
               rows={tierDraft.free}
               roles={grantableRoles}
               items={regItems}
-              stateOf={itemStateOf}
+              lostOf={(r) => itemStateOf(r.itemId) === "missing"}
               nextKey={nextRowKey}
               onChange={(v) => editTierDraft({ ...tierDraft, free: v })}
               onEnter={saveTierDraft}
@@ -1547,12 +1343,14 @@ export default function AdminInvitePage() {
         }
       >
         {welcomeDraft && (
-          <RewardEditor
-            top
+          <RewardLines
+            title="보상"
+            className=""
+            max={MAX_REWARDS}
             rows={welcomeDraft}
             roles={grantableRoles}
             items={regItems}
-            stateOf={itemStateOf}
+            lostOf={(r) => itemStateOf(r.itemId) === "missing"}
             nextKey={nextRowKey}
             onChange={editWelcomeDraft}
             onEnter={saveWelcomeDraft}

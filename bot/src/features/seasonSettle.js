@@ -6,7 +6,7 @@
 //  · 시즌 티어 테두리(settleFrames) — 결산된 시즌마다 한 번, 모두의 「시즌 끝 순간 등급」을 UserXp.seasonFrame 에 적는다
 import mongoose from "mongoose";
 import { UserXp, BotSetting, SeasonResult, XpLog, Payout, Purchase, WalletLog, isDuplicateKeyError } from "../db.js";
-import { SEASONS, seasonEndMs, seasonStartMs, getLevelByXp } from "../leveling.js";
+import { SEASONS, seasonEndMs, seasonStartMs, seasonPassKey, getLevelByXp } from "../leveling.js";
 import { config } from "../config.js";
 import { buildMessageWithCard, cardAvatar, SITE_URL, tierOf } from "../botMessages.js";
 import { rankTotalOf, rankTotalSince, totalBoard } from "../rankBoards.js";
@@ -118,7 +118,8 @@ async function settleFrames(guild) {
       return [];
     });
     const seasonOf = new Map(board.map((b, i) => [b.userId, { xp: Math.max(0, Math.floor(Number(b.xp) || 0)), rank: i + 1 }]));
-    const passCfg = await SeasonPass.findOne({ key: "main" }).lean().catch(() => null);
+    // 📌 2026-11-07 끝난 그 시즌의 패스 문서(시즌 2 까지 "main", 시즌 3 부터 "season-3" … — 지금 시즌 문서가 아니라)
+    const passCfg = await SeasonPass.findOne({ key: seasonPassKey(s) }).lean().catch(() => null);
     const passTiers = passCfg?.enabled ? normalizeTiers(passCfg.tiers, passCfg.nextTid) : [];
     let count = 0;
     const ops = [];

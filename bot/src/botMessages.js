@@ -469,6 +469,31 @@ export const MESSAGE_DEFS = {
       }),
     },
   },
+  // 📌 2026-11-15 운영자 「이대로 만들어」(관리 지급 칸 ③) — 지급 칸에서 XP · 빙옥을 주며 「받은 사람에게 DM」을 켠 지급마다 한 통. 봇 features/payoutDm.js.
+  //    지급이 반영된 뒤(XP 는 봇 지급 큐가 반영한 뒤, 빙옥은 사이트가 바로) 보낸다. amount 「50,000 XP」 · 「빙옥 30개」, unit 「XP」 · 「빙옥」, reason 지급 사유
+  xpGrantNotice: {
+    group: "dm",
+    label: "운영진 XP 빙옥 지급",
+    desc: "관리자가 지급 칸에서 XP나 빙옥을 주며 DM 을 켜면 DM 으로 보냅니다.",
+    vars: [
+      { name: "amount", label: "받은 양", sample: "50,000 XP" },
+      { name: "unit", label: "재화", sample: "XP" },
+      { name: "reason", label: "지급 사유", sample: "이벤트 우승 보상" },
+    ],
+    defaults: {
+      enabled: true,
+      content: "",
+      embed: embed({
+        authorName: "고급 이글루",
+        title: "{unit} 지급",
+        url: "{site}/level",
+        description: "**{amount}** 지급이 완료되었습니다.",
+        footerText: FOOTER_LEVEL,
+        timestamp: true,
+        fields: [f("받은 양", "{amount}"), f("사유", "{reason}")],
+      }),
+    },
+  },
   renewed: {
     group: "dm",
     label: "기간 연장",
@@ -1245,7 +1270,9 @@ async function drawCard(key, cardData) {
   }
   if (!data) return null;
   const png = await withCardSlot(() => m.renderCard(key, data));
-  return png ? { png, name: m.CARD_FILE } : null;
+  // 유물 카드는 GIF(첫 바이트 "GIF") — 이름도 card.gif 로(임베드 attachment:// 가 같은 이름을 가리킨다)
+  const gif = png && png[0] === 0x47 && png[1] === 0x49 && png[2] === 0x46;
+  return png ? { png, name: gif ? m.CARD_FILE.replace(/\.png$/, ".gif") : m.CARD_FILE } : null;
 }
 
 // 카드 붙이기 — 임베드가 있으면 그 큰 이미지 자리로, 없으면 본문 아래 첨부로
@@ -1417,16 +1444,18 @@ function withSkin(key, vars, cardData) {
     // 📌 카드 배경(data.scene — 2026-10-15)은 카드 스킨과 같은 카드 종류(SKIN_KEYS)에 따로 고른 값으로. 배경 위에 스킨(테두리)이 그려진다
     const wantSkin = data.skin === undefined, wantScene = data.scene === undefined, wantFrame = FRAME_KEYS.has(key) && data.frame === undefined;
     const wantBar = BAR_KEYS.has(key) && data.bar === undefined;
-    if (!wantSkin && !wantScene && !wantFrame && !wantBar) return data;
-    const { cardSkins, cardScenes = [], cardBars = [], avatarFrames = [] } = perksOf(member);
+    // 📌 유물(2026-11-02 「사건의 지평선」) — /레벨 · 레벨업 카드만(테두리와 같은 카드). 고른 값(UserXp.relicPick) 중 가진 유물만 data.relic 으로
+    const wantRelic = FRAME_KEYS.has(key) && data.relic === undefined;
+    if (!wantSkin && !wantScene && !wantFrame && !wantBar && !wantRelic) return data;
+    const { cardSkins, cardScenes = [], cardBars = [], avatarFrames = [], relics = [] } = perksOf(member);
     // 📌 스킨 · 테두리는 아이템이 없어도 시즌 보상(UserXp.seasonFrame — 등급 카드 스킨 · 티어 테두리)이 있을 수 있어 고른 값과 함께 읽는다.
     //    카드 배경은 시즌 보상이 없어 가진 배경이 없으면 읽지 않는다
-    const needSkin = wantSkin, needScene = wantScene && cardScenes.length > 0, needFrame = wantFrame, needBar = wantBar && cardBars.length > 0;
-    if (!needSkin && !needScene && !needFrame && !needBar) return data;
+    const needSkin = wantSkin, needScene = wantScene && cardScenes.length > 0, needFrame = wantFrame, needBar = wantBar && cardBars.length > 0, needRelic = wantRelic && relics.length > 0;
+    if (!needSkin && !needScene && !needFrame && !needBar && !needRelic) return data;
     let picks = null;
     try {
       const uid = member.id || member.user?.id;
-      if (uid) picks = await UserXp.findOne({ userId: uid }, { cardSkinPick: 1, cardScenePick: 1, cardBarPick: 1, avatarFramePick: 1, seasonFrame: 1 }).lean();
+      if (uid) picks = await UserXp.findOne({ userId: uid }, { cardSkinPick: 1, cardScenePick: 1, cardBarPick: 1, avatarFramePick: 1, seasonFrame: 1, relicPick: 1 }).lean();
     } catch {}
     const out = { ...data };
     if (needSkin) { const skin = pickCardSkin(withSeasonSkin(cardSkins, picks), picks?.cardSkinPick || ""); if (skin) out.skin = skin; }
@@ -1434,6 +1463,8 @@ function withSkin(key, vars, cardData) {
     if (needFrame) { const frame = pickAvatarFrame(withSeasonFrame(avatarFrames, picks), picks?.avatarFramePick || ""); if (frame) out.frame = frame; }
     // 막대는 ""(기본)도 넣는다 — 안 넣으면 카드가 입은 배경의 짝 막대를 그린다(일부러 기본 막대를 고른 사람)
     if (needBar) out.bar = pickCardBar(cardBars, picks?.cardBarPick || ""); // 배경과 따로(안 골랐으면 기본 막대)
+    // 유물 — 입었으면 카드가 배경 · 테두리 · 막대 · 사진 고리를 통째로 유물로 그린다(botCards buildCard)
+    if (needRelic && picks?.relicPick?.key && relics.includes(picks.relicPick.key)) out.relic = { ...picks.relicPick };
     return out;
   };
 }

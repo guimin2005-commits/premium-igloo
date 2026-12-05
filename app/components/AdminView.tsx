@@ -32,11 +32,13 @@ const subscribeNone = () => () => {};
 const serverOff = () => false;
 
 // 📌 관리 도구 한 칸 — run 이 글을 돌려주면 그 글로, 아니면 「<label> 완료」. 실패는 throw(메시지가 토스트)
+//    on 을 주면 켜고 끄는 스위치 줄(한 번 확인 없이 바로 — 되돌리기 쉬운 보기 설정용, 예: ARCTIC 「숨김 상품 보기」)
 export type AdminTool = {
   key: string;
   label: string;
   run: () => Promise<string | void> | string | void;
   danger?: boolean;
+  on?: boolean;
 };
 
 type ViewCtx = {
@@ -158,7 +160,7 @@ export function useAdminTools(tools: AdminTool[] | null | undefined) {
   const id = useId();
   const ref = useRef(tools);
   useIsoLayoutEffect(() => { ref.current = tools; });
-  const sig = (tools || []).map((t) => `${t.key}\u0001${t.label}\u0001${t.danger ? 1 : 0}`).join("\u0002");
+  const sig = (tools || []).map((t) => `${t.key}\u0001${t.label}\u0001${t.danger ? 1 : 0}\u0001${t.on == null ? "" : t.on ? 1 : 0}`).join("\u0002");
   useEffect(() => {
     if (!set || !remove) return;
     const list = ref.current || [];
@@ -167,6 +169,7 @@ export function useAdminTools(tools: AdminTool[] | null | undefined) {
       key: t.key,
       label: t.label,
       danger: !!t.danger,
+      ...(t.on == null ? {} : { on: !!t.on }),
       run: () => { const cur = (ref.current || []).find((x) => x.key === t.key); return cur ? cur.run() : undefined; },
     })));
     return () => remove(id);
@@ -179,6 +182,41 @@ export const useAdminToolList = () => useContext(AdminToolsContext)?.tools || []
 // 📌 계정 메뉴의 관리 도구 한 줄 — 첫 번째 누름은 「한 번 더 누르면 실행」(3초), 두 번째에 실행 → 토스트 + 소리
 //    size: pc(프로필 창 h-10 · 13px) / mobile(서랍 h-11 · 15px)
 export function AdminToolRow({ tool, light, size = "pc" }: { tool: AdminTool; light: boolean; size?: "pc" | "mobile" }) {
+  if (tool.on != null) return <AdminSwitchRow tool={tool} light={light} size={size} />;
+  return <AdminRunRow tool={tool} light={light} size={size} />;
+}
+
+// 📌 스위치 줄(tool.on) — 누르면 바로 켜고 끄기 + 토스트 · 소리(켬 = 오르는 두 음 · 끔 = 내리는 두 음). 모양은 「유저 화면으로 보기」 줄과 같다
+function AdminSwitchRow({ tool, light, size = "pc" }: { tool: AdminTool; light: boolean; size?: "pc" | "mobile" }) {
+  const { notify } = useAdminView();
+  const on = !!tool.on;
+  const pc = size === "pc";
+  const go = async () => {
+    try {
+      const msg = await tool.run();
+      (on ? sfxOff : sfxOk)();
+      notify(typeof msg === "string" && msg ? msg : `${tool.label} ${on ? "끔" : "켬"}`, false, { sound: false });
+    } catch (e) {
+      notify((e as Error)?.message || `${tool.label} 실패`, true);
+    }
+  };
+  return (
+    <button type="button" role="switch" aria-checked={on} onClick={go}
+      className={`w-full flex items-center gap-3 rounded-xl text-left font-bold transition-colors outline-none ${pc ? "h-10 px-3 text-[13px]" : "h-11 px-3 text-[15px]"} ${
+        light ? `text-[#131313] ${pc ? "hover:bg-[#f2f2f2]" : "active:bg-[#f2f2f2]"}` : `text-gray-200 ${pc ? "hover:bg-white/[0.06]" : "active:bg-white/[0.06]"}`
+      }`}>
+      <svg aria-hidden viewBox="0 0 24 24" className={`w-[18px] h-[18px] shrink-0 -translate-y-px ${on ? "text-[#e91e3f]" : light ? "text-[#5a5a5a]" : "text-gray-400"}`} fill="none" stroke="currentColor" strokeWidth={1.8}>
+        <path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.eye} />
+      </svg>
+      <span className="min-w-0 truncate">{tool.label}</span>
+      <span aria-hidden className={`ml-auto shrink-0 relative w-8 h-[18px] rounded-full transition-colors ${on ? "bg-[#e91e3f]" : light ? "bg-[#d4d4d4]" : "bg-white/20"}`}>
+        <span className={`absolute top-[2px] left-[2px] w-[14px] h-[14px] rounded-full bg-white transition-transform ${on ? "translate-x-[14px]" : ""}`} />
+      </span>
+    </button>
+  );
+}
+
+function AdminRunRow({ tool, light, size = "pc" }: { tool: AdminTool; light: boolean; size?: "pc" | "mobile" }) {
   const { notify } = useAdminView();
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);

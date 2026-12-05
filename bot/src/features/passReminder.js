@@ -11,7 +11,7 @@ import mongoose from "mongoose";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from "discord.js";
 import { UserXp, isDuplicateKeyError } from "../db.js";
 import { config } from "../config.js";
-import { currentSeason, seasonEndMs } from "../leveling.js";
+import { currentSeason, seasonEndMs, seasonPassKey } from "../leveling.js";
 import { isLevelOpen } from "../botSettings.js";
 import { buildMessage, commonVars, formatUntil, SITE_URL } from "../botMessages.js";
 import { passView, normalizeTiers, SeasonPass } from "../views/pass.js";
@@ -90,7 +90,7 @@ const passButton = () =>
  * 📌 대상은 UserXp 문서가 있는 유저(한 번이라도 XP 를 받은 유저). 0 XP 로 닿는 티어(need 0)만 있는 문서 없는 유저는 보지 않는다
  */
 async function sweep(guild, season, { stage, closeAt }) {
-  const cfg = await SeasonPass.findOne({ key: "main" }, { enabled: 1, tiers: 1, nextTid: 1 }).lean();
+  const cfg = await SeasonPass.findOne({ key: seasonPassKey(season) }, { enabled: 1, tiers: 1, nextTid: 1 }).lean();
   if (!cfg?.enabled) return "off";
   // 보상이 있는 티어만 — 하나도 없으면 받을 칸이 생길 수 없다
   const tiers = normalizeTiers(cfg.tiers, cfg.nextTid).filter((t) => t.free.length || t.paid.length);

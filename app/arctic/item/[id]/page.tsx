@@ -8,7 +8,7 @@ import { salePrice, basePrice, isTimed, durationOptions, durationLabel, cardPick
 import { saleEnded, saleUntilLabel } from "@/lib/saleWindow";
 import { itemTypeColor } from "@/lib/items";
 import { useAdminView } from "../../../components/AdminView";
-import ArcticDock from "../../ArcticDock";
+import ArcticDockFold from "../../ArcticDockFold";
 import ArcticStoreBar from "../../ArcticStoreBar";
 import ArcticFooter from "../../ArcticFooter";
 import ProductCard, { typeLabelOf, typeColorOf, categoryLabelOf, itemShortName } from "../../ProductCard";
@@ -19,11 +19,13 @@ import { ownStateOf, renewBaseOf, renewPickOf, expiryLabel, ownedCountOf, bundle
 import { isBundle } from "@/lib/bundle";
 import { isUnitSale, maxPerOrderOf, qtyCapOf } from "@/lib/unitSale";
 import { openLogin, LOGIN_CTX } from "../../../components/LoginPrompt";
-import { CART_KEY, WISH_KEY, CHECKOUT_KEY, readShopList, writeShopList, useShopUid } from "../../shopStore";
+import { CART_KEY, WISH_KEY, CHECKOUT_KEY, readShopList, writeShopList, useShopUid, setCheckoutFrom } from "../../shopStore";
 import { onCartChange } from "../../cardCart";
 import { productIconOf } from "@/lib/cosmeticArt";
 import { rarityOf } from "@/lib/rarity";
 import { ItemSkeleton } from "../../skeletons/Item";
+import { itemShownToUser } from "../../hiddenView";
+import { toast as showToast, toastKindOf, type ToastKind } from "../../../components/Toast";
 
 // 유형 배지 — 라벨·색은 lib/items.js 가 단일 원천(세트만 ProductCard 의 typeLabelOf · typeColorOf)
 //    label — 분류(ProductCard categoryLabelOf — API categoryLabel, 옛 응답은 이름 머리말). 없으면 유형 이름
@@ -81,8 +83,25 @@ type BundleInfo = {
 // 📌 2026-10-18 꾸미기(카드 배경 · 카드 테두리 · 프로필 테두리 · 프로필 배지)의 적용 범위 글자 — API isCosmetic · scopeLabel. 꾸미기가 아니거나 옛 응답이면 ""
 const scopeTextOf = (x: { isCosmetic?: boolean; scopeLabel?: string } | null | undefined) => (x?.isCosmetic && x.scopeLabel ? String(x.scopeLabel) : "");
 // 효과 타일 목록 — 지금 API 는 꾸미기 조각을 싣지 않는다. 옛 응답의 꾸미기 조각(이름 · 분류와 같은 말)은 dropCosmetic 이면 뺀다
+// 📌 2026-11-14 효과 줄 아이콘 — 효과 이름으로 고른다(API 에 종류 칸이 없어 이름의 말로). 채팅 = 말풍선 · 음성 = 마이크 · 출석 = 달력 · 퀘스트 = 체크 목록 · 빙옥 = 보석, 모르면 ↑
+const fxIconOf = (label: string) => {
+  const t = String(label || "");
+  if (/채팅/.test(t)) return <path d="M7.5 18.5 4 20.5V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2z" />;
+  if (/음성|보이스/.test(t)) return <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" /></>;
+  if (/출석/.test(t)) return <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M8.5 3v4M15.5 3v4M9 15l2 2 4-4" /></>;
+  if (/퀘스트/.test(t)) return <path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" />;
+  if (/빙옥/.test(t)) return <path d="M6 4h12l3 5-9 11L3 9zM3 9h18M9.5 4 12 20 14.5 4" />;
+  return <path d="M12 19V5M6 11l6-6 6 6" />;
+};
 const fxTilesOf = (list: unknown, dropCosmetic: boolean): EffectPart[] =>
   (Array.isArray(list) ? (list as EffectPart[]) : []).filter((e) => e && !(dropCosmetic && e.cosmetic));
+// 📌 2026-11-14 폰 「다른 상품」 가로 줄 — 카드가 늦게 채워질 때 스냅이 줄을 맨 끝으로 밀어 두었다(실측: 열자마자 scrollLeft 310 = 끝).
+//    줄의 상품이 바뀔 때만 맨 앞으로 되돌린다(같은 상품이면 사람이 넘겨 둔 자리 그대로)
+const keepRowStart = (key: string) => (el: HTMLDivElement | null) => {
+  if (!el || el.dataset.start === key) return;
+  el.dataset.start = key;
+  requestAnimationFrame(() => requestAnimationFrame(() => { el.scrollLeft = 0; }));
+};
 
 
 // 📌 상품 상세 — 카드에서 눌러 들어오는 화면
@@ -111,11 +130,11 @@ export default function ItemDetailPage() {
   // 무제한은 days 가 0 이라 "안 고름"과 구분해야 한다 — 안 고른 상태는 null
   const [pickedDays, setPickedDays] = useState<number | null>(null);
   const [wish, setWish] = useState<string[]>([]);
-  const [toast, setToast] = useState("");
   // 📌 1개 단위 상품의 수량 — 고르기 전엔 null(장바구니에 담겨 있으면 그 수량, 아니면 1)
   const [qtyPick, setQtyPick] = useState<number | null>(null);
   // 📌 다른 상품 — 서버 추천(/api/shop/recommend?related=, lib/shopRecommend related)의 id 4개. 오기 전 · 실패면 null(지금 규칙으로 그린다)
   const [relIds, setRelIds] = useState<string[] | null>(null);
+  // 📌 2026-11-15 폰 아래 — 구매 띠 아래 깔던 독(내리면 숨던 탭 바)은 띠 위 동그라미 하나(../../ArcticDockFold)로 바꿨다(운영자 「넣어」)
 
   // 📌 2026-10-04 장바구니 · 찜은 계정마다(../../shopStore) — 로그인 전은 빈 목록(배지 0)
   const { uid: shopUid, ready: shopReady } = useShopUid();
@@ -200,7 +219,8 @@ export default function ItemDetailPage() {
     return () => { alive = false; };
   }, [setId, orders]);
 
-  const flash = (t: string) => { setToast(t); setTimeout(() => setToast(""), 1800); };
+  // 알림 — 공용 토스트(위 가운데 한 줄 · ARCTIC layout). 종류를 안 주면 문구로 짐작(막힘 = err)
+  const flash = (t: string, kind: ToastKind = toastKindOf(t)) => showToast(t, kind);
 
   // 📌 2026-11-01 로딩 — 「불러오는 중...」 글자 대신 다 불러온 화면(로그인 기준)과 같은 틀의 뼈대(../../skeletons/Item). 하단바는 불러온 뒤와 같은 자리에 그대로
   if (status === "loading" || isLoading) {
@@ -208,7 +228,6 @@ export default function ItemDetailPage() {
       <div className="w-full flex-1 bg-white text-[#131313] min-h-screen">
         <ItemSkeleton />
         <ArcticFooter />
-        <ArcticDock />
       </div>
     );
   }
@@ -264,7 +283,7 @@ export default function ItemDetailPage() {
     if (!isLoggedIn) return askLogin();
     const next = qty + d;
     if (next < 1) return;
-    if (next > cap) return flash(item.stock >= 0 && item.stock < next ? (item.stock > 0 ? `재고 ${item.stock}개` : "품절") : `한 번에 ${perOrder}개까지`);
+    if (next > cap) return flash(item.stock >= 0 && item.stock < next ? (item.stock > 0 ? `재고 ${item.stock}개` : "품절") : `한 번에 ${perOrder}개까지`, "err");
     setQtyPick(next);
     if (inCart) saveCart(cart.map((c) => (c.itemId === item._id ? { ...c, qty: next } : c)));
   };
@@ -291,7 +310,7 @@ export default function ItemDetailPage() {
 
   // 관련 상품 — 한 줄 4개. 추천(relIds)이 오면 그 순서, 오기 전 · 실패 · 모자라면 지금 규칙(같은 유형 먼저, 나머지로 채움)으로.
   //    현재 상품 · 품절 · 판매 중 아님(숨김 · 판매 종료 — 관리자 목록 ?all=1 에만 실린다)은 뺀다
-  const others = allItems.filter((x) => x._id !== item._id && x.active && x.stock !== 0);
+  const others = allItems.filter((x) => x._id !== item._id && itemShownToUser(x) && x.stock !== 0);
   const fallback = [
     ...others.filter((x) => x.type === item.type),
     ...others.filter((x) => x.type !== item.type),
@@ -302,18 +321,32 @@ export default function ItemDetailPage() {
   // 담기 ↔ 삭제 토글
   const toggleCart = () => {
     if (!isLoggedIn) return askLogin();
-    if (bundle) return flash("세트는 바로 구매만 할 수 있습니다");
+    if (bundle) return flash("세트는 바로 구매만 할 수 있습니다", "err");
     if (owned) return flash("이미 구매하신 상품입니다");
     if (!inCart && pointShort) return flash("빙옥이 부족합니다");
     if (inCart) {
       // 보이던 수량(장바구니 줄 값)을 그대로 둔다 — 빼자마자 1로 돌아가 다시 담으면 1개만 담기지 않게
       if (unit) setQtyPick(qty);
+      // 📌 2026-11-14 뺀 줄은 스낵바 「되돌리기」로 원래 자리에 다시 넣는다(장바구니 화면과 같은 동작)
+      //    누를 때의 장바구니는 저장소 값으로 읽는다 — 그사이 다른 화면에서 바뀌었을 수 있다
+      const at = cart.findIndex((c) => c.itemId === item._id);
+      const row = cart[at];
       saveCart(cart.filter((c) => c.itemId !== item._id));
-      flash("장바구니에서 삭제했습니다");
+      showToast("장바구니에서 삭제했습니다", "cart", {
+        action: {
+          label: "되돌리기",
+          onClick: () => {
+            const now = readShopList<{ itemId: string; qty: number; days?: number }>(CART_KEY, shopUid);
+            if (!row || now.some((c) => c.itemId === row.itemId)) return;
+            saveCart([...now.slice(0, at), row, ...now.slice(at)]);
+          },
+        },
+      });
       return;
     }
     saveCart([...cart, { itemId: item._id, qty, days }]);
-    flash(renewing ? "기간 연장을 장바구니에 담았습니다" : unit && qty > 1 ? `${qty}개를 장바구니에 담았습니다` : "장바구니에 담았습니다");
+    // 📌 2026-11-14 담기 비행(그림이 장바구니로 날아가는 움직임)은 운영자 반려로 뺐다 — 토스트 · 효과음 · 개수만
+    flash(renewing ? "기간 연장을 장바구니에 담았습니다" : unit && qty > 1 ? `${qty}개를 장바구니에 담았습니다` : "장바구니에 담았습니다", "cart");
   };
 
   // 이 상품과 아래 '다른 상품' 카드의 하트가 같이 쓴다
@@ -321,7 +354,7 @@ export default function ItemDetailPage() {
     if (!isLoggedIn) return askLogin();
     const on = wish.includes(id);
     saveWish(on ? wish.filter((x) => x !== id) : [...wish, id]);
-    flash(on ? "찜을 해제했습니다" : "찜 목록에 추가했습니다");
+    flash(on ? "찜을 해제했습니다" : "찜 목록에 추가했습니다", "heart");
   };
   const toggleWish = () => toggleWishOf(item._id);
 
@@ -331,7 +364,49 @@ export default function ItemDetailPage() {
     if (!isLoggedIn) return askLogin();
     if (pointShort) return flash("빙옥이 부족합니다");
     writeShopList(CHECKOUT_KEY, shopUid, [{ itemId: item._id, qty, days }]);
+    // 결제 화면 「‹ 상품 이름」 — 이 상세(고른 기간 주소 그대로)로 돌아온다(../../shopStore)
+    setCheckoutFrom({ href: window.location.pathname + window.location.search, label: itemShortName(item) });
     router.push("/arctic/checkout");
+  };
+
+  // 📌 2026-11-14 담기 · 구매 — PC 구매 칸과 폰 아래 띠가 같이 쓴다(반경 16 — 운영자 "반경 16으로").
+  //    📌 담긴 상품은 찜 목록과 같은 한 칸 「✓ 장바구니에 있음」(연회색) — 누르면 빠진다, PC 는 마우스를 올리면 「− 장바구니에서 제외」(연빨강). 「담김 · 빼기」 말은 반려(「제외」 같은 말로).
+  //       두 칸 「장바구니 보기 › + ✕」는 운영자 반려("분리 별로 · 디테일도 안 좋고 · 이렇게 안 해도 될 느낌", 11/14). 장바구니로 가는 길은 위 장바구니 아이콘 · 토스트
+  //    빙옥 전용인데 빙옥이 모자라면 잠그고 글자만 바꾼다. 세트는 바로 구매만이라 담기 칸이 없다
+  const actionsOf = (inBar: boolean) => {
+    const h = inBar ? "h-[54px]" : "h-14";
+    const buyLocked = owned || soldOut || ended || pointShort;
+    return (
+      <>
+        {!bundle && (inCart ? (
+          <button type="button" onClick={toggleCart} aria-pressed="true" aria-label="장바구니에 있음, 누르면 장바구니에서 제외"
+            className={`group/in flex-1 min-w-0 ${h} rounded-2xl bg-[#f2f2f2] text-[#131313] text-[15px] font-black flex items-center justify-center transition-[background-color,color,transform] duration-200 active:scale-[0.98] hover:bg-[#fdeaea] hover:text-[#d01634]`}>
+            <span className="inline-flex items-center gap-1.5 group-hover/in:hidden">
+              <svg className="w-4 h-4 shrink-0 text-[#e91e3f]" fill="none" viewBox="0 0 24 24" strokeWidth={3.2} stroke="currentColor" aria-hidden><path strokeLinecap="round" strokeLinejoin="round" d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+              장바구니에 있음
+            </span>
+            <span className="hidden group-hover/in:inline-flex items-center gap-1.5">
+              <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor" aria-hidden><path strokeLinecap="round" d="M6 12h12" /></svg>
+              장바구니에서 제외
+            </span>
+          </button>
+        ) : (
+          <button type="button" onClick={toggleCart} disabled={cartLocked}
+            className={`flex-1 min-w-0 ${h} rounded-2xl text-[15px] font-black transition-[background-color,transform] duration-200 active:scale-[0.98] ${
+              cartLocked ? "bg-[#f2f2f2] text-[#a3a3a3] cursor-not-allowed" : "bg-white text-[#131313] shadow-[inset_0_0_0_1.5px_#131313] hover:bg-[#f5f5f5]"
+            }`}>
+            장바구니 담기
+          </button>
+        ))}
+        <button type="button" onClick={openBuy} disabled={buyLocked}
+          className={`flex-1 min-w-0 ${h} rounded-2xl text-[16px] font-black transition-[background-color,transform] duration-200 active:scale-[0.98] ${
+            buyLocked ? "bg-[#f2f2f2] text-[#a3a3a3] cursor-not-allowed" : isLoggedIn && !affordable ? "bg-[#f2f2f2] text-[#8a8a8a]" : "bg-[#e91e3f] text-white hover:bg-[#d01634]"
+          }`}>
+          {/* 로그인 전에도 '구매' — 누르면 로그인 창(ARCTIC · 구매)이 맥락을 말한다 */}
+          {owned ? "보유 중" : ended ? "판매 종료" : soldOut ? "품절" : !isLoggedIn ? "구매" : !affordable ? (po ? "빙옥 부족" : "XP 부족") : renewing ? "기간 연장" : "구매"}
+        </button>
+      </>
+    );
   };
 
   return (
@@ -341,45 +416,68 @@ export default function ItemDetailPage() {
         cartCount={cartCount}
         wishCount={wish.length}
       />
-      <section className="max-w-5xl mx-auto px-6 pt-8 pb-32 md:pb-24">
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          {/* 좌 — 이미지. 꾸미기 상품의 적용 모습은 효과 아래 '적용 미리보기'에(AppliedPreview) */}
-          <div className="relative aspect-square rounded-2xl bg-[#f2f2f2] border border-[#ededed] overflow-hidden">
-            <CardArt it={item} stage />
-            {soldOut && (
-              <div className="absolute inset-0 bg-[#131313]/55 flex items-center justify-center">
-                <span className="text-lg font-black text-white tracking-wider">SOLD OUT</span>
-              </div>
-            )}
+      {/* 📌 2026-11-14 상세 새 배치(운영자 "해당 UI 개선" → 흰 바탕 · 반경 16 단추 합격, 시안 .claude/mockups/arctic-item/out/item-w-* · cos-* · dock.gif)
+             왼쪽 = 큰 그림(꾸미기는 아래 [상품 | 프로필 카드 | 디스코드] 로 같은 칸에서 입혀 보기 — AppliedPreview stage),
+             오른쪽 = 구매 칸 하나(따라 내려옴): 칩 · 이름 · 설명 · 가격 → 효과 띠(꾸미기는 적용 범위 띠) → 선으로 나눈 정보 줄 → 보유 → 담기 · 구매.
+             상자는 덩어리마다 두르지 않는다. 폰은 담기 · 구매가 아래 띠로 붙고 탭 바는 내리면 숨는다 */}
+      <section className="max-w-5xl mx-auto px-5 md:px-6 pt-5 md:pt-8 pb-44 md:pb-24">
+        <div className="flex flex-col md:flex-row md:items-start">
+          {/* 좌 — 큰 그림. 상품 그림은 늘 깔려 있다 */}
+          <div className="flex-1 min-w-0">
+            <AppliedPreview key={item._id} item={item} user={isLoggedIn ? session?.user : null} me={isLoggedIn ? meData : null}
+              stage={(
+                <div className="absolute inset-0">
+                  <CardArt it={item} stage />
+                  {soldOut && (
+                    <div className="absolute inset-0 bg-[#131313]/55 flex items-center justify-center">
+                      <span className="text-lg font-black text-white tracking-wider">SOLD OUT</span>
+                    </div>
+                  )}
+                </div>
+              )} />
           </div>
 
-          {/* 우 — 정보 */}
-          <div className="flex flex-col">
+          {/* 우 — 구매 칸 */}
+          <div className="relative mt-6 md:mt-0 md:ml-8 lg:ml-11 md:w-[340px] lg:w-[420px] md:shrink-0 md:sticky md:top-24">
+            {/* 찜 — 이름 오른쪽 위. 📌 2026-11-14 상품 카드의 찜 단추와 같은 모양(운영자 「미리보기와 안쪽 찜 버튼이 다르다」):
+                   찜하면 빨강 동그라미 + 흰 하트, 아니면 흰 동그라미(얇은 테 · 옅은 그림자) + 먹 하트 — ../../ProductCard CARD_BTN_CSS 와 같은 값 */}
+            <button type="button" onClick={toggleWish} aria-label={wished ? "찜 해제" : "찜하기"} aria-pressed={wished}
+              className={`absolute top-0 right-0 w-11 h-11 rounded-full flex items-center justify-center transition-[background-color,color,box-shadow,transform] duration-200 active:scale-90 ${
+                wished ? "bg-[#e91e3f] text-white" : "bg-white text-[#131313] shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_2px_5px_-2px_rgba(0,0,0,0.28)]"
+              }`}>
+              <svg className="w-[22px] h-[22px]" fill={wished ? "currentColor" : "none"} viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z" />
+              </svg>
+            </button>
+
             {/* 📌 2026-10-17 유형 칩 옆 희귀도 알약(연결 아이템이 있을 때만 — API rarity). 좁으면 다음 줄로 */}
-            <div className="flex flex-wrap items-center gap-1.5 mb-3">
+            <div className="flex flex-wrap items-center gap-1.5 mb-3 pr-14">
               <TypeBadge type={item.type} label={categoryLabelOf(item)} className="inline-flex items-center justify-center h-6 px-2.5 text-[10px] leading-[24px]" />
               <RarityPill v={item.rarity} />
             </div>
 
             {/* 이름은 짧은 이름(API shortName) — 분류는 위 칩(「카드 테두리」 …)에 한 번만 */}
-            <h1 className="text-2xl md:text-3xl font-black tracking-tight text-[#131313] mb-3 break-keep">{itemShortName(item)}</h1>
+            <h1 className="pr-14 text-[26px] md:text-[30px] leading-tight font-black tracking-[-0.04em] text-[#131313] break-keep">{itemShortName(item)}</h1>
+            {/* 설명 줄 높이 23px(정수) — leading-relaxed(22.75px)는 줄 수에 따라 아래 전체를 0.5px 자리로 밀어 칩 · 알약 글자가 쏠렸다(2026-10-17) */}
+            {item.description && (
+              <p className="mt-2 text-[14px] font-semibold text-[#5a5a5a] leading-[23px] whitespace-pre-wrap break-keep">{item.description}</p>
+            )}
 
-            <div className="mb-6">
+            <div className="mt-5">
               {/* 정가 취소선은 가격 위에 — 상품 카드(ProductCard)와 같은 순서(사용자: 할인 전 가격이 밑으로 가면 어색) */}
               {discounted && (
-                <span className="block mb-1.5 text-[14px] text-[#a3a3a3] line-through tabular-nums leading-none">{priceText(item, listPrice)}</span>
+                <span className="block mb-1.5 text-[14px] text-[#8a8a8a] line-through tabular-nums leading-none">{priceText(item, listPrice)}</span>
               )}
-              <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="flex items-baseline gap-2 flex-wrap">
                 {/* 세트는 가진 구성만큼 깎여도 정가 취소선만 — 할인율은 할인 중일 때만 */}
                 {discounted && discountPctOf(item) > 0 && (
-                  <span className="px-2 py-1 rounded-md bg-[#e91e3f] text-white text-[12px] font-black leading-none shrink-0">{discountPctOf(item)}% OFF</span>
+                  <span className="self-center px-2 py-1 rounded-md bg-[#e91e3f] text-white text-[12px] font-black leading-none shrink-0">{discountPctOf(item)}% OFF</span>
                 )}
                 {/* 빙옥 전용은 단위만 빙옥 — 같은 판매가를 올림으로 바꿔 적는다 */}
-                <span className="text-3xl font-black tracking-tight tabular-nums leading-none text-[#131313]">
-                  {shownPrice(item, sp).toLocaleString()}<span className="text-sm font-bold text-[#8a8a8a] ml-1.5">{priceUnit(item)}</span>
+                <span className="text-[32px] md:text-[36px] font-black tracking-[-0.045em] tabular-nums leading-none text-[#131313]">
+                  {shownPrice(item, sp).toLocaleString()}<span className="text-[15px] font-extrabold tracking-normal text-[#8a8a8a] ml-1.5">{priceUnit(item)}</span>
                 </span>
-                {timed && <span className="text-[13px] font-bold text-[#8a8a8a]">/ {durationLabel(days)}</span>}
+                {timed && <span className="text-[15px] font-extrabold text-[#8a8a8a]">/ {durationLabel(days)}</span>}
               </div>
               {/* 할인 종료 시각이 있으면 언제까지인지 */}
               {discounted && discountUntilLabel(item) && (
@@ -391,43 +489,92 @@ export default function ItemDetailPage() {
               )}
             </div>
 
-            {/* 📌 기간제 역할 — 기간을 고르면 값이 바뀐다 */}
-            {timed && (
-              <div className="mb-6">
-                <p className="text-xs font-bold text-[#5a5a5a] mb-2">이용 기간</p>
-                <div className="flex gap-2">
-                  {durationOptions(item).map((o: any) => {
-                    const on = o.days === days;
-                    return (
-                      <button key={o.days} type="button" onClick={() => (isLoggedIn ? setPickedDays(o.days) : askLogin())}
-                        className={`flex-1 py-3 rounded-xl border text-[13px] font-bold transition-colors ${
-                          on ? "bg-[#131313] text-white border-[#131313]" : "bg-white text-[#5a5a5a] border-[#ededed] hover:border-[#131313]"
-                        }`}>
-                        {durationLabel(o.days)}
-                        <span className={`block text-[12px] font-bold tabular-nums mt-0.5 ${on ? "text-white/70" : "text-[#a3a3a3]"}`}>
-                          {priceText(item, salePrice(item, o.days))}
-                        </span>
-                      </button>
-                    );
-                  })}
+            {/* 📌 효과 띠 — 사면 붙는 것(등록 아이템 효과 + 지급 역할의 역할 버프)을 가격 바로 아래로(예전엔 맨 아래 반쪽 칸). 문구는 관리자가 직접 쓴 것 > 자동(API effects).
+                   꾸미기는 효과 대신 「적용 범위」 띠(회색 — 숫자가 없어 빨강을 쓰지 않는다) */}
+            {(() => {
+              const scopeTxt = scopeTextOf(item);
+              const fx = fxTilesOf(item.effects, !!scopeTxt);
+              return (
+                <>
+                  {/* 📌 2026-11-14 효과 줄 — 운영자 「효과 여러 개면 표기가 이게 맞나」 → 아이콘 하나(「별로긴 한데」) → 효과 타일(「별론데」) →
+                         「걍 줄마다 아이콘 넣으면 안 되나」: 연분홍 상자 안에 효과마다 한 줄, 줄마다 아이콘(효과 이름으로 고른다 — fxIconOf, 모르면 ↑) · 이름 · 크기 */}
+                  {fx.length > 0 && (
+                    <div className="mt-5 rounded-[14px] bg-[#fff1f3] px-4">
+                      {fx.map((e, i) => {
+                        const cond = [...(Array.isArray(e.cond) ? e.cond : []), e.once ? "하루 1번" : ""].filter(Boolean);
+                        return (
+                          <div key={i} className={`flex items-center gap-3 py-3.5 ${i ? "border-t border-[#e91e3f]/10" : ""}`}>
+                            <span className="w-[34px] h-[34px] rounded-[10px] bg-[#e91e3f] flex items-center justify-center shrink-0">
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{fxIconOf(e.label)}</svg>
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              {/* 직접 쓴 줄에서 크기를 못 찾았다(amount "") — 줄 전체를 굵게 */}
+                              <p className={`break-keep ${e.amount ? "text-[13px] font-extrabold text-[#5a5a5a]" : "text-[15px] font-black text-[#131313]"}`}>{e.label}</p>
+                              {cond.length > 0 && <p className="mt-0.5 text-[11px] font-bold text-[#8a8a8a] break-keep">{cond.join(", ")}</p>}
+                            </div>
+                            {e.amount && (
+                              <span className="shrink-0 text-[20px] font-black tracking-[-0.03em] text-[#e91e3f] tabular-nums">
+                                {e.amount}<span className="ml-0.5 text-[12px]">{e.unit}</span>
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {scopeTxt && (
+                    <div className="mt-5 rounded-[14px] bg-[#f5f5f5] px-4 py-3.5 flex items-center gap-3">
+                      <span className="w-[34px] h-[34px] rounded-[10px] bg-[#131313] flex items-center justify-center shrink-0">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth={2.2} strokeLinejoin="round" aria-hidden><path d="M12 3 2.5 8 12 13l9.5-5z" /><path d="M2.5 12.5 12 17.5l9.5-5" strokeLinecap="round" /></svg>
+                      </span>
+                      <p className="flex-1 min-w-0 text-[12px] font-extrabold text-[#8a8a8a]">
+                        적용 범위
+                        <span className="block mt-0.5 text-[15px] font-black tracking-[-0.02em] text-[#131313] break-keep">{scopeTxt}</span>
+                      </p>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+
+            {/* 정보 줄 — 상자 없이 얇은 선으로. 상품 유형은 위 칩이 말하니 뺐다 */}
+            <div className="mt-4 border-t border-[#f0f0f0] text-[13px]">
+              {/* 📌 기간제 — 기간이 하나면 한 줄, 여럿이면 고르는 칸(세그먼트). 고르면 위 값이 바뀐다 */}
+              {timed && (durationOptions(item).length > 1 ? (
+                <div className="py-3 border-b border-[#f0f0f0]">
+                  <p className="mb-2 px-0.5 font-bold text-[#8a8a8a]">이용 기간</p>
+                  <div role="radiogroup" aria-label="이용 기간" className="flex p-1 rounded-xl bg-[#f2f2f2]">
+                    {durationOptions(item).map((o: any) => {
+                      const on = o.days === days;
+                      return (
+                        <button key={o.days} type="button" role="radio" aria-checked={on} onClick={() => (isLoggedIn ? setPickedDays(o.days) : askLogin())}
+                          className={`flex-1 min-w-0 h-10 rounded-[9px] text-[13px] font-extrabold whitespace-nowrap transition-colors ${
+                            on ? "bg-white text-[#131313] shadow-[0_1px_2px_rgba(0,0,0,0.08)]" : "text-[#8a8a8a] hover:text-[#131313]"
+                          }`}>
+                          {durationLabel(o.days)}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                {renewBase == null && <p className="text-[11px] text-[#8a8a8a] mt-2">기간이 끝나면 {item.roleId ? "역할이 " : ""}자동으로 회수되며, 그 뒤 다시 구매할 수 있습니다.</p>}
-              </div>
-            )}
-
-            {/* 설명 줄 높이 23px(정수) — leading-relaxed(22.75px)는 줄 수에 따라 아래 전체를 0.5px 자리로 밀어 칩 · 알약 글자가 쏠렸다(2026-10-17) */}
-            {item.description && (
-              <p className="text-[14px] text-[#5a5a5a] leading-[23px] mb-6 whitespace-pre-wrap break-keep">{item.description}</p>
-            )}
-
-
-            {/* 상세 정보 */}
-            <div className="rounded-xl bg-white border border-[#ededed] divide-y divide-[#ededed] mb-6">
+              ) : (
+                <div className="flex items-center justify-between gap-4 px-0.5 py-3 border-b border-[#f0f0f0]">
+                  <span className="shrink-0 font-bold text-[#8a8a8a]">이용 기간</span>
+                  <span className="text-right font-extrabold text-[#131313]">
+                    {durationLabel(days)}
+                    {renewBase == null && <span className="block mt-0.5 text-[11px] font-bold text-[#8a8a8a]">끝나면 회수, 다시 구매 가능</span>}
+                  </span>
+                </div>
+              ))}
               {[
-                { l: "상품 유형", v: typeLabelOf(item.type) },
+                // 📌 기간제 보유 — 지금 만료 → 고른 기간으로 산 뒤의 만료(무제한을 고르면 무제한)
+                ...(isLoggedIn && renewBase != null ? [{
+                  l: "만료",
+                  v: <span className="tabular-nums break-keep"><span className="font-bold text-[#8a8a8a]">{expiryLabel(renewBase)}</span><span className="mx-1.5 font-bold text-[#a3a3a3]">→</span>{days > 0 ? expiryLabel(renewBase + days * 86400000) : "무제한"}</span>,
+                }] : []),
                 ...(item.roleName ? [{ l: "지급 역할", v: item.roleName }] : []),
                 // 세트 — 구성 수 · 가진 수(가진 것은 빠지고 그만큼 깎인다)
-                ...(bv ? [{ l: "구성", v: `아이템 ${bv.comps.length}개${bv.quote.owned > 0 ? ` · ${bv.quote.owned}개 보유` : ""}` }] : []),
+                ...(bv ? [{ l: "구성", v: `아이템 ${bv.comps.length}개${bv.quote.owned > 0 ? `, ${bv.quote.owned}개 보유` : ""}` }] : []),
                 {
                   l: "재고",
                   v: item.stock < 0 ? "제한 없음" : item.stock === 0 ? "품절" : `${item.stock}개 남음`,
@@ -437,17 +584,17 @@ export default function ItemDetailPage() {
                 ...(bv ? [] : [{ l: "구매 제한", v: unit ? `1회 최대 ${perOrder}개` : "1인 1개" }]),
                 ...(heldCount > 0 ? [{ l: "보유 수량", v: `${heldCount.toLocaleString()}개` }] : []),
                 {
-                  l: "지급 방식",
+                  l: "지급",
                   v: bv
-                    ? bundleInfos.some((c) => c.hasRole) ? "결제 후 30초 이내 자동 지급" : "결제 후 인벤토리에 보관"
+                    ? bundleInfos.some((c) => c.hasRole) ? "결제 후 30초 안에 자동" : "결제 후 인벤토리"
                     : item.type === "physical"
                     ? "운영진 확인 후 발송"
                     : (item.type === "item" || item.type === "cosmetic") && !item.roleId
-                    ? "결제 후 인벤토리에 보관"
-                    : "결제 후 30초 이내 자동 지급",
+                    ? "결제 후 인벤토리"
+                    : "결제 후 30초 안에 자동",
                 },
                 // 📌 소모품(1회 소모권 · 보호막 — API consumable) — 쓴 뒤에는 취소 · 환불되지 않는다(2026-10-04 "주의 문구 써둬"). 세트는 구성 중 하나라도
-                ...((bv ? bundleInfos.some((c) => c.consumable) : item.consumable) ? [{ l: "취소 · 환불", v: "사용 후 불가" }] : []),
+                ...((bv ? bundleInfos.some((c) => c.consumable) : item.consumable) ? [{ l: "환불", v: "사용 후 불가" }] : []),
                 // 📌 수량 · 합계(1개 단위만) — 조절 칸은 폭 고정(숫자 칸 w-9, 99까지 두 자리)이라 숫자가 바뀌어도 줄이 흔들리지 않는다.
                 //    합계는 따로 한 줄 — 조절 칸 옆에 두면 자릿수가 늘 때 조절 칸이 밀린다. 빙옥 전용은 1개 값(올림) × 수량(결제와 같은 계산)
                 ...(unit
@@ -455,7 +602,7 @@ export default function ItemDetailPage() {
                       {
                         l: "수량",
                         v: (
-                          <span className="inline-flex items-center h-8 rounded-full border border-[#ededed] overflow-hidden">
+                          <span className="inline-flex items-center h-8 rounded-full border border-[#e0e0e0] overflow-hidden">
                             <button type="button" onClick={() => stepQty(-1)} aria-label="수량 빼기"
                               className={`w-8 h-8 flex items-center justify-center transition-colors ${qty <= 1 ? "text-[#d4d4d4] cursor-default" : "text-[#131313] hover:bg-[#f2f2f2]"}`}>
                               <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" aria-hidden><path strokeLinecap="round" d="M5 12h14" /></svg>
@@ -472,71 +619,25 @@ export default function ItemDetailPage() {
                     ]
                   : []),
               ].map((row: { l: string; v: React.ReactNode; accent?: boolean }, i) => (
-                <div key={i} className="flex items-center justify-between gap-4 px-4 py-3">
-                  <span className="text-[12px] font-bold text-[#8a8a8a] shrink-0">{row.l}</span>
-                  <span className={`text-[13px] font-bold text-right ${row.accent ? "text-[#e91e3f]" : "text-[#131313]"}`}>{row.v}</span>
+                <div key={i} className="flex items-center justify-between gap-4 px-0.5 py-3 border-b border-[#f0f0f0]">
+                  <span className="shrink-0 font-bold text-[#8a8a8a]">{row.l}</span>
+                  <span className={`text-right font-extrabold ${row.accent ? "text-[#e91e3f]" : "text-[#131313]"}`}>{row.v}</span>
                 </div>
               ))}
+              {/* 보유 XP · 빙옥 — 둘 다 결제에 쓸 수 있다. 빙옥 전용 상품은 빙옥만. 모자라면 빨강 */}
+              {isLoggedIn && (
+                <div className="flex items-center justify-between gap-4 px-0.5 pt-3.5 text-[12px]">
+                  <span className="shrink-0 font-bold text-[#8a8a8a]">보유</span>
+                  <span className={`text-right tabular-nums ${affordable ? "text-[#131313]" : "text-[#d01634]"}`}>
+                    {!po && <><b className="font-extrabold">{(myXp ?? 0).toLocaleString()}</b><span className="ml-1 font-bold text-[#8a8a8a]">XP</span><span className="mx-2 text-[#d6d6d6]">|</span></>}
+                    <b className="font-extrabold">{(myPoint ?? 0).toLocaleString()}</b><span className="ml-1 font-bold text-[#8a8a8a]">빙옥</span>
+                  </span>
+                </div>
+              )}
             </div>
 
-            {/* 📌 기간제 보유 — 지금 만료 → 고른 기간으로 산 뒤의 만료(무제한을 고르면 무제한) */}
-            {isLoggedIn && renewBase != null && (
-              <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white border border-[#ededed] mb-2 text-[13px]">
-                <span className="shrink-0 text-[#5a5a5a]">만료</span>
-                <span className="text-right font-black tabular-nums text-[#131313] break-keep">
-                  <span className="font-bold text-[#8a8a8a]">{expiryLabel(renewBase)}</span>
-                  <span className="mx-1.5 font-bold text-[#a3a3a3]">→</span>
-                  {days > 0 ? expiryLabel(renewBase + days * 86400000) : "무제한"}
-                </span>
-              </div>
-            )}
-
-            {/* 보유 XP · 빙옥 — 둘 다 결제에 쓸 수 있다. 빙옥 전용 상품은 빙옥만 */}
-            {isLoggedIn && (
-              <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white border border-[#ededed] mb-4 text-[13px]">
-                <span className="shrink-0 text-[#5a5a5a]">보유</span>
-                <span className={`text-right font-black tabular-nums ${affordable ? "text-[#131313]" : "text-[#d01634]"}`}>
-                  {po ? `${(myPoint ?? 0).toLocaleString()} 빙옥` : `${(myXp ?? 0).toLocaleString()} XP · ${(myPoint ?? 0).toLocaleString()} 빙옥`}
-                </span>
-              </div>
-            )}
-
-            {/* 액션 */}
-            <div className="mt-auto flex gap-2">
-              <button onClick={toggleWish} aria-label="찜하기"
-                className={`w-12 h-12 shrink-0 rounded-full flex items-center justify-center border transition-colors ${
-                  wished ? "bg-[#e91e3f]/10 border-[#e91e3f]/30 text-[#e91e3f]" : "bg-white border-[#ededed] text-[#a3a3a3] hover:text-[#131313]"
-                }`}>
-                <svg className="w-5 h-5" fill={wished ? "currentColor" : "none"} viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z" />
-                </svg>
-              </button>
-
-              {/* 📌 담기 · 구매 두 칸은 늘 그대로 — 빙옥 전용인데 빙옥이 모자라면(기간을 바꾸면 달라진다) 잠그고 글자만 바꾼다.
-                     이미 담아 둔 건 뺄 수 있게 담기 칸은 열어 둔다. 세트는 바로 구매만이라 담기 칸이 없다 */}
-              {!bundle && <button onClick={toggleCart} disabled={cartLocked}
-                className={`flex-1 h-12 rounded-full text-[13px] font-bold transition-colors ${
-                  cartLocked
-                    ? "bg-[#f2f2f2] text-[#a3a3a3] cursor-not-allowed"
-                    : inCart
-                    ? "bg-[#131313] text-white hover:bg-[#333]"
-                    : "bg-white text-[#131313] border border-[#ededed] hover:border-[#131313]"
-                }`}>
-                {inCart ? "장바구니에서 삭제" : "장바구니에 담기"}
-              </button>}
-
-              <button onClick={openBuy} disabled={soldOut || ended || owned || pointShort}
-                className={`flex-1 h-12 rounded-full text-[13px] font-bold transition-colors ${
-                  owned || soldOut || ended || pointShort
-                    ? "bg-[#f2f2f2] text-[#a3a3a3] cursor-not-allowed"
-                    : isLoggedIn && !affordable
-                    ? "bg-[#f2f2f2] text-[#8a8a8a]"
-                    : "bg-[#e91e3f] text-white hover:bg-[#d01634]"
-                }`}>
-                {/* 로그인 전에도 '구매' — 누르면 로그인 창(ARCTIC · 구매)이 맥락을 말한다 */}
-                {owned ? "보유 중" : ended ? "판매 종료" : soldOut ? "품절" : !isLoggedIn ? "구매" : !affordable ? (po ? "빙옥 부족" : "XP 부족") : renewing ? "기간 연장" : "구매"}
-              </button>
-            </div>
+            {/* 액션 — PC 는 여기, 폰은 아래 띠(같은 단추) */}
+            <div className="hidden md:flex gap-2 mt-4">{actionsOf(false)}</div>
           </div>
         </div>
 
@@ -606,67 +707,19 @@ export default function ItemDetailPage() {
           </div>
         )}
 
-        {/* ── 효과 — 사면 붙는 것(등록 아이템 효과 + 지급 역할의 역할 버프). 오른쪽 정보 칸에 몰리지 않게 아래 전체 폭으로.
-               칸 하나에 효과 하나: 무엇을 하면 · 얼마나 · 조건(요일 · 시간 · 채널 · 하루 1번). 문구는 관리자가 직접 쓴 것 > 자동(API effects).
-               📌 2026-10-18 꾸미기는 효과 대신 「적용 범위」 칸 하나(API scopeLabel — 「대시보드 / 명령어 카드 / 알림 카드」). 꾸미기만 있으면 제목도 「적용 범위」 ── */}
-        {(() => {
-          const scopeTxt = scopeTextOf(item);
-          const fx = fxTilesOf(item.effects, !!scopeTxt);
-          const n = fx.length + (scopeTxt ? 1 : 0);
-          if (!n) return null;
-          return (
-            <div className="mt-14 pt-10 border-t border-[#ededed]">
-              <h2 className="text-base font-black text-[#131313] tracking-tight mb-5">{fx.length ? "효과" : "적용 범위"}</h2>
-              {/* 칸 수는 개수에 맞춘다(PC 최대 4) — 빈 칸이 남지 않게. 모바일 2열에서 효과 칸이 홀수면 마지막 효과 칸이, 적용 범위 칸은 늘 한 줄을 다 쓴다(글자가 길다) */}
-              <div className={`grid grid-cols-2 gap-2 ${n >= 4 ? "md:grid-cols-4" : n === 3 ? "md:grid-cols-3" : "md:grid-cols-2"}`}>
-                {fx.map((e, i) => {
-                  const cond = [...(Array.isArray(e.cond) ? e.cond : []), e.once ? "하루 1번" : ""].filter(Boolean);
-                  const wide = fx.length % 2 === 1 && i === fx.length - 1;
-                  return (
-                    <div key={i} className={`flex flex-col bg-[#f2f2f2] px-5 py-5 ${wide ? "col-span-2 md:col-span-1" : ""}`}>
-                      {e.amount ? (
-                        <>
-                          <span className="text-[12px] font-bold text-[#5a5a5a] break-keep">{e.label}</span>
-                          <span className="mt-2.5 text-[24px] font-black text-[#131313] tabular-nums leading-none tracking-tight">
-                            {e.amount}<span className="ml-1 text-[12px] font-bold text-[#8a8a8a]">{e.unit}</span>
-                          </span>
-                        </>
-                      ) : (
-                        // 직접 쓴 줄에서 크기를 못 찾았다(lib/itemEffects effectTileOfLine) — 줄 전체를 크게
-                        <span className="text-[17px] font-black text-[#131313] leading-[24px] tracking-tight break-keep">{e.label}</span>
-                      )}
-                      {cond.length > 0 && <span className="mt-3 text-[11px] font-bold text-[#8a8a8a] break-keep">{cond.join(" · ")}</span>}
-                    </div>
-                  );
-                })}
-                {/* 적용 범위 칸 — 제목이 이미 「적용 범위」면(꾸미기만) 칸 이름은 빼고 값만(같은 말 두 번 금지) */}
-                {scopeTxt && (
-                  <div className="col-span-2 md:col-span-1 flex flex-col bg-[#f2f2f2] px-5 py-5">
-                    {fx.length > 0 && <span className="mb-2.5 text-[12px] font-bold text-[#5a5a5a]">적용 범위</span>}
-                    <span className="text-[17px] font-black text-[#131313] leading-[24px] tracking-tight break-keep">{scopeTxt}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* ── 적용 미리보기 — 꾸미기 상품만(카드 스킨 · 프로필 배지). 로그인했으면 내 프로필로 ── */}
-        <AppliedPreview key={item._id} item={item} user={isLoggedIn ? session?.user : null} me={isLoggedIn ? meData : null} />
 
         {/* ── 다른 상품 — 한 줄. PC 4칸, 모바일은 옆으로 넘기는 한 줄(스냅 · 카드 폭 고정).
-               가로 넘침은 이 줄 안에서만 — -mx-6 로 화면 끝까지 붙이되 섹션 여백(px-6) 안이라 페이지는 넓어지지 않는다 ── */}
+               가로 넘침은 이 줄 안에서만 — -mx-5 로 화면 끝까지 붙이되 섹션 여백(폰 px-5 — 2026-11-14 새 배치) 안이라 페이지는 넓어지지 않는다 ── */}
         {related.length > 0 && (
           <div className="mt-16 pt-10 border-t border-[#ededed]">
             <div className="flex items-baseline justify-between gap-4 mb-5">
               <h2 className="text-base font-black text-[#131313] tracking-tight">다른 상품도 둘러보세요</h2>
-              <Link href="/arctic" className="text-[12px] font-bold text-[#e91e3f] hover:text-[#131313] transition-colors shrink-0">
-                전체 보기
-              </Link>
+              <Link href="/arctic?view=products" className="text-[12px] font-bold text-[#8a8a8a] hover:text-[#131313] transition-colors shrink-0">전체 ›</Link>
             </div>
 
             {/* 📌 상점 목록과 같은 카드(ProductCard) — 곳마다 카드 모양이 갈라지지 않게. 모바일은 가로로 넘기고, 카드 폭은 상점 두 칸 폭과 비슷하게 */}
-            <div className="no-bar -mx-6 px-6 -my-2 py-2 flex gap-3 overflow-x-auto overscroll-x-contain snap-x snap-mandatory scroll-px-6 md:mx-0 md:px-0 md:my-0 md:py-0 md:grid md:grid-cols-4 md:gap-5 md:overflow-visible">
+            <div ref={keepRowStart(related.map((r) => r._id).join(","))}
+              className="no-bar -mx-5 px-5 -my-2 py-2 flex gap-3 overflow-x-auto overscroll-x-contain snap-x snap-mandatory scroll-px-5 md:mx-0 md:px-0 md:my-0 md:py-0 md:grid md:grid-cols-4 md:gap-5 md:overflow-visible">
               {related.map((r) => (
                 <ProductCard key={r._id} it={r} href={`/arctic/item/${r._id}`} cart pick={isBundle(r) ? bundlePickOf(orders, r, allItems) : undefined} wished={wish.includes(r._id)} onWish={() => toggleWishOf(r._id)}
                   className="snap-start shrink-0 w-[156px] md:w-auto" />
@@ -676,15 +729,14 @@ export default function ItemDetailPage() {
         )}
       </section>
 
-      {/* 토스트 */}
-      {toast && (
-        <div key={toast} className="fixed top-20 left-1/2 -translate-x-1/2 z-[150] px-5 py-3 bg-[#131313] text-white rounded-full shadow-lg text-[12px] font-bold whitespace-nowrap">
-          {toast}
-        </div>
-      )}
+      {/* 폰 — 아래 구매 띠(늘 보임) + 띠 위 오른쪽 동그라미 독(누르면 가로로 펼침) */}
+      <div className="md:hidden fixed inset-x-0 bottom-0 z-[91] bg-white rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 pb-[calc(14px+env(safe-area-inset-bottom))] flex gap-2">
+        {actionsOf(true)}
+        <ArcticDockFold />
+      </div>
 
       <ArcticFooter />
-      <ArcticDock />
+      <div aria-hidden className="md:hidden h-20" />
     </div>
   );
 }

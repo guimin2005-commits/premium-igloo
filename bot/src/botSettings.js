@@ -30,6 +30,18 @@ const DEFAULTS = {
   afkCheckMinMin: 20,
   afkCheckMaxMin: 60,
   afkCheckReplyMin: 5,
+  // 음성 방(features/voiceRooms.js — 사이트 models/BotSetting.js 와 같은 기본값)
+  voiceRoomOn: false,
+  voiceRoomHubId: "",
+  voiceRoomBaseName: "VOICE #{번호}",
+  voiceRoomDefaultLimit: 0,
+  voiceRoomBannedWords: [],
+  voiceRoomDeleteDelaySec: 0,
+  voiceRoomHubs: [],
+  voiceRoomWordHits: 3,
+  voiceRoomWordBanDays: 1,
+  voiceRoomWarnHits: 3,
+  voiceRoomWarnBanDays: 7,
   // 핫타임(hotTime.js — 사이트 models/BotSetting.js 와 같은 기본값)
   hotTimeOn: false,
   hotTimeName: "",

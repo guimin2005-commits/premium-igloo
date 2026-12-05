@@ -41,9 +41,11 @@ const PAYOUT_SOURCE = {
   quest: "퀘스트 보상",
   pass: "시즌 패스 보상",
   "event-pass": "이벤트 패스 보상",
+  explore: "항해", // 📌 2026-11-07 시즌 3 항해(lib/explore.js EXPLORE_SOURCE) — 줄 이름은 사유(「항해 첫 도착 …」)
   goedam: "괴담회 추첨", // 📌 2026-10-23 괴담회 추첨 XP 상품(lib/goedamRules.js GOEDAM_SOURCE)
   booster: "부스터 보상", // 📌 2026-10-25 lib/booster.js BOOSTER_BONUS_SOURCE(봇 features/boosterBonus.js) — 줄 이름은 사유(최초 부스팅 보상 · 연속 부스팅 N개월)
   invite: "친구 초대", // 📌 2026-10-25 친구 초대 누적 보상(lib/invite.js INVITE_SOURCE) — 줄 이름은 사유(「친구 초대 N명」)
+  achievement: "업적 보상", // 📌 2026-11-07 줄 이름은 사유(「업적: 이름」)
   code: "쿠폰 보상",
   supporter: "서포터즈 보상",
   referral: "초대 보상",

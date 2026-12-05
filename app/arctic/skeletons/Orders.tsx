@@ -22,11 +22,9 @@ const ROWS = [
 
 export function OrdersSkeleton() {
   return (
-    <SkWrap className="max-w-4xl mx-auto px-6 pt-10 pb-24">
-      {/* 제목 */}
-      <div className="flex items-center h-9 md:h-10 mb-8">
-        <Sk i={0} className="h-[26px] md:h-[30px] w-[121px] md:w-[145px] rounded-md" />
-      </div>
+    <SkWrap className="max-w-5xl mx-auto px-6 pt-10 pb-24">
+      {/* 제목 — 📌 2026-11-14 찜 · 장바구니처럼 글자는 처음부터 진짜(회색 막대가 다 불러오면 글자로 바뀌어 튀었다) */}
+      <h1 className="text-3xl md:text-4xl font-black tracking-tighter mb-8 text-[#131313]">구매 내역</h1>
 
       {/* 요약 — 전체 주문 · 처리 대기 · 사용한 XP */}
       <div className="grid grid-cols-3 bg-white rounded-2xl border border-[#ededed] divide-x divide-[#ededed] mb-6 overflow-hidden">

@@ -2,10 +2,17 @@
 
 import { useEffect, useRef } from "react";
 import { ICON_PATHS } from "./Icons";
+import { usePresence, useFocusTrap } from "./usePresence";
 
 // 팝업이 쓰는 모션 · 격자 · 스크롤바 — 레벨 페이지 밖(내 정보 · ARCTIC)에서도 열리므로 틀이 직접 싣는다
+// 📌 2026-11-14 닫힘 움직임 — 판(.pop-anim)은 열릴 때 tierIn, 닫힐 때 .pop-out(폰 아래 시트는 아래로 · PC 는 내려가며 흐려짐). 바탕막은 ux-out-bg.
+//    배지 · 유물 창(인벤토리 위에 겹쳐 뜨는 창)도 같은 두 클래스를 쓴다. 움직임 줄이기면 둘 다 없음
 const POP_CSS = `
 @keyframes tierIn { from { opacity: 0; transform: translateY(16px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+.pop-anim { animation: tierIn .32s cubic-bezier(0.16,1,0.3,1); }
+.pop-anim.pop-out { animation: uxOutDown .22s cubic-bezier(0.4,0,1,1) forwards; pointer-events: none; }
+@media (width >= 40rem) { .pop-anim.pop-out { animation: uxOut .18s cubic-bezier(0.4,0,1,1) forwards; } }
+@media (prefers-reduced-motion: reduce) { .pop-anim, .pop-anim.pop-out { animation: none; } }
 .lux-grid-bg-dark { background-image: linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px); background-size: 46px 46px; -webkit-mask-image: radial-gradient(ellipse 90% 70% at 30% 0%, black 30%, transparent 100%); mask-image: radial-gradient(ellipse 90% 70% at 30% 0%, black 30%, transparent 100%); }
 .pop-scroll { scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.22) transparent; }
 .pop-snap { height: calc(100% - round(up, 100% - var(--pop-hm), 1px)); }
@@ -71,35 +78,54 @@ export const POP_THEME = {
 // 📌 top — 왼쪽 · 오른쪽 칸 위에 전체 폭으로 까는 판(2026-10-15 인벤토리 「꾸미기」 장착 판). 있으면 본문이 칸마다가 아니라 한 번에 스크롤한다
 //    size "fit" — PC 폭 860 · 높이는 내용만큼(최대 min(800, 92vh)) · 폰은 내용만큼(최대 88dvh) 아래 시트. body 와 함께 쓰고 본문이 넘치면 본문만 스크롤(2026-10-24 세부 효과 창 — 시안 크기 그대로). grab false — 폰 시트 손잡이를 그리지 않는다
 //    size "xl" — PC 1100 × 800 · 폰은 기본과 같은 높이(인벤토리 — 모든 탭 같은 크기, 2026-10-17 운영자 "그냥 똑같은 크기로 맞추라니까"). size "wide" — 넓은 창(PC 1024 × 820, 인벤토리 — 2026-10-15 운영자 "인벤토리 창 크기 늘려도 되니까"). body — 왼쪽 · 오른쪽 칸 대신 본문을 통째로 맡긴다(인벤토리 「꾸미기」 옷장 — 스크롤도 그쪽이)
-export const PopShell = ({ open, onClose, title, count, badge, icon, tabs, top, left, children, body, footer, theme = "ink", compact = false, corner = "3xl", glow, size = "", tabsWrap = false, grab = true }) => {
+//    📌 fadeKey(2026-11-14) — 값이 바뀌면 본문만 0.12s 흐리게 들어온다(인벤토리 탭). 투명도만(본문 크기를 재는 쪽이 있어 transform 은 안 쓴다)
+export const PopShell = ({ open, onClose, title, count, badge, icon, tabs, top, left, children, body, footer, theme = "ink", compact = false, corner = "3xl", glow, size = "", tabsWrap = false, grab = true, fadeKey }) => {
   // 왼쪽 칸(상세) 폭 — 큰 창(xl · 1100)은 340, 그 밖은 236(2026-10-17 운영자 인벤토리 상세 칸 "이부분을 좀 더 늘려")
   //    tabsWrap — 폰에서 탭이 넘치면 숨은 가로 스크롤 대신 다음 줄로 접는다(인벤토리 — 「즐겨찾기」 탭이 늘 붙어 폰 폭을 넘는다). PC 는 그대로 한 줄
   const leftW = size === "xl" ? "sm:w-[340px]" : "sm:w-[236px]";
+  // 닫혀도 0.22s 그려 둔다(판은 내려가며 흐려지고 · 폰 시트는 아래로) — 그동안 내용은 그대로
+  const { shown, leaving } = usePresence(open, 220);
+  const panelRef = useRef(null);
   const closeRef = useRef(null);
+  const bodyRef = useRef(null);
+  // 📌 Tab 은 창 안에서만 돈다 · 닫으면 연 단추로 포커스가 돌아간다(겹친 창은 맨 위만 — 배지 · 유물 창). 아래 포커스 효과보다 먼저 걸어야 연 단추를 기억한다
+  useFocusTrap(panelRef, !!open);
   // 열리면 닫기 버튼에 포커스 — 키보드로도 바로 닫고, 탭 순서가 팝업 안에서 시작한다
   useEffect(() => { if (open) closeRef.current?.focus({ preventScroll: true }); }, [open]);
   useEffect(() => {
     if (!open) return;
-    const onKey = (e) => e.key === "Escape" && onClose();
+    // 📌 안쪽 목록(정렬 · 종류 펼침)이 먼저 받아 막은 Esc(defaultPrevented)는 창을 닫지 않는다 — 목록만 닫힌다
+    const onKey = (e) => { if (e.key === "Escape" && !e.defaultPrevented) onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+  // 본문 갈아 끼움 — fadeKey 가 바뀌면 본문 칸만 투명도 0 → 1(0.12s). 처음 열 때는 판 움직임(tierIn)이 맡는다
+  const fadeSeen = useRef(fadeKey);
+  useEffect(() => {
+    if (fadeSeen.current === fadeKey) return;
+    fadeSeen.current = fadeKey;
+    const el = bodyRef.current;
+    if (!open || !el || typeof el.animate !== "function") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });
+  }, [fadeKey, open]);
 
-  if (!open) return null;
+  if (!shown) return null;
   const t = POP_THEME[theme] || POP_THEME.ink;
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-6"
+      className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-6${leaving ? " ux-out-bg" : ""}`}
       style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}
-      onClick={onClose}
+      onClick={leaving ? undefined : onClose}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full overflow-hidden flex flex-col shadow-[0_40px_90px_-30px_rgba(0,0,0,0.7)] ${compact ? "sm:max-w-[680px] max-h-[88dvh] sm:max-h-[88vh] rounded-t-3xl sm:rounded-2xl" : size === "fit" ? "sm:max-w-[860px] max-h-[88dvh] sm:max-h-[min(800px,92vh)] rounded-t-3xl sm:rounded-3xl" : `pop-snap ${size === "xl" ? "sm:max-w-[1100px] h-[86dvh] sm:h-[min(800px,92vh)]" : size === "wide" ? "sm:max-w-5xl h-[90dvh] sm:h-[min(820px,92vh)]" : "sm:max-w-3xl h-[86dvh] sm:h-[min(620px,88vh)]"} ${corner === "2xl" ? "rounded-t-2xl sm:rounded-2xl" : "rounded-t-3xl sm:rounded-3xl"}`}`}
-        style={{ background: t.bg, animation: "tierIn .32s cubic-bezier(0.16,1,0.3,1)", ...(compact || size === "fit" ? null : SNAP[size] || SNAP[""]) }}
+        className={`pop-anim${leaving ? " pop-out" : ""} relative w-full overflow-hidden flex flex-col shadow-[0_40px_90px_-30px_rgba(0,0,0,0.7)] ${compact ? "sm:max-w-[680px] max-h-[88dvh] sm:max-h-[88vh] rounded-t-3xl sm:rounded-2xl" : size === "fit" ? "sm:max-w-[860px] max-h-[88dvh] sm:max-h-[min(800px,92vh)] rounded-t-3xl sm:rounded-3xl" : `pop-snap ${size === "xl" ? "sm:max-w-[1100px] h-[86dvh] sm:h-[min(800px,92vh)]" : size === "wide" ? "sm:max-w-5xl h-[90dvh] sm:h-[min(820px,92vh)]" : "sm:max-w-3xl h-[86dvh] sm:h-[min(620px,88vh)]"} ${corner === "2xl" ? "rounded-t-2xl sm:rounded-2xl" : "rounded-t-3xl sm:rounded-3xl"}`}`}
+        style={{ background: t.bg, ...(compact || size === "fit" ? null : SNAP[size] || SNAP[""]) }}
       >
         <style>{POP_CSS}</style>
         {t.grid && <div aria-hidden className="absolute inset-0 lux-grid-bg-dark opacity-60 pointer-events-none"></div>}
@@ -138,11 +164,11 @@ export const PopShell = ({ open, onClose, title, count, badge, icon, tabs, top, 
 
         {/* 본문 — PC 는 왼쪽 요약 | 오른쪽 목록, 모바일은 위아래로 한 번에 스크롤. compact 는 한 칸 */}
         {compact ? (
-          <div data-pop-body className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-5 sm:px-9 pt-6 sm:pt-8 pb-6 sm:pb-9">{children}</div>
+          <div ref={bodyRef} data-pop-body className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-5 sm:px-9 pt-6 sm:pt-8 pb-6 sm:pb-9">{children}</div>
         ) : body ? (
-          <div data-pop-body className={`relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden ${size === "fit" ? "" : "sm:overflow-hidden "}pop-scroll`}>{body}</div>
+          <div ref={bodyRef} data-pop-body className={`relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden ${size === "fit" ? "" : "sm:overflow-hidden "}pop-scroll`}>{body}</div>
         ) : top ? (
-          <div data-pop-body className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden pop-scroll">
+          <div ref={bodyRef} data-pop-body className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden pop-scroll">
             <div className="px-5 sm:px-6 pt-5 sm:pt-6">{top}</div>
             <div className="sm:flex sm:items-start">
               <div className={`shrink-0 ${leftW} sm:self-stretch sm:border-r border-white/[0.08] px-5 sm:px-6 pt-1 pb-4 sm:pb-6 flex flex-col`}>{left}</div>
@@ -150,7 +176,7 @@ export const PopShell = ({ open, onClose, title, count, badge, icon, tabs, top, 
             </div>
           </div>
         ) : (
-          <div data-pop-body className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden sm:overflow-hidden sm:flex">
+          <div ref={bodyRef} data-pop-body className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden sm:overflow-hidden sm:flex">
             <div className={`shrink-0 ${leftW} sm:border-r border-white/[0.08] px-5 sm:px-6 pt-5 pb-4 sm:py-6 sm:overflow-y-auto sm:overflow-x-hidden no-bar flex flex-col`}>{left}</div>
             <div data-pop-list className="pop-scroll min-w-0 flex-1 px-5 sm:px-6 pb-6 pt-1 sm:py-6 sm:overflow-y-auto">{children}</div>
           </div>

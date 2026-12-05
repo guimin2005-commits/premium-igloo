@@ -12,6 +12,12 @@ import { whoOf } from "../arctic/CosmeticPreview";
 import { EquipCard } from "../components/Inventory";
 import { passShortName } from "./PassPreview";
 import { MAP_ART, MapPix, isleArt } from "./seasonMapArt";
+import { usePresence, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
+
+// 창 닫힘 — 폰(~639)은 아래 시트라 아래로, 그 위는 내려가며 흐려진다. 바탕막은 색만 걷힌다(판의 움직임과 따로)
+const sheetNow = () => typeof window !== "undefined" && !!window.matchMedia?.("(max-width: 639.98px)").matches;
+const BG_OUT_CSS = "@keyframes lvBgOut { to { background-color: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }";
+const BG_OUT = "lvBgOut .22s ease-in forwards";
 
 // 📌 「시즌」 넓은 판(2026-11-02 운영자 "시즌에 대한 정보 같은 걸 넣고 싶긴해" → 간판 · 진행표 · 성적표 · 소개 넷 다, 시안 2 "해바").
 //    ① 간판 — 시즌 패스 배너(시즌마다 그림이 있으면) + 기간 · 남은 날
@@ -149,6 +155,15 @@ export default function SeasonView({ me, guest, user, todayTotal, seasonTotal, s
       .catch(() => { if (live) setShop([]); });
     return () => { live = false; };
   }, [canSeeShop]);
+  // 📌 2026-11-14 시즌 상점 자리 — 읽는 동안 같은 크기 뼈대(제목 · 칸)를 세워 두고, 상품이 오면 그 자리에 그대로 채운다(늦게 끼어들며 아래를 밀지 않게).
+  //    못 읽었거나 빙옥 상품이 없으면 지금처럼 빠지되 뼈대가 접히며 빠진다(0.28초 뒤 걷음). 이미 읽어 둔 목록(shopCache)으로 열면 뼈대 없음
+  const [shopSkel, setShopSkel] = useState(() => shopCache == null);
+  const shopNone = Array.isArray(shop) && shop.length === 0;
+  useEffect(() => {
+    if (!shopNone || !shopSkel) return undefined;
+    const t = setTimeout(() => setShopSkel(false), 300);
+    return () => clearTimeout(t);
+  }, [shopNone, shopSkel]);
 
   // ④ 시즌 보상 — 지금 등급 키(아이언은 없음 — 브론즈를 흐리게 보여 주고 「Lv 90 이상」)
   const settleKey = tierCur?.key && tierCur.key !== "iron" ? tierCur.key : "bronze";
@@ -161,6 +176,12 @@ export default function SeasonView({ me, guest, user, todayTotal, seasonTotal, s
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [zoom]);
+  // 📌 2026-11-14 닫힘 움직임(판은 내려가며 흐려지고 폰 시트는 아래로, 바탕막은 걷힌 뒤 빠진다) · 열면 닫기 단추로 포커스 · Tab 은 창 안에서만 · 닫으면 누른 칸으로
+  const { shown: zoomShown, leaving: zoomLeaving } = usePresence(zoom, 220);
+  const zoomBoxRef = useRef(null);
+  const zoomCloseRef = useRef(null);
+  useFocusTrap(zoomBoxRef, zoom);
+  useEffect(() => { if (zoom) zoomCloseRef.current?.focus({ preventScroll: true }); }, [zoom]);
 
   const lv = Math.max(Number(me?.level) || 0, Number(me?.maxLevel) || 0);
   const stats = [
@@ -236,6 +257,28 @@ export default function SeasonView({ me, guest, user, todayTotal, seasonTotal, s
           <p className="mt-0.5 flex items-baseline justify-between gap-2"><span className="min-w-0 truncate text-[11.5px] font-extrabold text-[#a3a3a3]">{kind}</span>{price}</p>
         )}
       </Link>
+    );
+  };
+  // ⑥ 상점 칸 뼈대 — 위 shopCard 와 같은 틀(칸 h-20 · 88, 이름 13px 줄 · 종류 11.5px 줄 · 값 줄). 줄마다 빈 글자( )로 실제 줄 높이를 잡고 막대를 그 가운데에
+  const skBar = "absolute left-0 top-1/2 -translate-y-1/2 rounded bg-black/[0.06] animate-pulse";
+  const shopSkelCard = (k, ph) => {
+    const d = { animationDelay: `${k * 90}ms` };
+    return ph ? (
+      <div key={k} className="shrink-0 w-[104px] min-w-0">
+        <span className="block h-20 rounded-[14px] bg-[#f4f4f5] animate-pulse" style={d}></span>
+        <b className="relative block mt-2 text-[13px] font-black">{" "}<span className={`${skBar} h-[13px] w-[78%]`} style={d}></span></b>
+        <p className="relative mt-0.5 text-[11.5px] font-extrabold">{" "}<span className={`${skBar} h-[10px] w-[46%]`} style={d}></span></p>
+        <p className="relative mt-0.5"><b className="text-[13px] font-black">{" "}</b><span className={`${skBar} h-3 w-[52%]`} style={d}></span></p>
+      </div>
+    ) : (
+      <div key={k} className="min-w-0">
+        <span className="block h-[88px] rounded-[14px] bg-[#f4f4f5] animate-pulse" style={d}></span>
+        <b className="relative block mt-2 text-[13px] font-black">{" "}<span className={`${skBar} h-[13px] w-[72%]`} style={d}></span></b>
+        <p className="mt-0.5 flex items-baseline justify-between gap-2">
+          <span className="relative min-w-0 w-[40%] text-[11.5px] font-extrabold">{" "}<span className={`${skBar} h-[10px] w-full`} style={d}></span></span>
+          <b className="relative shrink-0 w-[34%] text-[13px] font-black">{" "}<span className={`${skBar} h-3 w-full`} style={d}></span></b>
+        </p>
+      </div>
     );
   };
 
@@ -403,19 +446,32 @@ export default function SeasonView({ me, guest, user, todayTotal, seasonTotal, s
               <figcaption className="mt-2 flex flex-wrap items-baseline gap-x-2"><b className="text-[14px] lg:text-[15px] font-black">카드 테두리</b><span className="text-[12px] font-extrabold text-[#8a8a8a]">랭크 깃발</span></figcaption>
             </figure>
           </div>
-          {zoom && (
+          {zoomShown && (
             // 스크롤 잠금은 루트의 fixed inset-0 + z-[120] 을 보고 전역 ScrollLock 이 건다
-            <div role="dialog" aria-modal="true" aria-label="시즌 보상" className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/60" onClick={() => setZoom(false)}>
-              <div className="desk-in w-full sm:w-auto max-h-[92dvh] overflow-y-auto bg-white rounded-t-3xl sm:rounded-3xl p-5 sm:p-7" onClick={(e) => e.stopPropagation()}>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="시즌 보상"
+              className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/60${zoomLeaving ? " pointer-events-none" : ""}`}
+              style={zoomLeaving ? { animation: BG_OUT } : undefined}
+              onClick={() => setZoom(false)}
+            >
+              <style>{BG_OUT_CSS}</style>
+              <div
+                ref={zoomBoxRef}
+                className={`${zoomLeaving ? "" : "desk-in "}w-full sm:w-auto max-h-[92dvh] overflow-y-auto bg-[#131313] text-white rounded-t-3xl sm:rounded-3xl p-5 sm:p-7`}
+                style={zoomLeaving ? { animation: sheetNow() ? OUT_DOWN : OUT_ANIM } : undefined}
+                onClick={(e) => e.stopPropagation()}
+              >
                 <div className="flex items-center justify-between mb-4 sm:mb-5">
                   <h3 className="text-[19px] sm:text-[20px] font-black tracking-tight">시즌 보상</h3>
-                  <button type="button" onClick={() => setZoom(false)} aria-label="닫기" className="w-9 h-9 -mr-1.5 rounded-full flex items-center justify-center text-[#8a8a8a] hover:text-[#131313] hover:bg-[#f2f2f2] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40">
+                  <button ref={zoomCloseRef} type="button" onClick={() => setZoom(false)} aria-label="닫기" className="w-9 h-9 -mr-1.5 rounded-full flex items-center justify-center text-[#8a8a8a] hover:text-white hover:bg-white/10 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40">
                     <svg aria-hidden viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
                   </button>
                 </div>
                 <div className={`flex flex-col sm:flex-row gap-3 sm:gap-4 ${settleLocked ? "opacity-40 grayscale" : ""}`}>
                   <figure className="m-0 sm:w-[340px]">
-                    <div className="relative h-[260px] sm:h-[340px] rounded-2xl bg-[#151515] flex items-center justify-center overflow-hidden">
+                    <div className="relative h-[260px] sm:h-[340px] rounded-2xl bg-[#1e1e20] flex items-center justify-center overflow-hidden">
                       <div className="relative flex items-center justify-center sm:hidden" style={{ width: 220, height: 220 }}>
                     {who?.image ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -480,7 +536,22 @@ export default function SeasonView({ me, guest, user, todayTotal, seasonTotal, s
         </section>
       )}
 
-      {/* ⑥ 시즌 상점 */}
+      {/* ⑥ 시즌 상점 — 읽는 동안 같은 자리 · 같은 크기 뼈대(제목 줄은 그대로, 칸은 상품 칸과 같은 틀 · 같은 줄 높이). 없거나 못 읽으면 접히며 빠진다 */}
+      {canSeeShop && shopSkel && !(shop?.length > 0) && (
+        <div
+          className="grid"
+          inert={shopNone || undefined}
+          style={{ gridTemplateRows: shopNone ? "0fr" : "1fr", opacity: shopNone ? 0 : 1, transition: "grid-template-rows 280ms cubic-bezier(.4,0,.2,1), opacity 200ms ease" }}
+        >
+          <div className="min-h-0 overflow-y-clip">
+            <section className="mt-9 lg:mt-12" role="status" aria-label="불러오는 중">
+              {head("시즌 상점", <Link href="/arctic?type=season&from=level" className={lk}>ARCTIC<span aria-hidden>›</span></Link>)}
+              <div aria-hidden className="lg:hidden flex gap-2.5 overflow-hidden -mx-5 px-5 md:-mx-8 md:px-8">{[0, 1, 2, 3, 4].map((k) => shopSkelCard(k, true))}</div>
+              <div aria-hidden className="hidden lg:grid gap-x-3 gap-y-[18px]" style={{ gridTemplateColumns: "repeat(6, minmax(0, 1fr))" }}>{[0, 1, 2, 3, 4, 5].map((k) => shopSkelCard(k, false))}</div>
+            </section>
+          </div>
+        </div>
+      )}
       {canSeeShop && shop?.length > 0 && (
         <section className="mt-9 lg:mt-12">
           {head("시즌 상점", <Link href="/arctic?type=season&from=level" className={lk}>ARCTIC<span aria-hidden>›</span></Link>)}

@@ -14,9 +14,9 @@ import { addPoints } from "@/lib/points";
 import { denyIfMaintenance } from "@/lib/apiAuth";
 import { denyIfLevelClosed } from "@/lib/levelAccess";
 import { denyIfXpStopped } from "@/lib/xpStop";
+import { loadActiveAchievements } from "@/lib/achievementDefsServer";
 import {
   ACHIEVEMENTS_ON,
-  ACHIEVEMENTS,
   ACT_KINDS,
   DAWN_HOURS,
   achievementOf,
@@ -54,6 +54,7 @@ async function relay(res, code) {
 const USER_FIELDS = {
   _id: 1, userId: 1, xp: 1, level: 1, maxLevel: 1, point: 1, voiceSeconds: 1, attendCount: 1, attendStreak: 1, attendBestStreak: 1,
   chatEnhance: 1, voiceEnhance: 1, cardSkinPick: 1, cardScenePick: 1, avatarFramePick: 1, badgePick: 1, passUnlocked: 1, seasonHistory: 1,
+  msgTotal: 1, reactedTotal: 1, dawnTotal: 1, actRolledDay: 1,
 };
 const REC_FIELDS = { _id: 0, key: 1, unlockedAt: 1, seenAt: 1, claimedAt: 1, rewardXp: 1, rewardPoint: 1 };
 
@@ -95,7 +96,8 @@ async function loadUserStats(userId) {
   const xp = Number(user.xp) || 0;
   const after = since > 0 ? { createdAt: { $gte: sinceDate(since) } } : {};
   const [act, quests, buys, above] = await Promise.all([
-    ActivityStat.aggregate([{ $match: { u: userId, k: { $in: ACT_KINDS } } }, actGroup(null)]),
+    // 봇이 UserXp 칸으로 옮긴 날짜(actRolledDay)까지는 칸에 들어 있다 — 그 뒤 날짜만 더한다(두 번 세지 않게)
+    ActivityStat.aggregate([{ $match: { u: userId, k: { $in: ACT_KINDS }, ...(user.actRolledDay ? { d: { $gt: user.actRolledDay } } : {}) } }, actGroup(null)]),
     QuestClaim.countDocuments({ userId, ...after }),
     Purchase.aggregate([{ $match: { userId, ...BUY_MATCH, ...after } }, { $group: { _id: ORDER_KEY } }, { $count: "n" }]),
     // 순위 = 나보다 위인 사람 + 1, 동점은 userId 오름차순(app/api/xp/me 와 같은 규칙)
@@ -112,10 +114,10 @@ const RARITY_RETRY = 60 * 1000;
 const EMPTY_RARITY = { total: 0, counts: {} };
 let rarity = { at: 0, data: null, job: null, failAt: 0 };
 
-async function computeRarity() {
+async function computeRarity(defs) {
   const [users, acts, quests, buys, recs] = await Promise.all([
     UserXp.find({}, USER_FIELDS).lean(),
-    ActivityStat.aggregate([{ $match: { k: { $in: ACT_KINDS } } }, actGroup("$u")]).allowDiskUse(true),
+    ActivityStat.aggregate([{ $match: { k: { $in: ACT_KINDS } } }, actGroup({ u: "$u", d: "$d" })]).allowDiskUse(true),
     QuestClaim.aggregate([{ $group: { _id: "$userId", n: { $sum: 1 } } }]).allowDiskUse(true),
     Purchase.aggregate([
       { $match: BUY_MATCH },
@@ -124,7 +126,17 @@ async function computeRarity() {
     ]).allowDiskUse(true),
     Achievement.find({ unlockedAt: { $ne: null } }, { _id: 0, userId: 1, key: 1, unlockedAt: 1, claimedAt: 1 }).lean(),
   ]);
-  const actOf = new Map(acts.map((a) => [a._id, a]));
+  // 사람마다 봇이 UserXp 칸으로 옮긴 날짜(actRolledDay) 뒤 몫만 합친다(loadUserStats 와 같은 기준)
+  const rolledOf = new Map(users.map((u) => [u.userId, u.actRolledDay || ""]));
+  const actOf = new Map();
+  for (const a of acts) {
+    if (a._id.d <= (rolledOf.get(a._id.u) || "")) continue;
+    const sum = actOf.get(a._id.u) || { msg: 0, reacted: 0, dawn: 0 };
+    sum.msg += a.msg;
+    sum.reacted += a.reacted;
+    sum.dawn += a.dawn;
+    actOf.set(a._id.u, sum);
+  }
   const questOf = new Map(quests.map((q) => [q._id, q.n]));
   const buyOf = new Map(buys.map((b) => [b._id, b.n]));
   // 깬 기록 — 지금 문서에 남는 것만(recordsSince — 퇴장 초기화 전에 깨고 안 받은 기록은 빼고)
@@ -144,15 +156,15 @@ async function computeRarity() {
     userId: u.userId,
     stats: statsFromParts({ user: u, act: actOf.get(u.userId), quests: questOf.get(u.userId), buys: buyOf.get(u.userId), rank: rankOf.get(u.userId) }),
   }));
-  return rarityCounts(rows, persisted);
+  return rarityCounts(rows, persisted, defs);
 }
 
-async function getRarity() {
+async function getRarity(defs) {
   const fresh = rarity.data && Date.now() - rarity.at < RARITY_TTL;
   if (fresh) return rarity.data;
   if (!rarity.job && Date.now() - rarity.failAt < RARITY_RETRY) return rarity.data || EMPTY_RARITY;
   if (!rarity.job) {
-    rarity.job = computeRarity()
+    rarity.job = computeRarity(defs)
       .then((data) => {
         rarity = { at: Date.now(), data, job: null, failAt: 0 };
         return data;
@@ -222,10 +234,12 @@ export async function GET() {
 
     await connectToDatabase();
     const live = isLive();
+    // 📌 2026-11-07 목록 = 코드 표 + 관리 화면에서 고친 값(꺼진 것 빼고 — lib/achievementDefsServer)
+    const defs = await loadActiveAchievements();
     const [{ stats, since }, recs, rare] = await Promise.all([
       loadUserStats(userId),
       Achievement.find({ userId }, REC_FIELDS).lean(),
-      getRarity().catch((e) => {
+      getRarity(defs).catch((e) => {
         console.error("업적 희귀도 집계 실패:", e?.message || e);
         return EMPTY_RARITY;
       }),
@@ -236,7 +250,7 @@ export async function GET() {
     //    테스트 사이트는 여기를 건너뛴다 — 이 라우트의 쓰기는 이 블록 · POST seen · POST claim 셋뿐이고 모두 isLive() 뒤에 있다
     if (live) {
       const have = new Set(records.map((r) => r.key));
-      const fresh = ACHIEVEMENTS.filter((d) => !have.has(d.key) && isUnlocked(d, stats)).map((d) => d.key);
+      const fresh = defs.filter((d) => !have.has(d.key) && isUnlocked(d, stats)).map((d) => d.key);
       if (fresh.length) {
         try {
           await upsertUnlocks(userId, fresh, since);
@@ -247,7 +261,7 @@ export async function GET() {
       }
     }
 
-    return NextResponse.json({ success: true, data: buildAchievementView({ stats, records, rarity: rare, live }) });
+    return NextResponse.json({ success: true, data: buildAchievementView({ stats, records, rarity: rare, live, defs }) });
   } catch (e) {
     console.error("업적 조회 오류:", e);
     return fail(500, "SERVER", "조회 중 오류가 발생했습니다.");
@@ -267,16 +281,19 @@ export async function POST(request) {
 
     // 본 표시 — 새로 깬 업적 알림을 보여 준 뒤. 테스트 사이트는 아무것도 하지 않는다
     if (action === "seen") {
-      const keys = [...new Set((Array.isArray(body?.keys) ? body.keys : []).map(String))].filter((k) => achievementOf(k)).slice(0, ACHIEVEMENTS.length);
-      if (!isLive() || !keys.length) return NextResponse.json({ success: true });
+      if (!isLive()) return NextResponse.json({ success: true });
       await connectToDatabase();
+      const defs = await loadActiveAchievements();
+      const keys = [...new Set((Array.isArray(body?.keys) ? body.keys : []).map(String))].filter((k) => achievementOf(k, defs)).slice(0, defs.length);
+      if (!keys.length) return NextResponse.json({ success: true });
       await Achievement.updateMany({ userId, key: { $in: keys }, seenAt: null }, { $set: { seenAt: new Date() } });
       return NextResponse.json({ success: true });
     }
 
     if (action !== "claim") return fail(400, "BAD_REQUEST", "잘못된 요청입니다.");
 
-    const def = achievementOf(body?.key);
+    await connectToDatabase();
+    const def = achievementOf(body?.key, await loadActiveAchievements());
     if (!def) return fail(404, "NOT_FOUND", "없는 업적입니다.");
     if (!isLive()) return fail(409, "LOCAL", "테스트 사이트에서는 받을 수 없습니다.");
 

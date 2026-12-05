@@ -1,8 +1,10 @@
 "use client";
 
 // 📌 카드 배경 겹 · 배경이 정한 레벨 막대 — 레벨 카드 · 인벤토리 장착 판이 같이 쓴다(SkinFrame 과 따로 — 테두리 그림 코드를 같이 싣지 않게)
+import { useEffect, useMemo, useRef, useState } from "react";
 import { sceneMetaOf } from "@/lib/cardScenes";
 import { barStyleOf } from "@/lib/itemEffects";
+import { ecBarArt } from "@/lib/cardSkins/ec";
 
 // 📌 카드 배경(2026-10-15) — 카드 바탕 장면을 통째로 바꾼다. 부르는 쪽(레벨 카드 · 인벤토리 장착 판)이 카드 맨 아래 겹에 깐다.
 //    그림은 도트(가로 폭에 맞춰 위에서부터 · 확대는 칸 그대로). glow — 등급 빛(부르는 쪽 색)을 장면 위에 옅게 다시 얹는다
@@ -10,25 +12,38 @@ import { barStyleOf } from "@/lib/itemEffects";
 //    📌 움직이는 배경(meta.anim — 2026-10-25 「바람의 클로버 언덕」): 같은 자리에 겹 셋 — base(바탕) → 구름 띠(두 장을 이어 CSS 로 칸 하나씩 오른쪽으로 끝없이 · cloudSec 초에 한 바퀴) → live(움직이는 webp).
 //       움직임 줄이기면 globals.css 가 움직이는 겹(.scene-live)을 숨기고 멈춘 그림(.scene-still — meta.src)을 보인다
 const pix = (src) => ({ backgroundImage: `url(${src})`, backgroundSize: "100% 100%", backgroundRepeat: "no-repeat", imageRendering: "pixelated" });
+//    📌 폰 벌(meta.m — 2026-11-07 시즌 3 일식): 폰 카드는 글자 자리 · 스탯 아래 여백이 달라 PC 그림을 줄이면 구름이 글자에 닿는다 → md 아래에서는 meta.m 의 src · w · h · anim 으로 그린다
+function SceneArt({ m, className = "" }) {
+  const a = m.anim;
+  return (
+    <div aria-hidden className={`absolute inset-0 pointer-events-none overflow-hidden ${className}`} style={{ backgroundColor: m.foot || m.bg }}>
+      {a ? (
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: `${m.w} / ${m.h}`, backgroundColor: m.bg }}>
+          <div className="scene-still absolute inset-0" style={pix(m.src)}></div>
+          <div className="scene-live absolute inset-0" style={pix(a.base)}>
+            {a.clouds && <div className="scene-cloud absolute left-0 top-0 h-full" style={{ width: "200%", animationDuration: `${a.cloudSec}s`, backgroundImage: `url(${a.clouds})`, backgroundSize: "50% 100%", backgroundRepeat: "repeat-x", imageRendering: "pixelated" }}></div>}
+            <div className="absolute inset-0" style={pix(a.live)}></div>
+          </div>
+        </div>
+      ) : (
+        <div style={{ width: "100%", aspectRatio: `${m.w} / ${m.h}`, backgroundColor: m.bg, ...pix(m.src) }}></div>
+      )}
+    </div>
+  );
+}
 export function SceneBack({ scene, glow = "" }) {
   const m = sceneMetaOf(scene);
   if (!m) return null;
-  const a = m.anim;
   return (
     <>
-      <div aria-hidden className="absolute inset-0 pointer-events-none overflow-hidden" style={{ backgroundColor: m.foot || m.bg }}>
-        {a ? (
-          <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: `${m.w} / ${m.h}`, backgroundColor: m.bg }}>
-            <div className="scene-still absolute inset-0" style={pix(m.src)}></div>
-            <div className="scene-live absolute inset-0" style={pix(a.base)}>
-              <div className="scene-cloud absolute left-0 top-0 h-full" style={{ width: "200%", animationDuration: `${a.cloudSec}s`, backgroundImage: `url(${a.clouds})`, backgroundSize: "50% 100%", backgroundRepeat: "repeat-x", imageRendering: "pixelated" }}></div>
-              <div className="absolute inset-0" style={pix(a.live)}></div>
-            </div>
-          </div>
-        ) : (
-          <div style={{ width: "100%", aspectRatio: `${m.w} / ${m.h}`, backgroundColor: m.bg, ...pix(m.src) }}></div>
-        )}
-      </div>
+      {m.m ? (
+        <>
+          <SceneArt m={{ ...m, ...m.m }} className="md:hidden" />
+          <SceneArt m={m} className="hidden md:block" />
+        </>
+      ) : (
+        <SceneArt m={m} />
+      )}
       {glow && <div aria-hidden className="absolute inset-0 pointer-events-none" style={{ background: glow, opacity: m.glow }}></div>}
     </>
   );
@@ -43,7 +58,8 @@ export const barStyleOfKey = (bar) => barStyleOf(bar) || (bar === "ghostTrail" |
 //    부르는 쪽이 상자를 글 줄 + 12px 에 둔다(시안 자리: 상자 x 40 · 랜턴 x 22 — 랜턴이 글 줄 28 보다 6px 바깥)
 const LANT = ["..GG...", ".G..G..", "..gg...", ".dgggd.", "dLffFLd", "dLfWfLd", "dLFWFLd", "dLFfFLd", "dLLFLLd", ".dgggd.", "..ddd.."];
 const LANT_PAL = { G: "#e2b04a", g: "#ffe08a", d: "#5a3a12", L: "#1a3a52", f: "#45b4ff", F: "#9ff8ff", W: "#ffffff" };
-export function GhostTrailBar({ pct = 0, className = "" }) {
+// snap — 전환 없이 바로 그 값으로(레벨업: 끝까지 찬 막대를 0 으로 되돌릴 때 — app/level/page.js useLevelFill). 세 막대 같다
+export function GhostTrailBar({ pct = 0, className = "", snap = false }) {
   const p = Math.max(0, Math.min(100, Number(pct) || 0));
   return (
     <div className={`relative ${className}`} style={{ height: 12 }}>
@@ -52,7 +68,7 @@ export function GhostTrailBar({ pct = 0, className = "" }) {
       </svg>
       <div className="absolute inset-0" style={{ background: "#0a0716" }}>
         <div className="absolute overflow-hidden" style={{ left: 2, right: 2, top: 2, bottom: 2, background: "#221a52" }}>
-          <div className="absolute left-0 top-0 bottom-0" style={{ width: `${p}%`, minWidth: p > 0 ? 6 : 0, transition: "width 0.8s cubic-bezier(0.16,1,0.3,1)", background: "linear-gradient(180deg, #3f86c4 0 25%, #b4ecf9 25% 50%, #eafcff 50% 75%, #3f86c4 75% 100%)" }}>
+          <div className="absolute left-0 top-0 bottom-0" style={{ width: `${p}%`, minWidth: p > 0 ? 6 : 0, transition: snap ? "none" : "width 0.8s cubic-bezier(0.16,1,0.3,1)", background: "linear-gradient(180deg, #3f86c4 0 25%, #b4ecf9 25% 50%, #eafcff 50% 75%, #3f86c4 75% 100%)" }}>
             <div className="absolute left-0 top-0" style={{ right: 8, height: 2, backgroundImage: "repeating-linear-gradient(90deg, transparent 0 2px, #72c3e6 2px 4px, transparent 4px 18px, #72c3e6 18px 20px, transparent 20px 22px)" }}></div>
             <div className="absolute right-0 top-0 bottom-0" style={{ width: 2, background: "#ffffff" }}></div>
           </div>
@@ -71,7 +87,7 @@ const VINE_LEAVES = [[1, 0, 2, VINE.lL], [3, 0, 1, VINE.lM], [0, 1, 1, VINE.s2],
 const VINE_LEAF_URI = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="36" height="12" shape-rendering="crispEdges">${VINE_LEAVES.map(([x, y, w, c]) => `<rect x="${x * 2}" y="${y * 2}" width="${w * 2}" height="2" fill="${c}"/>`).join("")}</svg>`)}")`;
 const VINE_BUD = [".oLLo.", "oLMMDo", "oLDWMo", "LMDDMD", "oMDoDo", ".oo.o."];
 const VINE_BUD_PAL = { o: VINE.frame, L: "#c8f2a0", M: "#8fd46a", D: "#4c9a3a", W: "#ffffff" };
-export function CloverVineBar({ pct = 0, className = "" }) {
+export function CloverVineBar({ pct = 0, className = "", snap = false }) {
   const p = Math.max(0, Math.min(100, Number(pct) || 0));
   const row = (top, bg, extra = {}) => <div className="absolute" style={{ left: 2, right: 2, top, height: 2, background: bg, ...extra }}></div>;
   return (
@@ -82,8 +98,9 @@ export function CloverVineBar({ pct = 0, className = "" }) {
       {row(8, VINE.frame)}
       <div className="absolute" style={{ left: 0, top: 4, width: 2, height: 4, background: VINE.frame }}></div>
       <div className="absolute" style={{ right: 0, top: 4, width: 2, height: 4, background: VINE.frame }}></div>
-      {p > 0 && (
-        <div className="absolute top-0 bottom-0" style={{ left: 2, width: `calc((100% - 16px) * ${p / 100})`, transition: "width 0.8s cubic-bezier(0.16,1,0.3,1)" }}>
+      {/* snap 으로 0 에 놓을 땐 줄기를 남겨 둔다 — 빠졌다 다시 붙으면 0 에서 차오르지 않고 새 값으로 툭 뜬다 */}
+      {(p > 0 || snap) && (
+        <div className="absolute top-0 bottom-0" style={{ left: 2, width: `calc((100% - 16px) * ${p / 100})`, transition: snap ? "none" : "width 0.8s cubic-bezier(0.16,1,0.3,1)" }}>
           <div className="absolute left-0 right-0" style={{ top: 4, height: 6, background: `linear-gradient(180deg, ${VINE.s1} 0 2px, ${VINE.s2} 2px 4px, ${VINE.s3} 4px 6px)` }}></div>
           {/* 잎 — 잎 k(18k px 부터 8px)는 18k < 줄기 폭 − 24px 일 때만(봇 cloverBar 의 i < f − 7). 폭을 잎 마디로 끊어 반쪽 잎이 남지 않게(round() 를 못 읽으면 right 12px 로) */}
           <div className="absolute top-0 overflow-hidden" style={{ left: 6, right: 12, width: "calc(round(up, 100% - 24px, 18px) - 10px)", height: 12, backgroundImage: VINE_LEAF_URI, backgroundRepeat: "repeat-x", backgroundPosition: "0 0" }}></div>
@@ -95,6 +112,59 @@ export function CloverVineBar({ pct = 0, className = "" }) {
     </div>
   );
 }
+
+// 📌 시즌 3 일식 레벨바(2026-11-07) — 「보석 사슬」(ecGem) · 「일식 궤도」(ecOrbit) · 「행성 띠」(ecBand) · 「결정 맥」(ecVein). 칸 3px 도트(그림 lib/cardSkins/ec_art.js), 막대 폭을 재서 그린다.
+//    장식(앞머리 · 양 끝)이 막대 위아래로 나간다 — 자리는 기본 막대와 같은 높이 10px, 그림만 넘친다. 일식 궤도의 흰 토막은 CSS 로 흐른다(.ec-flow · 움직임 줄이기면 멈춤)
+// 📌 2026-11-14 일식 막대도 다른 막대처럼 차오르게 — 그림이 칸(3px) 단위라 폭 전환 대신 값을 0.8초 동안 굴린다(snap · 움직임 줄이기면 바로). 처음 값은 바로
+function useBarTween(target, snap) {
+  const [v, setV] = useState(target);
+  const cur = useRef(target);
+  useEffect(() => {
+    const from = cur.current;
+    const still = typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (snap || from === target || still) {
+      cur.current = target;
+      setV(target);
+      return undefined;
+    }
+    let raf = 0;
+    let t0 = 0;
+    const step = (t) => {
+      if (!t0) t0 = t;
+      const k = Math.min(1, (t - t0) / 800);
+      const x = from + (target - from) * (1 - Math.pow(1 - k, 3));
+      cur.current = x;
+      setV(k < 1 ? Math.round(x * 2) / 2 : target); // 0.5% 단위 — 칸(3px)보다 잘게 다시 그리지 않는다
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [target, snap]);
+  return v;
+}
+export function EcBar({ kind, pct = 0, className = "", snap = false }) {
+  const ref = useRef(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(([e]) => setW(Math.round(e.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const p = useBarTween(Math.max(0, Math.min(100, Number(pct) || 0)), snap);
+  const art = useMemo(() => (w > 0 ? ecBarArt(kind, p / 100, w) : null), [kind, p, w]);
+  return (
+    <div ref={ref} className={`relative ${className}`} style={{ height: 10 }}>
+      {art && <svg aria-hidden width={w} height={10} className="absolute left-0 top-0 block" style={{ overflow: "visible" }} dangerouslySetInnerHTML={{ __html: art.body }} />}
+      {art?.flow && <div aria-hidden className="ec-flow absolute" style={art.flow}></div>}
+    </div>
+  );
+}
+export const EcGemBar = (props) => <EcBar kind="ecGem" {...props} />;
+export const EcOrbitBar = (props) => <EcBar kind="ecOrbit" {...props} />;
+export const EcBandBar = (props) => <EcBar kind="ecBand" {...props} />;
+export const EcVeinBar = (props) => <EcBar kind="ecVein" {...props} />;
 
 // 📌 카드 스킨 장식 — 레벨 페이지 프로필 카드(잉크 판)에 착용한 카드 스킨을 얹는다.
 //    "'카드' 스킨인 만큼 좀 꾸며 달라"(테두리만으론 심심) — 스킨마다 액자 + 장식 요소:

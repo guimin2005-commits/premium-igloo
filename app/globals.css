@@ -154,3 +154,134 @@ input[type="number"] {
 .scene-cloud { animation-name: sceneCloud; animation-timing-function: steps(120); animation-iteration-count: infinite; }
 @keyframes sceneCloud { from { transform: translateX(-50%); } to { transform: translateX(0); } }
 @media (prefers-reduced-motion: reduce) { .scene-live { display: none; } .scene-still { display: block; } }
+
+/* 📌 시즌 3 레벨바 「일식 궤도」(app/components/SceneBack EcBar) — 채운 쪽 가운데 줄을 흰 토막이 칸 하나씩 흐른다(7칸마다 2칸, 칸 3px) */
+.ec-flow { background-image: repeating-linear-gradient(90deg, #fff 0 6px, transparent 6px 21px); animation: ecFlow 0.77s steps(7) infinite; }
+@keyframes ecFlow { from { background-position-x: 0; } to { background-position-x: 21px; } }
+@media (prefers-reduced-motion: reduce) { .ec-flow { animation: none; } }
+
+/* 📌 2026-11-07 PC 항해 = LEVEL 바탕(운영자 B3 합격 — app/level/page.js lv-space · voyage, app/components/ExploreWindow stage)
+      ① 바탕 — LEVEL 이 lv-space 면 페이지 바탕을 걷고(ClientLayout 흰 판 · html · body) 뒤에 깔린 항해 우주(z -1)가 보이게 한다
+      ② 글자 · 선 · 칸 — 흰 바탕용 회색들을 어두운 바탕용으로(뒤집되 흐린 것은 흐리게). 색 있는 것(빨강 등)은 그대로
+         카드 · 먹 판(lv-keep) · 어두운 판(bg-[#131313 · #151515 …]) 안 · 창(fixed inset-0) 안은 revert-layer 로 원래 색
+      ③ 들어가기 — html[data-voyage=go|on]: 머리 줄 위로 · 카드 왼쪽으로 · 오른쪽 판 아래로 빠짐, back: 우주 머리 칸이 걷힌 뒤(0.4초) 돌아옴 */
+html:has(.lv-space), body:has(.lv-space), html.lv-space-pre, html.lv-space-pre body { background: #0a0816; }
+.min-h-screen:has(.lv-space), html.lv-space-pre .min-h-screen { background-color: transparent; }
+
+.lv-space .text-\[\#131313\] { color: #f2f2f4; }
+.lv-space .text-\[\#5a5a5a\] { color: #c6c6cc; }
+.lv-space .text-\[\#6b6b76\] { color: #bdbdc6; }
+.lv-space .text-\[\#8a8a8a\] { color: #a9a9b2; }
+.lv-space .text-\[\#a3a3a3\] { color: #9a9aa4; }
+.lv-space .text-\[\#b5b5b5\] { color: #8e8e98; }
+.lv-space .text-\[\#c4c4c4\] { color: #85858f; }
+.lv-space :is(.text-\[\#cdcdcd\], .text-\[\#d0d0d0\]) { color: #7e7e88; }
+.lv-space :is(.hover\:text-\[\#131313\], .enabled\:hover\:text-\[\#131313\]):hover, .lv-space .group:hover .group-hover\:text-\[\#131313\] { color: #ffffff; }
+.lv-space .hover\:text-\[\#5a5a5a\]:hover, .lv-space .group:hover .group-hover\:text-\[\#5a5a5a\] { color: #c6c6cc; }
+.lv-space .hover\:text-\[\#8a8a8a\]:hover { color: #b4b4bd; }
+.lv-space .placeholder\:text-\[\#a3a3a3\]::placeholder { color: #8e8e98; }
+
+.lv-space .border-\[\#131313\] { border-color: rgba(255, 255, 255, 0.85); }
+.lv-space .border-\[\#a3a3a3\] { border-color: rgba(255, 255, 255, 0.38); }
+.lv-space .border-\[\#c8c8c8\] { border-color: rgba(255, 255, 255, 0.3); }
+.lv-space .border-\[\#d6d6d6\] { border-color: rgba(255, 255, 255, 0.26); }
+.lv-space .border-\[\#e3e3e6\] { border-color: rgba(255, 255, 255, 0.2); }
+.lv-space .border-\[\#ededed\] { border-color: rgba(255, 255, 255, 0.16); }
+.lv-space .border-\[\#f2f2f2\] { border-color: rgba(255, 255, 255, 0.13); }
+.lv-space :is(.border-black\/\[0\.08\], .border-black\/\[0\.09\], .border-black\/10) { border-color: rgba(255, 255, 255, 0.15); }
+.lv-space .divide-black\/\[0\.06\] > :not(:last-child) { border-color: rgba(255, 255, 255, 0.1); }
+.lv-space :is(.hover\:border-\[\#131313\], .enabled\:hover\:border-\[\#131313\]):hover, .lv-space .focus\:border-\[\#131313\]:focus { border-color: rgba(255, 255, 255, 0.85); }
+.lv-space .hover\:border-\[\#3a3a3a\]:hover { border-color: rgba(255, 255, 255, 0.6); }
+
+.lv-space .bg-white { background-color: #17132b; }
+.lv-space .bg-\[\#f7f7f7\] { background-color: rgba(255, 255, 255, 0.06); }
+.lv-space :is(.bg-\[\#f4f4f5\], .bg-\[\#f2f2f2\]) { background-color: rgba(255, 255, 255, 0.09); }
+.lv-space .bg-\[\#ededed\] { background-color: rgba(255, 255, 255, 0.12); }
+.lv-space :is(.bg-\[\#e4e4e4\], .bg-\[\#e1e1e4\], .bg-\[\#e0e0e0\]) { background-color: rgba(255, 255, 255, 0.15); }
+.lv-space :is(.bg-\[\#d6d6d6\], .bg-\[\#d4d4d8\]) { background-color: rgba(255, 255, 255, 0.2); }
+.lv-space :is(.bg-black\/\[0\.03\], .bg-black\/\[0\.04\]) { background-color: rgba(255, 255, 255, 0.06); }
+.lv-space .bg-black\/\[0\.06\] { background-color: rgba(255, 255, 255, 0.09); }
+.lv-space .bg-black\/\[0\.10\] { background-color: rgba(255, 255, 255, 0.13); }
+.lv-space :is(.hover\:bg-\[\#f2f2f2\], .hover\:bg-\[\#f6f6f7\], .hover\:bg-black\/\[0\.02\], .enabled\:hover\:bg-black\/\[0\.08\]):hover, .lv-space .group:hover .group-hover\:bg-\[\#ececee\], .lv-space .focus-visible\:bg-black\/\[0\.03\]:focus-visible { background-color: rgba(255, 255, 255, 0.1); }
+/* 먹(#131313) 칸 — 알약 · 막대 · 밑선은 밝게, 그 위 흰 글자는 먹으로 */
+.lv-space .bg-\[\#131313\] { background-color: #f2f2f4; }
+.lv-space .bg-\[\#131313\].text-white { color: #131313; }
+.lv-space .hover\:bg-\[\#1f1f1f\]:hover { background-color: #ffffff; }
+.lv-space .hover\:bg-\[\#3a3a3a\]:hover { background-color: #dcdce2; }
+.lv-space .h-px.bg-\[\#131313\] { background-color: rgba(255, 255, 255, 0.3); }
+
+/* 그대로 둘 곳 — 카드 · 먹 판 · 어두운 판 안 · 창 안 */
+.lv-space :is(.lv-keep, [class*="fixed inset-0"], [class*="bg-[#131313]"], [class*="bg-[#151515]"], [class*="bg-[#1b1b1b]"], [class*="bg-[#1d1d21]"], [class*="bg-[#2b2b2e]"]) :is(.text-\[\#131313\], .text-\[\#5a5a5a\], .text-\[\#6b6b76\], .text-\[\#8a8a8a\], .text-\[\#a3a3a3\], .text-\[\#b5b5b5\], .text-\[\#c4c4c4\], .text-\[\#cdcdcd\], .text-\[\#d0d0d0\], .hover\:text-\[\#131313\], .enabled\:hover\:text-\[\#131313\], .group-hover\:text-\[\#131313\], .hover\:text-\[\#5a5a5a\], .group-hover\:text-\[\#5a5a5a\], .hover\:text-\[\#8a8a8a\], .bg-\[\#131313\].text-white) { color: revert-layer; }
+.lv-space :is(.lv-keep, [class*="fixed inset-0"], [class*="bg-[#131313]"], [class*="bg-[#151515]"], [class*="bg-[#1b1b1b]"], [class*="bg-[#1d1d21]"], [class*="bg-[#2b2b2e]"]) :is(.border-\[\#131313\], .border-\[\#a3a3a3\], .border-\[\#c8c8c8\], .border-\[\#d6d6d6\], .border-\[\#e3e3e6\], .border-\[\#ededed\], .border-\[\#f2f2f2\], .border-black\/\[0\.08\], .border-black\/\[0\.09\], .border-black\/10, .hover\:border-\[\#131313\], .enabled\:hover\:border-\[\#131313\], .focus\:border-\[\#131313\], .hover\:border-\[\#3a3a3a\]) { border-color: revert-layer; }
+.lv-space :is(.lv-keep, [class*="fixed inset-0"], [class*="bg-[#131313]"], [class*="bg-[#151515]"], [class*="bg-[#1b1b1b]"], [class*="bg-[#1d1d21]"], [class*="bg-[#2b2b2e]"]) :is(.bg-white, .bg-\[\#f7f7f7\], .bg-\[\#f4f4f5\], .bg-\[\#f2f2f2\], .bg-\[\#ededed\], .bg-\[\#e4e4e4\], .bg-\[\#e1e1e4\], .bg-\[\#e0e0e0\], .bg-\[\#d6d6d6\], .bg-\[\#d4d4d8\], .bg-black\/\[0\.03\], .bg-black\/\[0\.04\], .bg-black\/\[0\.06\], .bg-black\/\[0\.10\], .hover\:bg-\[\#f2f2f2\], .hover\:bg-\[\#f6f6f7\], .hover\:bg-black\/\[0\.02\], .enabled\:hover\:bg-black\/\[0\.08\], .group-hover\:bg-\[\#ececee\], .focus-visible\:bg-black\/\[0\.03\], .bg-\[\#131313\], .hover\:bg-\[\#1f1f1f\], .hover\:bg-\[\#3a3a3a\]) { background-color: revert-layer; }
+.lv-space :is(.lv-keep, [class*="fixed inset-0"], [class*="bg-[#131313]"], [class*="bg-[#151515]"], [class*="bg-[#1b1b1b]"], [class*="bg-[#1d1d21]"], [class*="bg-[#2b2b2e]"]) .divide-black\/\[0\.06\] > :not(:last-child) { border-color: revert-layer; }
+.lv-space .lv-keep:is(.bg-\[\#131313\], .bg-white) { background-color: revert-layer; }
+.lv-space .lv-keep.text-white { color: revert-layer; }
+
+html:has(.lv-space) header { transition: transform 0.42s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.42s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.3s, border-color 0.3s; }
+.lv-space :is(.lv-fly-l, .lv-fly-d) { transition: transform 0.42s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.42s cubic-bezier(0.4, 0, 0.2, 1); }
+html[data-voyage="back"]:has(.lv-space) header, html[data-voyage="back"] .lv-space :is(.lv-fly-l, .lv-fly-d) { transition-delay: 0.4s; }
+html:is([data-voyage="go"], [data-voyage="on"]):has(.lv-space) header { transform: translateY(-110%); opacity: 0; }
+html:is([data-voyage="go"], [data-voyage="on"]) .lv-space .lv-fly-d { transform: translateY(40px); opacity: 0; pointer-events: none; }
+html:is([data-voyage="go"], [data-voyage="on"]) .lv-space .lv-fly-l { transform: translateX(calc(-100% - 140px)); opacity: 0; transition-delay: 0.08s; }
+html[data-voyage="on"]:has(.lv-space) header, html[data-voyage="on"] .lv-space :is(.lv-fly-l, .lv-fly-d) { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  html:has(.lv-space) header, .lv-space :is(.lv-fly-l, .lv-fly-d) { transition-duration: 1ms; transition-delay: 0s; }
+}/* 꼬리말도 바탕에 맞춘다(흰 판을 걷고 글자 · 아이콘만 뒤집음) — 내용이 짧은 판(안내 등)에서 흰 띠가 드러났다 */
+:is(body:has(.lv-space), html.lv-space-pre body) footer { background-color: transparent; filter: invert(0.88) hue-rotate(180deg); }/* 연속 출석 줄(달력 칸 뒤 옅은 빨간 띠) — 우주 바탕에선 흐린 유리처럼(운영자 "그 막대를 블러로"): 비치는 빨강 + 뒤 흐림 */
+.lv-space .bg-\[\#ffe3e8\] { background-color: rgba(233, 30, 63, 0.2); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }/* 목표 탭 레벨 표 — 내 줄(연분홍) · 고른 줄(옅은 회색 + 먹 왼쪽 선)을 우주 바탕용으로(운영자 "목표 이거 수정해라" — 밝힌 글자가 연분홍에 묻혔다) */
+.lv-space .bg-\[\#fff1f3\] { background-color: rgba(233, 30, 63, 0.18); }
+.lv-space .shadow-\[inset_3px_0_0_\#131313\] { box-shadow: inset 3px 0 0 rgba(255, 255, 255, 0.85); }
+/* 퀘스트 바꾼 줄을 잠깐 비추는 옅은 노랑 — 우주 바탕에선 밝힌 글자가 노랑에 묻혔다(11/14 운영자 "적절하지 않은 색상") → 옅은 흰 유리 */
+.lv-space .bg-\[\#fff6dc\] { background-color: rgba(255, 255, 255, 0.1); }/* 시즌 3 항해 바탕(lv-space)일 때만 — 사이트 맨 위 줄도 우주 톤(운영자 "상단 탭도 적용되게 해", 시즌이 바뀌면 lv-space 가 빠져 흰 톤으로 돌아간다).
+   맨 위 줄 아래로 펼쳐지는 콘텐츠 메뉴판 · 알림 · 프로필 창까지 같이(운영자 캡처 — 흰 메뉴판이 남아 있었다) */
+:is(body:has(.lv-space), html.lv-space-pre body) header { background-color: rgba(8, 7, 20, 0.74); border-color: rgba(255, 255, 255, 0.08); }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#131313\] { color: #f2f2f4; }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#5a5a5a\] { color: #c6c6cc; }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#8a8a8a\] { color: #a9a9b2; }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#a3a3a3\] { color: #9a9aa4; }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#c4c4c4\] { color: #85858f; }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .hover\:text-\[\#131313\]:hover { color: #ffffff; }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .bg-\[\#d4d4d4\] { background-color: rgba(255, 255, 255, 0.22); }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .bg-\[\#131313\] { background-color: rgba(255, 255, 255, 0.14); }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) :is(.hover\:bg-\[\#f2f2f2\], .hover\:bg-\[\#f7f7f7\]):hover { background-color: rgba(255, 255, 255, 0.08); }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .border-\[\#a3a3a3\] { border-color: rgba(255, 255, 255, 0.3); }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .border-\[\#131313\] { border-color: rgba(255, 255, 255, 0.8); }
+/* 이벤트 알약 — 흰 알약 대신 우주에 비치는 유리 알약(운영자 "이벤트 버튼도 좀 어우러지게") */
+.lv-space .lv-ev.lv-ev { background-color: rgba(255, 255, 255, 0.07); color: #ffffff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.lv-space .lv-ev.lv-ev:hover { background-color: rgba(255, 255, 255, 0.13); }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header :is(.bg-white\/97, .bg-white\/95), .hdr-pop:is(.bg-white\/97, .bg-white\/95)) { background-color: rgba(13, 11, 30, 0.95); border-color: rgba(255, 255, 255, 0.09); box-shadow: 0 28px 56px -28px rgba(0, 0, 0, 0.7); }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .border-\[\#ededed\] { border-color: rgba(255, 255, 255, 0.09); }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .bg-white { background-color: rgba(255, 255, 255, 0.06); }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .bg-\[\#f2f2f2\] { background-color: rgba(255, 255, 255, 0.08); }
+:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .hover\:bg-\[\#e91e3f\]\/\[0\.06\]:hover { background-color: rgba(233, 30, 63, 0.16); }
+/* 📌 2026-11-13 운영자 "LEVEL 탭이 우주 배경이니까 프로필, 알림창도 맞춰서" — 프로필 · 알림 창(.hdr-pop, body 로 빼서 그린다)도 위 header 규칙을 같이 받는다. 아래는 창 안에만 있는 색 */
+:is(body:has(.lv-space), html.lv-space-pre body) .hdr-pop svg[stroke="#131313"] { stroke: #f2f2f4; }
+:is(body:has(.lv-space), html.lv-space-pre body) .hdr-pop .divide-\[\#f0f0f0\] > :not(:last-child) { border-color: rgba(255, 255, 255, 0.07); }
+:is(body:has(.lv-space), html.lv-space-pre body) .hdr-pop .text-\[\#2f6fa3\] { color: #7db4df; }
+:is(body:has(.lv-space), html.lv-space-pre body) .hdr-pop .text-\[\#c2189b\] { color: #ff6fdc; }
+:is(body:has(.lv-space), html.lv-space-pre body) .hdr-pop .text-\[\#d01634\] { color: #ff5c77; }
+
+/* 📌 2026-11-14 관리 값 칸 바뀜 점(app/admin/ui.tsx HintLabel) — 톡 튀어나온다. 움직임 줄이기를 켠 사람은 그대로 */
+@keyframes adminPop { from { transform: scale(0); } }
+.admin-pop { animation: adminPop .3s cubic-bezier(.3, 1.6, .5, 1); }
+@media (prefers-reduced-motion: reduce) { .admin-pop { animation: none; } }
+/* 📌 2026-11-14 관리 스테퍼 숫자(app/admin/ui.tsx Stepper) — 바뀔 때 톡 */
+@keyframes adminTick { 50% { transform: translateY(-2px); } }
+.admin-tick { display: inline-block; animation: adminTick .18s ease-out; }
+@media (prefers-reduced-motion: reduce) { .admin-tick { animation: none; } }
+
+/* 📌 2026-11-14 움직임 공용 묶음(app/components/usePresence.js) — 창 닫힘 · 들어오는 판 · 톡. 움직임 줄이기를 켠 사람은 다 꺼진다 */
+@keyframes uxOut { to { opacity: 0; transform: translateY(12px) scale(0.985); } }
+@keyframes uxOutFade { to { opacity: 0; } }
+@keyframes uxOutDown { to { transform: translateY(100%); } }
+.ux-out { animation: uxOut .18s cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
+.ux-out-bg { animation: uxOutFade .18s ease-in forwards; pointer-events: none; }
+.ux-out-down { animation: uxOutDown .22s cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
+@keyframes uxIn { from { opacity: 0; transform: translateY(4px); } }
+.ux-in { animation: uxIn .2s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes uxFade { from { opacity: 0; } }
+.ux-fade { animation: uxFade .16s ease-out both; }
+@keyframes uxPop { 0% { transform: scale(0.4); } 60% { transform: scale(1.15); } 100% { transform: scale(1); } }
+.ux-pop { animation: uxPop .32s cubic-bezier(.3, 1.6, .5, 1) both; }
+@media (prefers-reduced-motion: reduce) { .ux-out, .ux-out-bg, .ux-out-down, .ux-in, .ux-fade, .ux-pop { animation: none; } }

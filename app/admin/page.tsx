@@ -206,9 +206,10 @@ export default function AdminHubPage() {
           flush
           className={`scroll-mt-24 ${botAlert ? "!border-[#e91e3f]/50" : ""}`}
         >
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#ededed] rounded-b-2xl overflow-hidden">
-            {botCells.map((c) => (
-              <div key={c.k} className="px-4 md:px-5 py-4 bg-white min-w-0">
+          {/* 📌 2026-11-15 상자 걷기 — 칸 사이 얇은 줄만(둘레 상자 · 회색 틈 바탕 없이, 첫 열은 제목과 같은 선) */}
+          <div className="grid grid-cols-2 sm:grid-cols-4">
+            {botCells.map((c, i) => (
+              <div key={c.k} className={`py-4 pr-3 min-w-0 border-[#ededed] ${i % 2 ? "border-l pl-4" : ""} ${i >= 2 ? "border-t" : ""} ${i % 4 ? "sm:border-l sm:pl-4" : "sm:border-l-0 sm:pl-0"} ${i >= 4 ? "sm:border-t" : "sm:border-t-0"}`}>
                 <p className="text-[12px] font-bold text-[#5a5a5a] truncate">{c.l}</p>
                 <p className={`mt-1.5 text-[20px] font-black tracking-[-0.02em] tabular-nums leading-none ${!c.n ? "text-[#a3a3a3]" : botAlert ? "text-[#d01634]" : ""}`}>
                   {c.n != null ? c.n.toLocaleString() : "—"}

@@ -35,6 +35,7 @@ export const ITEM_ART_GROUPS = [
   { g: "frame", label: "프로필 테두리" },
   { g: "tier", label: "등급 보상" },
   { g: "season", label: "시즌" },
+  { g: "season3", label: "시즌 3" },
   { g: "halloween", label: "할로윈" },
   { g: "booster", label: "서버 부스터" },
 ];
@@ -45,6 +46,7 @@ export const ITEM_ARTS = [
   { key: "music-ticket", label: "음악 티켓", group: "item" },
   { key: "slowmode-off", label: "슬로우 해제", group: "item" },
   { key: "baby-bottle", label: "젖병", group: "item" },
+  { key: "supporters-whistle", label: "서포터즈 호루라기", group: "item" },
   { key: "owl-charm", label: "올빼미 부적", group: "time" },
   { key: "early-bird", label: "얼리버드", group: "time" },
   { key: "lunch-box", label: "도시락", group: "time" },
@@ -144,6 +146,30 @@ export const ITEM_ARTS = [
   { key: "skin-newworld", label: "새로운 세계 카드", group: "season" },
   { key: "skin-chart", label: "항해도 카드", group: "season" },
   { key: "skin-airship", label: "비공정 카드", group: "season" },
+  { key: "relic-horizon", label: "사건의 지평선 유물", group: "season3" }, // 2026-11-02 시즌 3 유물
+  // 2026-11-07 시즌 3 일식 배지 다섯(32칸 — 부스터 배지처럼 큰 칸)
+  { key: "ec-ring", label: "빛의 반지", group: "season3" },
+  { key: "ec-sun", label: "검은 태양", group: "season3" },
+  { key: "ec-planet", label: "이름 없는 행성", group: "season3" },
+  { key: "ec-shard", label: "떠오른 파편", group: "season3" },
+  { key: "ec-meteor", label: "검은 유성", group: "season3" },
+  // 2026-11-07 시즌 3 일식 상품 전용 아이콘(운영자 "이대로 넣어") — lib/cosmeticArt.js 가 상품 키와 잇는다
+  { key: "skin-ec-ring", label: "다이아몬드 링 카드", group: "season3" },
+  { key: "skin-ec-multi", label: "다중 노출 카드", group: "season3" },
+  { key: "skin-ec-rogue", label: "떠도는 행성 카드", group: "season3" },
+  { key: "skin-ec-crystal", label: "각성 결정 카드", group: "season3" },
+  { key: "scene-ec-eclipse", label: "개기일식 카드 배경", group: "season3" },
+  { key: "scene-ec-dawn", label: "여명의 운해 카드 배경", group: "season3" }
+  ,{ key: "scene-ec-rogue", label: "잃어버린 궤도 카드 배경", group: "season3" }
+  ,{ key: "scene-ec-cave", label: "결정 동굴 카드 배경", group: "season3" },
+  { key: "bar-ec-gem", label: "보석 사슬 레벨바", group: "season3" },
+  { key: "bar-ec-orbit", label: "일식 궤도 레벨바", group: "season3" }
+  ,{ key: "bar-ec-band", label: "행성 띠 레벨바", group: "season3" }
+  ,{ key: "bar-ec-vein", label: "결정 맥 레벨바", group: "season3" },
+  { key: "deco-ec-glint", label: "마지막 섬광 꾸미기", group: "season3" },
+  { key: "deco-ec-moons", label: "일곱 개의 달 꾸미기", group: "season3" }
+  ,{ key: "deco-ec-ring", label: "행성의 고리 꾸미기", group: "season3" }
+  ,{ key: "deco-ec-crystal", label: "결정화 꾸미기", group: "season3" }, { key: "ec-voyager", label: "항해사", group: "season3" }, { key: "skin-ec-voyage", label: "열두 항구 카드", group: "season3" }, { key: "deco-ec-voyage", label: "순항 궤도 꾸미기", group: "season3" },
   { key: "deco-pumpkin-mouth", label: "호박 입 꾸미기", group: "halloween" },
   { key: "deco-crystal-ball", label: "수정 구슬 꾸미기", group: "halloween" },
   { key: "deco-ghost-sheet", label: "유령 이불 꾸미기", group: "halloween" },
@@ -348,6 +374,9 @@ const SPRITES = {
       "....bbbbbbbb....",
     ],
   },
+  // 📌 서포터즈 역할 아이템 아이콘(2026-11-10 운영자 「호루라기」 · 참고 사진 3/4 구도 · 빨간 몸통 · 끈 없음) — 32칸.
+  //    그린 도구 .claude/mockups/supporters-icon/whistle3.cjs(3D 모양을 사진 각도로 찍음) → sprite.json 그대로. 고칠 땐 도구에서 다시 뽑는다
+  "supporters-whistle": { pal: {"a":"#1d2129","b":"#eef1f5","c":"#a4abb7","d":"#7a8291","e":"#cfd5dd","f":"#3a0710","g":"#ff8aa0","h":"#ff4f6c","i":"#2a0d12","j":"#120407","k":"#e91e3f","l":"#a3122a","m":"#6b0d1c","n":"#ffd6de"}, map: ["................................","................................","................................","........................a.......","......................aaba......",".....................abbcca.....",".....................abdacca....","....................aeeaabda....",".................ffffaeabba.....","...............ffgggghaaeda.....","..............fgiiigggghff......",".............fgijjjiigggghff....","............fiijjjjjjighkkkkf...","...........fggijjjjjggkkkkkkkf..",".........ffgggggijiggkkkkkkkkf..","........fgggggggggghkkkkkkkkkf..","......ffgggggggggkhhkkkkkkkkklf.",".....fggggggggghkkhkkkkkkkkkklf.","...ffggggggggghkkkhkkkkkkkkkkf..","..fggggggggggkkkkkkkllkkkkkkkf..",".fggggggggghkkkkkkklkkkkkkkkkf..","fhggggggggkkkkkklmkkkkkkkkkkf...","fkkhgggghkkkkkkllkkkkkkkkkklf...",".fjkkhnkkkkkklfffllkkkkkkklf....",".fjjjkkkkkkkff...ffllkkkkmf.....","..fkjjkkkklf.......ffmmfff......","...ffkjkkmf..........ff.........",".....fflff......................",".......f........................","................................","................................","................................"] },
   "owl-charm": {
     pal: { o: "p0", l: "p1", m: "p2", L: "p3", h: "p4", Y: "y3", y: "y2", B: "o2", b: "o1", w: "w" },
     map: [
@@ -3056,26 +3085,315 @@ const SPRITES = {
       ".OOOOOOOK..KK..K",
     ],
   },
+  // ── 시즌 3 일식 배지 시작(.claude/mockups/season3/_port_ec.mjs 가 채운다 — 32칸 · 색은 헥스 그대로, 손으로 고치지 말 것) ──
+  // 빛의 반지
+  "ec-ring": { pal: {"a":"#b0641c","b":"#efb043","c":"#5a2e12","d":"#ffe08f","e":"#fff8e7","f":"#ffffff","g":"#1b1428","h":"#3b1e54"}, map: ["................................","................................","....................a...........","....................a...........","....................b...........","....................b...........","...........c.c.c....d...........","........c.cbcbcda.c.d...a.......",".......cbcbceeecdbdce..b........",".......cceeeeeeeffddedd.........","......cdddghhhhhhffefed.........",".....cddgaabbdddeeefffeeddbbaa..","....cddgggggggggghhefedc........","....cdggggggggggggdhefddc.......","...cddgggggggggggbgheffb........","...cdgggggggggggagggehfda.......","...cbgggggggggggggggdhecdc......","..cbbgggggggggggggggdheec.......","..cbbgggggggggggggggdheebc......","..cbbgggggggggggggggbheec.......","...cbgggggggggggggggbhecbc......","...cbgggggggggggggggagebc.......","...cbbggggggggggggggadec........","....cbgggggggggggggggdcbc.......","....cbbgggggggggggggddcc........",".....cbbgggggggggggddc..........","......cbbbgggggggdddc...........",".......ccbbbbbbbddcc............",".........cccbbbccc..............","............ccc.................","................................","................................"] },
+  // 검은 태양
+  "ec-sun": { pal: {"a":"#5a2e12","b":"#b0641c","c":"#efb043","d":"#ffffff","e":"#ffe08f","f":"#1b1428","g":"#fff8e7","h":"#3b1e54"}, map: [".....a..........................","....aba.........................","....abba........................","....abbba.......a...............",".....abba..aaaaaca..............","......accaabcbcacbaaa...........","......abccbcccccccccba.....a....",".......acbccddddddddcba..aaba...",".......abceddffffffggccaabba....",".......acddffffffffffggbcca.....","......accdffffffffffffgcba......",".....accdffffffffffffffgcba.....","...aaacddffffffffffffffggcba....","..abbbcdffffffffffffffffgcca....","...abccdffffffffffffffffgcba....","....aacdfhffffffffffffffgcca....",".....acdfhffffffffffffffgcca....",".....acdfhffffffffffffffgccca...",".....acdfhhfffffffffffffgccbba..",".....acdgfhffffffffffffggbaaa...",".....abcgfhhfffffffffffgcca.....","......acegfhhhffffffffgecba.....",".....acccggffhhhhffffggcba......","....accbcceggffffffggccba.......","...abaaaacccggggggggcccca.......","....a....aabcccccccaaaccba......","...........aacbcbca...acca......",".............abcaa.....abba.....",".............abba.......abba....","..............aa........abba....",".........................aa.....","................................"] },
+  // 이름 없는 행성
+  "ec-planet": { pal: {"a":"#c8feff","b":"#00f0ff","c":"#4d3787","d":"#00bccf","e":"#241b42","f":"#3a2c66","g":"#05788a","h":"#08070f","i":"#141026"}, map: ["................................","................................","................................","................................","....a....................bbc....","...........dddddd.......bbece...",".........bbabbdfge.....bbeeeee..",".......bbaabbdfgeeee...beeeeee..","......bbaaabdggeffeee..bbeeeee..",".....bbaaabdggfffeeeee..ceeee...",".....baaabbggffffeehihi..eee....","....baaabbggffffhihihihi........","....baaabgdffeehihihihee........","...baaabbdfeeehihiheeeeee.......","...baabbdfgeeeiheeeeeeeei.......","...baabdggeeeeeeeeeeeehih.......","...babbggfffeeeeeeehihihi.......","...babgdffffeeeehihihihie.......","...dbbdffffeehihihihiheee.......","...dbdggffeihihihiheeeeee.......","....dggeeeihihiheeeeeeee.d......","....ddfeeihiheeeeeeeeehi........",".....dgeeheeeeeeeeehihi.........",".......ffeeeeeeehihihi..........","........eeeeehihihihi...........",".........ehihihihihe............","...........hihihee..b...........",".....................b..........",".......d..............bd........",".........................dd.g.g.","................................","................................"] },
+  // 떠오른 파편
+  "ec-shard": { pal: {"a":"#05788a","b":"#00bccf","c":"#c8feff","d":"#00f0ff","e":"#0a0a0e","f":"#a77bd0","g":"#d9c2f0","h":"#69378f","i":"#3b1e54","j":"#1b1428"}, map: ["................................","..............aaaaaa............","...........aaaa....aaaa.........","...........a..........bb........","...........cccc....dddd.........","..............cddddd............",".................e..............","................ede.......f.....","................efe.............","...............egfde............","..............egffhe............","....d........eggffhe............",".............eggffhde.......e...","............eggfffhhe......ede..","............effhhhide.....eghe..","............effghhide....efde...","............effghhide....ehde...","...........effghhcide...efde....","...e.......effghchide....ee.....","..ede......effghhcide...........","..egde.....effghchide...........","...ehde....effghhhde............","...efde....effghhhde............","....ehde...effghhide............",".....ede...effghhide............","......e....ehhiiijde............","...........ehhhiijde............","............ehhijde.........g...",".............ehide..............",".............ehde...............","..............ede...............","...............e................"] },
+  // 검은 유성
+  "ec-meteor": { pal: {"a":"#0a0a0e","b":"#69378f","c":"#3b1e54","d":"#d9c2f0","e":"#a77bd0","f":"#1b1428","g":"#ffe08f","h":"#b0641c","i":"#fff8e7","j":"#efb043"}, map: ["................................","................................","................................","....a..aa.......................","...abaacba......................","...acbcbca......................","....acbcbaaa....................","....abcbcbdba...................","....acbcbcbdba.aaa..............","....abcbcbcbdcaccca.............",".....aaabcbebdbbba..............",".......acbeeeedbbca.aa..........",".......adbbeeeedbacabba.........",".......abdbbeeebdbbbbbaaaa......",".......acadbeeeebdbbbbbbbba.....","........a.adbeeebbffffffffa.....",".........acbdbbbbffffffffffa....",".........acbbdbbfffffffffffa....",".........acacabffffccccffffga...","..........a.abbfffccccfffffga...","............abbfffcccffffffga...","............abbfffccffffffhga.g.","............abbfffcfffffffhia...","............abbffffffffffhhia...",".............aaffffffffffhia....","..............affffffffhhiia.g..","...............afffffhhhiia.....","................aaggggiiaa......","..................aaaaaa....j...","..........................j.....",".......................g........","................................"] },
+  // 카드 테두리 다이아몬드 링(16칸 — ecicons.mjs)
+  "skin-ec-ring": { pal: {"g":"#efb043","K":"#0a0a0e","O":"#0b0910","Q":"#69378f","o":"#b0641c","y":"#ffe08f","D":"#1b1428","W":"#ffffff"}, map: ["...........ggg..","..........gKKKg.","..OOOOOO.gKKKKKg",".OQQQooggyKKKKKg",".OQDDDDDDyKKKKKg",".OQDDDDDDWgKKKg.",".OQDDDDyWWWygg..",".OQDDDDDDWDgO...",".OQDDDDDDyDgO...",".OQDDDDDDDDoO...",".OQDDDDDDDDoO...",".OQDDDDDDDDQO...",".OQDDDDDDDDQO...",".OQDDDDDDDDQO...",".OQQQQQQQQQQO...","..OOOOOOOOOO...."] },
+  // 카드 테두리 다중 노출(16칸 — ecicons.mjs)
+  "skin-ec-multi": { pal: {"g":"#efb043","y":"#ffe08f","K":"#0a0a0e","O":"#0b0910","Q":"#69378f","o":"#b0641c","D":"#1b1428"}, map: [".......ggg......","....y.gKKKg.y...",".g.y..gKKKg..y.g","....y.gKKKg.y...","..OQQQQgggQQQQO.","..OQoDDDDDDDoQO.","..OQDDDDDDDDDQO.","..OQoDDDDDDDoQO.","..OQDDDDDDDDDQO.","..OQoDDDDDDDoQO.","..OQDDDDDDDDDQO.","..OQoDDDDDDDoQO.","..OQDDDDDDDDDQO.","..OQoDoDoDoDoQO.","..OQQQQQQQQQQQO.","...OOOOOOOOOOO.."] },
+  // 카드 테두리 떠도는 행성(16칸 — ecicons.mjs)
+  "skin-ec-rogue": { pal: {"O":"#0b0910","C":"#00f0ff","v":"#4d3787","c":"#00bccf","D":"#1b1428","E":"#241b42","Z":"#c8feff","s":"#3a2c66","z":"#05788a"}, map: [".OOOOOOOOOO..C..","OvvvCvvvvvO.c...","OvDDDDDDDDCCCEE.","OvDDDDDDDCZCcEEs","OCDDDDDDDZCcEEss","OvDDDDDDCZcEEssE","OvDDDDDDCCEEssEE","OvDDDDDDccEssEEE","OCDDDDDDDzssEEEs","OvDDDDCsDDEEEEs.","OvDDDDcEDDDEEE..","OvDDDDDDDDDvO...","OCDDDDDDDDDCO...","OvDDDDDDDDDvO...","OvvvCvvvvCvvO...",".OOOOOOOOOOO...."] },
+  // 카드 테두리 각성 결정(16칸 — ecicons.mjs)
+  "skin-ec-crystal": { pal: {"K":"#0a0a0e","Q":"#69378f","C":"#00f0ff","c":"#00bccf","S":"#d9c2f0","R":"#a77bd0","D":"#1b1428"}, map: ["...........K....",".QQQQCc...KSK...",".RDDDDDD.KSRQK..",".RDDDDDD.KSRQCK.",".RDDDDDD.KSRQCK.",".RDDDDDD.KSRQCK.",".RDDDDDDCKRRQKC.",".RDDDDDDDCCCCC..",".RDDDDDDDKRQK...",".RDDDDDDDDKQK...",".RDDDDDDDDDKDC..",".RDDDDDDDDDDDQ..",".RDDDDDDDDDDDQ..",".CDDDDDDDDDDDQ..","CSCQQQQQQQQQQQ..",".C.............."] },
+  // 카드 배경 개기일식(16칸 — ecicons.mjs)
+  "scene-ec-eclipse": { pal: {"O":"#0b0910","w":"#fff8e7","N":"#100b1c","o":"#b0641c","g":"#efb043","y":"#ffe08f","K":"#0a0a0e","p":"#2a1740","T":"#2a1f40"}, map: ["....OOOOOOOO....","...OwNNoNNoNO...","...ONNgyygNNO...","...ONgyKKygNO...","...OoyKKKKyoO...","...OoyKKKKyoO...","...ONgyKKygNO...","...OpNgyygNNO...","...OppNoNNoNO...","...OpppNNNNNO...","...ONpppNwNNO...","...ONNppNNNNO...","...ONNNNNNTNO...","...OTNNTNTTgO...","...OTTgTTTTTO...","....OOOOOOOO...."] },
+  // 카드 배경 여명의 운해(16칸 — ecicons.mjs)
+  "scene-ec-dawn": { pal: {"O":"#0b0910","N":"#100b1c","q":"#45213f","u":"#6a3048","o":"#b0641c","y":"#ffe08f","W":"#ffffff","g":"#efb043","r":"#2f1d42","w":"#fff8e7","d":"#0c0915"}, map: ["....OOOOOOOO....","...ONNqquoyWO...","...ONNNqquogO...","...ONrNNqquoO...","...ONNrNNNquO...","...OwNNrNNNqO...","...ONNNNrNNNO...","...ONNNNNrNNO...","...ONNwNNNNNO...","...ONNNNNNwNO...","...ONNNNNNNNO...","...ONggNNNggO...","...OgddgNgddO...","...OdddggdddO...","...OddddddddO...","....OOOOOOOO...."] },
+  // 레벨바 보석 사슬(16칸 — ecicons.mjs)
+  "bar-ec-gem": { pal: {"W":"#ffffff","y":"#ffe08f","b":"#5a2e12","g":"#efb043","o":"#b0641c"}, map: ["................","................","................","..........W.....","..........y.....",".........yWy....","byb.byb.yWWWy...","yWgoyWgyWWWWWgyo","bgb.bgb.gggoo...",".........goo....","..........o.....","..........b.....","................","................","................","................"] },
+  // 레벨바 일식 궤도(16칸 — ecicons.mjs)
+  "bar-ec-orbit": { pal: {"o":"#b0641c","g":"#efb043","Q":"#69378f","K":"#0a0a0e","P":"#3b1e54","y":"#ffe08f","D":"#1b1428","W":"#ffffff","R":"#a77bd0"}, map: ["................","................","................","..........o.....",".......o.ggg.o..","QQQQQQQQgKKKgPPP","ggggggoyKKKKKyDD","yWyyWyyWKKKKKWRD","oooooooyKKKKKyDD","QQQQQQQQgKKKgPPP",".......o.ggg.o..","..........o.....","................","................","................","................"] },
+  // 프로필 테두리 마지막 섬광(16칸 — ecicons.mjs)
+  "deco-ec-glint": { pal: {"o":"#b0641c","g":"#efb043","y":"#ffe08f","W":"#ffffff","b":"#5a2e12"}, map: ["...........o....","...........g....","...........g....","......ooog.y....",".....ggggygW....","....o.oggyWWWygo","...o.......Wg...","..o........yyg..","..o........ogo..","..b.........go..","..b.........go..","..b.........g...","...b.......o....","....b.....o.....",".....bbboo......","................"] },
+  // 프로필 테두리 일곱 개의 달(16칸 — ecicons.mjs)
+  "deco-ec-moons": { pal: {"y":"#ffe08f","g":"#efb043","W":"#ffffff","o":"#b0641c","K":"#0a0a0e","b":"#5a2e12"}, map: ["......yg........","..Wy..go..yg....",".yKKg......g....",".gKKg.........g.","..go..........o.","......ggggg.....","g....g.....o....","o...g.......o..o","...g.........b..","...g.........b..","o..g.........b..","...g.........b..","...g.........b..","....o.......b...",".....o.....b....","......bbbbb....."] },
+  // 카드 배경 잃어버린 궤도(16칸 — ecicons.mjs)
+  "scene-ec-rogue": { pal: {"O":"#0b0910","N":"#100b1c","C":"#00f0ff","v":"#4d3787","Z":"#c8feff","s":"#3a2c66","c":"#00bccf","E":"#241b42","w":"#fff8e7"}, map: ["....OOOOOOOO....","...ONNNNNNNNO...","...ONNNNNNNCO...","...ONNNNvNCZO...","...ONNvNNNZsO...","...ONvNNNcCEO...","...OvNNNcNNEO...","...ONNNcNNNNO...","...ONNcNNNNvO...","...ONvNNNNvNO...","...OvNNNNvNNO...","...ONNNNvNNNO...","...ONNNvNNNNO...","...ONNvNNNNwO...","...ONvNNNNNNO...","....OOOOOOOO...."] },
+  // 카드 배경 결정 동굴(16칸 — ecicons.mjs)
+  "scene-ec-cave": { pal: {"O":"#0b0910","N":"#100b1c","C":"#00f0ff","r":"#2f1d42","R":"#a77bd0","S":"#d9c2f0","Q":"#69378f","P":"#3b1e54"}, map: ["....OOOOOOOO....","...ONNNNNNNNO...","...ONNNNNCNNO...","...ONNrNNNNNO...","...ONrrNNNNNO...","...ONrrNNNRNO...","...ONNCNNRSCO...","...ONNNNNRQCO...","...OrNNNRSQCO...","...OrrNNRQQCO...","...OrrNRSQPCO...","...ONNNRQQPCO...","...ORNNRQPPCO...","...OSCNRQPPCO...","...OPPPPPPPPO...","....OOOOOOOO...."] },
+  // 프로필 테두리 행성의 고리(16칸 — ecicons.mjs)
+  "deco-ec-ring": { pal: {"C":"#00f0ff","v":"#4d3787","c":"#00bccf","s":"#3a2c66","W":"#ffffff"}, map: ["................","..............Cv","......Cccc....vs",".....C.WWC......","....CWW...Cv....","...C.W.....v....","...cW.......vvv.","...cW.......v.vv","...cC.......v.vv",".ccC.C.....v.vv.","ccC..vv...vvv...","ccCC...Cccc.....",".ccccccc........","................","................","................"] },
+  // 프로필 테두리 결정화(16칸 — ecicons.mjs)
+  "deco-ec-crystal": { pal: {"R":"#a77bd0","K":"#0a0a0e","S":"#d9c2f0","C":"#00f0ff","c":"#00bccf","Q":"#69378f"}, map: ["............RK..",".............S..","........RRR..C..","......RR...RRK..","......R.....R..C",".....R.......R..","..KK.R.......R..",".KSRKc.......R.R","KSSRCKcK....R...","KSRRCKKSK..cR...",".KRQCKSRKcc.....",".KKQKSRCK.......","KSKKKSRCK.......","KSRKKRQCK.......",".KCK.KCK........","..K...K........."] },
+  // 레벨바 행성 띠(16칸 — ecicons.mjs)
+  "bar-ec-band": { pal: {"C":"#00f0ff","s":"#3a2c66","E":"#241b42","B":"#8f78d8","v":"#4d3787","Z":"#c8feff","W":"#ffffff","N":"#100b1c","c":"#00bccf"}, map: ["................","................","...........Cs...","...........sE...","BBBBBBBBCC......","vsvvsvvvCZCsssss","svvsvvsvCZWCNNNN","vvsvvsvvCZWCNcNN","vsvvsvvvCZCNNNcN","vvvvvvvvCCssssss","................","................","................","................","................","................"] },
+  // 레벨바 결정 맥(16칸 — ecicons.mjs)
+  "bar-ec-vein": { pal: {"K":"#0a0a0e","S":"#d9c2f0","R":"#a77bd0","C":"#00f0ff","Q":"#69378f","t":"#151022"}, map: ["................","...........K....","..........KSK...","..........KSRK..","..K...K...KSRCK.",".KSK.KSK..KSRCK.",".KSCKKSC..KRRCK.","SSSSSSSSSSKRQCK.","RRRQQQRRRQKRQKt.","QQRRRQQRRQKQCKt.","CCCCCCCCCCKKCK..","..........KRK...","...........K....","................","................","................"] },
+  // 항해사(항해 전용 — explorereward.mjs · _port_explore_items.mjs)
+  "ec-voyager": { pal: {"a":"#b0641c","b":"#ffffff","c":"#ffe08f","d":"#0a0a0e","e":"#a77bd0","f":"#b4b1cc","g":"#69378f","h":"#00f0ff","i":"#6a50b8","j":"#3f2f70","k":"#00bccf","l":"#c8feff"}, map: ["................................","...............ab...............","...............ac...............","..............aacc..............","..............aacc..............","..............aacc..............",".............aaaccc.............",".............aaaccc....d........","........ee...aaaccc.dddfd.......","........geee.aaacdddbbfd........",".........geeeaaadbbbbffd........",".........ggeeaddbbhhhffd........","........ddddddibbhhhhfd.........","......cdiiiiiibbhhhhhfdaaa......","...ccddiiiiiibbbbhhhffdaaaaaa...",".cccdiiiiiiibbbbffhffdaaaaaaaaa.",".baaadiiiiibbbbfffffdcccccccccb.","...aaaddddbbbbfffffjdcccccccc...","......aadbbbbfffffjdcccccc......","........dbbbfffffjjdgg..........","........dkbfffffjjjdegg.........",".......dkklffffjjjjdeeg.........",".......dklkkffdjjjjdeeeg........",".......dkkkddddjjjjd..ee........","......dkddd..cdjjjd.............",".......d.....cdjjda.............","..............cdjd..............","..............ccda..............","..............ccaa..............","...............ca...............","...............cb...............","................................"] },
+  // 열두 항구 카드(항해 전용 — explorereward.mjs · _port_explore_items.mjs)
+  "skin-ec-voyage": { pal: {"a":"#d9c2f0","b":"#0a0816","c":"#000000","d":"#a77bd0","e":"#00f0ff","f":"#ffffff","g":"#00bccf","h":"#1b1428","i":"#a58af0","j":"#efb043","k":"#05788a","l":"#ffe08f"}, map: ["..........aaaaa.",".bbbbbbbbbacccad",".beeeffeeeaccca.",".bghhffhhdaccca.",".bghhhhhhhaaaaa.",".biihhhhhhhhb...",".biihhhhhhhhb...",".bghhhhhhhhhb...",".bghhhhhhhhhb...",".bjjhhhhhhhhb...",".bjjhhhhhhhhb...",".bghhhhhhhhhb...",".bghhhhhhhhhb...",".bhkkkeekkllb...",".bbbbbeebbllb...","................"] },
+  // 순항 궤도 꾸미기(항해 전용 — explorereward.mjs · _port_explore_items.mjs)
+  "deco-ec-voyage": { pal: {"a":"#ffffff","b":"#c8feff","c":"#b4b1cc","d":"#00f0ff","e":"#6a50b8","f":"#3f2f70","g":"#54408c","h":"#05788a"}, map: ["................","..............a.",".....bbbbbb.ca..","...ddd....bbad..","..dd.......ebf..","..d..gggggg.....",".dd.gg....gg....",".d..g......g....",".d..g......g....",".h..g......gg...",".h..g......g....",".hh.gg....gg....","..h..gggggg.....","..hh............","...hhh..........",".....h.........."] },
+  // ── 시즌 3 일식 배지 끝 ──
+  // 유물 「사건의 지평선」(2026-11-02 · 4판 — 운영자 첫 판 "이때가 더 예쁜데 · 위 아래 있는 거 좀 별로" → 첫 판 모양 그대로, 위아래 제트 없음) — 검은 구 · 빛 고리 · 위로 휜 렌즈 띠 · 원반 날개.
+  //    움직이는 아이콘(frames 12장 × 110ms, 반짝이 없음): 안쪽 고리의 흰 빛이 고리를 따라 돎 · 원반 날개 끝에서 빛 칸이 안으로 흘러 듦. map = 첫 장(= 첫 판 · 봇 · 움직임 줄이기). 시안 .claude/mockups/season3/relicicon4.mjs
+  "relic-horizon": {
+    pal: { K: "i0", o: "p0", m: "p2", l: "p3", h: "p4", W: "w" },
+    map: [
+      "................",
+      "................",
+      ".....oooooo.....",
+      "...ooohhhhooo...",
+      "...ollWhhhllo...",
+      "..oolWKKKKhloo..",
+      "..olWKKKKKKhlo..",
+      "oooohKKKKKKhoooo",
+      "mmlWhWWWWWWWhlmm",
+      "oomolKKKKKKlomoo",
+      ".oooolKKKKloooo.",
+      "....oolllloo....",
+      ".....oooooo.....",
+      "................",
+      "................",
+      "................",
+    ],
+    ms: 110,
+    frames: [
+      [
+        "................",
+        "................",
+        ".....oooooo.....",
+        "...ooohhhhooo...",
+        "...ollWhhhllo...",
+        "..oolWKKKKhloo..",
+        "..olWKKKKKKhlo..",
+        "oooohKKKKKKhoooo",
+        "mmlWhWWWWWWWhlmm",
+        "oomolKKKKKKlomoo",
+        ".oooolKKKKloooo.",
+        "....oolllloo....",
+        ".....oooooo.....",
+        "................",
+        "................",
+        "................",
+      ],
+      [
+        "................",
+        "................",
+        ".....oooooo.....",
+        "...ooohhhhooo...",
+        "...ollWWWhllo...",
+        "..oolhKKKKhloo..",
+        "..olhKKKKKKhlo..",
+        "oooohKKKKKKhoooo",
+        "WmlhhWWWWWWWhlmh",
+        "oomolKKKKKKlomoo",
+        ".oooolKKKKloooo.",
+        "....oolllloo....",
+        ".....oooooo.....",
+        "................",
+        "................",
+        "................",
+      ],
+      [
+        "................",
+        "................",
+        ".....oooooo.....",
+        "...ooohhhhooo...",
+        "...ollhWWWllo...",
+        "..oolhKKKKhloo..",
+        "..olhKKKKKKhlo..",
+        "oooohKKKKKKhoooo",
+        "mWlhhWWWWWWWhlhm",
+        "oomolKKKKKKlomoo",
+        ".oooolKKKKloooo.",
+        "....oolllloo....",
+        ".....oooooo.....",
+        "................",
+        "................",
+        "................",
+      ],
+      [
+        "................",
+        "................",
+        ".....oooooo.....",
+        "...ooohhhhooo...",
+        "...ollhhhWllo...",
+        "..oolhKKKKWloo..",
+        "..olhKKKKKKWlo..",
+        "oooohKKKKKKhoooo",
+        "mmWhhWWWWWWWhhmm",
+        "oomolKKKKKKlomoo",
+        ".oooolKKKKloooo.",
+        "....oolllloo....",
+        ".....oooooo.....",
+        "................",
+        "................",
+        "................",
+      ],
+      [
+        "................",
+        "................",
+        ".....oooooo.....",
+        "...ooohhhhooo...",
+        "...ollhhhhllo...",
+        "..oolhKKKKhloo..",
+        "..olhKKKKKKWlo..",
+        "oooohKKKKKKWoooo",
+        "mmlWhWWWWWWWhlmm",
+        "oomolKKKKKKlomoo",
+        ".oooolKKKKloooo.",
+        "....oolllloo....",
+        ".....oooooo.....",
+        "................",
+        "................",
+        "................",
+      ],
+      [
+        "................",
+        "................",
+        ".....oooooo.....",
+        "...ooohhhhooo...",
+        "...ollhhhhllo...",
+        "..oolhKKKKhloo..",
+        "..olhKKKKKKhlo..",
+        "oooohKKKKKKWoooo",
+        "WmlhhWWWWWWWhlmh",
+        "oomolKKKKKKWomoo",
+        ".oooolKKKKloooo.",
+        "....oolllloo....",
+        ".....oooooo.....",
+        "................",
+        "................",
+        "................",
+      ],
+      [
+        "................",
+        "................",
+        ".....oooooo.....",
+        "...ooohhhhooo...",
+        "...ollhhhhllo...",
+        "..oolhKKKKhloo..",
+        "..olhKKKKKKhlo..",
+        "oooohKKKKKKhoooo",
+        "mWlhhWWWWWWWhlhm",
+        "oomolKKKKKKWomoo",
+        ".oooolKKKKWoooo.",
+        "....oolllWoo....",
+        ".....oooooo.....",
+        "................",
+        "................",
+        "................",
+      ],
+      [
+        "................",
+        "................",
+        ".....oooooo.....",
+        "...ooohhhhooo...",
+        "...ollhhhhllo...",
+        "..oolhKKKKhloo..",
+        "..olhKKKKKKhlo..",
+        "oooohKKKKKKhoooo",
+        "mmWhhWWWWWWWhhmm",
+        "oomolKKKKKKlomoo",
+        ".oooolKKKKloooo.",
+        "....oolWWWoo....",
+        ".....oooooo.....",
+        "................",
+        "................",
+        "................",
+      ],
+      [
+        "................",
+        "................",
+        ".....oooooo.....",
+        "...ooohhhhooo...",
+        "...ollhhhhllo...",
+        "..oolhKKKKhloo..",
+        "..olhKKKKKKhlo..",
+        "oooohKKKKKKhoooo",
+        "mmlWhWWWWWWWhlmm",
+        "oomolKKKKKKlomoo",
+        ".oooolKKKKloooo.",
+        "....ooWWWloo....",
+        ".....oooooo.....",
+        "................",
+        "................",
+        "................",
+      ],
+      [
+        "................",
+        "................",
+        ".....oooooo.....",
+        "...ooohhhhooo...",
+        "...ollhhhhllo...",
+        "..oolhKKKKhloo..",
+        "..olhKKKKKKhlo..",
+        "oooohKKKKKKhoooo",
+        "WmlhhWWWWWWWhlmh",
+        "oomoWKKKKKKlomoo",
+        ".ooooWKKKKloooo.",
+        "....ooWllloo....",
+        ".....oooooo.....",
+        "................",
+        "................",
+        "................",
+      ],
+      [
+        "................",
+        "................",
+        ".....oooooo.....",
+        "...ooohhhhooo...",
+        "...ollhhhhllo...",
+        "..oolhKKKKhloo..",
+        "..olhKKKKKKhlo..",
+        "ooooWKKKKKKhoooo",
+        "mWlhhWWWWWWWhlhm",
+        "oomoWKKKKKKlomoo",
+        ".oooolKKKKloooo.",
+        "....oolllloo....",
+        ".....oooooo.....",
+        "................",
+        "................",
+        "................",
+      ],
+      [
+        "................",
+        "................",
+        ".....oooooo.....",
+        "...ooohhhhooo...",
+        "...ollhhhhllo...",
+        "..oolhKKKKhloo..",
+        "..olWKKKKKKhlo..",
+        "ooooWKKKKKKhoooo",
+        "mmWhhWWWWWWWhhmm",
+        "oomolKKKKKKlomoo",
+        ".oooolKKKKloooo.",
+        "....oolllloo....",
+        ".....oooooo.....",
+        "................",
+        "................",
+        "................",
+      ],
+    ],
+  },
 };
 
 // ───────────────────────── 내보내기 ─────────────────────────
 
 // 한 줄에서 같은 색이 이어지는 칸을 묶고, 바로 윗줄과 모양이 같으면 세로로 늘린다 — key 마다 한 번만 만든다
 const bodies = new Map();
-function bodyOf(key) {
-  if (bodies.has(key)) return bodies.get(key);
-  const s = SPRITES[key];
-  let out = "";
-  if (s) {
+// 칸 지도 하나 → <rect> 들(같은 색 가로 묶음 · 윗줄과 같으면 세로로 늘림)
+function rectsOf(map, pal) {
     const open = new Map(); // "x,w,색" → 아직 닫지 않은 rect
     const done = [];
-    s.map.forEach((row, y) => {
+    map.forEach((row, y) => {
       const runs = [];
       for (let x = 0; x < row.length; ) {
         const c = row[x];
         let e = x + 1;
         while (e < row.length && row[e] === c) e++;
-        if (c !== ".") runs.push([x, e - x, ART_PALETTE[s.pal[c]]]);
+        if (c !== ".") runs.push([x, e - x, ART_PALETTE[pal[c]] || pal[c]]); // 팔레트 이름 또는 헥스(시즌 3 배지)
         x = e;
       }
       const seen = new Set();
@@ -3097,8 +3415,18 @@ function bodyOf(key) {
     });
     done.push(...open.values());
     done.sort((a, b) => a.y - b.y || a.x - b.x);
-    out = done.map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${r.fill}"/>`).join("");
-  }
+    return done.map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${r.fill}"/>`).join("");
+}
+// 📌 움직이는 아이콘(2026-11-02 유물 — sprite.frames · ms): 장마다 <g>, 첫 장만 보이게 두고(봇 resvg · 움직임 줄이기 · CSS 없는 곳은 첫 장) CSS 로 차례로 켠다
+function bodyOf(key) {
+  if (bodies.has(key)) return bodies.get(key);
+  const s = SPRITES[key];
+  let out = "";
+  if (s?.frames?.length) {
+    const n = s.frames.length, ms = s.ms || 140, dur = n * ms;
+    out = s.frames.map((m, i) => `<g opacity="${i ? 0 : 1}" style="animation:art-step ${dur}ms step-end infinite;animation-delay:${-((n - i) % n) * ms}ms">${rectsOf(m, s.pal)}</g>`).join("")
+      + `<style>@keyframes art-step{0%{opacity:1}${(100 / n).toFixed(3)}%{opacity:0}100%{opacity:0}}@media (prefers-reduced-motion:reduce){g[style*="art-step"]{animation:none!important}}</style>`;
+  } else if (s) out = rectsOf(s.map, s.pal);
   bodies.set(key, out);
   return out;
 }

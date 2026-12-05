@@ -22,6 +22,18 @@ const UserXpSchema = new mongoose.Schema({
   // 누적 음성 참여 시간(초) — 시즌이 바뀌어도 초기화하지 않는 통산 기록.
   // 봇이 실제 접속 초를 20초마다 더한다(bot/src/features/voiceTime.js, 2026-10-03 — 그 전엔 음성 XP 주기마다 300초씩. lib/season.js VOICE_TIME_START 이후부터).
   voiceSeconds: { type: Number, default: 0 },
+  // 📌 평생 활동 횟수(업적 — 2026-11-07) — ActivityStat 은 70일 뒤 지워지므로 봇이 지난 날짜 몫을 여기로 옮겨 쌓는다(bot/src/features/activityTotals.js).
+  //    actRolledDay: 여기까지 옮긴 KST 날짜("YYYY-MM-DD") — 사이트는 이 칸 + 이 날짜 뒤의 ActivityStat 합으로 센다(lib/achievements statsFromParts). 봇만 쓴다. bot/src/db.js 와 같은 칸
+  msgTotal: { type: Number, default: 0 },
+  reactedTotal: { type: Number, default: 0 },
+  dawnTotal: { type: Number, default: 0 },
+  actRolledDay: { type: String, default: undefined },
+  // 📌 펫(2026-11-07 lib/pets.js) — earnedXp: 봇 grantXp 가 쌓는 번 XP(늘기만 한다 — xp 는 쓰면 내려간다) · petPick: 낀 펫 키("" 없음) · petBaseXp: 낀 순간의 earnedXp ·
+  //    petGrown: 펫마다 지난번까지 자란 값 { 키: 값 }. 착용은 app/api/xp/pet. bot/src/db.js 와 같은 칸
+  earnedXp: { type: Number, default: 0 },
+  petPick: { type: String, default: "" },
+  petBaseXp: { type: Number, default: 0 },
+  petGrown: { type: mongoose.Schema.Types.Mixed, default: undefined },
   // 오늘(KST) 음성 누적 분 — 출석 자동 지급 판정용. 날짜가 바뀌면 봇이 리셋한다.
   voiceTodayMin: { type: Number, default: 0 },
   voiceTodayDate: { type: String, default: "" },
@@ -81,7 +93,11 @@ const UserXpSchema = new mongoose.Schema({
   // 📌 고른 유물(2026-11-02 「사건의 지평선」) — 없으면 안 입음. { key: 유물 키, core: 코어 색, frame · border · bg · bar: 조각 번호 1~3 }(lib/relic/meta normPick).
   //    입으면 카드 배경 · 테두리 · 레벨바 · 프로필 테두리를 통째로 그린다(다른 꾸미기 고른 값은 그대로 두고 가린다). 인벤토리 [착용] · 꾸미기 창(app/api/xp/relic)
   //    default: undefined — 다른 쓰기가 빈 값을 만들지 않게
-  relicPick: { type: new mongoose.Schema({ key: String, core: String, frame: Number, border: Number, bg: Number, bar: Number, icon: Number }, { _id: false }), default: undefined }, // icon — 카드 단추 아이콘 0 기본 · 1~3(2026-11-03)
+  relicPick: { type: new mongoose.Schema({ key: String, core: String, frame: Number, border: Number, bg: Number, bar: Number, icon: Number }, { _id: false }), default: undefined }, // icon — 카드 단추 아이콘 1~3(2026-11-03 · 11/13 기본 0 삭제)
+  // 📌 유물 마지막 설정(2026-11-13 운영자 "다른 카드 장착 후 재착용 시 이전 설정이 초기화되지 않게") — 저장할 때마다 relicPick 과 같이 적고, 벗어도 남긴다. 다시 입으면 이 값
+  relicSaved: { type: new mongoose.Schema({ key: String, core: String, frame: Number, border: Number, bg: Number, bar: Number, icon: Number }, { _id: false }), default: undefined },
+  // 📌 유물 옷장(2026-11-13) — 고른 묶음 6칸(lib/relic/meta normCloset · 빈 칸 null). 커스텀 창 「옷장」 탭(app/api/xp/relic)
+  relicCloset: { type: [mongoose.Schema.Types.Mixed], default: undefined },
   // 📌 시즌 티어 테두리 — 시즌이 끝나면 봇(seasonSettle settleFrames)이 「시즌 끝 순간 등급」을 적는다(아이언은 ""). 다음 결산이 덮어쓴다 = 회수.
   //    가진 테두리로 친다(lib/itemEffects withSeasonFrame). 봇(bot/src/db.js)도 같은 칸 · default: undefined — 봇 upsert 가 빈 값을 만들지 않게
   seasonFrame: { type: new mongoose.Schema({ season: Number, frame: String, at: Date }, { _id: false }), default: undefined },

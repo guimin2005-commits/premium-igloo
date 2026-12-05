@@ -27,6 +27,12 @@ const SCENES = [
   // 📌 「바람의 클로버 언덕」(2026-10-25) — 봇 원본은 scripts/gen-clover-scene.mjs 가 만든 봇 벌(assets/card-scenes/sc_clover-bot.png — 하늘 · 구름 · 언덕만).
   //    사이트 그림(바람 리본 · 수정 · 잎 · 별)과 일부러 다르다 — 가로 카드 글 줄에 걸려서. 그래서 site 맞춰 보기 없음 · 지울 칸도 없음(bot 네모 없음)
   { key: "sc_clover", src: "assets/card-scenes/sc_clover-bot.png", cell: 3, bot: {} },
+  // 📌 시즌 3 일식 배경(2026-11-07) — 봇 벌은 .claude/mockups/season3/_port_ec.mjs 가 만든 가로 카드용 그림(일식 높이 · 땅 · 구름을 가로 카드 안에 보이게 올림, 별은 글 없는 오른쪽에만)
+  //   srcClear — 글이 많은 봇 카드(pngClear)는 다른 그림: 개기일식을 이름과 큰 숫자 사이 위쪽에 작게(가운데 정렬 카드 pngTop 은 오른쪽 끝에 크게)
+  { key: "sc_eclipse", src: "assets/card-scenes/sc_eclipse-bot.png", srcClear: "assets/card-scenes/sc_eclipse-bot-clear.png", cell: 3, bot: {} },
+  { key: "sc_ecdawn", src: "assets/card-scenes/sc_ecdawn-bot.png", cell: 3, bot: {} },
+  { key: "sc_ecrogue", src: "assets/card-scenes/sc_ecrogue-bot.png", cell: 3, bot: {} },
+  { key: "sc_eccave", src: "assets/card-scenes/sc_eccave-bot.png", cell: 3, bot: {} },
 ];
 const BOT_PX = 10; // 봇 카드 폭 1200 ÷ 120칸
 
@@ -118,7 +124,7 @@ for (const s of SCENES) {
   const png = await botPng(s.key, raw, cw, ch);
   // 봇 가로 카드 두 벌 — top: 위 0칸부터 · clear: 위 meta.clear 칸부터(lib/cardScenes/art.js layer 가 고른다)
   const top = cleanCells(raw, cw, ch, 0, s.bot?.top || []);
-  const clear = cleanCells(raw, cw, ch, meta.clear || 0, s.bot?.clear || []);
+  const clear = cleanCells(s.srcClear ? (await cellsOf(join(ROOT, s.srcClear), s.cell)).raw : raw, cw, ch, meta.clear || 0, s.bot?.clear || []);
   const pngTop = await botPng(`${s.key} top`, top.raw, cw, ch);
   const pngClear = await botPng(`${s.key} clear`, clear.raw, cw, ch);
   if (s.site && existsSync(join(ROOT, s.site))) {

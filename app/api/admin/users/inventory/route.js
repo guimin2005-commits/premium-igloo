@@ -104,7 +104,7 @@ export async function POST(request) {
     const alive = { userId, itemType: { $ne: "physical" }, $or: [{ expiresAt: null }, { expiresAt: { $gt: at } }] };
     // 📌 2026-10-17 이벤트 패스 보상("event-pass")도 낸 값 없는 건 — 시즌 패스처럼 회수(돌려줄 값 없음)
     //    📌 2026-10-23 괴담회 추첨권("goedam-ticket") · 추첨 상품("goedam")도 같다 · 2026-10-25 친구 초대 누적 보상("invite")도
-    const FREE_IDS = ["grant", "season-pass", "event-pass", "goedam", "goedam-ticket", "invite"];
+    const FREE_IDS = ["grant", "season-pass", "event-pass", "goedam", "goedam-ticket", "invite", "explore"];
     const isShop = (p) => !FREE_IDS.includes(p.itemId);
 
     // 낸 값 없는 건 — 운영진 지급 · 시즌 패스. 역할 이전 · 환불 도구의 기록은 조건으로도 한 번 더 막는다

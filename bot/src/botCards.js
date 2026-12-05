@@ -8,10 +8,14 @@ import path from "path";
 import { fileURLToPath } from "url";
 import satori from "satori";
 import { renderAsync } from "@resvg/resvg-js";
+import { relicCardSvgs } from "./relic/svg.js";
+import { normPick as normRelic } from "./relic/meta.js";
+import gifenc from "gifenc";
 import { itemArtSvg } from "./itemArt.js";
 
 // 시즌 2 카드 스킨 그림(문자열 함수) — 사이트 lib/cardSkins 의 사본
 import { STRING_SKINS, RANK_SKIN_KEYS } from "./cardSkins/index.js";
+import { ecBarArt } from "./cardSkins/ec.js";
 // 카드 배경 — 목록(cardScenes/index.js) · 그림(art.js sceneLayer — 장면 PNG data URI, renderCard 가 buildCard opts.scene 으로 넣는다). 사이트 lib/cardScenes 의 사본(같은 파일).
 //    봇은 사이트 public/ 그림을 못 읽어 그림을 모듈에 담는다
 import { STRING_SCENES } from "./cardScenes/index.js";
@@ -106,6 +110,12 @@ export const CARD_SKINS = {
   ev_clover: { label: "네잎클로버 덩굴", grid: "line", tint: "#ffffff", gridOp: 0.05 },
   // 📌 서버 부스터 전용 「흩날리는 깃털과 엔젤 링」 카드 테두리(2026-10-25) — 그림은 cardSkins/bs_feather.js. 카드를 칠하지 않는 테라 무늬는 기본 카드 그대로
   bs_feather: { label: "흩날리는 깃털과 엔젤 링", grid: "line", tint: "#ffffff", gridOp: 0.05 },
+  // 📌 시즌 3 일식 카드 테두리 넷(2026-11-07) — 그림은 cardSkins/ec.js. 카드를 칠하지 않는 테라 무늬는 기본 카드 그대로
+  ec_ring: { label: "다이아몬드 링", grid: "line", tint: "#ffffff", gridOp: 0.05 },
+  ec_multi: { label: "다중 노출", grid: "line", tint: "#ffffff", gridOp: 0.05 },
+  ec_rogue: { label: "떠도는 행성", grid: "line", tint: "#ffffff", gridOp: 0.05 },
+  ec_crystal: { label: "각성 결정", grid: "line", tint: "#ffffff", gridOp: 0.05 },
+  ec_voyage: { label: "열두 항구", grid: "line", tint: "#ffffff", gridOp: 0.05 },
 };
 export const CARD_SKIN_KEYS = Object.keys(CARD_SKINS);
 export const SKIN_CARD_KINDS = ["levelUp", "roleGrant", "cmdLevel", "cmdRank", "cmdAttend", "autoAttend", "cmdQuest", "cmdInventory", "cmdPass"];
@@ -126,7 +136,7 @@ export function cardSceneOf(key) {
 // 📌 레벨 막대(2026-10-31 운영자 "카드 배경과 레벨바 디자인을 분리 · 따로 착용") — 아이템 효과 cardBar 의 bar 키 → 그리는 모양(ghostBar · cloverBar).
 //    data.bar: 막대 키(bar_*) · 모양 이름(ghostTrail · cloverVine) · "" / "none" / 없음 = 기본 막대. 배경(meta.bar)은 막대를 바꾸지 않는다(2026-10-31 "분리 안 됐잖아").
 //    사이트 lib/itemEffects.js BARS · 봇 bot/src/itemEffects.js BAR_STYLE 과 같은 키여야 한다
-export const CARD_BARS = { bar_ghost: "ghostTrail", bar_clover: "cloverVine" };
+export const CARD_BARS = { bar_ghost: "ghostTrail", bar_clover: "cloverVine", bar_ecgem: "ecGem", bar_ecorbit: "ecOrbit", bar_ecband: "ecBand", bar_ecvein: "ecVein" };
 export const CARD_BAR_KEYS = Object.keys(CARD_BARS);
 const BAR_STYLES = new Set(Object.values(CARD_BARS));
 export function cardBarStyleOf(bar) {
@@ -486,7 +496,7 @@ ${corners}<path d="${[[i, i], [w - i, i], [i, h - i], [w - i, h - i]].map(([x, y
   //   카드 종류(kind)를 넘긴다 — 오른쪽 위 달 · 빼꼼은 레벨업 · 역할 지급, 바닥 큰 무리(솥 · 큰 유령)는 역할 지급 카드에만(cardSkins/hwFloor.js botTopOpen · botFloorOpen)
   //   「유령 펭귄의 초대」(ev_ghost — 이벤트) 도 같은 규칙: 테 · 메달 · 안개는 모든 카드, 랜턴 든 유령 펭귄은 레벨업 · 역할 지급 카드에만
   //   「네잎클로버 덩굴」(ev_clover — 친구 초대) 도: 덩굴 · 싹 · 꽃은 모든 카드, 네잎 덤불은 역할 지급(아래 오른쪽 구석) · 레벨업(아래 막대 위)에만
-  ...Object.fromEntries(["hw_pumpkin", "hw_ghost", "hw_witch", "hw_candy", "hw_grave", "hw_blackcat", "ev_ghost", "ev_clover", "bs_feather"].map((k) => [k, (w, h, kind, o = {}) => STRING_SKINS[k].deco(w, h, SK, false, { kind, onScene: !!o.onScene })])),
+  ...Object.fromEntries(["hw_pumpkin", "hw_ghost", "hw_witch", "hw_candy", "hw_grave", "hw_blackcat", "ev_ghost", "ev_clover", "bs_feather", "ec_ring", "ec_multi", "ec_rogue", "ec_crystal", "ec_voyage"].map((k) => [k, (w, h, kind, o = {}) => STRING_SKINS[k].deco(w, h, SK, false, { kind, onScene: !!o.onScene })])),
 };
 
 const checkSvg = (color, sw = 3.2) =>
@@ -578,7 +588,7 @@ function ringAvatar(k, o) {
   const F = o.frame ? Math.round((inner * 0.92 * 128) / 48) : 0;
   return k.box(
     { position: "relative", width: o.size, height: o.size, flexShrink: 0 },
-    o.frame ? null : k.img(svgUri(ringSvg(o.size, o.stroke, o.pct, o.color)), o.size, o.size, { position: "absolute", left: 0, top: 0 }),
+    o.frame || o.bare ? null : k.img(svgUri(ringSvg(o.size, o.stroke, o.pct, o.color)), o.size, o.size, { position: "absolute", left: 0, top: 0 }), // bare — 유물(링 자리를 유물 프로필 테두리가 대신)
     k.box({ position: "absolute", left: inset, top: inset }, avatarEl(k, o.avatar, inner, o.name)),
     o.frame ? k.img(svgUri(o.frame), F, F, { position: "absolute", left: (o.size - F) / 2, top: (o.size - F) / 2 }) : o.badge || null
   );
@@ -620,8 +630,32 @@ const brand = (k, style) =>
 //      봇 가로 카드 그림은 글 자리에 걸친 별 · 반짝이 · 도깨비불을 지운 벌(사이트 세로 카드와 글 자리가 달라서 — lib/cardScenes/art.js · scripts/gen-card-scenes.mjs)
 //      오른쪽 위 구석에 글이 있는 카드(가운데 정렬 레벨업 · 역할 지급 밖 — /레벨 LEVEL 숫자 · /퀘스트 받을 보상 등)는 배경 위쪽(달 · 오로라)을 건너뛴다(clear — 배경 meta.clear 칸)
 const SCENE_TOP_KINDS = ["levelUp", "roleGrant"];
+// 📌 유물 「사건의 지평선」(2026-11-02) 카드 자리 — 그림 px = 카드 px ÷ 2.5(칸 3px 이 디스코드에서 사이트 카드 칸과 비슷하게 보인다). 1200 × 630 → 480 × 252
+//    사진 가운데 · 반지름(링 칸 크기 − 링 · 틈) · 이름 왼쪽 끝 · 막대 양끝 · 가운데 줄 · 글자 자리 — 아래 카드 함수의 자리와 같아야 한다(바꾸면 함께)
+const RS = 2.5;
+const relicGeo = ({ cx, cy, r, nx, bx0, bx1, by, text }) => ({
+  W: 480, H: 252, CW: 160, CH: 84, R: 0, CX: cx / RS, CY: cy / RS, PR: r / RS, NX: nx / RS, BX0: bx0 / RS, BX1: bx1 / RS, BY: by / RS,
+  BW: Math.round((bx1 - bx0) / RS / 3), TEXT: text.map((b) => b.map((v) => v / RS)),
+});
+const RELIC_GEO = {
+  // 레벨업 — 가운데 사진(링 250 · 위 46 → 가운데 171, 사진 지름 198) · 막대 88~1112 · 바닥 56(14 높이) · 글 = LEVEL UP 줄 + Lv 줄(가운데)
+  levelUp: relicGeo({ cx: 600, cy: 171, r: 99, nx: 1400, bx0: 88, bx1: 1112, by: 567, text: [[200, 380, 1000, 535]] }),
+  // /레벨 — 왼쪽 사진(링 236 · 72 · 58 → 가운데 190, 176, 사진 지름 184) · 이름 356 부터 · 막대 212~988 · 바닥 54(16 높이) · 글 = 이름 · 등급 · LEVEL · 칸 셋 · 막대 양끝 Lv
+  cmdLevel: relicGeo({ cx: 190, cy: 176, r: 92, nx: 356, bx0: 212, bx1: 988, by: 568, text: [[356, 100, 860, 260], [800, 58, 1128, 270], [72, 360, 1128, 500], [72, 545, 212, 592], [988, 545, 1128, 592]] }),
+};
 function frame(k, kind, glow, ...children) {
   const { width, height } = k.size || CARD_SIZE[kind];
+  // 유물 GIF — 글 · 사진만 투명 바탕으로(유물 바탕 · 앞 겹은 renderRelicGif 가 장마다 따로 그려 겹친다)
+  if (k.relic && k.relicGif) return k.box({ width, height, position: "relative", color: "#ffffff", fontFamily: CARD_FONT, overflow: "hidden" }, children);
+  // 유물 — 맨 아래 유물 바탕 한 장 · 글 · 맨 위 유물 앞 겹(사진 앞 그림 · 막대 · 테두리). 등급 빛 · 무늬 바탕은 그리지 않는다
+  if (k.relicArt) {
+    return k.box(
+      { width, height, position: "relative", backgroundColor: "#06050a", color: "#ffffff", fontFamily: CARD_FONT, overflow: "hidden" },
+      k.img(svgUri(k.relicArt.under), width, height, { position: "absolute", left: 0, top: 0 }),
+      children,
+      k.img(svgUri(k.relicArt.over), width, height, { position: "absolute", left: 0, top: 0 })
+    );
+  }
   const sl = k.scene && k.sceneArt ? k.sceneArt(k.scene.key, width, height, { clear: !SCENE_TOP_KINDS.includes(kind) }) : null;
   return k.box(
     { width, height, position: "relative", backgroundColor: k.scene?.bg || INK, color: "#ffffff", fontFamily: CARD_FONT, overflow: "hidden" },
@@ -698,6 +732,14 @@ function cloverBar(k, pct, width) {
   return k.img(svgUri(svg), width, VINE_H, { flexShrink: 0 });
 }
 const cloverBarOn = (k) => k.bar === "cloverVine";
+// 📌 시즌 3 일식 레벨바 「보석 사슬」 · 「일식 궤도」(2026-11-07) — 사이트 app/components/SceneBack EcBar 와 같은 그림(칸 3px × 2). 장식이 막대 밖으로 나가므로 음수 여백으로 16px 자리만 차지한다
+const EC_BAR_H = 16;
+function ecBar(k, pct, width) {
+  const a = ecBarArt(k.bar, clamp01(pct), width, 2, EC_BAR_H, true);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${a.width}" height="${a.height}" viewBox="${a.left} ${a.top} ${a.width} ${a.height}">${a.body}</svg>`;
+  return k.img(svgUri(svg), a.width, a.height, { flexShrink: 0, marginLeft: a.left, marginTop: a.top, marginBottom: EC_BAR_H - (a.top + a.height), marginRight: width - (a.left + a.width) });
+}
+const ecBarOn = (k) => String(k.bar || "").startsWith("ec");
 
 // 글자 폭(em) — Pretendard Black 실측(숫자 0.64 · 쉼표 0.31 · 한글 0.86 · W 1.06)을 조금 넉넉히
 const emOf = (ch) =>
@@ -737,8 +779,9 @@ function levelUpCard(k, kind, d, text) {
   const pct = maxed ? 1 : d.progress;
   const raw = text(d.name);
   const R = 250;
+  if (k.relic && !k.relicGif) k.relicArt = relicCardSvgs(k.relic, RELIC_GEO.levelUp, pct, 1200, 630);
   // 테두리를 끼면 링 · 배지 없이 사진이 링 자리를 채운다(frameFit — 최대 236). 테두리 위 끝은 카드 위 18 아래, 아래 끝은 LEVEL UP 줄(374부터) 위 352 까지 — 등급은 LEVEL UP 옆 글자로(아래)
-  const avFrame = frameArtOf(d.frame); // (frame 은 카드 바탕 함수 이름이라 avFrame)
+  const avFrame = k.relic ? null : frameArtOf(d.frame); // (frame 은 카드 바탕 함수 이름이라 avFrame) · 유물이면 테두리 없음
   const fit = avFrame ? frameFit(d.frame, { maxD: 236, top: 18, bottom: 352, cy: 46 + R / 2 }) : null;
   return frame(
     k,
@@ -748,17 +791,19 @@ function levelUpCard(k, kind, d, text) {
       { position: "absolute", left: 0, right: 0, top: fit ? fit.y - fit.D / 2 : 46, justifyContent: "center" },
       fit
         ? ringAvatar(k, { size: fit.D, stroke: 12, gap: 14, pct: 1, color: t.c, avatar: d.avatar, name: raw, frame: avFrame })
-        : ringAvatar(k, { size: R, stroke: 12, gap: 14, pct: 1, color: t.c, avatar: d.avatar, name: raw, badge: emblemBadge(k, R, ti, 72) })
+        : k.relic
+          ? ringAvatar(k, { size: R, stroke: 12, gap: 14, pct: 1, color: t.c, avatar: d.avatar, name: raw, bare: true })
+          : ringAvatar(k, { size: R, stroke: 12, gap: 14, pct: 1, color: t.c, avatar: d.avatar, name: raw, badge: emblemBadge(k, R, ti, 72) })
     ),
     k.box(
       { position: "absolute", left: 88, right: 88, bottom: 100, flexDirection: "column", alignItems: "center" },
       k.box(
         { alignItems: "center", height: 44 },
-        k.box({ fontSize: 30, fontWeight: 900, letterSpacing: 9, color: ACCENT, marginRight: tierUp || fit ? 9 : -9 }, "LEVEL UP"),
+        k.box({ fontSize: 30, fontWeight: 900, letterSpacing: 9, color: ACCENT, marginRight: tierUp || fit || k.relic ? 9 : -9 }, "LEVEL UP"),
         // 📌 LEVEL UP 옆 「· 문장 + 등급 이름」(승급이면 「○○ 승급」) — 알약 없이 등급 색 글자. 테두리를 꼈으면 늘(사진 아래 등급 문장이 빠지므로),
         //    테두리가 없으면 승급일 때만(평소엔 사진 아래 문장이 등급을 보인다). 2026-10-18 운영자 "레벨업 카드는 얘기가 다르잖아" → 시안 A4,
         //    "테두리 없음 승급 표기도 똑같이 가라" — 옛 「○○ 승급」 알약을 걷고 같은 글자로. /레벨 카드는 이름 아래 등급 글자가 있어 테두리 때 그대로 뺀다
-        fit || tierUp
+        fit || tierUp || k.relic // 유물 — 사진 아래 엠블럼이 빠지므로 등급을 LEVEL UP 옆에(테두리와 같다)
           ? k.box(
               { marginLeft: 8, alignItems: "center" },
               k.box({ width: 6, height: 6, backgroundColor: W(0.3), marginRight: 16 }),
@@ -775,10 +820,15 @@ function levelUpCard(k, kind, d, text) {
       )
     ),
     // 막대 — 카드 배경이 막대 모양을 정하면(유령 꼬리) 그 막대(막대 가운데 높이는 그대로)
-    ghostBarOn(k)
+    // 유물이면 막대는 유물 그림이 그린다
+    k.relic
+      ? null
+      : ghostBarOn(k)
       ? k.box({ position: "absolute", left: 88, right: 88, bottom: 56 + 7 - GHOST_H / 2 }, ghostBar(k, pct, 1200 - 88 * 2))
       : cloverBarOn(k)
         ? k.box({ position: "absolute", left: 88, right: 88, bottom: 56 + 7 - VINE_H / 2 }, cloverBar(k, pct, 1200 - 88 * 2))
+        : ecBarOn(k)
+        ? k.box({ position: "absolute", left: 88, right: 88, bottom: 56 + 7 - EC_BAR_H / 2 }, ecBar(k, pct, 1200 - 88 * 2))
         : k.box({ position: "absolute", left: 88, right: 88, bottom: 56 }, bar(k, pct, 14, ACCENT))
   );
 }
@@ -921,9 +971,10 @@ function profileCard(k, kind, d, text) {
   const maxed = level >= CARD_MAX_LEVEL;
   const pct = maxed ? 1 : d.progress;
   const RING = 236;
+  if (k.relic && !k.relicGif) k.relicArt = relicCardSvgs(k.relic, RELIC_GEO.cmdLevel, pct, 1200, 630);
   // 테두리를 끼면 링 · 배지 없이 사진이 링 자리를 채운다(frameFit — 최대 220). 테두리 위 끝은 카드 위 14 아래, 아래 끝은 구분선(350) 위 342 까지.
   //   옆은 카드 왼쪽 16 까지 넘쳐도 되고(사진 가운데를 그만큼 안쪽으로), 이름은 테두리 오른쪽 끝에서 32 떨어진다 — 이름 칸 폭(nameW)도 그만큼
-  const avFrame = frameArtOf(d.frame); // (frame 은 카드 바탕 함수 이름이라 avFrame)
+  const avFrame = k.relic ? null : frameArtOf(d.frame); // (frame 은 카드 바탕 함수 이름이라 avFrame) · 유물이면 테두리 없음
   const fit = avFrame ? frameFit(d.frame, { maxD: 220, top: 14, bottom: 342, cy: 58 + RING / 2 }) : null;
   const fcx = fit ? Math.max(fit.D / 2, fit.side - 56) : 0; // 사진 가운데(칸 왼쪽 기준)
   const fW = fit ? Math.ceil(fcx + Math.max(fit.D / 2, fit.side)) : 0; // 사진 칸 폭 = 테두리 오른쪽 끝까지
@@ -962,7 +1013,9 @@ function profileCard(k, kind, d, text) {
               ringAvatar(k, { size: fit.D, stroke: 13, gap: 13, pct, color: t.c, avatar: d.avatar, name: raw, frame: avFrame })
             )
           )
-        : ringAvatar(k, { size: RING, stroke: 13, gap: 13, pct, color: t.c, avatar: d.avatar, name: raw, badge: emblemBadge(k, RING, ti, 68) }),
+        : k.relic
+          ? ringAvatar(k, { size: RING, stroke: 13, gap: 13, pct, color: t.c, avatar: d.avatar, name: raw, bare: true })
+          : ringAvatar(k, { size: RING, stroke: 13, gap: 13, pct, color: t.c, avatar: d.avatar, name: raw, badge: emblemBadge(k, RING, ti, 68) }),
       k.box(
         { flexDirection: "column", marginLeft: avFrame ? 32 : 48, flexGrow: 1, flexShrink: 1, minWidth: 0 },
         k.line(raw || "이름 없음", { fontSize: fitSize(raw || "이름 없음", nameW, 58, -1, 40), fontWeight: 900, letterSpacing: -1, color: "#ffffff" }),
@@ -1004,7 +1057,7 @@ function profileCard(k, kind, d, text) {
     k.box(
       { position: "absolute", left: 72, right: 72, bottom: 54, alignItems: "center" },
       k.box({ width: 140, fontSize: 28, fontWeight: 900, color: W(0.75) }, `Lv.${num(level)}`),
-      k.box({ width: INNER - 280 }, ghostBarOn(k) ? ghostBar(k, pct, INNER - 280) : cloverBarOn(k) ? cloverBar(k, pct, INNER - 280) : bar(k, pct, 16, ACCENT)),
+      k.box({ width: INNER - 280 }, k.relic ? null : ghostBarOn(k) ? ghostBar(k, pct, INNER - 280) : cloverBarOn(k) ? cloverBar(k, pct, INNER - 280) : ecBarOn(k) ? ecBar(k, pct, INNER - 280) : bar(k, pct, 16, ACCENT)),
       k.box({ width: 140, justifyContent: "flex-end", fontSize: 28, fontWeight: 900, color: W(0.4) }, maxed ? "MAX" : `Lv.${num(level + 1)}`)
     )
   );
@@ -1792,8 +1845,10 @@ function passCard(k, kind, d, text, art) {
     const label = text(r.label) || (r.kind === "role" ? "역할" : "아이템");
     // 📌 이름이 한 줄(28px)에 안 들면 두 줄(24px)로 — 잘라 숨기지 않게
     const oneLine = emWidth(label) * 28 <= LABEL_W;
-    const money = r.kind === "xp" || r.kind === "point";
-    const v = num(r.amount);
+    // 📌 11/15 항해 연료(fuel) · 연료 탱크(tank — 「+2」 칸)도 재화처럼 숫자 + 단위
+    const money = r.kind === "xp" || r.kind === "point" || r.kind === "fuel" || r.kind === "tank";
+    const unit = r.kind === "xp" ? "XP" : r.kind === "fuel" ? "연료" : r.kind === "tank" ? "탱크 칸" : "빙옥";
+    const v = r.kind === "tank" ? `+${num(r.amount)}` : num(r.amount);
     return k.box(
       {
         width: TILE_W,
@@ -1821,8 +1876,8 @@ function passCard(k, kind, d, text, art) {
         { alignItems: money ? "flex-end" : "center", opacity: locked ? 0.45 : 1, height: 56 },
         money
           ? [
-              k.box({ flexShrink: 0, fontSize: fitSize(v, TILE_W - 40 - Math.ceil(emWidth(r.kind === "xp" ? "XP" : "빙옥") * 26) - 8 - 14, 44, -1), fontWeight: 900, letterSpacing: -1, lineHeight: 1 }, v),
-              k.box({ flexShrink: 0, fontSize: 26, fontWeight: 700, color: W(0.55), marginLeft: 8, marginBottom: 2 }, r.kind === "xp" ? "XP" : "빙옥"),
+              k.box({ flexShrink: 0, fontSize: fitSize(v, TILE_W - 40 - Math.ceil(emWidth(unit) * 26) - 8 - 14, 44, -1), fontWeight: 900, letterSpacing: -1, lineHeight: 1 }, v),
+              k.box({ flexShrink: 0, fontSize: 26, fontWeight: 700, color: W(0.55), marginLeft: 8, marginBottom: 2 }, unit),
             ]
           : [
               r.kind === "role" ? glyph(k, "shieldCheck", "#ffffff", 48) : itemIconEl(k, r, 48, text, art),
@@ -1945,6 +2000,10 @@ export function buildCard(kind, data, h, opts = {}) {
   k.scene = SKIN_CARD_KINDS.includes(kind) ? cardSceneOf(d.scene) : null;
   // 레벨 막대 모양 — data.bar 가 없으면 입은 배경의 짝 막대, 있으면 그 막대("" · "none" 기본 — 위 cardBarStyleOf)
   k.bar = SKIN_CARD_KINDS.includes(kind) ? cardBarStyleOf(d.bar) : "";
+  // 📌 유물(2026-11-02 「사건의 지평선」) — /레벨 · 레벨업 카드만. data.relic { key, core, frame, border, bg, bar } 이 있으면 카드 배경 · 테두리 · 막대 · 사진 고리를 통째로(스킨 · 배경 · 막대 · 테두리는 끈다)
+  k.relic = (kind === "levelUp" || kind === "cmdLevel") && d.relic && typeof d.relic === "object" ? normRelic(d.relic) : null;
+  if (k.relic) { k.skin = null; k.scene = null; k.bar = ""; }
+  k.relicGif = !!opts.relicGif; // 유물 GIF — 글 · 사진만 그린다(renderRelicGif)
   k.sceneArt = typeof opts.scene === "function" ? opts.scene : null;
   k.size = cardSizeOf(kind, d);
   const text = (s) => cardText(s, opts.has);
@@ -2151,6 +2210,8 @@ export async function fetchImageDataUri(url, timeoutMs = 1500) {
  */
 export async function renderCard(kind, data, { timeoutMs = 3000 } = {}) {
   if (!isCardKind(kind)) return null;
+  // 📌 유물을 입은 /레벨 · 레벨업 카드는 움직이는 GIF(2026-11-02 운영자 "봇 카드 gif") — 몇 초 걸려 시간 한도를 넉넉히(명령은 1.5초 넘으면 미뤄 두고 채운다)
+  if ((kind === "levelUp" || kind === "cmdLevel") && data?.relic && typeof data.relic === "object") return renderRelicGif(kind, data, { timeoutMs: Math.max(timeoutMs, 20000) });
   const ctrl = new AbortController();
   let timer;
   const work = (async () => {
@@ -2178,5 +2239,52 @@ export async function renderCard(kind, data, { timeoutMs = 3000 } = {}) {
     return null;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+// 📌 유물 카드 GIF(2026-11-02 운영자 "봇 카드 gif랬지 않나?") — 글 · 사진은 satori 로 한 번(투명 바탕), 유물 바탕 · 앞 겹만 장마다 resvg 로 그려 겹친다.
+//    resvg 화소는 미리 곱한 알파 — 겹치기는 src + dst × (1 − a). 600 폭(디스코드에서 400~520 으로 보인다) · 40장 × 88ms ≈ 3.5초 한 바퀴(사이트 7초 바퀴를 두 배 빠르게).
+//    팔레트는 몇 장에서 뽑은 하나(장마다 색이 흔들려 깜빡이지 않게). 반환 GIF Buffer(첫 바이트 "GIF" — botMessages 가 파일 이름을 card.gif 로)
+const RELIC_GIF_W = 600, RELIC_GIF_N = 40, RELIC_GIF_MS = 88;
+async function renderRelicGif(kind, data, { timeoutMs }) {
+  const started = Date.now();
+  try {
+    const { fonts, has } = loadFonts();
+    const { width, height } = cardSizeOf(kind, data);
+    const svg = await satori(buildCard(kind, data, h, { has, art, scene: sceneLayer, relicGif: true }), { width, height, fonts });
+    const opt = { fitTo: { mode: "width", value: RELIC_GIF_W }, font: { loadSystemFonts: false } };
+    const contentImg = await renderAsync(svg, opt);
+    const W2 = contentImg.width, H2 = contentImg.height, content = contentImg.pixels;
+    const level = Math.max(1, int(data.level)), pct = level >= CARD_MAX_LEVEL ? 1 : clamp01(data.progress);
+    const frames = [];
+    for (let f = 0; f < RELIC_GIF_N; f++) {
+      if (Date.now() - started > timeoutMs) { console.warn(`[카드] ${kind} 유물 GIF — ${timeoutMs}ms 안에 못 그렸습니다. 글만 보냅니다.`); return null; }
+      const { under, over } = relicCardSvgs(data.relic, RELIC_GEO[kind], pct, W2, H2, f / RELIC_GIF_N, f);
+      const [u, o] = await Promise.all([renderAsync(under, opt), renderAsync(over, opt)]);
+      const out = Buffer.from(u.pixels); // 유물 바탕 — 불투명
+      const blend = (src) => {
+        for (let i = 0; i < out.length; i += 4) {
+          const a = src[i + 3];
+          if (!a) continue;
+          const k = 255 - a;
+          out[i] = src[i] + ((out[i] * k + 127) / 255 | 0);
+          out[i + 1] = src[i + 1] + ((out[i + 1] * k + 127) / 255 | 0);
+          out[i + 2] = src[i + 2] + ((out[i + 2] * k + 127) / 255 | 0);
+          out[i + 3] = 255;
+        }
+      };
+      blend(content);
+      blend(o.pixels);
+      frames.push(out);
+    }
+    const { GIFEncoder, quantize, applyPalette } = gifenc;
+    const palette = quantize(Buffer.concat([0, 10, 20, 30].map((i) => frames[i])), 256);
+    const gif = GIFEncoder();
+    frames.forEach((fr, i) => gif.writeFrame(applyPalette(fr, palette), W2, H2, i ? { delay: RELIC_GIF_MS } : { palette, delay: RELIC_GIF_MS, repeat: 0 }));
+    gif.finish();
+    return Buffer.from(gif.bytes());
+  } catch (e) {
+    console.error(`[카드] ${kind} 유물 GIF 그리기 실패:`, e?.message || e);
+    return null;
   }
 }

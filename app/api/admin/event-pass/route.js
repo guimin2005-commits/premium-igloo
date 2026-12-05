@@ -14,6 +14,17 @@ import {
   missingItemsMessage,
 } from "@/lib/eventPass";
 import EventPass from "@/models/EventPass";
+import { SESSION_KEY_RE } from "@/lib/levelSessions";
+import { liveEventPassKey, loadSession, seedOf } from "@/lib/levelSessionStore";
+
+// 📌 2026-11-07 세션(방) — ?key=<문서 키> 면 그 세션의 문서. 안 주면 「유령 펭귄의 초대」(EVENT_PASS_KEY) 그대로.
+//    유저 화면은 공개한 이벤트 세션의 문서만 읽는다(liveEventPassKey) — 그 문서만 「사용」을 받고, 응답 live 로 알린다.
+//    공개 전 문서는 저장해도 유저에게 보이지 않고, 켜기는 세션 「공개」가 한다. 다른 문서는 읽기만으로 만들지 않는다(저장할 때 생긴다)
+const docKeyFrom = (request) => {
+  const k = new URL(request.url).searchParams.get("key");
+  if (!k || k === EVENT_PASS_KEY) return EVENT_PASS_KEY;
+  return SESSION_KEY_RE.test(k) ? k : null;
+};
 
 // 📌 이벤트 패스 설정(관리자) — 단일 문서(key EVENT_PASS_KEY). 시즌 패스 설정(app/api/admin/pass)과 같은 규칙:
 //    · 관리자 판정은 서버(lib/apiAuth denyIfNotAdmin — getServerSession + isAdminName)
@@ -42,15 +53,15 @@ async function relay(res) {
 }
 
 // 없으면 기본값으로 만든다(시즌 패스 설정과 같은 방식) — 꺼짐 · 기본 제목 · 기본 기간. key — 이벤트 이름표(2026-11-01 재사용 1단계 · 안 주면 지금 이벤트)
-const ensureDoc = (key = EVENT_PASS_KEY) =>
+const ensureDoc = (key = EVENT_PASS_KEY, seed = null) =>
   EventPass.findOneAndUpdate(
     { key },
     {
       $setOnInsert: {
         key,
-        title: EVENT_PASS_DEFAULTS.title,
-        startsAt: new Date(EVENT_PASS_DEFAULTS.startsAt),
-        endsAt: new Date(EVENT_PASS_DEFAULTS.endsAt),
+        title: seed?.title || EVENT_PASS_DEFAULTS.title,
+        startsAt: seed?.startsAt || new Date(EVENT_PASS_DEFAULTS.startsAt),
+        endsAt: seed?.endsAt || new Date(EVENT_PASS_DEFAULTS.endsAt),
       },
     },
     { upsert: true, new: true, setDefaultsOnInsert: true }
@@ -63,14 +74,20 @@ const dateOf = (v) => {
 };
 
 // ── [조회] 이벤트 패스 설정 ──
-export async function GET() {
+export async function GET(request) {
   try {
     const deny = await denyIfNotAdmin();
     if (deny) return relay(deny);
+    const key = docKeyFrom(request);
+    if (!key) return fail(400, "이벤트 키가 올바르지 않습니다.");
     await connectToDatabase();
-    const pass = toAdminEventPass(await ensureDoc());
-    const states = await eventItemStates(itemRewardsOf(pass.tiers).map((r) => r.itemId));
-    return NextResponse.json({ ok: true, pass, itemStates: statesOut(states) });
+    // 지금 이벤트는 예전처럼 없으면 만든다. 다른 문서는 읽기만 — 없으면 세션 이름 · 기간으로 빈 구성을 보여 준다
+    const doc = key === EVENT_PASS_KEY
+      ? await ensureDoc()
+      : (await EventPass.findOne({ key }).lean()) || { key, ...seedOf(await loadSession(key)) };
+    const pass = toAdminEventPass(doc);
+    const [states, liveKey] = await Promise.all([eventItemStates(itemRewardsOf(pass.tiers).map((r) => r.itemId)), liveEventPassKey()]);
+    return NextResponse.json({ ok: true, pass, itemStates: statesOut(states), live: key === liveKey });
   } catch (e) {
     console.error("이벤트 패스 설정 조회 오류:", e);
     return fail(500, "조회 중 오류가 발생했습니다.");
@@ -82,11 +99,14 @@ export async function PUT(request) {
   try {
     const deny = await denyIfNotAdmin();
     if (deny) return relay(deny);
+    const key = docKeyFrom(request);
+    if (!key) return fail(400, "이벤트 키가 올바르지 않습니다.");
     await connectToDatabase();
+    const isLive = key === (await liveEventPassKey());
     const b = await request.json().catch(() => ({}));
 
     // 지금 문서를 먼저 확보한다 — tid 를 이어서 발급하려면 nextTid 가 필요하다
-    const cur = await ensureDoc();
+    const cur = await ensureDoc(key, key === EVENT_PASS_KEY ? null : seedOf(await loadSession(key)));
     const $set = { updatedAt: new Date() };
 
     if (b?.title !== undefined) {
@@ -135,7 +155,7 @@ export async function PUT(request) {
     }
 
     // 📌 켜기 막기 — 저장 뒤 켜져 있으면(켜기 · 켜져 있는 동안의 저장) 보상 아이템이 전부 실사이트에 있어야 한다. 끄는 저장은 늘 받는다
-    const enabledAfter = b?.enabled !== undefined ? !!b.enabled : !!cur?.enabled;
+    const enabledAfter = isLive && (b?.enabled !== undefined ? !!b.enabled : !!cur?.enabled);
     if (enabledAfter) {
       const ids = [...new Set(rewards.map((r) => r.itemId))];
       const draftIds = ids.filter((id) => stateOf(id) === "draft");
@@ -147,10 +167,10 @@ export async function PUT(request) {
       if (missing.length) return fail(400, missingItemsMessage(missing.length));
     }
 
-    if (b?.enabled !== undefined) $set.enabled = !!b.enabled;
+    if (isLive && b?.enabled !== undefined) $set.enabled = !!b.enabled;
 
-    const doc = await EventPass.findOneAndUpdate({ key: EVENT_PASS_KEY }, { $set }, { new: true }).lean();
-    return NextResponse.json({ ok: true, pass: toAdminEventPass(doc), itemStates: statesOut(states) });
+    const doc = await EventPass.findOneAndUpdate({ key }, { $set }, { new: true }).lean();
+    return NextResponse.json({ ok: true, pass: toAdminEventPass(doc), itemStates: statesOut(states), live: isLive });
   } catch (e) {
     console.error("이벤트 패스 설정 저장 오류:", e);
     return fail(500, "저장 중 오류가 발생했습니다.");

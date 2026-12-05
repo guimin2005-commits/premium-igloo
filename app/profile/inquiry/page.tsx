@@ -8,6 +8,34 @@ import BackLink from "../../components/BackLink";
 import ArcticDock from "../../arctic/ArcticDock";
 import { useSearchParams } from "next/navigation";
 import { ICON_PATHS } from "../../components/Icons";
+import { Sk, SkWrap } from "../../arctic/skeletons/Sk";
+
+// 📌 2026-11-14 로딩 뼈대 — 문의 줄과 같은 틀(상태 알약 · 제목 · 날짜)
+const TITLE_W = ["58%", "44%", "66%", "50%"];
+const RowsSkeleton = () => (
+  <SkWrap className="divide-y divide-black/[0.06]">
+    {TITLE_W.map((w, i) => (
+      <div key={i} className="py-3.5 px-1 flex items-center gap-3.5">
+        <Sk i={i} className="shrink-0 h-[22px] w-14 rounded" />
+        <div className="min-w-0 flex-1">
+          <Sk i={i} className="h-[17px] rounded" style={{ width: w }} />
+          <Sk i={i} className="mt-1 h-[13px] w-20 rounded" />
+        </div>
+      </div>
+    ))}
+  </SkWrap>
+);
+
+// 불러오지 못했을 때 — 서포터즈 화면(app/supporters/page.tsx)과 같은 모양
+const LoadFail = ({ onRetry }: { onRetry: () => void }) => (
+  <div className="py-14 text-center">
+    <p className="text-sm font-bold text-[#131313]">불러오지 못했습니다</p>
+    <button type="button" onClick={onRetry}
+      className="mt-5 inline-flex items-center h-9 px-4 rounded-full bg-black/[0.04] hover:bg-black/[0.08] text-[12px] font-bold text-[#5a5a5a] hover:text-[#131313] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/25">
+      다시 시도
+    </button>
+  </div>
+);
 
 const FILTERS = [{ label: "전체", key: "all" }, { label: "접수 중", key: "pending" }, { label: "답변 완료", key: "completed" }];
 
@@ -18,19 +46,25 @@ export default function MyInquiriesPage() {
   const q = fromArctic ? "?from=arctic" : "";
   const [rows, setRows] = useState<any[] | null>(null);
   const [filter, setFilter] = useState("all");
+  // 못 받으면 빈 목록으로 보이던 것 — 「불러오지 못했습니다」 + 다시 시도
+  const [failed, setFailed] = useState(false);
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     if (status !== "authenticated" || !session?.user?.name) return;
     fetch("/api/inquiry?mine=1", { cache: "no-store" })
       .then((r) => r.json())
-      .then((d) => setRows(d?.success && Array.isArray(d.data) ? d.data.map((item: any) => ({
-        id: item._id, type: item.mainType || "일반 문의", title: item.title || "제목 없음",
-        date: item.createdAt ? new Date(item.createdAt).toISOString().split("T")[0] : "날짜 없음",
-        createdAt: item.createdAt, updatedAt: item.updatedAt, answeredAt: item.answeredAt,
-        status: item.status, content: item.content, answer: item.answer,
-      })) : []))
-      .catch(() => setRows([]));
-  }, [status, session]);
+      .then((d) => {
+        if (!(d?.success && Array.isArray(d.data))) { setFailed(true); return; }
+        setRows(d.data.map((item: any) => ({
+          id: item._id, type: item.mainType || "일반 문의", title: item.title || "제목 없음",
+          date: item.createdAt ? new Date(item.createdAt).toISOString().split("T")[0] : "날짜 없음",
+          createdAt: item.createdAt, updatedAt: item.updatedAt, answeredAt: item.answeredAt,
+          status: item.status, content: item.content, answer: item.answer,
+        })));
+      })
+      .catch(() => setFailed(true));
+  }, [status, session, tick]);
 
   const list = (rows || []).filter((inq) => (filter === "pending" ? inq.status === "접수 중" : filter === "completed" ? inq.status === "답변 완료" : true));
 
@@ -53,11 +87,11 @@ export default function MyInquiriesPage() {
 
         <div className="border-t border-black/[0.08]">
           {rows === null ? (
-            <p className="text-[#a3a3a3] text-sm py-12 text-center">데이터 로딩 중...</p>
+            failed ? <LoadFail onRetry={() => { setFailed(false); setTick((n) => n + 1); }} /> : <RowsSkeleton />
           ) : list.length === 0 ? (
             <p className="py-14 text-center text-sm text-[#8a8a8a] break-keep">등록된 문의 내역이 없습니다.</p>
           ) : (
-            <div className="divide-y divide-black/[0.06]">
+            <div className="ux-fade divide-y divide-black/[0.06]">
               {list.map((inq) => (
                 <Link key={inq.id} href={`/profile/inquiry/${inq.id}${q}`} className="w-full text-left py-3.5 px-1 flex items-center gap-3.5 hover:bg-black/[0.02] transition-colors group outline-none">
                   <span className={`shrink-0 text-[10px] font-black tracking-wider border px-2 py-1 rounded ${inq.status === "접수 중" ? "bg-[#e91e3f]/10 text-[#e91e3f] border-[#e91e3f]/25" : "bg-[#e6f0fa] text-[#2f6fb0] border-[#c9dff2]"}`}>{inq.status}</span>

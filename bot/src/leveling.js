@@ -61,3 +61,10 @@ export const currentSeason = (now = Date.now()) => {
 // 시즌 시작·끝 시각(ms) — KST 시작일 00:00:00.000 · 종료일 23:59:59.999
 export const seasonStartMs = (s) => Date.parse(`${s.start}T00:00:00.000+09:00`);
 export const seasonEndMs = (s) => Date.parse(`${s.end}T23:59:59.999+09:00`);
+
+// 📌 2026-11-07 시즌 패스 문서 이름표 — 시즌 번호마다 하나. 시즌 1 · 2 는 예전 문서 "main", 시즌 3 부터 "season-<번호>".
+//    /시즌패스 · 미수령 DM 은 지금 시즌 문서, 결산(seasonSettle)은 끝난 그 시즌 문서를 읽는다. 사이트 lib/season.js seasonPassKey 와 같아야 한다
+export const seasonPassKey = (s) => {
+  const n = Math.floor(Number(s?.number ?? s) || 0);
+  return n <= 2 ? "main" : `season-${n}`;
+};

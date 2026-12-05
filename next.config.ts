@@ -1,6 +1,16 @@
 import type { NextConfig } from "next";
 
+/* 📌 SHOW_WIP — 본 사이트에 아직 안 여는 기능(lib/wip.js 펫 · 업적 · 시즌 3 항해)을 보일지. 빌드할 때 정해져 화면 · 서버 코드에 박힌다.
+   이 PC 빌드(테스트 사이트 — NEXTAUTH_URL 이 localhost)만 "1". Vercel 빌드(본 사이트 · 미리보기)는 늘 "0".
+   LIVE_CHECK=1 로 빌드하면 이 PC 빌드도 본 사이트처럼 숨긴다(숨김 확인용) */
+const localBuild =
+  !process.env.VERCEL && !process.env.VERCEL_ENV && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(process.env.NEXTAUTH_URL || "");
+const showWip = localBuild && process.env.LIVE_CHECK !== "1";
+
 const nextConfig: NextConfig = {
+  env: { SHOW_WIP: showWip ? "1" : "0" },
+  /* 숨김 확인용 빌드를 테스트 사이트 묶음(.next)과 따로 두는 자리 — 평소엔 비워 둔다 */
+  ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   async redirects() {
     return [
       /* 📌 이용수칙(/rlues) 은 없앴다.

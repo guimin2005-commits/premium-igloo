@@ -17,14 +17,6 @@ function HeadSk({ i, titleW, sideW }: { i: number; titleW: string; sideW: string
   );
 }
 
-// 「다른 상품 보기 →」 · 「추천 더 보기 →」 줄 — mt-5 text-right, 12px 글자 · 줄 칸 24px(부모 16px 글자의 줄 높이가 잡는다)
-function MoreSk({ i, w }: { i: number; w: string }) {
-  return (
-    <div className="mt-5 h-6 flex items-center justify-end">
-      <Sk i={i} className={`h-3 rounded-sm !bg-black/[0.04] ${w}`} />
-    </div>
-  );
-}
 
 // ── 두 갈래 큐레이션 — 큐레이션 <section> 안쪽만(ArcticHome 「!ready」 자리)
 export function HomeCurationSk() {
@@ -34,13 +26,11 @@ export function HomeCurationSk() {
       <div className="md:pr-10 xl:pr-28">
         <HeadSk i={0} titleW="w-24 md:w-28" sideW="w-9" />
         <div className="grid grid-cols-2 gap-3 md:gap-5"><CardSk i={1} /><CardSk i={2} /></div>
-        <MoreSk i={5} w="w-[84px]" />
       </div>
       {/* 오른쪽 — ○○에게 맞는 · 부제(로그인 기준 — 잔액 기준 등). 폰은 왼쪽 아래로 쌓여 한 차례 늦춘다 */}
       <div className="md:border-l md:border-[#ededed] md:pl-10 xl:pl-28">
         <HeadSk i={1} titleW="w-32 md:w-40" sideW="w-16" />
         <div className="grid grid-cols-2 gap-3 md:gap-5"><CardSk i={2} /><CardSk i={3} /></div>
-        <MoreSk i={6} w="w-[72px]" />
       </div>
     </SkWrap>
   );

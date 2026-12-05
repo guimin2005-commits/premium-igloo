@@ -11,7 +11,7 @@
 //      · 「테스트 데이터 자동 입력」은 「테스트 방」을 켰을 때만 보인다
 //      · 상세 칸은 PC 칸 · 모바일 판 두 벌로 그려진다 — 입력칸 id 는 칸마다 useId 로(고정 id 가 겹쳐 모바일 라벨이 숨은 칸을 가리키던 것)
 
-import React, { useCallback, useEffect, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { GAME_PRESETS, GAME_LIST } from "@/lib/auctionGames";
@@ -109,8 +109,9 @@ const LINK_PILL =
   "inline-flex items-center justify-center gap-1.5 h-8 px-3.5 rounded-full text-[12px] font-bold whitespace-nowrap bg-white text-[#131313] border border-[#a3a3a3] hover:border-[#131313] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40";
 
 // 포지션 알약 — 다시 누르면 풀린다(토글)
-const PILL = "h-8 px-3 rounded-full text-[12px] font-bold border whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/30";
-const pillCls = (on: boolean) => `${PILL} ${on ? "bg-[#131313] border-[#131313] text-white" : "bg-white border-[#a3a3a3] text-[#5a5a5a] hover:border-[#131313] hover:text-[#131313]"}`;
+// 📌 2026-11-15 상자 걷기 — 테 알약 대신 글자 고르기(고른 것 검정 + 밑줄)
+const PILL = "h-8 px-1 text-[13px] font-extrabold whitespace-nowrap transition-colors outline-none focus-visible:underline";
+const pillCls = (on: boolean) => `${PILL} ${on ? "text-[#131313] shadow-[inset_0_-2px_0_#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`;
 // 부 포지션은 먹 테두리로 — 주 포지션(먹 채움)과 한눈에 갈리게
 const subPillCls = (on: boolean) => `${PILL} ${on ? "bg-white border-[#131313] text-[#131313] ring-1 ring-[#131313]" : "bg-white border-[#a3a3a3] text-[#5a5a5a] hover:border-[#131313] hover:text-[#131313]"}`;
 const miniLabel = "block text-[12px] font-bold text-[#5a5a5a] mb-1.5";
@@ -153,6 +154,22 @@ function TitleField({
   );
 }
 
+// 📌 대회 ⊃ 경매(A안, 2026-11-29) — 대회 영문 부제(LEAGUE OF LEGENDS 등) → 경매 종목. 여러 종목이면 먼저 적힌 것
+const GAME_HINTS: [RegExp, string][] = [
+  [/LEAGUE|LOL|리그 ?오브/i, "리그 오브 레전드"],
+  [/OVERWATCH|오버워치/i, "오버워치"],
+  [/VALORANT|발로란트/i, "발로란트"],
+  [/PUBG|BATTLEGROUND|배틀그라운드|배그/i, "배틀그라운드"],
+];
+const gameOfTournament = (s: string) => {
+  let best = "", at = Infinity;
+  for (const [re, g] of GAME_HINTS) {
+    const m = re.exec(String(s || ""));
+    if (m && m.index < at) { at = m.index; best = g; }
+  }
+  return best;
+};
+
 export default function AdminAuctionPage() {
   const { isAdmin, gate } = useAdminGuard();
   // 실패 · 막힘은 [확인] 모달(notify(…, true)), 성공은 토스트 — 가벼운 조작마다 모달을 닫지 않게
@@ -188,6 +205,8 @@ export default function AdminAuctionPage() {
   });
   const [leaders, setLeaders] = useState<any[]>([emptyLeader()]);
   const [players, setPlayers] = useState<any[]>([emptyPlayer()]);
+  // 📌 대회 상세 「경매 만들기」(?tab=new&tournament=<글 id>)로 열면 이 대회에 묶는다 — 제목 · 종목 · 설문 참가자를 미리 채움
+  const [linkTour, setLinkTour] = useState<{ id: string; title: string } | null>(null);
 
   // 📌 게임 선택 — 프리셋으로 역할/슬롯·선경매 포지션 세팅 + 기존 포지션 초기화
   const selectGame = (g: string) => {
@@ -372,6 +391,36 @@ export default function AdminAuctionPage() {
     }
   };
 
+  const tourParam = searchParams.get("tournament") || "";
+  const tourDone = useRef("");
+  useEffect(() => {
+    if (!isAdmin || tab !== "new" || !/^[0-9a-f]{24}$/i.test(tourParam) || tourDone.current === tourParam) return;
+    tourDone.current = tourParam;
+    (async () => {
+      try {
+        const d = await (await fetch(`/api/posts/${tourParam}`, { cache: "no-store" })).json();
+        const p = d?.data;
+        if (!p || p.category !== "대회") { notify("대회를 찾을 수 없습니다.", true); return; }
+        setLinkTour({ id: tourParam, title: p.title || "" });
+        setTitle(`${p.title || "대회"} 팀 배정`.slice(0, 60));
+        const g = gameOfTournament(p.tournamentGame);
+        if (g) selectGame(g);
+        if (!p.survey?.enabled) return;
+        const roleList = (((GAME_PRESETS as any)[g || game]?.roles) || roles).map((r: any) => r.name).filter(Boolean);
+        const qs = new URLSearchParams({ postId: tourParam, roles: roleList.join(",") });
+        const s = await (await fetch(`/api/auction/import-survey?${qs}`, { cache: "no-store" })).json();
+        const list = Array.isArray(s?.data) ? s.data : [];
+        if (list.length) {
+          setPlayers(list);
+          toast(`대회 참가자 ${list.length}명을 선수로 불러왔습니다.`);
+        }
+      } catch {
+        notify("대회 정보를 불러오지 못했습니다.", true);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 주소로 들어온 대회는 한 번만 채운다
+  }, [isAdmin, tab, tourParam]);
+
   const fetchList = useCallback(() => {
     fetch("/api/auction", { cache: "no-store" })
       .then((r) => r.json())
@@ -408,7 +457,7 @@ export default function AdminAuctionPage() {
       const res = await fetch("/api/auction", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, game, isTest, isPrivate, settings: { ...settings, roles: validRoles, phase1Role, assignMode, reveal }, leaders: validLeaders, players: validPlayers }),
+        body: JSON.stringify({ title, game, isTest, isPrivate, settings: { ...settings, roles: validRoles, phase1Role, assignMode, reveal }, leaders: validLeaders, players: validPlayers, tournamentId: linkTour?.id || undefined }),
       });
       const d = await res.json();
       if (d.success) {
@@ -585,6 +634,14 @@ export default function AdminAuctionPage() {
               <div className="min-w-0 flex-1 space-y-5 mb-5 xl:mb-0 xl:mr-5">
                 {/* 기본 정보 */}
                 <Panel title="기본 정보" flush>
+                  {linkTour && (
+                    <FieldRow label="대회">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Link href={`/tournament/${linkTour.id}`} className="min-w-0 truncate text-sm font-bold text-[#131313] hover:underline">{linkTour.title}</Link>
+                        <Btn variant="secondary" size="sm" onClick={() => setLinkTour(null)}>해제</Btn>
+                      </div>
+                    </FieldRow>
+                  )}
                   <FieldRow label={<>경매 제목<Req /></>}>
                     <input type="text" required placeholder="예: 제 1회 종합 e스포츠 대회 경매" value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} />
                   </FieldRow>
@@ -602,8 +659,8 @@ export default function AdminAuctionPage() {
                         const on = assignMode === o.v;
                         return (
                           <button key={o.v} type="button" aria-pressed={on} onClick={() => setAssignMode(o.v)}
-                            className={`min-w-0 px-3.5 py-2.5 rounded-lg text-left border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/30 ${
-                              on ? "border-[#131313] ring-1 ring-[#131313]" : "border-[#a3a3a3] hover:border-[#131313]"
+                            className={`min-w-0 py-1.5 pl-3 text-left border-l-2 transition-colors outline-none focus-visible:underline ${
+                              on ? "border-[#131313]" : "border-[#ededed] opacity-60 hover:opacity-100"
                             }`}>
                             <span className={`block text-[13px] font-bold ${on ? "text-[#131313]" : "text-[#5a5a5a]"}`}>{o.l}</span>
                             <span className="block mt-0.5 text-[12px] text-[#5a5a5a] break-keep">{o.d}</span>
@@ -667,7 +724,7 @@ export default function AdminAuctionPage() {
                 >
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {leaders.map((l, i) => (
-                      <div key={i} className="min-w-0 rounded-2xl border border-[#ededed] p-4">
+                      <div key={i} className="min-w-0 border-t border-[#ededed] pt-4">
                         {/* 📌 줄 높이를 '제거' 단추(h-8)에 맞춰 둔다 — 리더가 하나일 땐 단추가 없어, 리더를 추가하는 순간 카드 속 입력칸이 한꺼번에 내려앉던 것 */}
                         <div className="flex items-center justify-between gap-2 mb-3 min-h-8">
                           <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums">리더 {i + 1}</span>
@@ -703,13 +760,13 @@ export default function AdminAuctionPage() {
                 >
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {players.map((p, i) => (
-                      <div key={i} className={`min-w-0 rounded-2xl border p-4 ${p.isAllPos ? "border-amber-200 bg-amber-50/60" : "border-[#ededed]"}`}>
+                      <div key={i} className={`min-w-0 border-t-2 pt-4 ${p.isAllPos ? "border-amber-400" : "border-[#ededed]"}`}>
                         <div className="flex flex-wrap items-center gap-2 mb-3">
                           <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums">선수 {i + 1}</span>
                           <div className="ml-auto flex items-center gap-1.5">
                             <button type="button" onClick={() => promoteToLeader(i)} title="이 선수를 리더로" className={pillCls(false)}>리더로</button>
                             <button type="button" aria-pressed={!!p.isAllPos} onClick={() => updatePlayer(i, "isAllPos", !p.isAllPos)}
-                              className={`${PILL} ${p.isAllPos ? "bg-amber-700 border-amber-700 text-white" : "bg-white border-[#a3a3a3] text-[#5a5a5a] hover:border-[#131313] hover:text-[#131313]"}`}>
+                              className={`${PILL} ${p.isAllPos ? "text-amber-700 shadow-[inset_0_-2px_0_#b45309]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
                               올 포지션
                             </button>
                             {players.length > 1 && (

@@ -142,7 +142,7 @@ export async function inventoryView(member) {
   const DECO_ART = {
     hwf_pumpkin: "deco-pumpkin-mouth", hwf_crystal: "deco-crystal-ball", hwf_ghost: "deco-ghost-sheet", hwf_candy: "deco-wrapped-candy",
     hwf_mummy: "deco-mummy", hwf_window: "deco-haunted-window", hwf_blackcat: "deco-black-cat", hwf_patch: "deco-pumpkin-patch", hwf_party: "deco-ghost-party", hwf_witch: "deco-witch-night", hwf_shop: "deco-candy-shop", hwf_grave: "deco-moon-grave", nwf_world: "deco-new-world", nwf_chart: "deco-sea-chart", nwf_airship: "deco-airship",
-    evf_ghost: "deco-ghost-tail", evf_clover: "deco-clover", bsf_aura: "deco-booster-aura", evf_rec: "deco-rec",
+    evf_ghost: "deco-ghost-tail", evf_clover: "deco-clover", bsf_aura: "deco-booster-aura", evf_rec: "deco-rec", ecf_glint: "deco-ec-glint", ecf_moons: "deco-ec-moons", ecf_ring: "deco-ec-ring", ecf_crystal: "deco-ec-crystal", ecf_voyage: "deco-ec-voyage",
   };
   const legacyFrameArt = (url) => {
     const m = /^\/avatar-borders\/([a-z0-9_]+)\.svg$/i.exec(String(url || "").trim());

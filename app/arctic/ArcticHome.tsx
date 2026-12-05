@@ -5,7 +5,7 @@ import Link from "next/link";
 import ItemIcon from "../components/ItemIcon";
 import CardArt from "./CardArt";
 import BannerSlider from "./BannerSlider";
-import { isTimed, durationLabel, cardPick, discountActive, affordFor, shownPrice, priceText, salePrice, basePrice } from "@/lib/shopPricing";
+import { isTimed, durationLabel, cardPick, discountActive, discountPctOf, affordFor, shownPrice, priceText, salePrice, basePrice } from "@/lib/shopPricing";
 import { pointToXp } from "@/lib/pointRate";
 import { isUnitSale, maxPerOrderOf } from "@/lib/unitSale";
 import { isBundle } from "@/lib/bundle";
@@ -14,8 +14,7 @@ import { SEASON, getSeasonDday } from "@/lib/season";
 import { getTier } from "@/lib/voiceTiers";
 import { saleEnded, saleUntilMs, saleUntilLabel } from "@/lib/saleWindow";
 import { productIconOf } from "@/lib/cosmeticArt";
-import { HomeCurationSk, HomeFreshSk } from "./skeletons/Home";
-import { Sk } from "./skeletons/Sk";
+import { HomeCurationSk, HomeFreshSk, HomeWeekSk } from "./skeletons/Home";
 
 // 📌 ARCTIC 홈 — 배너 → 유형 타일 4장 → 두 갈래 큐레이션 → 신상품 줄 → 이번 주.
 //    헤더·유형 줄·독·푸터는 ArcticShopBody 가 그린다. 여기는 홈 본문만.
@@ -26,6 +25,9 @@ import { Sk } from "./skeletons/Sk";
 type Props = {
   items: any[];
   isLoading: boolean;
+  // 📌 2026-11-14 상품 목록을 못 받았으면 「등록된 상품이 없습니다」 대신 「불러오지 못했습니다」 + 다시 시도(부모 ArcticShopBody 가 다시 받는다)
+  failed?: boolean;
+  onRetry?: () => void;
   isAdmin: boolean; // 관리자로 보는 중(useAdminView().admin) — 「유저 화면으로 보기」면 false 라 맨 아래 관리 줄이 없다
   isLoggedIn: boolean;
   myXp: number | null;
@@ -66,6 +68,8 @@ const iconOfProduct = (it: any): string => {
 };
 // 날짜 번호(KST) — 이번 주 둘째 칸을 날마다 돌린다
 const dayNo = () => Math.floor((Date.now() + 9 * 3600e3) / 86400e3);
+// 📌 2026-11-14 뼈대 → 내용은 처음 한 번 4px 떠오르며(ux-in), 끝나면 class 를 뗀다(transform 이 남지 않게)
+const endIn = (e: React.AnimationEvent<HTMLElement>) => { if (e.target === e.currentTarget) e.currentTarget.classList.remove("ux-in"); };
 
 // 📌 섹션 머리 — 홈 큐레이션 · 시즌 탭(ArcticSeason)이 같은 모양을 쓴다
 export const secHead = "flex items-baseline justify-between gap-4 mb-5";
@@ -90,7 +94,7 @@ let recMemo: { at: number; data: Rec } | null = null;
 const freshRec = () => (recMemo && Date.now() - recMemo.at < REC_TTL ? recMemo.data : null);
 
 export default function ArcticHome({
-  items, isLoading, isAdmin, isLoggedIn, myXp, myPoint, myLevel, ownedItemIds,
+  items, isLoading, failed = false, onRetry, isAdmin, isLoggedIn, myXp, myPoint, myLevel, ownedItemIds,
   banners, bannersLoaded, bannerIdx, setBannerIdx, bannerRatio, fitRatio, renderCard, goProducts, openEdit, adminTools,
 }: Props) {
   const dday = getSeasonDday();
@@ -278,23 +282,29 @@ export default function ArcticHome({
 
       {/* ── 두 갈래 큐레이션 ── */}
       <section ref={curRef} className="max-w-7xl mx-auto px-5 md:px-8 pt-12 md:pt-14" style={lockH ? { minHeight: lockH } : undefined}>
-        {!ready ? (
+        {failed ? (
+          <div role="alert" className="py-16 flex flex-col items-center text-center break-keep">
+            <p className="text-[15px] font-black text-[#131313]">불러오지 못했습니다</p>
+            <button type="button" onClick={onRetry}
+              className="mt-5 h-10 px-5 inline-flex items-center rounded-full border border-[#e0e0e0] bg-white hover:border-[#131313] text-[13px] font-bold text-[#131313] transition-colors">
+              다시 시도
+            </button>
+          </div>
+        ) : !ready ? (
           // 📌 로딩 뼈대 — 다 불러온 두 갈래와 같은 틀 · 같은 크기(./skeletons/Home.tsx)
           <HomeCurationSk />
         ) : active.length === 0 ? (
           <div className="py-16 text-center text-sm text-[#8a8a8a]">등록된 상품이 없습니다.</div>
         ) : (
           // 📌 넓은 화면(xl)은 가운데 여백을 넓혀 카드 폭을 상점 목록(약 225px)과 비슷하게 — 반반에 두 장씩이면 270px 넘게 커졌다
-          <div className="grid md:grid-cols-2 gap-10 md:gap-0">
+          <div className="ux-in grid md:grid-cols-2 gap-10 md:gap-0" onAnimationEnd={endIn}>
             <div className="md:pr-10 xl:pr-28">
               <div className={secHead}>
                 <h2 className={secTitle}>{hotTitle}</h2>
                 <button onClick={() => goProducts("all")} className={secLink}>전체 ›</button>
               </div>
+              {/* 📌 2026-11-15 운영자 점검 5번 — 링크는 섹션마다 머리 「전체 ›」 하나(아래 「다른 상품 보기 →」 · 「추천 더 보기 →」는 같은 곳으로 가는 겹친 링크라 뺐다) */}
               <div className="grid grid-cols-2 gap-3 md:gap-5">{hot.map((it) => renderCard(it))}</div>
-              <div className="mt-5 text-right">
-                <button onClick={() => goProducts("all")} className="text-[12px] font-bold text-[#5a5a5a] hover:text-[#131313] transition-colors">다른 상품 보기 →</button>
-              </div>
             </div>
             <div className="md:border-l md:border-[#ededed] md:pl-10 xl:pl-28">
               <div className={secHead}>
@@ -307,10 +317,6 @@ export default function ArcticHome({
               ) : (
                 <div className="grid grid-cols-2 gap-3 md:gap-5">{forMe.picks.map((it) => renderCard(it))}</div>
               )}
-              <div className="mt-5 text-right">
-                {/* 추천 칸은 권한 · 아이템 · 꾸미기가 섞여 있어 유형 하나로 보내지 않는다 — 전체(추천순)로 */}
-                <button onClick={() => goProducts("all")} className="text-[12px] font-bold text-[#5a5a5a] hover:text-[#131313] transition-colors">추천 더 보기 →</button>
-              </div>
             </div>
           </div>
         )}
@@ -318,14 +324,14 @@ export default function ArcticHome({
 
       {/* ── 신상품 — 가로로 밀어 본다(폰 두 장 반 · PC 다섯 장) ── */}
       {/* 📌 기다리는 동안은 같은 자리에 뼈대 — 다 불러온 뒤 이 줄이 끼어들어 「이번 주」가 밀려 내려가지 않게 */}
-      {!ready && <HomeFreshSk />}
-      {ready && fresh.length > 0 && (
-        <section className="max-w-7xl mx-auto px-5 md:px-8 pt-12 md:pt-14">
+      {!ready && !failed && <HomeFreshSk />}
+      {ready && !failed && fresh.length > 0 && (
+        <section className="ux-in max-w-7xl mx-auto px-5 md:px-8 pt-12 md:pt-14" onAnimationEnd={endIn}>
           <div className={secHead}>
             <h2 className={secTitle}>신상품</h2>
             <button onClick={() => goProducts("all")} className={secLink}>전체 ›</button>
           </div>
-          <div className="-mx-5 px-5 md:mx-0 md:px-0 flex overflow-x-auto no-bar snap-x snap-mandatory pb-1">
+          <div className="-mx-5 px-5 md:mx-0 md:px-0 flex overflow-x-auto no-bar snap-x snap-mandatory scroll-px-5 md:scroll-px-0 pb-1">
             {fresh.map((it, i) => (
               <div key={it._id} className={`shrink-0 w-[42%] sm:w-[30%] md:w-[calc((100%-80px)/5)] snap-start ${i ? "ml-3 md:ml-5" : ""}`}>{renderCard(it)}</div>
             ))}
@@ -333,21 +339,24 @@ export default function ArcticHome({
         </section>
       )}
 
-      {/* ── 이번 주 — 기간이 있는 것만 두 장 ── */}
-      <section className="max-w-7xl mx-auto px-5 md:px-8 pt-12 md:pt-14 pb-14">
+      {/* ── 이번 주 — 기간이 있는 것만 두 장 ──
+             📌 2026-11-14 운영자 "로딩화면에도 스켈레톤이 아니라 이렇게 나오는데" — 추천을 기다리는 동안 위 칸은 다 뼈대인데
+                이 칸만 제목 · 날짜 · 시즌 카드가 진짜로 먼저 그려졌다. 기다리는 동안은 칸째 뼈대(./skeletons/Home HomeWeekSk — 같은 틀 · 같은 높이) */}
+      {/* 목록을 못 받았으면(failed) 이 칸도 비운다 — 위 「불러오지 못했습니다」 하나만 */}
+      {failed ? null : !ready ? <HomeWeekSk /> : (
+      <section className="ux-in max-w-7xl mx-auto px-5 md:px-8 pt-12 md:pt-14 pb-14" onAnimationEnd={endIn}>
         <div className={secHead}>
           <h2 className={secTitle}>이번 주</h2>
           <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums shrink-0">{weekRange()}</span>
         </div>
         <div className="grid md:grid-cols-2 gap-4 md:gap-5">
-          {/* 📌 추천을 기다리는 동안은 할인 칸 자리만 비워 둔다 — 시즌 칸이 두 칸 폭으로 그려졌다가 반으로 줄어들지 않게 */}
-          {!deal && !ready && <Sk className="h-[180px] md:h-[200px] rounded-md" />}
           {deal && (
             <Link href={`/arctic/item/${deal.it._id}`}
-              className="group relative overflow-hidden rounded-md h-[180px] md:h-[200px] p-6 md:p-7 pr-[150px] md:pr-[190px] text-white block bg-gradient-to-br from-[#131313] to-[#3a3a3a] hover:to-[#4a4a4a] transition-colors">
+              className="group relative overflow-hidden rounded-md h-[180px] md:h-[200px] p-6 md:p-7 pr-[150px] md:pr-[190px] text-white block bg-[#131313] hover:bg-[#262626] transition-colors">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-black opacity-85"><span className="w-1.5 h-1.5 rounded-full bg-current"></span>{deal.kind === "sale" ? "할인" : "새로 들어온"}</span>
               <h3 className="mt-3 text-[20px] md:text-[26px] font-black tracking-tight leading-tight break-keep line-clamp-2">
-                {deal.kind === "sale" ? <>{itemShortName(deal.it)} <span className="text-[#ff5c77]">{deal.it.discountPct}%</span></> : itemShortName(deal.it)}
+                {/* 할인율은 상품 카드(ProductCard)와 같은 값 · 같은 꼴 「30%」(discountPctOf) */}
+                {deal.kind === "sale" ? <>{itemShortName(deal.it)} <span className="text-[#ff5c77]">{discountPctOf(deal.it)}%</span></> : itemShortName(deal.it)}
               </h3>
               <p className="mt-1.5 text-[12px] md:text-[13px] opacity-85 tabular-nums line-clamp-2">
                 {deal.kind === "sale"
@@ -355,18 +364,20 @@ export default function ArcticHome({
                   //    빙옥 전용 상품은 단위만 빙옥 (priceText — 올림)
                   //    폰은 오른쪽 큰 그림 때문에 글 칸이 좁다 — 구성 수 · 수량 줄은 PC 만(가격 줄이 두 줄로 내려와 아래 줄과 겹쳤다)
                   ? <>{`${shownPrice(deal.it, cardPick(deal.it)?.list ?? 0).toLocaleString()} → ${priceText(deal.it, cardPick(deal.it)?.price ?? 0)}${isTimed(deal.it) ? ` / ${durationLabel(cardPick(deal.it)?.days ?? 0)}` : ""}`}
-                    <span className="hidden md:inline">{isBundle(deal.it) ? ` · 아이템 ${bundleCountOf(deal.it)}개` : isUnitSale(deal.it) ? ` · 1회 최대 ${maxPerOrderOf(deal.it)}개` : " · 1인 1개"}</span></>
+                    {/* 📌 2026-11-14 「 · 」로 잇지 않고 여백으로 나눈다 */}
+                    <span className="hidden md:inline ml-2.5">{isBundle(deal.it) ? `아이템 ${bundleCountOf(deal.it)}개` : isUnitSale(deal.it) ? `1회 최대 ${maxPerOrderOf(deal.it)}개` : "1인 1개"}</span></>
                   : priceText(deal.it, cardPick(deal.it)?.price ?? 0)}
               </p>
               <span className="hidden md:block absolute left-6 md:left-7 bottom-6 text-[11px] font-bold opacity-80 tabular-nums">
-                {deal.it.stock === -1 || deal.it.stock == null ? "수량 무제한" : `남은 수량 ${deal.it.stock}`}
+                {/* 남은 수량 0 은 상품 카드와 같은 말 「품절」 */}
+                {deal.it.stock === -1 || deal.it.stock == null ? "수량 무제한" : Number(deal.it.stock) === 0 ? "품절" : `남은 수량 ${deal.it.stock}`}
               </span>
               {artTile(deal.it, `right-5 md:right-7 top-1/2 -translate-y-1/2 rotate-[3deg] ${TILE}`)}
             </Link>
           )}
           {side.kind === "theme" ? (
             <Link href={`/arctic?type=${side.key}`}
-              className={`group relative overflow-hidden rounded-md h-[180px] md:h-[200px] p-6 md:p-7 pr-[170px] md:pr-[220px] text-white block bg-gradient-to-br from-[#2a1640] to-[#6a2f9a] hover:to-[#7a3aac] transition-colors ${deal || !ready ? "" : "md:col-span-2"}`}>
+              className={`group relative overflow-hidden rounded-md h-[180px] md:h-[200px] p-6 md:p-7 pr-[170px] md:pr-[220px] text-white block bg-[#4a2370] hover:bg-[#55297f] transition-colors ${deal ? "" : "md:col-span-2"}`}>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-black opacity-85"><span className="w-1.5 h-1.5 rounded-full bg-current"></span>이벤트</span>
               <h3 className="mt-3 text-[22px] md:text-[26px] font-black tracking-tight leading-tight break-keep">{side.name}</h3>
               <p className="mt-1.5 text-[13px] opacity-85 tabular-nums">상품 {side.count}개</p>
@@ -378,7 +389,7 @@ export default function ArcticHome({
             </Link>
           ) : side.kind === "ending" ? (
             <Link href={`/arctic/item/${side.it._id}`}
-              className={`group relative overflow-hidden rounded-md h-[180px] md:h-[200px] p-6 md:p-7 pr-[150px] md:pr-[190px] text-white block bg-gradient-to-br from-[#1d2b3a] to-[#3b5672] hover:to-[#46647f] transition-colors ${deal || !ready ? "" : "md:col-span-2"}`}>
+              className={`group relative overflow-hidden rounded-md h-[180px] md:h-[200px] p-6 md:p-7 pr-[150px] md:pr-[190px] text-white block bg-[#2c4157] hover:bg-[#34506a] transition-colors ${deal ? "" : "md:col-span-2"}`}>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-black opacity-85"><span className="w-1.5 h-1.5 rounded-full bg-current"></span>곧 판매 종료</span>
               <h3 className="mt-3 text-[20px] md:text-[26px] font-black tracking-tight leading-tight break-keep line-clamp-2">{itemShortName(side.it)}</h3>
               <p className="mt-1.5 text-[13px] opacity-85 tabular-nums">{priceText(side.it, cardPick(side.it)?.price ?? 0)}</p>
@@ -387,10 +398,10 @@ export default function ArcticHome({
             </Link>
           ) : (
             <Link href="/level?tab=pass"
-              className={`relative overflow-hidden rounded-md h-[180px] md:h-[200px] p-6 md:p-7 text-white block bg-gradient-to-br from-[#e91e3f] to-[#ff5c77] hover:to-[#ff6f86] transition-colors ${deal || !ready ? "" : "md:col-span-2"}`}>
+              className={`relative overflow-hidden rounded-md h-[180px] md:h-[200px] p-6 md:p-7 text-white block bg-[#e91e3f] hover:bg-[#d01634] transition-colors ${deal ? "" : "md:col-span-2"}`}>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-black opacity-85"><span className="w-1.5 h-1.5 rounded-full bg-current"></span>시즌 {SEASON.number}</span>
               <h3 className="mt-3 pr-16 text-[22px] md:text-[26px] font-black tracking-tight leading-tight break-keep">{SEASON.name}</h3>
-              <p className="mt-1.5 text-[13px] opacity-85">시즌 패스 · 티어 보상</p>
+              <p className="mt-1.5 text-[13px] opacity-85">시즌 패스와 티어 보상</p>
               <span className="absolute left-6 md:left-7 bottom-6 text-[11px] font-bold opacity-80 tabular-nums">
                 {dday.ended ? "시즌 종료" : `종료까지 D-${Math.max(0, dday.days)}`}
               </span>
@@ -402,6 +413,7 @@ export default function ArcticHome({
           )}
         </div>
       </section>
+      )}
 
       {/* 관리자 진입 */}
       {isAdmin && (

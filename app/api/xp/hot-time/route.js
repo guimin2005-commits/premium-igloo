@@ -27,7 +27,7 @@ export async function GET() {
     await connectToDatabase();
     const setting = await BotSetting.findOne(
       { key: "main" },
-      { hotTimeOn: 1, hotTimeName: 1, hotTimeFrom: 1, hotTimeUntil: 1, hotTimeWeekdayMult: 1, hotTimeWeekendMult: 1 },
+      { hotTimeOn: 1, hotTimeName: 1, hotTimeFrom: 1, hotTimeUntil: 1, hotTimeWeekdayMult: 1, hotTimeWeekendMult: 1, hotTimes: 1 },
     ).lean();
     const now = Date.now();
     const h = hotTimeState(setting, now);
@@ -60,8 +60,9 @@ export async function GET() {
       weekend: h.weekend,
       from: h.from,
       until: h.until,
-      mults: hotTimeMults(setting),
-      days: hotTimeDays(setting),
+      // 📌 2026-11-14 핫타임 일정 — 지금 걸린 일정 한 줄 기준(기간 · 날마다 배수). 기간은 일정 전체(시간대와 상관없이)
+      mults: hotTimeMults(h.entry),
+      days: hotTimeDays(h.entry),
       xp,
     });
   } catch (e) {

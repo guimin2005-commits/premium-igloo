@@ -10,15 +10,18 @@ import { POINT_RATE } from "@/lib/pointRate";
 import { planPayment } from "@/lib/shopPay";
 import { getLevelByXp } from "@/lib/leveling";
 import ArcticFooter from "../ArcticFooter";
-import ArcticDock from "../ArcticDock";
 import CardArt from "../CardArt";
 import { renewBaseOf, expiryLabel, bundleViewOf } from "../owned";
 import { isBundle } from "@/lib/bundle";
 import { categoryLabelOf, itemShortName } from "../ProductCard";
 import { isUnitSale, qtyCapOf } from "@/lib/unitSale";
-import { CART_KEY, CHECKOUT_KEY, readShopList, readShopRaw, writeShopList, removeShopKey, useShopUid } from "../shopStore";
+import { CART_KEY, CHECKOUT_KEY, readShopList, readShopRaw, writeShopList, removeShopKey, useShopUid, readCheckoutFrom, type CheckoutFrom } from "../shopStore";
 import { useGuestShopLogin } from "../useGuestShopLogin";
 import CheckoutSkeleton from "../skeletons/Checkout";
+import EmptyShelf from "../EmptyShelf";
+import { toast } from "../../components/Toast";
+import { InventoryPopup } from "../../components/Inventory";
+import { BuyFxStyle, Roll, Dots, PayTip, FailBanner, DoneModal, sfxPaid, sfxFail, sfxLocked, replay, type DoneSnap } from "./BuyFx";
 
 const ORDER_KEY = "iglooShopOrderId";
 const ORDER_TTL = 60 * 60 * 1000;
@@ -29,6 +32,9 @@ export default function CheckoutPage() {
   const router = useRouter();
 
   const [cart, setCart] = useState<{ itemId: string; qty: number; days?: number }[]>([]);
+  // 📌 2026-11-15 왼쪽 위 돌아가는 길 — 들어온 곳(장바구니 · 상품 상세). 적힌 게 없으면 ARCTIC (../shopStore readCheckoutFrom)
+  const [from, setFrom] = useState<CheckoutFrom>({ href: "/arctic", label: "ARCTIC" });
+  useEffect(() => { const f = readCheckoutFrom(); if (f) setFrom(f); }, []);
   const [items, setItems] = useState<any[]>([]);
   const [myXp, setMyXp] = useState<number | null>(null);
   const [myPoint, setMyPoint] = useState<number | null>(null);
@@ -42,7 +48,14 @@ export default function CheckoutPage() {
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [agreeFinal, setAgreeFinal] = useState(false);
   const [isPaying, setIsPaying] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
+  // 📌 2026-11-14 결제 결과 — 성공은 완료 창(done: 결제 직전 화면은 뒤에 그대로 멈춰 둔다), 실패 · 가격 바뀜은 결제 단추 바로 위 배너(fail).
+  //    예전엔 화면 전체를 「결제 실패」로 갈아끼워 고른 쿠폰 · 빙옥 · 동의가 사라졌다 — 이제 그대로 남는다(./BuyFx)
+  const [done, setDone] = useState<DoneSnap | null>(null);
+  const [fail, setFail] = useState<{ msg: string; key: number } | null>(null);
+  // 잠긴 결제 단추를 누르면 그 위에 이유 한 줄(툴팁)
+  const [tip, setTip] = useState<{ text: string; key: number } | null>(null);
+  const [agreeOpen, setAgreeOpen] = useState(false);
+  const [invOpen, setInvOpen] = useState(false);
   // 📌 주문 id — 같은 결제(상품 · 수량 · 기간이 같은 요청)면 같은 값을 보낸다. 응답을 못 받고 다시 눌러도,
   //    새로고침 · 다른 탭에서 다시 결제해도 서버가 같은 결제를 두 번 빼지 않는다(app/api/shop/checkout — 1개 단위 상품은 1인 1개 차단이 없다).
   //    저장소(ORDER_KEY)에 { id, sig: 요청 서명, at } 로 두고, 서명이 같고 1시간 안이면 다시 쓴다. 성공 · 중복 응답이면 지운다
@@ -176,6 +189,29 @@ export default function CheckoutPage() {
   const pointShort = myXp != null && poPoint > (myPoint ?? 0);
   const enoughXp = myXp != null && !pointShort && myXp >= chargedXp && pointAll <= (myPoint ?? 0);
   const inputPoint = (v: string) => setPointUse(Math.min(maxPoint, parseInt(v.replace(/\D/g, "") || "0", 10) || 0));
+  // 📌 2026-11-15 운영자 "빙옥 사용 가격 수정 시 백스페이스로 뒤로가기가 돼서 불편" — 「전액 사용」을 누르면 포커스가 단추로, 칸 옆 「빙옥」 글자를 누르면 칸 밖(body)으로 빠져
+  //    그다음 백스페이스가 숫자 대신 브라우저 뒤로 가기(웨일 등 설정)로 먹혔다(실측: 단추 누른 뒤 포커스 BUTTON · 글자 누른 뒤 BODY).
+  //    ① 칸 둘레 어디를 눌러도 칸에 포커스 ② 「전액 사용」 뒤엔 칸으로 돌려놓는다(마우스일 때만 — 폰은 키보드가 튀어나온다)
+  //    ③ 결제창에선 입력칸 밖 백스페이스가 아무 일도 안 한다 — 결제 도중 화면이 날아가지 않게
+  const pointRef = React.useRef<HTMLInputElement>(null);
+  const focusPoint = () => {
+    const i = pointRef.current;
+    if (!i || i.disabled) return;
+    i.focus({ preventScroll: true });
+    const n = i.value.length;
+    try { i.setSelectionRange(n, n); } catch {}
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Backspace" || e.defaultPrevented) return;
+      const t = e.target as HTMLInputElement | null;
+      const typing = !!t && !t.readOnly && !t.disabled && (t.isContentEditable || t.tagName === "TEXTAREA"
+        || (t.tagName === "INPUT" && !/^(checkbox|radio|button|submit|reset|range|color|file|image)$/i.test(t.type)));
+      if (!typing) e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // 보유 쿠폰 목록 — 주문 금액이 바뀌면 할인액도 다시 계산해 받는다
   const loadWallet = React.useCallback(() => {
@@ -231,6 +267,8 @@ export default function CheckoutPage() {
       if (res.ok && d.success) {
         setCoupon(d.data);
         setCouponInput("");
+        setShowCouponPicker(false);
+        toast(`${d.data?.name || "쿠폰"} 쿠폰을 적용했습니다`, "ok", { strong: d.data?.name || "쿠폰" });
         // 지갑에도 담아둔다 (이미 있으면 서버가 조용히 넘어감)
         fetch("/api/shop/my-coupons", {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
@@ -255,6 +293,7 @@ export default function CheckoutPage() {
     setCoupon({ code: w.code, name: w.name, type: w.type, value: w.value, maxDiscount: w.maxDiscount || 0, payScope: w.payScope || "both", discount: w.discount });
     setCouponMsg("");
     setShowCouponPicker(false);
+    toast(`${w.name || "쿠폰"} 쿠폰을 적용했습니다`, "ok", { strong: w.name || "쿠폰" });
   };
 
   const applyPendingCoupon = () => {
@@ -263,9 +302,33 @@ export default function CheckoutPage() {
   };
   const canPay = rows.length > 0 && !setAll && enoughXp && agreeTerms && agreeFinal && (!needsContact || contact.trim().length > 0) && !isPaying;
 
+  // 📌 잠긴 결제 단추를 누르면 — 단추 위 툴팁에 막힌 이유 한 줄 + 낮은 효과음. 동의가 빠졌으면 동의 줄이 빨간 테로 깜빡이고, 수령 정보가 비었으면 그 칸으로
+  const lockReason = setAll ? "이미 모두 보유 중입니다"
+    : pointShort ? "빙옥이 부족합니다"
+    : !enoughXp ? "XP가 부족합니다"
+    : needsContact && !contact.trim() ? "수령 정보를 입력해주세요"
+    : !(agreeTerms && agreeFinal) ? "필수 약관에 동의해주세요"
+    : "";
+  const onPayClick = () => {
+    if (isPaying) return;
+    if (canPay) { pay(); return; }
+    if (!lockReason) return;
+    sfxLocked();
+    setTip({ text: lockReason, key: Date.now() });
+    replay("[data-co-pay]", "co-shake");
+    if (lockReason === "필수 약관에 동의해주세요") replay("[data-co-agree]", "co-flash");
+    if (lockReason === "수령 정보를 입력해주세요") {
+      const el = document.getElementById("checkout-contact");
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      (el as HTMLTextAreaElement | null)?.focus({ preventScroll: true });
+    }
+  };
+
   const pay = async () => {
     if (!canPay) return;
     setIsPaying(true);
+    setFail(null);
+    setTip(null);
     const lines = rows.map((r) => ({ itemId: r.itemId, qty: r.qty, days: r.days || 0 }));
     // 주문 id 는 장바구니 결제만(세트 바로 구매는 서버가 정한다)
     const orderId = setRow ? "" : orderIdFor(JSON.stringify([...lines].sort((a, b) => a.itemId.localeCompare(b.itemId) || a.days - b.days)));
@@ -285,7 +348,6 @@ export default function CheckoutPage() {
         body: JSON.stringify({ orderId, items: lines, contact, couponCode: coupon?.code || "", pointUse: usePoint, expectedSubtotal: subtotal, pointOnlyIds: poRows.map((r) => r.itemId) }),
       });
       const d = await res.json();
-      setResult({ ok: !!d.success, message: d.message || (d.success ? "결제가 완료되었습니다." : "결제에 실패했습니다.") });
       if (d.code === "PRICE_CHANGED") { setPointUse(0); setReloadKey((k) => k + 1); }
       if (d.success) {
         try { if (!setRow) localStorage.removeItem(ORDER_KEY); } catch {}
@@ -293,17 +355,31 @@ export default function CheckoutPage() {
         const all = readShopList<{ itemId: string; qty: number }>(CART_KEY, shopUid);
         writeShopList(CART_KEY, shopUid, all.filter((c) => !paidIds.has(c.itemId)));
         removeShopKey(CHECKOUT_KEY, shopUid);
-        setCart([]);
         // 결제 뒤 잔액 — remain { xp, point } (옛 응답의 remainXp · remainPoint 도 받는다)
         const remain = d.data?.remain ?? d.remain;
         const rx = typeof remain?.xp === "number" ? remain.xp : d.data?.remainXp;
         const rp = typeof remain?.point === "number" ? remain.point : d.data?.remainPoint;
-        if (typeof rx === "number") setMyXp(rx);
-        if (typeof rp === "number") setMyPoint(rp);
-        setPointUse(0);
+        // 📌 완료 창 — 산 상품 · 잔액(결제 전 → 후로 굴러간다)을 찍어 두고, 뒤 화면(장바구니 줄 · 잔액)은 결제 직전 그대로 멈춘다.
+        //    저장소의 장바구니는 위에서 이미 비웠다 — 창의 단추(상점으로 · 인벤토리 보기)로만 닫힌다
+        const xpTo = typeof rx === "number" ? rx : myXp != null ? myXp - chargedXp : null;
+        const ptTo = typeof rp === "number" ? rp : myPoint != null ? Math.max(0, myPoint - pointAll) : null;
+        const lvFrom = myXp != null ? getLevelByXp(myXp) : 0, lvTo = xpTo != null ? getLevelByXp(xpTo) : 0;
+        setDone({
+          rows: rows.map((r) => ({ id: r.itemId, item: r.item, name: `${itemShortName(r.item)}${r.qty > 1 ? ` ×${r.qty}` : ""}`, price: `${(shownPrice(r.item, linePrice(r)) * r.qty).toLocaleString()} ${priceUnit(r.item)}` })),
+          xp: myXp != null && xpTo != null ? { from: myXp, to: xpTo } : null,
+          point: myPoint != null && ptTo != null ? { from: myPoint, to: ptTo } : null,
+          lv: lvTo && lvTo < lvFrom ? { from: lvFrom, to: lvTo } : null,
+        });
+        sfxPaid();
+      } else {
+        setFail({ msg: d.message || "결제에 실패했습니다.", key: Date.now() });
+        sfxFail();
+        setTimeout(() => replay("[data-co-pay]", "co-shake"), 120);
       }
     } catch {
-      setResult({ ok: false, message: "서버와 통신 중 오류가 발생했습니다." });
+      setFail({ msg: "서버와 통신 중 오류가 발생했습니다.", key: Date.now() });
+      sfxFail();
+      setTimeout(() => replay("[data-co-pay]", "co-shake"), 120);
     } finally {
       setIsPaying(false);
     }
@@ -312,114 +388,240 @@ export default function CheckoutPage() {
   // 📌 2026-11-01 로딩 뼈대 — 다 불러온 결제 화면과 같은 틀(../skeletons/Checkout). 줄 수는 이미 읽은 장바구니 그대로
   if (status === "loading" || isLoading) {
     return (
-      <div className="w-full flex-1 bg-white text-[#131313] min-h-screen">
+      <div className="w-full flex-1 bg-[#f2f2f2] lg:bg-white text-[#131313] min-h-screen">
         <CheckoutSkeleton rows={cart.length || (shopReady ? (readShopRaw(CHECKOUT_KEY, shopUid) ? readShopList(CHECKOUT_KEY, shopUid) : readShopList(CART_KEY, shopUid)).length : 1)} />
-        <ArcticFooter />
-        <ArcticDock />
-      </div>
-    );
-  }
-
-  // 결제 완료·실패 화면
-  if (result) {
-    return (
-      <div className="w-full flex-1 bg-white min-h-screen">
-        <div className="max-w-md mx-auto px-6 py-20 bg-white rounded-3xl mt-10 border border-[#ededed] p-10 text-center shadow-[0_2px_16px_rgba(0,0,0,0.06)]">
-          <div className={`w-16 h-16 mx-auto rounded-full flex items-center justify-center mb-6 ${result.ok ? "bg-[#e8f3e6] text-[#3f7a35]" : "bg-[#fdeaea] text-[#d01634]"}`}>
-            {result.ok ? (
-              <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" strokeWidth={2.2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
-            ) : (
-              <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" strokeWidth={2.2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
-            )}
-          </div>
-          <h1 className="text-xl font-black text-[#131313] mb-2">{result.ok ? "주문이 완료되었습니다" : "결제 실패"}</h1>
-          <p className="text-sm text-[#5a5a5a] leading-relaxed mb-8 break-keep">{result.message}</p>
-          {result.ok && myXp != null && (
-            <div className="bg-[#f2f2f2] rounded-xl px-5 py-3 mb-8 space-y-1.5 text-[13px]">
-              <div className="flex items-center justify-between">
-                <span className="text-[#5a5a5a]">남은 XP</span>
-                <span className="font-black text-[#131313] tabular-nums">{myXp.toLocaleString()}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-[#5a5a5a]">남은 빙옥</span>
-                <span className="font-black text-[#131313] tabular-nums">{(myPoint ?? 0).toLocaleString()}</span>
-              </div>
-            </div>
-          )}
-          <div className="flex gap-3">
-            <Link href="/arctic" className="flex-1 py-3.5 bg-[#f2f2f2] text-[#5a5a5a] font-bold rounded-xl hover:bg-[#e0e0e0] transition-colors">상점으로</Link>
-            {!result.ok && (
-              <button onClick={() => setResult(null)} className="flex-1 py-3.5 bg-[#e91e3f] text-white font-bold rounded-xl hover:bg-[#d01634] transition-colors">다시 시도</button>
-            )}
-          </div>
-        </div>
+        {/* 📌 2026-11-15 운영자 "모바일에서는 결제시 해당 부분(푸터) 안 보이게" — 결제 띠가 붙는 폭(lg 아래)에선 푸터를 빼고, 결제 띠 높이(≈140px)만큼만 아래 자리를 남긴다(본문 pb-12 + 104px = 마지막 카드가 띠 위 12px) */}
+        <div className="hidden lg:block"><ArcticFooter /></div>
+        <div aria-hidden className="lg:hidden h-[calc(104px+env(safe-area-inset-bottom))]" />
       </div>
     );
   }
 
   if (rows.length === 0) {
     return (
-      <div className="w-full flex-1 bg-white min-h-screen">
-        <div className="py-32 text-center break-keep px-6">
-          <h1 className="text-2xl font-black text-[#131313] mb-3">장바구니가 비어 있습니다</h1>
-          <p className="text-sm text-[#5a5a5a] mb-7">상점에서 마음에 드는 상품을 담아보세요.</p>
-          <Link href="/arctic" className="inline-block px-8 py-3.5 bg-[#e91e3f] hover:bg-[#d01634] text-white text-sm font-bold rounded-full transition-colors">상점으로 가기</Link>
-        </div>
+      // 📌 2026-11-14 빈 화면 한 벌(EmptyShelf — 찜 · 장바구니와 같은 모양, 설명 문장 없음)
+      <div className="w-full flex-1 bg-white min-h-screen px-6 pt-8">
+        <EmptyShelf icon="cart" title="결제할 상품이 없습니다" />
       </div>
     );
   }
 
-  const checkbox = (checked: boolean) =>
-    `w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
-      checked ? "bg-[#e91e3f] border-[#e91e3f]" : "bg-white border-[#ededed]"
-    }`;
+  // 📌 2026-11-14 결제창 새 판 — 운영자가 준 참고 그림 결(연회색 바탕 위 둥근 흰 카드 · 큰 숫자 · 채워진 입력 칸), 색은 ARCTIC 빨강.
+  //    시안 .claude/mockups/arctic-buy/out/v3-*.png → "그 둥근 흰 카드 디자인 적용합시다"(선 구분 판은 철회).
+  //    카드는 큰 덩어리(주문 상품 · 수령 정보 · 할인 · 결제 금액)마다 하나, 카드 안은 선 · 글자 크기로만 나눈다.
+  //    PC: 왼쪽 = 고르는 곳 / 오른쪽 = 결제 금액(따라 내려옴: 금액 · 결제 후 · 전체 동의 · 결제 단추)
+  //    폰: 카드가 쌓이고 아래에 결제 띠 고정(전체 동의 + 결제 단추) — 이 화면은 독 대신 결제 띠
+  const allAgree = agreeTerms && agreeFinal;
+  const discountXp = couponXp + usePoint * POINT_RATE; // 할인 카드 머리의 합계(XP 로 깎인 몫)
+  const usableCoupons = wallet.filter((w: any) => w.usable).length;
+  const card = "bg-white rounded-[20px] px-5 pt-[22px] pb-5 md:px-6 md:pt-6 md:pb-[22px]";
+  // 📌 2026-11-14 운영자 「PC는 선 구분」 — PC(lg 이상)는 흰 바탕에 얇은 선으로만 나누고 상자는 오른쪽 결제 금액 하나. 폰 · 태블릿은 연회색 바탕 위 둥근 흰 카드 그대로
+  //    (ARCTIC 의 다른 PC 화면 — 홈 · 목록 · 상세 · 장바구니 · 찜 — 이 모두 흰 바탕이라 결제만 회색이면 다른 사이트처럼 보인다)
+  const sec = `${card} lg:rounded-none lg:px-0 lg:pt-[26px] lg:pb-[26px] lg:border-b lg:border-[#ededed]`;
+  const box = `${card} lg:border lg:border-[#ededed]`;
+  // 들어올 때 차례로 떠오르는 카드 — 끝나면 class 를 떼어 둔다(transform 이 남으면 안쪽 fixed 시트의 기준이 카드로 바뀐다)
+  const endRise = (e: React.AnimationEvent<HTMLDivElement>) => { if (e.target === e.currentTarget) e.currentTarget.classList.remove("co-rise"); };
+  const tick = (on: boolean, small = false) => (
+    <span className={`${small ? "w-4 h-4 mt-px" : "w-[22px] h-[22px]"} rounded-full flex items-center justify-center shrink-0 transition-colors ${on ? "bg-[#e91e3f]" : "bg-[#d6d6d6]"}`}>
+      <svg className={small ? "w-2.5 h-2.5" : "w-3 h-3"} fill="none" viewBox="0 0 24 24" strokeWidth={3.6} stroke="#fff"><path strokeLinecap="round" strokeLinejoin="round" d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+    </span>
+  );
+  const xIcon = (
+    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" strokeWidth={2.8} stroke="currentColor"><path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" /></svg>
+  );
+  // 쿠폰 할인 — 범위대로 XP 몫 · 빙옥 몫(결제 API 와 같은 계산)
+  const couponText = plan.couponScope === "xp"
+    ? `−${plan.discount.toLocaleString()} XP`
+    : plan.couponScope === "point"
+      ? `−${(plan.discount / POINT_RATE).toLocaleString()} 빙옥`
+      : [hasNormal && (couponXp > 0 || couponPoint <= 0) ? `−${couponXp.toLocaleString()} XP` : "", couponPoint > 0 || !hasNormal ? `−${couponPoint.toLocaleString()} 빙옥` : ""].filter(Boolean).join(", ");
+  // 📌 2026-11-14 운영자 "빙옥 쓰면 아래가 늘어나는 건 이해하겠는데 너무 움직여댄다 · UI가 고정이 안 되고" — 줄은 늘 같은 자리에 두고(쓰지 않으면 「0 XP」 흐리게) 값만 바꾼다.
+  //    숫자가 굴러가는 건 큰 결제 XP 하나만(나머지는 바로 바뀐다)
+  const li = (label: string, value: React.ReactNode, tone: "" | "red" | "faint" = "") => (
+    <div className="flex justify-between gap-3 py-1.5"><span className="text-[#5a5a5a] shrink-0">{label}</span><b className={`font-extrabold tabular-nums text-right ${tone === "red" ? "text-[#e91e3f]" : tone === "faint" ? "text-[#bdbdbd]" : ""}`}>{value}</b></div>
+  );
+  const after = (label: string, from: number, to: number, unit = "") => (
+    <div className="flex justify-between items-center gap-3 py-1">
+      <span className="text-[#8a8a8a] shrink-0">{label}</span>
+      <b className="font-extrabold tabular-nums text-right">{from.toLocaleString()}<i className="not-italic font-bold text-[#bdbdbd] mx-1.5">→</i>{to.toLocaleString()}{unit}</b>
+    </div>
+  );
+  const levelDrop = enoughXp && myXp != null && getLevelByXp(myXp - chargedXp) < getLevelByXp(myXp);
+  const payLabel = setAll ? "보유 중"
+    : pointShort ? "빙옥이 부족합니다"
+    : !enoughXp ? "XP가 부족합니다"
+    : pointAll === 0 && hasNormal ? `${chargedXp.toLocaleString()} XP 결제하기`
+    : chargedXp === 0 ? `${pointAll.toLocaleString()} 빙옥 결제하기`
+    : "결제하기";
+  // 지급 안내 — 해당 상품이 있을 때만(역할 · 기프트카드)
+  const note = [rows.some((r) => !!r.item.roleId) && "역할은 결제 후 30초 안에 봇이 지급합니다.", needsContact && "기프트카드는 운영진 확인 후 발송됩니다."].filter(Boolean).join(" ");
+  const noteEl = note ? <p className="mt-3 text-[11px] text-[#a3a3a3] leading-relaxed break-keep">{note}</p> : null;
+
+  // 필수 약관 — 한 줄로 전체 동의, 「보기」로 두 항목을 펼쳐 따로 고를 수도 있다
+  const agreeBlock = (bar: boolean) => (
+    <div data-co-agree className={`rounded-[14px] bg-[#f5f5f5] ${bar ? "" : "mt-5"}`}>
+      <div className="flex items-center gap-2 pl-3.5 pr-1.5 h-[50px]">
+        <button type="button" onClick={() => { const v = !allAgree; setAgreeTerms(v); setAgreeFinal(v); }} className="flex-1 min-w-0 h-full flex items-center gap-2.5 text-left">
+          {tick(allAgree)}
+          <span className="text-[14px] font-extrabold truncate">필수 약관 전체 동의</span>
+        </button>
+        <button type="button" onClick={() => setAgreeOpen((o) => !o)} aria-expanded={agreeOpen}
+          className="shrink-0 px-2 py-1 text-[12px] font-bold text-[#8a8a8a] underline underline-offset-2 hover:text-[#131313] transition-colors">
+          {agreeOpen ? "접기" : "보기"}
+        </button>
+      </div>
+      {/* 📌 2026-11-14 「보기」 — 높이가 늘며 펼쳐진다(툭 열리던 것). 접혀 있을 땐 inert 라 Tab 이 안쪽으로 들어가지 않는다 */}
+      <div style={{ display: "grid", gridTemplateRows: agreeOpen ? "1fr" : "0fr", transition: "grid-template-rows .22s cubic-bezier(0.16,1,0.3,1)" }} inert={!agreeOpen}>
+      <div className="min-h-0 overflow-hidden">
+        <div className={`px-3.5 pb-3.5 -mt-0.5 transition-opacity duration-200 ${agreeOpen ? "opacity-100" : "opacity-0"}`}>
+          <div className="flex items-start gap-2 mb-2">
+            <button type="button" onClick={() => setAgreeTerms(!agreeTerms)} className="flex-1 min-w-0 flex items-start gap-2 text-left">
+              {tick(agreeTerms, true)}
+              <span className="text-[12px] font-bold text-[#5a5a5a] leading-snug break-keep">이용약관 및 개인정보 처리방침에 동의합니다.</span>
+            </button>
+            <Link href="/policy" target="_blank" className="shrink-0 text-[11px] font-bold text-[#8a8a8a] underline underline-offset-2 hover:text-[#131313]">내용 보기</Link>
+          </div>
+          <button type="button" onClick={() => setAgreeFinal(!agreeFinal)} className="w-full flex items-start gap-2 text-left">
+            {tick(agreeFinal, true)}
+            <span className="text-[12px] font-bold text-[#5a5a5a] leading-snug break-keep">결제 후에는 직접 취소할 수 없으며, XP와 빙옥은 즉시 차감됨을 확인했습니다.{hasConsumable && " 사용한 소모품은 환불되지 않습니다."}</span>
+          </button>
+        </div>
+      </div>
+      </div>
+    </div>
+  );
+  // 결제 단추 — 잠겨도 눌린다(눌리면 툴팁으로 이유). 결제 중엔 점 물결
+  const payArea = (
+    <div className="relative mt-2.5">
+      {tip && <PayTip key={tip.key} text={tip.text} onDone={() => setTip(null)} />}
+      <button type="button" data-co-pay onClick={onPayClick} aria-disabled={!canPay}
+        className={`co-press w-full h-14 lg:h-[58px] rounded-2xl text-[16px] lg:text-[17px] font-black tabular-nums flex items-center justify-center transition-colors ${
+          canPay || isPaying ? "bg-[#e91e3f] text-white hover:bg-[#d01634]" : "bg-[#e6e6e6] text-[#a3a3a3] cursor-default"
+        }`}>
+        {isPaying ? <Dots /> : payLabel}
+      </button>
+    </div>
+  );
+
+  // 📌 2026-11-14 쿠폰은 팝업 없이 제자리에서 — 운영자 "쿠폰 코드 입력 눌렀을 때 화살표 방향도 그렇고 굳이 팝업으로 나와야 하는 이유가 있나"
+  //    보유 쿠폰이 없으면 칸이 곧 코드 입력. 있으면 칸을 누르면 바로 아래로 펼쳐지고(⌄ → ⌃), 쿠폰을 누르면 바로 적용(따로 「적용」 없음), 맨 아래 줄에서 코드도 넣는다
+  const codeErr = !!couponMsg && !couponMsgOk;
+  const errIcon = (
+    <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="#e91e3f"><circle cx="12" cy="12" r="10" /><path d="M12 7v6.5M12 16.8v.1" stroke="#fff" strokeWidth={2.6} strokeLinecap="round" /></svg>
+  );
+  const codeRow = (inList: boolean) => (
+    <>
+      <div className={`flex items-center gap-2 rounded-[14px] transition-shadow ${inList ? "h-12 bg-white pl-4 pr-[5px]" : "h-[58px] bg-[#f5f5f5] pl-[18px] pr-2.5"} ${codeErr ? "shadow-[inset_0_0_0_1.5px_#e91e3f]" : "focus-within:shadow-[inset_0_0_0_1.5px_#131313]"}`}>
+        <input type="text" value={couponInput} onChange={(e) => { setCouponInput(e.target.value); if (couponMsg) setCouponMsg(""); }}
+          onKeyDown={(e) => { if (e.key === "Enter") applyCoupon(); }} placeholder="쿠폰 코드 입력" aria-label="쿠폰 코드" aria-invalid={codeErr}
+          className="flex-1 min-w-0 bg-transparent text-[15px] font-bold uppercase tracking-wide outline-none placeholder:normal-case placeholder:tracking-normal placeholder:text-[#8a8a8a]" />
+        <button type="button" onClick={applyCoupon} disabled={isCheckingCoupon || !couponInput.trim()}
+          className="co-press shrink-0 h-[38px] min-w-[60px] px-3.5 rounded-[10px] bg-[#131313] text-white text-[13px] font-extrabold flex items-center justify-center disabled:bg-[#e6e6e6] disabled:text-[#a3a3a3] transition-colors">
+          {isCheckingCoupon ? <Dots /> : "적용"}
+        </button>
+      </div>
+      {codeErr && <p className="flex items-center gap-1.5 mt-2 mx-1 text-[12px] font-bold text-[#d01634]">{errIcon}{couponMsg}</p>}
+    </>
+  );
+  const chevronDown = (
+    <svg className={`w-5 h-5 text-[#a3a3a3] shrink-0 transition-transform duration-300 ${showCouponPicker ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" strokeWidth={2.4} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" /></svg>
+  );
+  const toggleCoupons = () => { setCouponMsg(""); setShowCouponPicker((o) => !o); };
+
+  // 결제 금액 — 금액 줄 → 결제 XP(크게, 바뀌면 굴러간다) → 점선 아래 결제 후 잔액
+  const receipt = (
+    <>
+      <h2 className="text-[17px] font-black mb-2.5">결제 금액</h2>
+      <div className="text-[14px]">
+        {hasNormal && li("상품 금액", `${listTotal.toLocaleString()} XP`)}
+        {itemDiscount > 0 && li("상품 할인", `−${itemDiscount.toLocaleString()} XP`, "red")}
+        {setOwnedCut > 0 && li("보유 제외", `−${setOwnedCut.toLocaleString()} XP`, "red")}
+        {hasPO && li(`빙옥 전용 ${poRows.reduce((n, r) => n + r.qty, 0)}개`, `${plan.pointOnlyListPoint.toLocaleString()} 빙옥`)}
+        {!setRow && li("쿠폰", couponDiscount > 0 ? couponText : "0 XP", couponDiscount > 0 ? "red" : "faint")}
+        {hasNormal && li(usePoint > 0 ? `빙옥 ${usePoint.toLocaleString()}` : "빙옥", usePoint > 0 ? `−${(usePoint * POINT_RATE).toLocaleString()} XP` : "0 XP", usePoint > 0 ? "red" : "faint")}
+      </div>
+      <div className="mt-2 pt-4 border-t border-[#f0f0f0]">
+        {hasNormal && (
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="text-[15px] font-black shrink-0">결제 XP</span>
+            <b className="text-[30px] lg:text-[32px] font-black tracking-[-0.045em] tabular-nums leading-none"><Roll value={chargedXp} /><small className="ml-1 text-[14px] font-extrabold text-[#8a8a8a] tracking-normal">XP</small></b>
+          </div>
+        )}
+        {hasPO && (
+          <div className={`flex items-baseline justify-between gap-3 ${hasNormal ? "mt-3" : ""}`}>
+            <span className="text-[15px] font-black shrink-0">결제 빙옥</span>
+            <b className="text-[26px] lg:text-[28px] font-black tracking-[-0.04em] tabular-nums leading-none"><Roll value={pointAll} /><small className="ml-1 text-[14px] font-extrabold text-[#8a8a8a] tracking-normal">빙옥</small></b>
+          </div>
+        )}
+      </div>
+      <div className="mt-4 pt-3 border-t border-dashed border-[#e0e0e0] text-[13px]">
+        {hasNormal && (myXp != null && myXp >= chargedXp
+          ? after("결제 후 XP", myXp, myXp - chargedXp)
+          : <div className="flex justify-between gap-3 py-1"><span className="text-[#8a8a8a]">부족한 XP</span><b className="font-extrabold text-[#e91e3f] tabular-nums">{(chargedXp - (myXp ?? 0)).toLocaleString()} XP</b></div>)}
+        {pointShort
+          ? <div className="flex justify-between gap-3 py-1"><span className="text-[#8a8a8a]">부족한 빙옥</span><b className="font-extrabold text-[#e91e3f] tabular-nums">{(poPoint - (myPoint ?? 0)).toLocaleString()} 빙옥</b></div>
+          : after("결제 후 빙옥", myPoint ?? 0, Math.max(0, (myPoint ?? 0) - pointAll))}
+        {hasNormal && myXp != null && (
+          <div className="flex justify-between items-center gap-3 py-1">
+            <span className="inline-flex items-center gap-1 text-[#8a8a8a] shrink-0">
+              결제 후 레벨
+              <span tabIndex={0} className="co-hint text-[#a3a3a3]" aria-label="XP를 쓰면 레벨도 함께 내려갑니다">
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><circle cx="12" cy="12" r="9" /><path d="M12 11v5.5M12 7.6v.1" strokeLinecap="round" strokeWidth={2.4} /></svg>
+                <span>XP를 쓰면 레벨도 함께 내려갑니다</span>
+              </span>
+            </span>
+            <b className="font-extrabold tabular-nums">Lv.{getLevelByXp(myXp)}<i className="not-italic font-bold text-[#bdbdbd] mx-1.5">→</i><span className={levelDrop ? "text-[#e91e3f]" : ""}>Lv.{getLevelByXp(Math.max(0, myXp - (enoughXp ? chargedXp : 0)))}</span></b>
+          </div>
+        )}
+      </div>
+    </>
+  );
 
   return (
-    <div className="w-full flex-1 bg-white text-[#131313] min-h-screen">
-      <section className="max-w-5xl mx-auto px-6 pt-10 pb-20">
-        <BackLink href="/arctic" label="ARCTIC" className="mb-5" inline />
-        <h1 className="text-3xl md:text-4xl font-black tracking-tighter mb-10">결제</h1>
+    <div className="w-full flex-1 bg-[#f2f2f2] lg:bg-white text-[#131313] min-h-screen">
+      <BuyFxStyle />
+      <section className="max-w-5xl mx-auto px-3 md:px-6 pt-6 md:pt-9 pb-12 lg:pb-24">
+        <div className="px-2 md:px-0">
+          <BackLink href={from.href} label={from.label} className="mb-3" inline />
+          <h1 className="text-[28px] md:text-[32px] leading-9 md:leading-10 font-black tracking-tighter mb-4 md:mb-6">결제</h1>
+        </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* 좌 — 주문 상품 · 수령 정보 · 약관 */}
-          <div className="lg:col-span-2 space-y-6">
+        <div className="lg:flex lg:items-start">
+          {/* 왼쪽 — 고르는 곳 */}
+          <div className="lg:flex-1 lg:min-w-0">
             {/* 주문 상품 */}
-            <div className="bg-white rounded-2xl border border-[#ededed] overflow-hidden">
-              <div className="px-6 py-4 border-b border-[#ededed]">
-                <h2 className="text-sm font-black text-[#131313]">주문 상품 <span className="text-[#e91e3f]">{count}</span></h2>
-              </div>
-              <div className="divide-y divide-[#ededed]">
+            <div className={`${sec} lg:!pt-1 co-rise`} onAnimationEnd={endRise}>
+              <h2 className="text-[17px] font-black mb-1.5">주문 상품<span className="ml-1.5 text-[#e91e3f]">{count}</span></h2>
+              <div className="divide-y divide-[#f2f2f2]">
                 {rows.map((r) => {
                   // 📌 세트 한 줄 — 세트 이름 · 값(가진 구성만큼 깎은 값, 정가 취소선) + 아래에 구성 아이템(가진 것은 "보유 중 · 빠짐")
                   if (setRow && setView && r === setRow) {
                     const info = new Map<string, { name?: string; categoryLabel?: string; shortName?: string }>((Array.isArray(r.item.bundleItems) ? r.item.bundleItems : []).map((c: { itemId: string; name?: string; categoryLabel?: string; shortName?: string }) => [String(c.itemId), c]));
                     const list = Number(setView.quote.list) || 0;
                     return (
-                      <div key={r.itemId} className="px-6 py-4">
-                        <div className="flex gap-4 items-center">
+                      <div key={r.itemId} className="py-3">
+                        <div className="flex gap-3.5 items-center">
                           <div className="relative w-14 h-14 rounded-xl bg-[#f2f2f2] overflow-hidden shrink-0">
                             <CardArt it={r.item} iconSize={28} />
                           </div>
                           <div className="flex-1 min-w-0">
-                            <h3 className="text-sm font-bold text-[#131313] truncate">{itemShortName(r.item)}</h3>
-                            <p className="text-[10px] font-bold text-[#8a8a8a] mt-0.5 truncate">{categoryLabelOf(r.item)} · 아이템 {setView.comps.length}개</p>
+                            <h3 className="text-[15px] font-extrabold truncate">{itemShortName(r.item)}</h3>
+                            <p className="flex gap-2 text-[12px] font-bold text-[#8a8a8a] mt-0.5 truncate"><span>{categoryLabelOf(r.item)}</span><span>아이템 {setView.comps.length}개</span></p>
                           </div>
                           <div className="relative text-right shrink-0">
-                            <div className="text-sm font-black tabular-nums">{shownPrice(r.item, setPrice).toLocaleString()} {priceUnit(r.item)}</div>
+                            <div className="text-[16px] font-black tabular-nums">{shownPrice(r.item, setPrice).toLocaleString()}<small className="ml-0.5 text-[12px] font-extrabold text-[#8a8a8a]">{priceUnit(r.item)}</small></div>
                             {setPrice < list && (
                               <div className="absolute right-0 top-full whitespace-nowrap text-[10px] text-[#a3a3a3] line-through tabular-nums">{shownPrice(r.item, list).toLocaleString()} {priceUnit(r.item)}</div>
                             )}
                           </div>
                         </div>
-                        <ul className="mt-4 pl-[72px] space-y-1.5">
+                        <ul className="mt-3 pl-[70px] space-y-1.5">
                           {setView.comps.map((c, i) => {
                             const st = String(setView.states[i]?.state || "new");
-                            // 📌 구성 분류 · 짧은 이름 — API bundleItems[].categoryLabel · shortName(2026-10-17 — 옛 행은 이름 머리말 → 유형 이름). 아이템이 없는 구성은 분류 없이
                             const part = info.get(c.itemId);
                             const kind = part?.name ? categoryLabelOf(part) : "";
                             return (
                               <li key={c.itemId} className="flex items-baseline justify-between gap-3 text-[12px]">
-                                {/* 분류 · 짧은 이름 — 이름이 같은 구성도 갈리게(상세 구성 칸과 같은 문법) */}
                                 <span className={`min-w-0 truncate font-bold ${st === "owned" ? "text-[#a3a3a3]" : "text-[#5a5a5a]"}`}>
                                   {kind && <span className="text-[#a3a3a3]">{kind} · </span>}
                                   {(part ? itemShortName(part) : "") || "아이템"}{c.qty > 1 ? ` ×${c.qty}` : ""}
@@ -437,306 +639,191 @@ export default function CheckoutPage() {
                   // 연장 — 기간제를 가진 상품을 기간제로 산다. 새 만료 = 지금 가장 늦은 만료 + 고른 일수 (서버와 같은 계산)
                   const base = (r.days ?? 0) > 0 ? renewBaseOf(orders, r.item) : null;
                   return (
-                  <div key={r.itemId} className="px-6 py-4 flex gap-4 items-center">
-                    {/* 썸네일 — 상점 카드와 같은 그림(이미지 없으면 등록 색 + 아이콘) */}
-                    <div className="relative w-14 h-14 rounded-xl bg-[#f2f2f2] overflow-hidden shrink-0">
-                      <CardArt it={r.item} iconSize={28} />
+                    <div key={r.itemId} className="py-3 flex gap-3.5 items-center">
+                      <div className="relative w-14 h-14 rounded-xl bg-[#f2f2f2] overflow-hidden shrink-0">
+                        <CardArt it={r.item} iconSize={28} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <h3 className="text-[15px] font-extrabold truncate flex items-center gap-1.5">
+                          <span className="truncate">{itemShortName(r.item)}</span>
+                          {(r.days ?? 0) > 0 && <span className={`shrink-0 px-1.5 py-0.5 rounded ${base != null ? "bg-[#e91e3f]" : "bg-[#131313]"} text-white text-[10px] font-black`}>{durationLabel(r.days)}{base != null ? " 연장" : ""}</span>}
+                        </h3>
+                        <p className="flex gap-2 text-[12px] font-bold text-[#8a8a8a] mt-0.5 truncate">
+                          <span>{categoryLabelOf(r.item)}</span><span>{r.qty}개</span>
+                          {base != null && <span className="tabular-nums">{expiryLabel(base + (r.days ?? 0) * 86400000)}까지</span>}
+                        </p>
+                      </div>
+                      <div className="relative text-right shrink-0">
+                        <div className="text-[16px] font-black tabular-nums">{(shownPrice(r.item, salePrice(r.item, r.days)) * r.qty).toLocaleString()}<small className="ml-0.5 text-[12px] font-extrabold text-[#8a8a8a]">{priceUnit(r.item)}</small></div>
+                        {salePrice(r.item, r.days) < basePrice(r.item, r.days) && (
+                          <div className="absolute right-0 top-full whitespace-nowrap text-[10px] text-[#a3a3a3] line-through tabular-nums">{(shownPrice(r.item, basePrice(r.item, r.days)) * r.qty).toLocaleString()} {priceUnit(r.item)}</div>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <h3 className="text-sm font-bold text-[#131313] truncate flex items-center gap-1.5">
-                        {itemShortName(r.item)}
-                        {(r.days ?? 0) > 0 && <span className={`shrink-0 px-1.5 py-0.5 rounded ${base != null ? "bg-[#e91e3f]" : "bg-[#131313]"} text-white text-[10px] font-black`}>{durationLabel(r.days)}{base != null ? " 연장" : ""}</span>}
-                      </h3>
-                      <p className="text-[10px] font-bold text-[#8a8a8a] mt-0.5 truncate">
-                        {categoryLabelOf(r.item)} · 수량 {r.qty}{base != null && <> · <span className="tabular-nums">{expiryLabel(base + (r.days ?? 0) * 86400000)}까지</span></>}
-                      </p>
-                    </div>
-                    <div className="relative text-right shrink-0">
-                      {/* 고른 기간의 값 — 합계(subtotal · listTotal)와 같은 기준 */}
-                      {/* 빙옥 전용 상품은 빙옥으로 (카드 · 장바구니와 같은 올림) */}
-                      <div className="text-sm font-black tabular-nums">{(shownPrice(r.item, salePrice(r.item, r.days)) * r.qty).toLocaleString()} {priceUnit(r.item)}</div>
-                      {/* 📌 가격은 할인이 없을 때와 같은 자리(줄 가운데) — 취소선 정가는 그 아래로 늘어뜨려 줄마다 가격 높이가 같게 */}
-                      {salePrice(r.item, r.days) < basePrice(r.item, r.days) && (
-                        <div className="absolute right-0 top-full whitespace-nowrap text-[10px] text-[#a3a3a3] line-through tabular-nums">{(shownPrice(r.item, basePrice(r.item, r.days)) * r.qty).toLocaleString()} {priceUnit(r.item)}</div>
-                      )}
-                    </div>
-                  </div>
                   );
                 })}
               </div>
             </div>
 
-            {/* 수령 정보 */}
+            {/* 수령 정보 — 기프트카드가 있을 때만 */}
             {needsContact && (
-              <div className="bg-white rounded-2xl border border-[#ededed] p-6">
-                <h2 className="text-sm font-black text-[#131313] mb-1">수령 정보 <span className="text-[#d01634]">*</span></h2>
-                <p className="text-[11px] text-[#8a8a8a] mb-4">기프트카드가 포함되어 있습니다. 받으실 연락처를 입력해주세요.</p>
-                <textarea rows={3} value={contact} onChange={(e) => setContact(e.target.value)}
+              <div className={`${sec} co-rise mt-3 md:mt-4 lg:mt-0`} style={{ animationDelay: "60ms" }} onAnimationEnd={endRise}>
+                <div className="flex items-baseline justify-between mb-3">
+                  <h2 className="text-[17px] font-black">수령 정보 <span className="text-[#e91e3f]">*</span></h2>
+                  <span className="text-[12px] font-bold text-[#8a8a8a]">운영진만 확인합니다</span>
+                </div>
+                <textarea id="checkout-contact" rows={3} value={contact} onChange={(e) => setContact(e.target.value)}
                   placeholder="휴대폰 번호 또는 기프티콘 받을 정보를 입력해주세요."
-                  className="w-full bg-white border border-[#ededed] rounded-xl px-4 py-3 text-sm text-[#131313] outline-none focus:border-[#e91e3f] resize-none placeholder:text-[#a3a3a3]" />
-                <p className="text-[10px] text-[#a3a3a3] mt-2">운영진만 확인하며, 발송 목적으로만 사용됩니다.</p>
+                  className="w-full rounded-[14px] bg-[#f5f5f5] px-4 py-3 text-[14px] font-medium text-[#131313] outline-none resize-none placeholder:text-[#a3a3a3] focus:shadow-[inset_0_0_0_1.5px_#131313] transition-shadow" />
               </div>
             )}
 
-            {/* 약관 동의 */}
-            <div className="bg-white rounded-2xl border border-[#ededed] p-6">
-              <h2 className="text-sm font-black text-[#131313] mb-4">약관 동의</h2>
+            {/* 할인 — 쿠폰 한 칸 · 빙옥 한 칸(포인트처럼 입력 + 전액 사용). 머리 오른쪽에 깎인 합계 */}
+            {(!setRow || hasNormal) && (
+              <div className={`${sec} co-rise mt-3 md:mt-4 lg:mt-0`} style={{ animationDelay: "90ms" }} onAnimationEnd={endRise}>
+                <div className="flex items-baseline justify-between mb-3.5">
+                  <h2 className="text-[17px] font-black">할인</h2>
+                  {discountXp > 0 && <span className="text-[15px] font-black text-[#e91e3f] tabular-nums">−{discountXp.toLocaleString()} XP</span>}
+                </div>
 
-              <button type="button" onClick={() => setAgreeTerms(!agreeTerms)} className="w-full flex items-start gap-3 text-left mb-3">
-                <span className={checkbox(agreeTerms)}>
-                  {agreeTerms && <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" strokeWidth={3.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>}
-                </span>
-                <span className="text-[13px] text-[#5a5a5a] leading-relaxed">
-                  <span className="font-bold text-[#131313]">[필수]</span> 이용약관 및 개인정보 처리방침에 동의합니다.{" "}
-                  <Link href="/policy" target="_blank" className="text-[#e91e3f] underline underline-offset-2" onClick={(e) => e.stopPropagation()}>내용 보기</Link>
-                </span>
-              </button>
-
-              <button type="button" onClick={() => setAgreeFinal(!agreeFinal)} className="w-full flex items-start gap-3 text-left">
-                <span className={checkbox(agreeFinal)}>
-                  {agreeFinal && <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" strokeWidth={3.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>}
-                </span>
-                <span className="text-[13px] text-[#5a5a5a] leading-relaxed">
-                  <span className="font-bold text-[#131313]">[필수]</span> 결제 후에는 직접 취소할 수 없으며, XP·빙옥은 즉시 차감됨을 확인했습니다.{hasConsumable && " 사용한 소모품은 환불되지 않습니다."}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {/* 우 — 결제 요약 */}
-          <div className="lg:col-span-1">
-            <div className="bg-white rounded-2xl border border-[#ededed] p-6 lg:sticky lg:top-24">
-              <h2 className="text-sm font-black text-[#131313] mb-5">결제 정보</h2>
-
-              {/* 쿠폰 — 보유 쿠폰에서 고르거나 코드 입력 (선택). 세트 바로 구매는 쿠폰을 받지 않아 칸이 없다 */}
-              {!setRow && <div className="mb-5">
-                <label className="block text-[11px] font-bold text-[#5a5a5a] mb-2">쿠폰 <span className="text-[#a3a3a3] font-medium">(선택)</span></label>
-
-                {coupon ? (
-                  <div className="flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-[#e91e3f]/[0.07] border border-[#e91e3f]/25">
-                    <div className="min-w-0">
-                      <div className="text-[12px] font-black text-[#e91e3f] truncate">{coupon.name || "할인 쿠폰"}</div>
-                      <div className="text-[10px] font-bold text-[#8a8a8a]">
-                        {coupon.type === "percent" ? `${coupon.value}% 할인` : `${coupon.value.toLocaleString()} XP 할인`}{couponScopeTail(coupon)}
-                      </div>
-                      {couponIdle && <div className="text-[10px] font-bold text-[#d01634]">{plan.couponReject ? plan.couponReject.replace(/\.$/, "") : plan.couponScope === "xp" ? "XP로 결제할 때 적용됩니다" : "빙옥으로 결제할 때 적용됩니다"}</div>}
+                {/* 쿠폰 — 세트 바로 구매는 쿠폰을 받지 않아 칸이 없다. 팝업 없이 제자리: 쿠폰이 없으면 코드 입력 칸, 있으면 눌러서 아래로 펼침 */}
+                {!setRow && (
+                  <div>
+                    <div className="flex items-baseline justify-between mx-1 mb-2">
+                      <b className="text-[14px] font-extrabold">쿠폰</b>
+                      <span className="text-[12px] font-bold text-[#8a8a8a]">보유 {wallet.length}장</span>
                     </div>
-                    <button onClick={() => { setCoupon(null); setCouponInput(""); }} className="text-[11px] font-bold text-[#8a8a8a] hover:text-[#131313] shrink-0">해제</button>
-                  </div>
-                ) : (
-                  <>
-                    {/* 보유 쿠폰 — 항상 보이는 진입 버튼 */}
-                    <button
-                      onClick={() => { if (!showCouponPicker) setPendingCouponId(wallet.find((w: any) => w.code === coupon?.code)?.id ?? null); setShowCouponPicker(!showCouponPicker); }}
-                      disabled={wallet.length === 0}
-                      className={`w-full flex items-center justify-between gap-2 px-4 py-3 mb-2 rounded-xl border text-left transition-colors ${
-                        wallet.length === 0
-                          ? "border-[#ededed] bg-[#f2f2f2] cursor-not-allowed"
-                          : "border-[#ededed] bg-white hover:border-[#a3a3a3]"
-                      }`}
-                    >
-                      <span className="min-w-0">
-                        <span className="block text-[12px] font-bold text-[#131313]">
-                          보유 쿠폰에서 선택
-                          {wallet.length > 0 && (
-                            <span className="ml-1.5 text-[#e91e3f]">{wallet.filter((w) => w.usable).length}장</span>
-                          )}
-                        </span>
-                        <span className="block text-[10px] text-[#8a8a8a] mt-0.5">
-                          {wallet.length === 0 ? "보유한 쿠폰이 없습니다" : "받아둔 쿠폰을 골라 적용합니다"}
-                        </span>
-                      </span>
-                      {wallet.length > 0 && (
-                        <svg className={`w-3.5 h-3.5 text-[#a3a3a3] shrink-0 transition-transform ${showCouponPicker ? "rotate-180" : ""}`}
-                          fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
-                        </svg>
-                      )}
-                    </button>
-
-                    {/* 보유 쿠폰 목록 — 하나만 고른 뒤 '적용'을 눌러야 반영된다 */}
-                    {showCouponPicker && wallet.length > 0 && (
-                      <div className="mb-2 rounded-xl border border-[#ededed] overflow-hidden">
-                        <div className="divide-y divide-[#ededed] max-h-56 overflow-y-auto">
-                          {wallet.map((w) => {
-                            const picked = pendingCouponId === w.id;
-                            return (
-                              <button key={w.id} onClick={() => w.usable && setPendingCouponId(w.id)} disabled={!w.usable}
-                                className={`w-full text-left px-4 py-3 flex items-center gap-3 transition-colors ${picked ? "bg-[#e91e3f]/[0.06]" : w.usable ? "hover:bg-[#f2f2f2]" : "opacity-50 cursor-not-allowed"}`}>
-                                {/* 선택 표시 — 하나만 고를 수 있다 */}
-                                <span className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${picked ? "border-[#e91e3f]" : "border-[#ededed]"}`}>
-                                  {picked && <span className="w-2 h-2 rounded-full bg-[#e91e3f]"></span>}
-                                </span>
-
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className={`text-[12px] font-bold truncate ${picked ? "text-[#e91e3f]" : "text-[#131313]"}`}>{w.name}</span>
-                                    {w.usable && (() => {
-                                      const wp = walletDisc(w);
-                                      return <span className="text-[12px] font-black text-[#e91e3f] tabular-nums shrink-0">-{wp.couponScope === "point" ? `${(wp.discount / POINT_RATE).toLocaleString()} 빙옥` : wp.discount.toLocaleString()}</span>;
-                                    })()}
-                                  </div>
-                                  <div className="text-[10px] text-[#8a8a8a] mt-0.5 break-keep">
-                                    {w.usable
-                                      ? `${w.type === "percent" ? `${w.value}% 할인` : `${w.value.toLocaleString()} XP 할인`}${couponScopeTail(w)}`
-                                      : w.reason}
-                                  </div>
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        <div className="px-4 py-3 border-t border-[#ededed] bg-[#faf9f7] flex items-center justify-between gap-3">
-                          <span className="text-[10px] text-[#8a8a8a] break-keep">쿠폰은 한 장만 사용할 수 있습니다.</span>
-                          <button onClick={applyPendingCoupon} disabled={!pendingCouponId}
-                            className="px-4 py-2 rounded-full bg-[#e91e3f] hover:bg-[#d01634] disabled:opacity-40 disabled:cursor-not-allowed text-white text-[12px] font-bold transition-colors shrink-0">
-                            적용
+                    {wallet.length === 0 && !coupon ? (
+                      codeRow(false)
+                    ) : (
+                      <div className="rounded-[14px] bg-[#f5f5f5]">
+                        {coupon ? (
+                          <div className="h-[58px] flex items-center gap-2 pl-[18px] pr-2">
+                            <button type="button" onClick={toggleCoupons} aria-expanded={showCouponPicker} className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left">
+                              <span className="min-w-0">
+                                <b className="block text-[15px] font-extrabold truncate">{coupon.name || "할인 쿠폰"}</b>
+                                <small className="block text-[12px] font-bold text-[#8a8a8a] truncate">
+                                  {coupon.type === "percent" ? `${coupon.value}% 할인` : `${Number(coupon.value).toLocaleString()} XP 할인`}{couponScopeTail(coupon)}
+                                </small>
+                              </span>
+                            </button>
+                            {couponDiscount > 0 && <span className="shrink-0 text-[15px] font-black text-[#e91e3f] tabular-nums">{couponText}</span>}
+                            <button type="button" aria-label="쿠폰 빼기" onClick={() => { setCoupon(null); setCouponInput(""); toast("쿠폰 적용을 해제했습니다", "info"); }}
+                              className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-[#8a8a8a] hover:bg-[#e8e8e8] hover:text-[#131313] transition-colors">
+                              {xIcon}
+                            </button>
+                          </div>
+                        ) : (
+                          <button type="button" onClick={toggleCoupons} aria-expanded={showCouponPicker}
+                            className="w-full h-[58px] rounded-[14px] hover:bg-[#efefef] flex items-center gap-2 pl-[18px] pr-3 text-left transition-colors">
+                            <span className="flex-1 min-w-0 text-[15px] font-bold text-[#8a8a8a] truncate">
+                              {usableCoupons > 0 ? <>사용 가능한 쿠폰 <b className="font-extrabold text-[#131313]">{usableCoupons}장</b></> : "쿠폰 코드 입력"}
+                            </span>
+                            {chevronDown}
                           </button>
-                        </div>
+                        )}
+                        {showCouponPicker && (
+                          <div className="co-exp">
+                            <div>
+                              {wallet.length > 0 && (
+                                <div className="border-t border-[#ebebeb] py-1">
+                                  {wallet.map((w: any) => {
+                                    const on = coupon?.code === w.code;
+                                    const wp = w.usable ? walletDisc(w) : null;
+                                    return (
+                                      <button key={w.id} type="button" disabled={!w.usable} onClick={() => (on ? setShowCouponPicker(false) : pickCoupon(w))}
+                                        className={`w-full flex items-center gap-3 px-[18px] py-2.5 text-left transition-colors ${w.usable ? "hover:bg-[#ededed]" : "opacity-45 cursor-not-allowed"}`}>
+                                        <span className="flex-1 min-w-0">
+                                          <b className={`block text-[13px] font-extrabold truncate ${on ? "text-[#e91e3f]" : ""}`}>{w.name}</b>
+                                          <small className="block text-[11px] font-bold text-[#8a8a8a] mt-0.5 break-keep">
+                                            {w.usable ? `${w.type === "percent" ? `${w.value}% 할인` : `${Number(w.value).toLocaleString()} XP 할인`}${couponScopeTail(w)}` : w.reason}
+                                          </small>
+                                        </span>
+                                        {wp && <span className="shrink-0 text-[13px] font-black text-[#e91e3f] tabular-nums">−{wp.couponScope === "point" ? `${(wp.discount / POINT_RATE).toLocaleString()} 빙옥` : `${wp.discount.toLocaleString()} XP`}</span>}
+                                        {on && (
+                                          <svg className="w-4 h-4 shrink-0 text-[#e91e3f]" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                              <div className={`px-2.5 pb-2.5 ${wallet.length > 0 ? "pt-1" : "pt-0 border-t border-[#ebebeb]"}`}>
+                                {wallet.length === 0 && <div className="h-2.5" />}
+                                {codeRow(true)}
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
+                    {couponIdle && (
+                      <p className="mt-2 mx-1 text-[12px] font-bold text-[#d01634]">{plan.couponReject ? plan.couponReject.replace(/\.$/, "") : plan.couponScope === "xp" ? "XP로 결제할 때 적용됩니다" : "빙옥으로 결제할 때 적용됩니다"}</p>
+                    )}
+                    {couponMsg && !showCouponPicker && !(wallet.length === 0 && !coupon) && <p className={`mt-2 mx-1 text-[12px] font-bold ${couponMsgOk ? "text-[#3f7a35]" : "text-[#d01634]"}`}>{couponMsg}</p>}
+                  </div>
+                )}
 
-                    {/* 코드 직접 입력 */}
-                    <div className="flex items-center gap-2 my-2">
-                      <span className="flex-1 h-px bg-[#ededed]"></span>
-                      <span className="text-[10px] font-bold text-[#a3a3a3]">또는 코드 입력</span>
-                      <span className="flex-1 h-px bg-[#ededed]"></span>
+                {/* 📌 빙옥 — 포인트처럼(운영자 11/14 "빙옥은 포인트 개념"): 쓸 만큼 입력 + 전액 사용. 나머지는 XP 로. 빙옥 전용 상품만 있으면 고를 게 없어 감춘다 */}
+                {hasNormal && (
+                  <div className={setRow ? "" : "mt-[18px]"}>
+                    <div className="flex items-baseline justify-between mx-1 mb-2">
+                      <label htmlFor="checkout-point" className="text-[14px] font-extrabold">빙옥</label>
+                      <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums">보유 {(myPoint ?? 0).toLocaleString()}</span>
                     </div>
-                    <div className="flex gap-2">
-                      <input type="text" value={couponInput} onChange={(e) => setCouponInput(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === "Enter") applyCoupon(); }}
-                        placeholder="쿠폰 코드 입력"
-                        className="flex-1 min-w-0 bg-white border border-[#ededed] rounded-lg px-3 py-2.5 text-[13px] text-[#131313] outline-none focus:border-[#e91e3f] uppercase placeholder:normal-case placeholder:text-[#a3a3a3]" />
-                      <button onClick={applyCoupon} disabled={isCheckingCoupon || !couponInput.trim()}
-                        className="px-4 py-2.5 rounded-lg bg-[#131313] text-white text-[12px] font-bold hover:bg-black disabled:opacity-40 transition-colors shrink-0">
-                        {isCheckingCoupon ? "확인" : "적용"}
+                    <div onMouseDown={(e) => { const t = e.target as HTMLElement; if (t === pointRef.current || t.closest("button")) return; e.preventDefault(); focusPoint(); }}
+                      className={`h-[58px] rounded-[14px] bg-[#f5f5f5] flex items-center gap-2 pl-[18px] pr-2.5 cursor-text transition-shadow focus-within:shadow-[inset_0_0_0_1.5px_#131313] ${maxPoint === 0 ? "opacity-60" : ""}`}>
+                      <input id="checkout-point" ref={pointRef} type="text" inputMode="numeric" autoComplete="off"
+                        value={usePoint ? String(usePoint) : ""} placeholder="0"
+                        onChange={(e) => inputPoint(e.target.value)} disabled={maxPoint === 0}
+                        className="flex-1 min-w-0 bg-transparent text-right text-[19px] font-black tabular-nums outline-none placeholder:text-[#bdbdbd] disabled:cursor-not-allowed" />
+                      <span className="text-[14px] font-bold text-[#8a8a8a] mr-1">빙옥</span>
+                      <button type="button" disabled={maxPoint === 0}
+                        onClick={() => {
+                          setPointUse(maxPoint > 0 && usePoint === maxPoint ? 0 : maxPoint);
+                          if (window.matchMedia?.("(pointer: fine)").matches) requestAnimationFrame(focusPoint);
+                        }}
+                        className={`co-press shrink-0 h-[38px] px-3.5 rounded-[10px] text-[13px] font-extrabold transition-colors disabled:cursor-not-allowed ${
+                          maxPoint > 0 && usePoint === maxPoint ? "bg-[#131313] text-white" : "bg-white text-[#131313] shadow-[inset_0_0_0_1px_#e0e0e0] hover:shadow-[inset_0_0_0_1px_#131313]"
+                        }`}>
+                        전액 사용
                       </button>
                     </div>
-                  </>
-                )}
-                {couponMsg && <p className={`mt-2 text-[11px] font-bold ${couponMsgOk ? "text-[#3f7a35]" : "text-[#d01634]"}`}>{couponMsg}</p>}
-              </div>}
-
-              {/* 📌 빙옥 사용 — 원하는 만큼 쓰고 나머지는 XP 로. 바로 구매 창(ArcticShopBody)과 같은 모양.
-                     빙옥 전용 상품만 있으면 고를 게 없어 감춘다 */}
-              {hasNormal && <div className="mb-5">
-                <div className="flex items-center gap-2">
-                  <label htmlFor="checkout-point" className="shrink-0 text-[11px] font-bold text-[#5a5a5a]">빙옥 사용</label>
-                  <input id="checkout-point" type="text" inputMode="numeric" autoComplete="off"
-                    value={usePoint ? String(usePoint) : ""} placeholder="0"
-                    onChange={(e) => inputPoint(e.target.value)} disabled={maxPoint === 0}
-                    className="min-w-0 flex-1 max-w-[88px] min-h-9 px-3 py-1.5 rounded-lg border border-[#a3a3a3] bg-white text-[14px] text-right text-[#131313] tabular-nums outline-none transition-colors placeholder:text-[#a3a3a3] focus:border-[#131313] focus:ring-2 focus:ring-[#131313]/10 disabled:bg-[#f2f2f2] disabled:text-[#8a8a8a] disabled:border-[#e0e0e0]" />
-                  <button type="button" onClick={() => setPointUse(maxPoint > 0 && usePoint === maxPoint ? 0 : maxPoint)} disabled={maxPoint === 0}
-                    className={`shrink-0 px-2.5 py-1 rounded-full border text-[11px] font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-                      maxPoint > 0 && usePoint === maxPoint ? "bg-[#131313] border-[#131313] text-white" : "bg-white border-[#a3a3a3] text-[#131313] hover:border-[#131313]"
-                    }`}>
-                    전액 사용
-                  </button>
-                  <span className="ml-auto shrink-0 text-[11px] text-[#8a8a8a] tabular-nums">보유 {(myPoint ?? 0).toLocaleString()}</span>
-                </div>
-                <p className="mt-1.5 text-[10px] text-[#8a8a8a]">1 빙옥 = {POINT_RATE.toLocaleString()} XP</p>
-              </div>}
-
-              {/* ① 얼마를 내나 — 금액에서 할인 · 빙옥을 빼 결제 XP 까지. 숫자마다 단위를 붙인다.
-                     빙옥 전용 상품은 따로 한 줄(빙옥) — 쿠폰 할인도 XP 몫 · 빙옥 몫으로 나눠 적는다 */}
-              <div className="space-y-2.5 text-[13px]">
-                {hasNormal && (
-                  <div className="flex justify-between"><span className="text-[#5a5a5a]">상품 금액 · {hasPO ? normalRows.reduce((n, r) => n + r.qty, 0) : count}개</span><span className="font-bold tabular-nums">{listTotal.toLocaleString()} XP</span></div>
-                )}
-                {itemDiscount > 0 && (
-                  <div className="flex justify-between"><span className="text-[#5a5a5a]">상품 할인</span><span className="font-bold text-[#d01634] tabular-nums">-{itemDiscount.toLocaleString()} XP</span></div>
-                )}
-                {/* 세트 — 이미 가진 구성만큼 깎은 값 */}
-                {setOwnedCut > 0 && (
-                  <div className="flex justify-between"><span className="text-[#5a5a5a]">보유 제외</span><span className="font-bold text-[#d01634] tabular-nums">-{setOwnedCut.toLocaleString()} XP</span></div>
-                )}
-                {hasPO && (
-                  <div className="flex justify-between"><span className="text-[#5a5a5a]">빙옥 전용 · {poRows.reduce((n, r) => n + r.qty, 0)}개</span><span className="font-bold tabular-nums">{plan.pointOnlyListPoint.toLocaleString()} 빙옥</span></div>
-                )}
-                {couponDiscount > 0 && (
-                  <div className="flex justify-between gap-3">
-                    <span className="shrink-0 text-[#5a5a5a]">쿠폰 할인</span>
-                    <span className="text-right font-bold text-[#d01634] tabular-nums">
-                      {/* 빙옥 전용만 담았으면 0 이어도 빙옥으로 (끝전 올림에 묻힌 작은 쿠폰) */}
-                      {plan.couponScope === "xp"
-                        ? `-${plan.discount.toLocaleString()} XP`
-                        : plan.couponScope === "point"
-                          ? `-${(plan.discount / POINT_RATE).toLocaleString()} 빙옥`
-                          : [hasNormal && (couponXp > 0 || couponPoint <= 0) ? `-${couponXp.toLocaleString()} XP` : "", couponPoint > 0 || !hasNormal ? `-${couponPoint.toLocaleString()} 빙옥` : ""].filter(Boolean).join(" · ")}
-                    </span>
-                  </div>
-                )}
-                {usePoint > 0 && (
-                  <div className="flex justify-between gap-3">
-                    <span className="shrink-0 text-[#5a5a5a]">빙옥 사용</span>
-                    <span className="text-right font-bold text-[#d01634] tabular-nums">-{usePoint.toLocaleString()} 빙옥 <span className="text-[11px] font-medium text-[#8a8a8a]">(−{(usePoint * POINT_RATE).toLocaleString()} XP)</span></span>
                   </div>
                 )}
               </div>
-              <div className="mt-4 pt-4 border-t border-[#ededed] space-y-1.5">
-                {hasNormal && (
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-sm font-bold text-[#131313]">결제 XP</span>
-                    <span className="text-xl font-black tabular-nums text-[#131313]">{chargedXp.toLocaleString()}<span className="ml-1 text-[12px] font-bold text-[#5a5a5a]">XP</span></span>
-                  </div>
-                )}
-                {/* 빙옥 전용 몫 + 일반 줄에 고른 빙옥 — 빙옥에서 빠지는 전부 */}
-                {hasPO && (
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-sm font-bold text-[#131313]">결제 빙옥</span>
-                    <span className="text-xl font-black tabular-nums text-[#131313]">{pointAll.toLocaleString()}<span className="ml-1 text-[12px] font-bold text-[#5a5a5a]">빙옥</span></span>
-                  </div>
-                )}
+            )}
+          </div>
+
+          {/* 오른쪽 — 결제 금액(PC 는 따라 내려온다) */}
+          <div className="mt-3 md:mt-4 lg:mt-0 lg:ml-5 lg:w-[384px] lg:shrink-0 lg:sticky lg:top-24">
+            <div className={`${box} co-rise`} style={{ animationDelay: "160ms" }} onAnimationEnd={endRise}>
+              {receipt}
+              <div className="hidden lg:block">
+                {fail && <div className="mt-5 -mb-2.5"><FailBanner key={fail.key} msg={fail.msg} onClose={() => setFail(null)} /></div>}
+                {agreeBlock(false)}
+                {payArea}
               </div>
-
-              {/* ② 내 잔액이 어떻게 되나 — XP 는 쓰면 레벨도 내려가므로 레벨이 바뀌면 함께 보여 준다 */}
-              <div className="mt-4 mb-6 bg-[#f2f2f2] px-4 py-3.5 space-y-2 text-[13px]">
-                {hasNormal && <div className="flex justify-between"><span className="text-[#5a5a5a]">보유 XP</span><span className="font-bold tabular-nums">{(myXp ?? 0).toLocaleString()} XP</span></div>}
-                {hasNormal && (myXp != null && myXp >= chargedXp ? (
-                  <div className="flex justify-between"><span className="text-[#5a5a5a]">결제 후 XP</span><span className="font-black tabular-nums">{((myXp ?? 0) - chargedXp).toLocaleString()} XP</span></div>
-                ) : (
-                  <div className="flex justify-between"><span className="text-[#5a5a5a]">부족한 XP</span><span className="font-black text-[#d01634] tabular-nums">{(chargedXp - (myXp ?? 0)).toLocaleString()} XP</span></div>
-                ))}
-                {hasPO && <div className="flex justify-between"><span className="text-[#5a5a5a]">보유 빙옥</span><span className="font-bold tabular-nums">{(myPoint ?? 0).toLocaleString()} 빙옥</span></div>}
-                {pointShort ? (
-                  <div className="flex justify-between"><span className="text-[#5a5a5a]">부족한 빙옥</span><span className="font-black text-[#d01634] tabular-nums">{(poPoint - (myPoint ?? 0)).toLocaleString()} 빙옥</span></div>
-                ) : (
-                  <div className="flex justify-between"><span className="text-[#5a5a5a]">결제 후 빙옥</span><span className="font-black tabular-nums">{Math.max(0, (myPoint ?? 0) - pointAll).toLocaleString()} 빙옥</span></div>
-                )}
-                {enoughXp && myXp != null && getLevelByXp(myXp - chargedXp) < getLevelByXp(myXp) && (
-                  <div className="flex justify-between"><span className="text-[#5a5a5a]">결제 후 레벨</span><span className="font-bold tabular-nums">Lv.{getLevelByXp(myXp)} → <b className="font-black text-[#d01634]">Lv.{getLevelByXp(myXp - chargedXp)}</b></span></div>
-                )}
-              </div>
-
-              <button onClick={pay} disabled={!canPay}
-                className={`w-full py-4 font-bold rounded-xl transition-colors ${
-                  canPay ? "bg-[#e91e3f] text-white hover:bg-[#d01634]" : "bg-[#f2f2f2] text-[#a3a3a3] cursor-not-allowed"
-                }`}>
-                {isPaying ? "결제 중..."
-                  : setAll ? "보유 중"
-                  : pointShort ? "빙옥이 부족합니다"
-                  : !enoughXp ? "XP가 부족합니다"
-                  : pointAll === 0 && hasNormal ? `${chargedXp.toLocaleString()} XP 결제하기`
-                  : chargedXp === 0 ? `${pointAll.toLocaleString()} 빙옥 결제하기`
-                  : "결제하기"}
-              </button>
-
-              {!canPay && enoughXp && !isPaying && !setAll && (
-                <p className="mt-3 text-center text-[11px] text-[#8a8a8a]">
-                  {needsContact && !contact.trim() ? "수령 정보를 입력해주세요" : "필수 약관에 동의해주세요"}
-                </p>
-              )}
-
-              <p className="mt-4 text-[10px] text-[#a3a3a3] leading-relaxed break-keep">
-                역할 상품은 결제 후 30초 이내에 봇이 자동 지급합니다. 기프트카드는 운영진 확인 후 순차 발송됩니다.
-              </p>
+              {noteEl}
             </div>
           </div>
         </div>
       </section>
-      <ArcticFooter />
-      <ArcticDock />
+
+      {/* 폰 결제 띠 — 전체 동의 + 결제 단추가 늘 손 닿는 곳에. 실패 배너도 여기(단추 바로 위) */}
+      <div className="lg:hidden fixed inset-x-0 bottom-0 z-[90] bg-white text-[#131313] rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 pb-[calc(14px+env(safe-area-inset-bottom))]">
+        {fail && <FailBanner key={fail.key} msg={fail.msg} onClose={() => setFail(null)} />}
+        {agreeBlock(true)}
+        {payArea}
+      </div>
+
+      {/* 📌 2026-11-15 운영자 "모바일에서는 결제시 해당 부분(푸터) 안 보이게" — 결제 띠가 붙는 폭(lg 아래)에선 푸터를 빼고, 결제 띠 높이(≈140px)만큼만 아래 자리를 남긴다(본문 pb-12 + 104px = 마지막 카드가 띠 위 12px) */}
+      <div className="hidden lg:block"><ArcticFooter /></div>
+      <div aria-hidden className="lg:hidden h-[calc(104px+env(safe-area-inset-bottom))]" />
+
+      {/* 결제 완료 — 상점으로 · 인벤토리 보기(그 자리 팝업) */}
+      {done && <DoneModal snap={done} onShop={() => router.push("/arctic")} onInventory={() => setInvOpen(true)} />}
+      <InventoryPopup open={invOpen} onClose={() => setInvOpen(false)} />
     </div>
   );
 }

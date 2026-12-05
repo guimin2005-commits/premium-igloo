@@ -5,7 +5,7 @@ import { Sk, SkWrap, CardSk } from "./Sk";
 import { HomePageSk, HomeBannerSk } from "./Home";
 
 // 📌 상점(ArcticShopBody) 로딩 뼈대 — 로그인한 화면 값 그대로:
-//    스토어 줄(PC 두 줄 h-[60px] 검색 · 재화 188 · 도구 세 칸 + h-[46px] 유형 탭 / 폰 한 줄 h-[56px] 탭 · 카테고리 84 · 인벤토리),
+//    스토어 줄(PC 두 줄 h-[60px] 재화 188(왼쪽) · 검색 · 도구 세 칸 + h-[46px] 유형 탭 / 폰 한 줄 h-[56px] 탭 · 카테고리 84 · 인벤토리),
 //    필터 줄(ShopFilterBar — h-8 칩 · 개수 · 정렬 84 · pb-4 md:pb-5 밑줄), 상품 격자(폰 2 · sm 3 · lg 4 · xl 5 · 같은 간격).
 //    📌 홈 · 시즌 · 테마 탭은 맨 위가 배너라 스토어 줄만 그린다(그 아래는 다 불러오면 채워진다 — 필터 줄 · 격자를 그려 두면 배너에 밀려 튄다)
 
@@ -29,18 +29,31 @@ export function ShopGridSk({ n = 10, from = 0 }: { n?: number; from?: number }) 
 
 // ── 스토어 줄 — 전역 상단 바 바로 아래(ArcticShopBody 스토어 줄과 같은 틀). back: 폰 줄 맨 앞 「‹ 들어온 곳」
 function StoreBarSk({ back }: { back: boolean }) {
-  // 좌우 칸 최소 폭 = 오른쪽 도구 폭(로그인 기준) — 검색창이 정가운데
-  const side = "min-w-[124px] xl:min-w-[337px]";
+  // 좌우 칸 최소 폭(로그인 기준) — 📌 2026-11-14 상단 다듬기: 재화는 왼쪽 칸(xl 188), 오른쪽은 아이콘 셋(124). 같은 최소 폭이라 검색창이 정가운데
+  const side = "min-w-[168px] xl:min-w-[188px]"; // 📌 2026-11-15 md~xl 은 오른쪽에 지갑 아이콘 하나 더(4개)
   return (
     <div className="relative w-full bg-white border-b border-[#ededed]">
-      {/* ① PC — 검색 · 재화 · 도구 */}
+      {/* ① PC — 재화 · 검색(연회색 채운 칸 h-11) · 도구 */}
       <div className="hidden md:flex max-w-7xl mx-auto px-6 h-[60px] items-center">
-        <div aria-hidden className={`flex-1 basis-0 ${side}`} />
-        <div className="relative basis-[560px] min-w-0"><Sk i={0} className="h-10 rounded-full" /></div>
+        <div className={`flex-1 basis-0 ${side} flex items-center`}>
+          {/* 재화 — 📌 2026-11-15 라벨 위(11px · 줄 14px) · 숫자 아래(16px · 줄 20px) 두 칸 + 사이 세로 선(mx-4 · h-7). 로그인 여부를 모르는 때라 라벨도 막대 */}
+          <span className="hidden xl:flex w-[188px] shrink-0 items-center">
+            {[[40, 74], [22, 30]].map(([lw, nw], k) => (
+              <span key={k} className="flex items-center">
+                {k > 0 && <span aria-hidden className="mx-4 w-px h-7 bg-[#ededed]" />}
+                <span className={`flex flex-col ${k === 0 ? "min-w-[84px]" : ""}`}>
+                  <span className="h-[14px] flex items-center"><Sk i={0} className="h-[9px] rounded-sm !bg-black/[0.04]" style={{ width: lw }} /></span>
+                  <span className="h-5 flex items-center"><Sk i={0} className="h-3.5 rounded-sm" style={{ width: nw }} /></span>
+                </span>
+              </span>
+            ))}
+            {/* 📌 2026-11-15 지갑 여는 ⌄ 자리(ml-2 · 12px) — 다 불러온 잔액 칸 끝과 같은 자리 */}
+            <span className="ml-2 w-3 h-3 flex items-center justify-center"><Sk i={0} className="w-2.5 h-1.5 rounded-sm !bg-black/[0.04]" /></span>
+          </span>
+        </div>
+        <div className="relative basis-[560px] min-w-0"><Sk i={0} className="h-11 rounded-full" /></div>
         <div className={`flex-1 basis-0 ${side} flex items-center justify-end`}>
-          <span className="hidden xl:flex w-[188px] shrink-0 justify-end items-center gap-3"><Sk i={0} className="h-3 w-16 rounded-sm" /><Sk i={0} className="h-3 w-12 rounded-sm" /></span>
-          <span aria-hidden className="hidden xl:block shrink-0 w-px h-4 mx-3 bg-[#e0e0e0]" />
-          <div className="flex items-center gap-2 shrink-0"><IconSk /><IconSk /><IconSk /></div>
+          <div className="flex items-center gap-2 shrink-0"><span className="xl:hidden"><IconSk /></span><IconSk /><IconSk /><IconSk /></div>
         </div>
       </div>
       {/* ② PC — 유형 탭(가운데) */}
@@ -66,7 +79,7 @@ function StoreBarSk({ back }: { back: boolean }) {
         </div>
         <span aria-hidden className="shrink-0 w-px h-4 bg-[#e0e0e0]" />
         <span className="shrink-0 w-[84px] h-full flex items-center"><Sk i={0} className="h-[13px] w-[70px] rounded" /></span>
-        <div className="ml-auto shrink-0"><IconSk /></div>
+        <div className="ml-auto shrink-0 flex items-center gap-0.5"><IconSk /><IconSk /></div>
       </div>
     </div>
   );

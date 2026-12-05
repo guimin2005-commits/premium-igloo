@@ -3,6 +3,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ICON_PATHS } from "../components/Icons";
 import type { PriceBucket } from "./priceBuckets";
+import { Sk } from "./skeletons/Sk";
+import { usePresence, OUT_DOWN } from "../components/usePresence";
 
 // 📌 상점 목록 필터 줄 — 일반 탭 · 시즌 탭이 같은 한 벌 (국내 쇼핑몰식 한 줄 바).
 //    PC: 왼쪽 토글 칩(재고 있음 · 구매 가능) + "가격 ▾" 칩(누르면 구간 목록), 오른쪽 개수 · 정렬.
@@ -128,7 +130,8 @@ export default function ShopFilterBar({
   onChange: (next: ShopFilterValue) => void;
   /** 구매 가능 칩 — 로그인했을 때만 */
   showAfford: boolean;
-  count: number;
+  /** 상품 수 — 목록을 받는 중이면 null(「0개」 대신 뼈대, 가격 칩 자리도 뼈대) */
+  count: number | null;
   sort: string;
   sorts: { v: string; l: string }[];
   onSort: (v: string) => void;
@@ -143,6 +146,8 @@ export default function ShopFilterBar({
 
   // 폰 시트 — 고르는 동안은 초안, [적용] 에서 한 번에 건다
   const [sheet, setSheet] = useState(false);
+  // 📌 2026-11-14 닫힐 때도 움직이게 — 꺼져도 잠깐 그려 두고 시트는 아래로 내려가며, 바탕은 흐려지며 빠진다(../components/usePresence)
+  const sheetFx = usePresence(sheet, 220);
   const [draft, setDraft] = useState<ShopFilterValue>(EMPTY);
   const sheetBtnRef = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -203,6 +208,8 @@ export default function ShopFilterBar({
           {showAfford && (
             <ToggleChip on={value.afford} onClick={() => onChange({ ...value, afford: !value.afford })}>구매 가능</ToggleChip>
           )}
+          {/* 📌 2026-11-14 목록을 받는 동안 가격 칩 자리 — 구간은 상품 가격으로 만들어 그 전엔 없다가 다 불러온 뒤 툭 끼어들었다 */}
+          {count == null && <Sk className="h-8 w-[70px] rounded-full" />}
           {buckets.length > 0 && (
             // 📌 가격 칩은 고르기 전 · 후 같은 버튼 하나(글자만 바뀐다) — 고른 뒤 × 만 옆에 붙는다.
             //    버튼이 바뀌어 사라지면 고르는 순간 포커스가 body 로 떨어진다
@@ -237,7 +244,9 @@ export default function ShopFilterBar({
 
         {/* 개수 · 정렬 — 오른쪽 끝에 붙고 정렬 버튼은 폭 고정 */}
         <div className="ml-auto shrink-0 flex items-center gap-2">
-          <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums whitespace-nowrap">{count.toLocaleString()}개</span>
+          {count == null
+            ? <Sk className="h-3 w-7 rounded-sm" />
+            : <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums whitespace-nowrap">{count.toLocaleString()}개</span>}
           <div ref={sortWrapRef} className="relative" onKeyDown={sortKeyDown} onBlur={sortBlur}>
             <button ref={sortBtnRef} type="button" onClick={() => setSortOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={sortOpen}
               className={`h-8 w-[84px] flex items-center justify-end gap-1 text-[13px] font-bold text-[#131313] whitespace-nowrap rounded-full ${FOCUS}`}>
@@ -256,11 +265,12 @@ export default function ShopFilterBar({
       </div>
 
       {/* 폰 — 아래에서 올라오는 필터 시트 (화면 이동 없이 그 자리에서) */}
-      {sheet && (
-        <div className="md:hidden fixed inset-0 z-[145] flex items-end bg-black/40" onClick={() => setSheet(false)}>
+      {sheetFx.shown && (
+        // 바탕은 색만 빠진다(통째로 흐리면 내려가는 시트까지 같이 사라져 보였다)
+        <div className={`md:hidden fixed inset-0 z-[145] flex items-end transition-colors duration-200 motion-reduce:transition-none ${sheetFx.leaving ? "bg-black/0 pointer-events-none" : "bg-black/40"}`} onClick={() => setSheet(false)}>
           <div ref={sheetRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="필터" onClick={(e) => e.stopPropagation()}
             className="w-full max-h-[85dvh] flex flex-col rounded-t-2xl bg-white text-[#131313] pb-[env(safe-area-inset-bottom)] outline-none"
-            style={{ animation: "filterSheetUp 0.3s cubic-bezier(0.16,1,0.3,1)" }}>
+            style={{ animation: sheetFx.leaving ? OUT_DOWN : "filterSheetUp 0.3s cubic-bezier(0.16,1,0.3,1)" }}>
             <div className="shrink-0 h-14 pl-5 pr-3 flex items-center justify-between border-b border-[#ededed]">
               <h2 className="text-[16px] font-black">필터</h2>
               <button type="button" onClick={() => setSheet(false)} aria-label="닫기"

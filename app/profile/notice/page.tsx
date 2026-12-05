@@ -11,6 +11,37 @@ import { ICON_PATHS } from "../../components/Icons";
 import { agoLabel } from "@/lib/ago";
 import { replaceItemTags } from "@/lib/itemTag";
 import { INBOX_CATS, inboxRowOf, answerRowOf } from "@/lib/inboxKinds";
+import { Sk, SkWrap } from "../../arctic/skeletons/Sk";
+import { toast } from "../../components/Toast";
+import { playTone } from "@/lib/sfx";
+
+// 📌 2026-11-14 로딩 뼈대 — 알림 줄과 같은 틀(종류 칸 · 작은 글자 · 제목 · 한 줄)
+const TITLE_W = ["62%", "48%", "70%", "55%"];
+const RowsSkeleton = () => (
+  <SkWrap>
+    {TITLE_W.map((w, i) => (
+      <div key={i} className="flex items-start md:items-center gap-3 md:gap-4 py-3.5 md:py-4 px-1 border-b border-[#ededed]">
+        <Sk i={i} className="shrink-0 w-11 h-11 md:w-[52px] md:h-[52px]" />
+        <div className="min-w-0 flex-1">
+          <Sk i={i} className="h-[13px] w-24 rounded" />
+          <Sk i={i} className="mt-1.5 h-[17px] rounded" style={{ width: w }} />
+          <Sk i={i} className="mt-1.5 h-[13px] w-2/5 rounded" />
+        </div>
+      </div>
+    ))}
+  </SkWrap>
+);
+
+// 불러오지 못했을 때 — 서포터즈 화면(app/supporters/page.tsx)과 같은 모양
+const LoadFail = ({ onRetry }: { onRetry: () => void }) => (
+  <div className="py-14 text-center">
+    <p className="text-sm font-bold text-[#131313]">불러오지 못했습니다</p>
+    <button type="button" onClick={onRetry}
+      className="mt-5 inline-flex items-center h-9 px-4 rounded-full bg-black/[0.04] hover:bg-black/[0.08] text-[12px] font-bold text-[#5a5a5a] hover:text-[#131313] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/25">
+      다시 시도
+    </button>
+  </div>
+);
 
 // 미리보기용 마크다운 기호 제거
 const stripMd = (t: string) =>
@@ -53,13 +84,20 @@ export default function NoticeInboxPage() {
   const [answers, setAnswers] = useState<any[]>([]);
   const [seen, setSeen] = useState<Set<string>>(new Set()); // 들어올 때 이미 본 문의 답변(안 읽은 점은 이번 방문 동안 남는다)
   const [cat, setCat] = useState("전체");
+  // 📌 2026-11-14 못 받으면 빈 목록(「받은 알림이 없습니다」)으로 보이던 것 — 「불러오지 못했습니다」 + 다시 시도
+  const [failed, setFailed] = useState(false);
+  const [tick, setTick] = useState(0);
+  const retry = () => { setFailed(false); setNotifs(null); setTick((n) => n + 1); };
 
   useEffect(() => {
     if (status !== "authenticated" || !session?.user?.name) return;
     fetch("/api/notifications", { cache: "no-store" })
       .then((r) => r.json())
-      .then((d) => setNotifs(d?.success && Array.isArray(d.data) ? d.data : []))
-      .catch(() => setNotifs([]));
+      .then((d) => {
+        if (d?.success && Array.isArray(d.data)) setNotifs(d.data);
+        else setFailed(true);
+      })
+      .catch(() => setFailed(true));
     fetch("/api/inquiry?mine=1", { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => {
@@ -76,7 +114,7 @@ export default function NoticeInboxPage() {
         }
       })
       .catch(() => {});
-  }, [status, session]);
+  }, [status, session, tick]);
 
   // 들어오면 안 읽은 알림을 서버에서 읽음 처리 — 이 화면의 점은 이번 방문 동안 그대로 둔다(칩 점으로 어디에 새 알림이 왔는지 보이게)
   const unreadServer = !!notifs?.some((n) => !n.read);
@@ -91,14 +129,18 @@ export default function NoticeInboxPage() {
   const clearAll = async () => {
     try {
       const r = await fetch("/api/notifications?mine=all", { method: "DELETE" }).then((x) => x.json());
-      if (!r?.success) return;
+      if (!r?.success) { toast("삭제하지 못했습니다", "err"); return; }
       const cleared = readIds("clearedAnswerIds");
       answers.forEach((a) => cleared.add(String(a._id)));
       writeIds("clearedAnswerIds", cleared, 300);
       setNotifs([]);
       setAnswers([]);
       window.dispatchEvent(new Event("igloo:inbox"));
-    } catch {}
+      playTone(660, 0.08);
+      toast("알림을 모두 삭제했습니다", "ok");
+    } catch {
+      toast("삭제하지 못했습니다", "err");
+    }
   };
 
   const rows: Row[] | null = notifs === null ? null : [
@@ -138,11 +180,11 @@ export default function NoticeInboxPage() {
 
         <div className="border-t border-[#131313]">
           {shown === null ? (
-            <p className="text-[#a3a3a3] text-sm py-12 text-center">데이터 로딩 중...</p>
+            failed ? <LoadFail onRetry={retry} /> : <RowsSkeleton />
           ) : shown.length === 0 ? (
             <p className="py-14 text-center text-sm text-[#8a8a8a] break-keep">받은 알림이 없습니다.</p>
           ) : (
-            <div>
+            <div className="ux-fade">
               {shown.map((r) => (
                 <div key={r.key} className="relative flex items-start md:items-center gap-3 md:gap-4 py-3.5 md:py-4 px-1 border-b border-[#ededed] hover:bg-black/[0.02] transition-colors group">
                   {/* 줄 전체가 상세로 — 단추만 그 위에 따로 */}

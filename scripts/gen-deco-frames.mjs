@@ -15,6 +15,7 @@ import { mkdirSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { DECO_FRAMES } from "./deco-frames-art.mjs";
+import { EC_FRAMES } from "./deco-frames-ec.mjs"; // 시즌 3 일식 프로필 테두리(2026-11-07) — .claude/mockups/season3/_port_ec.mjs 가 만든다
 
 const GRID = 128, HOLE = 24, OVERLAP = 0.92; // 등급 테두리 판(app/components/AvatarFrame FRAME_GRID · FRAME_HOLE, 구멍 = 사진의 0.92)
 const RP = HOLE / OVERLAP; // 128칸 판에서 사진 반지름(칸) — FRAME_REACH 는 이 판 단위로 적는다
@@ -121,8 +122,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const out = join(root, "public", "avatar-borders");
   mkdirSync(out, { recursive: true });
   const art = {}, reach = {};
-  for (const d of DECO_FRAMES) {
-    if (!/^(hwf|nwf|evf|bsf)_[a-z]+$/.test(d.key)) throw new Error(`꾸미기 테두리 키는 hwf_ · nwf_ · evf_ · bsf_ + 영문 소문자: ${d.key}`); // 등급 키와 겹치지 않게 · 착용 API 가 소문자로 바꾼다
+  for (const d of [...DECO_FRAMES, ...EC_FRAMES]) {
+    if (!/^(hwf|nwf|evf|bsf|ecf)_[a-z]+$/.test(d.key)) throw new Error(`꾸미기 테두리 키는 hwf_ · nwf_ · evf_ · bsf_ · ecf_ + 영문 소문자: ${d.key}`); // 등급 키와 겹치지 않게 · 착용 API 가 소문자로 바꾼다
     const svg = decoSvg(d);
     writeFileSync(join(out, `${d.key}.svg`), svg);
     art[d.key] = d.anim ? decoSvg(d, { still: true }) : svg; // 봇 카드는 정지 그림 — 움직임이 없는 키는 사이트 그림과 같은 SVG

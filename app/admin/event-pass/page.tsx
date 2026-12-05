@@ -1,11 +1,13 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import Dropdown from "../../components/Dropdown";
-import ItemIcon from "../../components/ItemIcon";
-import { itemTypeLabel, itemTypeColor } from "@/lib/items";
+import { RewardLines, RewardChips } from "../RewardLines";
 import { playTone } from "@/lib/sfx";
+import { useSearchParams } from "next/navigation";
+import { docKeyOf } from "@/lib/levelSessions";
+import { FollowSessionBtn, SessionPeriodLine, useSessionSpan } from "../sessionBits";
 import {
+  DateTimeInput,
   AdminPage,
   Panel,
   PanelGrid,
@@ -75,7 +77,7 @@ const statesFrom = (v: unknown): Record<string, ItemState> => {
 };
 // 📌 lib/eventPass.js draftItemsMessage · missingItemsMessage 와 같은 글자 — 바꾸면 같이(서버가 같은 문구로 돌려보낸다)
 const draftItemsMessage = (names: string[]) =>
-  `반영 전 아이템 ${names.length}개(${names.slice(0, 3).join(" · ")}${names.length > 3 ? ` 외 ${names.length - 3}개` : ""}) — 상점 관리에서 실사이트 반영 후 켤 수 있습니다.`;
+  `반영 전 아이템 ${names.length}개(${names.slice(0, 3).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}개` : ""}) — 상점 관리에서 실사이트 반영 후 켤 수 있습니다.`;
 const missingItemsMessage = (n: number) => `찾을 수 없는 보상 아이템 ${n}개 — 다시 고르거나 지워 주십시오.`;
 // 서버가 준 값(정리 전) — 칸 이름만 믿고 값은 정리 함수가 다시 맞춘다
 type Raw = Record<string, unknown>;
@@ -92,13 +94,6 @@ const MAX_NUM = 1_000_000_000;
 const MAX_DAYS = 3650;
 const KST_MS = 9 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
-
-const KIND_OPTIONS: { v: RewardKind; l: string }[] = [
-  { v: "xp", l: "XP" },
-  { v: "point", l: "빙옥" },
-  { v: "role", l: "역할" },
-  { v: "item", l: "아이템" },
-];
 
 // 불러오기에 실패한 채로 저장하면 빈 구성이 운영 중인 설정을 통째로 덮어쓴다
 const LOAD_FAILED_MSG = "현재 설정을 불러오지 못해 저장할 수 없습니다. [다시 불러오기] 후에 저장해 주십시오.";
@@ -222,15 +217,15 @@ const normRewards = (v: unknown): Reward[] => {
 const rewardLabel = (r: Reward, roleNameOf: (id: string) => string, itemOf: (id: string) => RegItem | null) => {
   if (r.kind === "xp") return `XP ${r.amount.toLocaleString()}`;
   if (r.kind === "point") return `빙옥 ${r.amount.toLocaleString()}`;
-  if (r.kind === "role") return `역할 · ${roleNameOf(r.roleId) || r.roleName || "미지정"}`;
+  if (r.kind === "role") return `역할 ${roleNameOf(r.roleId) || r.roleName || "미지정"}`;
   if (r.kind === "item") {
     const it = itemOf(r.itemId);
-    return `아이템 · ${it?.name || r.itemName || "미지정"}${r.days > 0 ? ` · ${r.days.toLocaleString()}일` : ""}`;
+    return `${it?.name || r.itemName || "미지정"}${r.days > 0 ? ` ${r.days.toLocaleString()}일` : ""}`;
   }
   return "-";
 };
 const listLabel = (list: Reward[], roleNameOf: (id: string) => string, itemOf: (id: string) => RegItem | null) =>
-  list.length ? list.map((r) => rewardLabel(r, roleNameOf, itemOf)).join(" · ") : "없음";
+  list.length ? list.map((r) => rewardLabel(r, roleNameOf, itemOf)).join(", ") : "없음";
 
 // ── 지문 ───────────────────────────────────────
 // 📌 저장 여부를 가를 지문 — 서버로 나가는 값만 담는다(로컬 key 는 뺀다).
@@ -287,7 +282,7 @@ const Req = () => <span className="text-[#e91e3f]">*</span>;
 // 📌 시즌 패스 화면의 NeedInput 과 같다 — PC 표에서 단계마다 바로 고친다. 칸을 벗어나면 목록에만 반영(저장 줄), Enter 면 그 자리에서 저장.
 //    ↑ ↓ 는 위 · 아래 단계 칸으로, Esc 는 고치기 전 값으로. 모듈 스코프에 둔다(페이지 안에서 정의하면 렌더마다 새 컴포넌트가 되어 포커스가 날아간다)
 const NEED_INPUT =
-  "w-28 h-8 px-2.5 rounded-lg border bg-white text-[13px] font-black text-right tabular-nums text-[#131313] outline-none transition-colors focus:ring-2 focus:ring-[#131313]/10";
+  "w-28 h-8 px-1 rounded-none border-0 border-b bg-transparent text-[14px] font-black text-right tabular-nums text-[#131313] outline-none transition-colors"; // 📌 2026-11-15 상자 대신 점선 밑줄(시즌 패스와 같게)
 
 function NeedInput({
   tierKey,
@@ -381,196 +376,19 @@ function NeedInput({
           go(el, e.key === "ArrowDown" ? 1 : -1);
         }
       }}
-      className={`${NEED_INPUT} ${bad || warn ? "border-[#e91e3f] focus:border-[#e91e3f]" : "border-[#a3a3a3] hover:border-[#131313] focus:border-[#131313]"}`}
+      className={`${NEED_INPUT} ${bad || warn ? "border-[#e91e3f] text-[#d01634]" : "border-dashed border-[#c4c4c4] hover:border-solid hover:border-[#131313] focus:border-solid focus:border-[#131313]"}`}
     />
   );
 }
 
 // ── 보상 편집 ─────────────────────────────────
-// 📌 시즌 패스 화면의 RewardFields · TrackEditor 를 무료 한 줄로 옮긴 것. 상세 칸 안에서 입력값을 다루므로 반드시 모듈 스코프에 둔다.
-//    공용 Dropdown 밝은 테마를 관리자 입력칸(inputClass)과 같은 높이 · 테두리로 덮어쓴다
-const DROPDOWN_BTN = "!px-3 !py-2 min-h-10 !border-[#a3a3a3] hover:!border-[#131313] focus-visible:!border-[#131313]";
-
-// 📌 보상 아이템 상태 표 — 반영 전(초안에만) · 찾을 수 없음(어디에도 없음). 실사이트 아이템은 표 없이(고친 초안이 있어도 지급은 실사이트 값이라 그대로)
+// 📌 보상 아이템 상태 표 — 반영 전(초안에만) · 찾을 수 없음(어디에도 없음)
 const ItemStateChip = ({ state }: { state: ItemState }) =>
   state === "live" ? null : (
     <StatusChip tone={state === "draft" ? "warn" : "bad"} className="!h-5 !px-1.5 !text-[10px] ml-1.5 align-middle">
       {state === "draft" ? "반영 전" : "찾을 수 없음"}
     </StatusChip>
   );
-
-function RewardFields({
-  title,
-  value,
-  roles,
-  items,
-  stateOf,
-  onChange,
-  onEnter,
-}: {
-  title: string;
-  value: DraftReward;
-  roles: GuildRole[];
-  items: RegItem[];
-  stateOf: (id: string) => ItemState;
-  onChange: (next: DraftReward) => void;
-  onEnter: () => void;
-}) {
-  if (value.kind === "xp" || value.kind === "point") {
-    return (
-      <input
-        type="text"
-        value={value.amount}
-        onChange={(e) => onChange({ ...value, amount: e.target.value })}
-        onKeyDown={(e) => enterKey(e, onEnter)}
-        placeholder={value.kind === "xp" ? "예: 1000 · 1만" : "예: 50"}
-        aria-label={`${title} 수량`}
-        className={`${inputClass} tabular-nums`}
-      />
-    );
-  }
-  if (value.kind === "role") {
-    return (
-      <Dropdown
-        theme="light"
-        value={value.roleId}
-        placeholder="지급할 역할을 선택하세요"
-        buttonClassName={DROPDOWN_BTN}
-        onChange={(v) => onChange({ ...value, roleId: v, roleName: roles.find((r) => r.id === v)?.name || "" })}
-        options={roles.map((r) => ({ value: r.id, label: r.name, color: r.color }))}
-      />
-    );
-  }
-  // 아이템 + 기간 — 기간 칸은 폭 고정(줄이 움직이지 않는다). 비우면 무기한, 실물은 기간이 없어 잠근다
-  //    📌 반영 전(초안에만 있는) 아이템도 고를 수 있다 — 목록 오른쪽 작은 글자에 「반영 전」. 저장은 되지만 반영 전에는 「사용」을 켤 수 없다
-  const picked = items.find((it) => it._id === value.itemId);
-  const noDays = picked?.type === "physical";
-  const lost = !!value.itemId && stateOf(value.itemId) === "missing";
-  return (
-    <>
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <Dropdown
-            theme="light"
-            value={value.itemId}
-            placeholder={items.length ? "지급할 아이템을 선택하세요" : "등록된 아이템이 없습니다"}
-            buttonClassName={DROPDOWN_BTN}
-            onChange={(v) => {
-              const it = items.find((x) => x._id === v);
-              onChange({ ...value, itemId: v, itemName: it?.name || "", days: it?.type === "physical" ? "" : value.days });
-            }}
-            options={items.map((it) => ({
-              value: it._id,
-              label: it.name,
-              hint: stateOf(it._id) === "draft" ? `반영 전 · ${itemTypeLabel(it.type)}` : itemTypeLabel(it.type),
-              icon: <ItemIcon icon={it.icon} imageUrl={it.imageUrl} type={it.type} size={18} color={it.color || itemTypeColor(it.type)} />,
-            }))}
-          />
-        </div>
-        <span className="relative shrink-0 w-[104px]">
-          <input
-            type="text"
-            inputMode="numeric"
-            value={noDays ? "" : value.days}
-            disabled={noDays}
-            onChange={(e) => onChange({ ...value, days: e.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 4) })}
-            onKeyDown={(e) => enterKey(e, onEnter)}
-            placeholder="무기한"
-            aria-label={`${title} 기간(일)`}
-            className={`${inputClass} !pr-8 text-right tabular-nums`}
-          />
-          <span
-            aria-hidden
-            className={`pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] font-bold text-[#8a8a8a] ${value.days && !noDays ? "" : "invisible"}`}
-          >
-            일
-          </span>
-        </span>
-      </div>
-      {/* 저장된 아이템이 어디에도 없다(초안을 버렸거나 지움) — 목록에 없어 고르기 칸이 비어 보인다 */}
-      {lost && (
-        <p role="alert" className="mt-1.5 text-[12px] font-bold text-[#d01634] break-keep">
-          ⚠ 찾을 수 없는 아이템입니다{value.itemName ? ` (${value.itemName})` : ""} — 다시 고르거나 지워 주십시오.
-        </p>
-      )}
-    </>
-  );
-}
-
-// 줄 조작 단추 — 폭을 고정해 첫 줄 · 끝 줄에서 단추가 꺼져도 자리가 움직이지 않는다
-const ROW_BTN = "!px-0 w-8 shrink-0";
-const RowIcon = ({ d }: { d: string }) => (
-  <svg aria-hidden viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d={d} />
-  </svg>
-);
-
-// 보상 목록(최대 4줄) — 줄마다 종류 + 값, 오른쪽 위에 위로 · 아래로 · 삭제. 유저는 단계 단위로 한 번에 받는다
-function RewardEditor({
-  rows,
-  roles,
-  items,
-  stateOf,
-  nextKey,
-  onChange,
-  onEnter,
-}: {
-  rows: DraftReward[];
-  roles: GuildRole[];
-  items: RegItem[];
-  stateOf: (id: string) => ItemState;
-  nextKey: () => string;
-  onChange: (next: DraftReward[]) => void;
-  onEnter: () => void;
-}) {
-  const set = (j: number, v: DraftReward) => onChange(rows.map((r, i) => (i === j ? v : r)));
-  const move = (j: number, d: -1 | 1) => {
-    const next = [...rows];
-    [next[j], next[j + d]] = [next[j + d], next[j]];
-    onChange(next);
-  };
-  const add = () => {
-    if (rows.length >= MAX_REWARDS) return;
-    onChange([...rows, { key: nextKey(), kind: "xp", amount: "", roleId: "", roleName: "", itemId: "", itemName: "", days: "" }]);
-  };
-  return (
-    <div className="mt-5 pt-5 border-t border-[#ededed]">
-      <div className="flex items-center gap-2 mb-3">
-        <span className="text-[14px] font-black">보상</span>
-        <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums">
-          {rows.length}/{MAX_REWARDS}
-        </span>
-        <Btn variant="secondary" size="sm" className="ml-auto" onClick={add} disabled={rows.length >= MAX_REWARDS}>
-          보상 추가
-        </Btn>
-      </div>
-      {rows.length === 0 ? (
-        <p className="py-3 text-center text-[12px] font-bold text-[#a3a3a3] bg-[#f2f2f2]">없음</p>
-      ) : (
-        rows.map((r, j) => (
-          <div key={r.key} className={j > 0 ? "mt-4 pt-4 border-t border-dashed border-[#ededed]" : ""}>
-            <div className="flex items-center gap-1 mb-2">
-              <span className="text-[12px] font-black text-[#5a5a5a] tabular-nums">보상 {j + 1}</span>
-              <span className="ml-auto inline-flex items-center gap-0.5">
-                <Btn variant="ghost" size="sm" className={ROW_BTN} aria-label={`보상 ${j + 1} 위로`} disabled={j === 0} onClick={() => move(j, -1)}>
-                  <RowIcon d="M6 15l6-6 6 6" />
-                </Btn>
-                <Btn variant="ghost" size="sm" className={ROW_BTN} aria-label={`보상 ${j + 1} 아래로`} disabled={j === rows.length - 1} onClick={() => move(j, 1)}>
-                  <RowIcon d="M6 9l6 6 6-6" />
-                </Btn>
-                <Btn variant="ghost" size="sm" className={ROW_BTN} aria-label={`보상 ${j + 1} 삭제`} onClick={() => onChange(rows.filter((_, i) => i !== j))}>
-                  <RowIcon d="M6 6l12 12M18 6L6 18" />
-                </Btn>
-              </span>
-            </div>
-            <Segmented options={KIND_OPTIONS} value={r.kind} onChange={(v) => set(j, { ...r, kind: v as RewardKind })} className="mb-2.5" />
-            <RewardFields title={`보상 ${j + 1}`} value={r} roles={roles} items={items} stateOf={stateOf} onChange={(v) => set(j, v)} onEnter={onEnter} />
-          </div>
-        ))
-      )}
-    </div>
-  );
-}
 
 // 편집 칸 아래 오류 한 줄 — 저장 단추 위에 붙는다
 const PaneError = ({ msg }: { msg: string }) =>
@@ -583,6 +401,11 @@ const PaneError = ({ msg }: { msg: string }) =>
 export default function AdminEventPassPage() {
   // 화면 가리기 전용 — 실제 방어는 /api/admin/event-pass 가 서버에서 한다(getServerSession + isAdminName)
   const { isAdmin, gate } = useAdminGuard();
+  // 📌 세션(방) 문서 — 새 세션의 이벤트 패스면 그 문서를 편집한다("" = 지금 이벤트, 옛 동작 그대로 · lib/levelSessions.js)
+  const docKey = docKeyOf("eventPass", useSearchParams().get("session"));
+  const passApi = docKey ? `/api/admin/event-pass?key=${encodeURIComponent(docKey)}` : "/api/admin/event-pass";
+  // 📌 2026-11-07 지금 유저 화면이 읽는 이벤트 패스인가(공개한 세션의 것 — 서버 live). 그 문서만 「사용」 줄이 있다. 읽기 전 null
+  const [live, setLive] = useState<boolean | null>(null);
 
   const [isLoading, setIsLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -602,12 +425,15 @@ export default function AdminEventPassPage() {
   const nextRowKey = useCallback(() => `r:${++newKeyRef.current}`, []);
 
   // 📌 기본 꺼짐 — 불러오기에 실패했을 때 실수로 켜진 채 저장되는 일을 막는다(모델 기본값과 같음)
-  const [eventKey, setEventKey] = useState("");
   const [enabled, setEnabled] = useState(false);
   const [title, setTitle] = useState("");
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
   const [tiers, setTiers] = useState<Tier[]>([]);
+  // 📌 2026-11-14 기간은 세션 기간을 따른다 — 같으면 「세션 기간」 한 줄, 「따로 정하기」를 누르면 칸을 편다(../sessionBits)
+  const span = useSessionSpan();
+  const [ownPeriod, setOwnPeriod] = useState(false);
+  const followsSession = !!span && !ownPeriod && startsAt === span.s && endsAt === span.e;
   // 불러온(저장한) 한 벌 — 변경 목록 · 빨간 점 · 되돌리기의 기준
   const [base, setBase] = useState<Cfg | null>(null);
   // 불러온 시각 — 상태(시작 전 · 진행 중 · 종료) 판정용. 렌더 중에 Date.now() 를 부르지 않는다
@@ -678,7 +504,6 @@ export default function AdminEventPassPage() {
       endsAt: toKstInput(p.endsAt),
       tiers: nextTiers,
     };
-    setEventKey(String(p.key || ""));
     setEnabled(cfg.enabled);
     setTitle(cfg.title);
     setStartsAt(cfg.startsAt);
@@ -709,7 +534,7 @@ export default function AdminEventPassPage() {
   // 📌 읽기만 — 상태는 응답을 받은 뒤에만 바꾼다(첫 화면은 effect 에서 부른다 — 불러오는 중 · 닫힌 칸이 이미 기본값이다)
   const load = useCallback(() => {
     Promise.all([
-      fetch("/api/admin/event-pass", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
+      fetch(passApi, { cache: "no-store" }).then((r) => r.json()).catch(() => null),
       fetch("/api/discord-roles", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
       fetch("/api/admin/items", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
     ])
@@ -723,6 +548,7 @@ export default function AdminEventPassPage() {
         if (cfg?.ok && cfg.pass) {
           applyConfig(cfg.pass);
           setItemStates(statesFrom(cfg.itemStates));
+          setLive(!!cfg.live);
           setLoadFailed(false);
         } else {
           // 📌 응답이 깨졌을 때 — 화면은 열어 두되 빈 구성이 운영 설정을 덮어쓰지 않게 저장을 잠근다
@@ -730,7 +556,7 @@ export default function AdminEventPassPage() {
         }
       })
       .finally(() => setIsLoading(false));
-  }, [applyConfig]);
+  }, [applyConfig, passApi]);
   // [다시 불러오기] — 목록이 서버 값으로 바뀌면 열린 편집 칸이 엉뚱한 값을 들고 있게 되므로 먼저 닫는다
   const fetchAll = () => {
     closePanes();
@@ -790,7 +616,7 @@ export default function AdminEventPassPage() {
     const refresh = () => {
       Promise.all([
         fetch("/api/admin/items", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
-        fetch("/api/admin/event-pass", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
+        fetch(passApi, { cache: "no-store" }).then((r) => r.json()).catch(() => null),
       ]).then(([reg, cfg]) => {
         if (reg?.success === true && Array.isArray(reg?.data)) {
           setRegItems(reg.data);
@@ -801,7 +627,7 @@ export default function AdminEventPassPage() {
     };
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
-  }, [isAdmin, lockOn]);
+  }, [isAdmin, lockOn, passApi]);
 
   // ── 저장 줄에 띄울 변경 목록 ─────────────────
   // 📌 불러온 한 벌과 지금 값을 맞대어 한 줄씩. 단계는 tid 로 짝을 지어 추가 · 삭제 · 수정을 가린다(보여 주기 전용)
@@ -859,7 +685,7 @@ export default function AdminEventPassPage() {
       roleName: r.kind === "role" ? roleNameOf(r.roleId) || r.roleName : "",
       itemName: r.kind === "item" ? itemOf(r.itemId)?.name || r.itemName : "",
     });
-    const res = await fetch("/api/admin/event-pass", {
+    const res = await fetch(passApi, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -879,6 +705,7 @@ export default function AdminEventPassPage() {
       // 응답에는 서버가 새로 발급한 tid 가 들어 있다 — 그대로 받아 기준(base)도 갈아 끼운다(저장 줄이 닫힌다)
       const keys = applyConfig(d.pass, cfg);
       setItemStates(statesFrom(d.itemStates));
+      setLive(!!d.live);
       if (from === "pane") closePanes();
       else setTierDraft((dr) => (dr && keys.tierKeys.has(dr.key) ? dr : null));
       setLoadFailed(false);
@@ -1093,23 +920,14 @@ export default function AdminEventPassPage() {
   const barNote = !paneOpen && loadFailed ? <span className="font-bold text-[#d01634]">설정을 불러오지 못해 저장이 막혀 있습니다</span> : undefined;
   const barShown = (isDirty && !loadFailed && !paneOpen) || !!barNote;
 
-  // 보상 칸 — PC 는 한 줄에 하나씩 쌓고, 모바일 줄 카드는 " · " 로 이어 한 덩어리로
-  const rewardCell = (list: Reward[]) =>
-    list.length === 0 ? (
-      <span className="font-bold text-[#a3a3a3]">
-        <span className="md:hidden">보상 </span>-
-      </span>
-    ) : (
-      <span className="min-w-0 font-bold text-[#131313] break-keep">
-        {list.map((r, j) => (
-          <span key={j} className="md:block">
-            {j > 0 && <span className="md:hidden text-[#a3a3a3]"> · </span>}
-            {rewardLabel(r, roleNameOf, itemOf)}
-            {r.kind === "item" && !!r.itemId && <ItemStateChip state={itemStateOf(r.itemId)} />}
-          </span>
-        ))}
-      </span>
-    );
+  // 보상 칸 — 아이템은 아이콘 + 이름 + 기간, XP · 빙옥은 숫자(../RewardLines RewardChips)
+  const roleOf = (id: string) => guildRoles.find((r) => r.id === id) || null;
+  const rewardCell = (list: Reward[]) => (
+    <span className="flex items-start gap-2 min-w-0">
+      <span className="md:hidden shrink-0 w-10 text-[12px] font-bold text-[#8a8a8a] leading-[22px]">보상</span>
+      <RewardChips list={list} itemOf={itemOf} roleOf={roleOf} tail={(r) => (r.kind === "item" && r.itemId ? <ItemStateChip state={itemStateOf(r.itemId)} /> : null)} />
+    </span>
+  );
 
   const tierRows: TierRow[] = tiers.map((t, i) => ({ t, i }));
   const tierCols: Column<TierRow>[] = [
@@ -1163,14 +981,11 @@ export default function AdminEventPassPage() {
       key: "act",
       label: "관리",
       align: "right",
-      className: "w-44",
+      className: "w-32",
       // 모바일 줄 카드는 통째로 단추라 안에 단추를 둘 수 없다 — 줄을 눌러 편집 칸에서 삽입 · 삭제한다
       mobile: "hide",
       render: ({ t, i }) => (
         <span className="inline-flex items-center justify-end gap-1">
-          <Btn variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); pickTier(t.key); }}>
-            편집
-          </Btn>
           <Btn variant="ghost" size="sm" aria-label={`${i + 1}단계 아래에 삽입`} onClick={(e) => { e.stopPropagation(); insertTier(t.key); }}>
             삽입
           </Btn>
@@ -1201,7 +1016,7 @@ export default function AdminEventPassPage() {
       <AdminPage
         section="SYSTEM : LEVEL"
         title="이벤트 패스"
-        desc={`이벤트 키 ${eventKey || "-"} · 진행도는 기간 중 획득한 XP입니다.`}
+        desc="진행도는 기간 중 획득한 XP입니다."
         footer={
           <SaveBar
             dirty={isDirty && !loadFailed && !paneOpen}
@@ -1213,6 +1028,11 @@ export default function AdminEventPassPage() {
           />
         }
       >
+        {live === false && (
+          <div className="mb-5">
+            <NoteLine tone="neutral">세션을 공개하면 유저 화면에 열립니다.</NoteLine>
+          </div>
+        )}
         {(loadFailed || (rolesFailed && !isLoading)) && (
           <div className="mb-5 space-y-3">
             {loadFailed && (
@@ -1231,14 +1051,16 @@ export default function AdminEventPassPage() {
         {/* 기본 설정 + 요약 — 넓은 화면에서 두 열, 좁으면 위아래 */}
         <PanelGrid className="mb-5">
           <Panel title="기본 설정" flush>
-            <FieldRow label="이벤트 패스 사용" hint="끄면 유저 화면에 단계가 표시되지 않으며 수령할 수 없습니다" changed={enabledChanged}>
-              {/* 📌 켜기 잠금 — 꺼져 있을 때만 스위치를 잠근다(켜져 있으면 끄기는 늘 된다). 이유는 스위치 옆에 같은 문구로 */}
-              <Inline>
-                <Switch on={enabled} onChange={(v) => setEnabled(v)} disabled={!enabled && lockOn} label="이벤트 패스 사용" />
-                <span className={`font-bold ${enabled ? "text-[#131313]" : "text-[#5a5a5a]"}`}>{enabled ? "운영 중" : "중단 (비공개)"}</span>
-                {lockOn && <span className={`min-w-0 font-bold break-keep ${lock.draft ? "text-amber-700" : "text-[#d01634]"}`}>{lock.msg}</span>}
-              </Inline>
-            </FieldRow>
+            {live === true && (
+              <FieldRow label="이벤트 패스 사용" hint="끄면 유저 화면에 단계가 표시되지 않으며 수령할 수 없습니다" changed={enabledChanged}>
+                {/* 📌 켜기 잠금 — 꺼져 있을 때만 스위치를 잠근다(켜져 있으면 끄기는 늘 된다). 이유는 스위치 옆에 같은 문구로 */}
+                <Inline>
+                  <Switch on={enabled} onChange={(v) => setEnabled(v)} disabled={!enabled && lockOn} label="이벤트 패스 사용" />
+                  <span className={`font-bold ${enabled ? "text-[#131313]" : "text-[#5a5a5a]"}`}>{enabled ? "운영 중" : "중단 (비공개)"}</span>
+                  {lockOn && <span className={`min-w-0 font-bold break-keep ${lock.draft ? "text-amber-700" : "text-[#d01634]"}`}>{lock.msg}</span>}
+                </Inline>
+              </FieldRow>
+            )}
             <FieldRow label="제목" changed={titleChanged}>
               <input
                 type="text"
@@ -1251,13 +1073,15 @@ export default function AdminEventPassPage() {
                 className={inputClass}
               />
             </FieldRow>
-            <FieldRow label="기간" hint={periodHint} changed={periodChanged}>
+            <FieldRow label="기간" hint={followsSession ? undefined : periodHint} changed={periodChanged}>
+              {followsSession && span ? (
+                <SessionPeriodLine span={span} onOwn={() => setOwnPeriod(true)} />
+              ) : (
+              <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block min-w-0">
                   <span className="block mb-1 text-[12px] text-[#5a5a5a]">시작</span>
-                  <input
-                    type="datetime-local"
-                    value={startsAt}
+                  <DateTimeInput value={startsAt}
                     onChange={(e) => setStartsAt(e.target.value)}
                     onKeyDown={(e) => enterKey(e, saveList)}
                     aria-label="시작 (KST)"
@@ -1266,9 +1090,7 @@ export default function AdminEventPassPage() {
                 </label>
                 <label className="block min-w-0">
                   <span className="block mb-1 text-[12px] text-[#5a5a5a]">종료</span>
-                  <input
-                    type="datetime-local"
-                    value={endsAt}
+                  <DateTimeInput value={endsAt}
                     onChange={(e) => setEndsAt(e.target.value)}
                     onKeyDown={(e) => enterKey(e, saveList)}
                     aria-label="종료 (KST)"
@@ -1276,6 +1098,9 @@ export default function AdminEventPassPage() {
                   />
                 </label>
               </div>
+              {span && <FollowSessionBtn onClick={() => { setStartsAt(span.s); setEndsAt(span.e); setOwnPeriod(false); }} />}
+              </>
+              )}
             </FieldRow>
           </Panel>
 
@@ -1384,11 +1209,13 @@ export default function AdminEventPassPage() {
               />
             </label>
             <p className={fieldNote}>{needHint}</p>
-            <RewardEditor
+            <RewardLines
+              title="보상"
+              max={MAX_REWARDS}
               rows={tierDraft.free}
               roles={grantableRoles}
               items={regItems}
-              stateOf={itemStateOf}
+              lostOf={(r) => itemStateOf(r.itemId) === "missing"}
               nextKey={nextRowKey}
               onChange={(v) => editTierDraft({ ...tierDraft, free: v })}
               onEnter={saveTierDraft}

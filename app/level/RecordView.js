@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import WalletHistory from "../components/WalletHistory";
+import { usePresence, useHeld, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
 import TierEmblem from "../components/TierEmblem";
 import AvatarFrame from "../components/AvatarFrame";
 import { EquipCard } from "../components/Inventory";
@@ -54,6 +55,10 @@ const hm = (min) => {
   const h = Math.floor(m / 60), r = m % 60;
   return r ? [[h.toLocaleString(), "시간"], [String(r), "분"]] : [[h.toLocaleString(), "시간"]];
 };
+// 창 닫힘 — 폰(~639)은 아래 시트라 아래로, 그 위는 내려가며 흐려진다. 바탕막은 색만 걷힌다(판의 움직임과 따로)
+const sheetNow = () => typeof window !== "undefined" && !!window.matchMedia?.("(max-width: 639.98px)").matches;
+const BG_OUT_CSS = "@keyframes lvBgOut { to { background-color: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }";
+const BG_OUT = "lvBgOut .22s ease-in forwards";
 const Parts = ({ parts, size }) => (
   <span className="inline-flex items-baseline gap-1">
     {parts.map(([v, u]) => <Num key={u} v={v} u={u} size={size} />)}
@@ -130,7 +135,7 @@ export function TodayStrip({ me, today, rec, kinds, attendVoiceMin = 60 }) {
               {d.att ? (
                 <span className="w-6 h-6 rounded-[6px] bg-[#e91e3f] flex items-center justify-center"><Check w={11} /></span>
               ) : d.today ? (
-                <span title={`음성 ${attendVoiceMin}분 또는 /출석체크`} className="w-6 h-6 rounded-[6px] border-[1.5px] border-dashed border-[#131313]"></span>
+                <span className="w-6 h-6 rounded-[6px] border-[1.5px] border-dashed border-[#131313]"></span>
               ) : (
                 <span className="w-6 h-6 rounded-[6px] bg-black/[0.06]"></span>
               )}
@@ -155,7 +160,22 @@ export function TodayStrip({ me, today, rec, kinds, attendVoiceMin = 60 }) {
 }
 
 // ═══ 「기록」(지난) — 출석(달력 · 기록 · 출석 1회) → 시즌(누적 · 이번 달 출처) → 내역
-export default function RecordView({ me, user, todayTotal = null, rec, recErr = false, month, gain, kinds, attendVoiceMin = 60, seasonName = "", seasonTotal = null, dLabel = "", onTone }) {
+export default function RecordView({ me, user, todayTotal = null, rec: recIn, recErr = false, month, gain, kinds, attendVoiceMin = 60, seasonName = "", seasonTotal = null, dLabel = "", onTone }) {
+  // 📌 2026-11-14 달력 자리 「다시」 — 부모(page.js)는 1분마다 다시 읽는다. 실패 자리에서 바로 한 번 더 읽을 수 있게 같은 /api/xp/records 를 여기서도 부른다.
+  //    부모 값이 오면 그쪽을 쓴다(늘 더 새것)
+  const [recOwn, setRecOwn] = useState(null);
+  const [recBusy, setRecBusy] = useState(false);
+  const rec = recIn || recOwn;
+  const retryRec = () => {
+    if (recBusy) return;
+    onTone?.();
+    setRecBusy(true);
+    fetch("/api/xp/records", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => { if (j?.success) setRecOwn(j.data); })
+      .catch(() => {})
+      .finally(() => setRecBusy(false));
+  };
   const todayKey = kstTodayKey();
   const done = me?.lastAttendDate === todayKey;
   const streak = Math.max(0, Number(me?.attendStreak) || 0);
@@ -196,10 +216,9 @@ export default function RecordView({ me, user, todayTotal = null, rec, recErr = 
           {done ? (
             <span className="inline-flex items-center gap-1.5 h-[30px] px-3 rounded-full bg-[#e91e3f] text-white text-[12px] font-black leading-[30px]"><Check w={11} />오늘 출석</span>
           ) : (
-            <span className="inline-flex items-center h-[30px] px-3 rounded-full border-[1.5px] border-dashed border-[#131313] text-[12px] font-black leading-[27px] text-[#131313]">오늘 아직</span>
+            <span className="inline-flex items-center h-[30px] px-3 rounded-full border-[1.5px] border-dashed border-[#131313] text-[12px] font-black leading-[27px] text-[#131313]">출석 전</span>
           )}
-          {/* 오늘 아직일 때만 출석 방법 한 줄(출석했으면 위 알약으로 충분하다) */}
-          {!done && <p className="mt-1.5 text-[12px] font-extrabold leading-4 text-[#8a8a8a]">음성 {attendVoiceMin}분 또는 /출석체크</p>}
+          {/* 📌 2026-11-13 운영자 "오늘 아직 바꿔라 · 음성 60분 /출석체크도 없애" — 알약 글은 「출석 전」, 출석 방법 줄은 뺐다 */}
         </div>
       </div>
 
@@ -208,7 +227,23 @@ export default function RecordView({ me, user, todayTotal = null, rec, recErr = 
                첫 주 동그라미 가운데 = 옆 첫 기록 줄 가운데(「기록」 아래 간격으로 맞춤 — 운영자 "달력이랑 기록 위치 맞추고") */}
         <div>
           {!cal ? (
-            <div aria-hidden className={`h-[298px] rounded-xl ${recErr ? "bg-[#f7f7f7]" : "bg-black/[0.06] animate-pulse"}`}></div>
+            recErr ? (
+              // 못 읽음 — 같은 자리 · 같은 높이에 한 줄 + 「다시」(다시 읽는 동안 단추 폭 그대로 …)
+              <div className="h-[298px] rounded-xl bg-[#f7f7f7] flex flex-col items-center justify-center">
+                <p className="text-[13px] font-bold text-[#5a5a5a]">불러오지 못했습니다</p>
+                <button
+                  type="button"
+                  onClick={retryRec}
+                  disabled={recBusy}
+                  className="relative mt-4 h-8 px-4 rounded-full border border-[#a3a3a3] text-[12px] font-extrabold text-[#131313] hover:bg-[#f2f2f2] disabled:opacity-60 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40"
+                >
+                  <span className={recBusy ? "invisible" : undefined}>다시</span>
+                  {recBusy && <span aria-hidden className="absolute inset-0 flex items-center justify-center">…</span>}
+                </button>
+              </div>
+            ) : (
+              <div aria-hidden className="h-[298px] rounded-xl bg-black/[0.06] animate-pulse"></div>
+            )
           ) : (
             <div className="grid grid-cols-7 gap-y-2">
               {WEEK.map((w, i) => (
@@ -312,9 +347,17 @@ export default function RecordView({ me, user, todayTotal = null, rec, recErr = 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [pastOpen]);
+  // 📌 2026-11-14 닫힘 움직임 · 포커스 — 닫는 동안(0.22초) 마지막 시즌을 쥐고 그대로 그린다(판은 내려가며 흐려지고 폰 시트는 아래로, 바탕막은 걷힌 뒤 빠진다).
+  //    열면 닫기 단추로 포커스, Tab 은 창 안에서만, 닫으면 연 줄로 돌아간다
+  const pastSeason = useHeld(pastOpen || null);
+  const { shown: pastShown, leaving: pastLeaving } = usePresence(!!pastOpen, 220);
+  const pastBoxRef = useRef(null);
+  const pastCloseRef = useRef(null);
+  useFocusTrap(pastBoxRef, !!pastOpen);
+  useEffect(() => { if (pastOpen) pastCloseRef.current?.focus({ preventScroll: true }); }, [pastOpen]);
   const who = useMemo(() => whoOf(user, me, todayTotal), [user, me, todayTotal]);
   const pastPop = (() => {
-    const h = pastOpen ? past.find((x) => x.season === pastOpen) : null;
+    const h = pastShown && pastSeason ? past.find((x) => x.season === pastSeason) : null;
     if (!h) return null;
     const t = VOICE_TIERS.find((x) => x.key === h.tier) || VOICE_TIERS[getTierIndex(h.level || 0)];
     const sn = SEASONS.find((x) => x.number === h.season);
@@ -331,14 +374,27 @@ export default function RecordView({ me, user, todayTotal = null, rec, recErr = 
     const close = () => { setPastOpen(0); onTone?.(); };
     return (
       // 스크롤 잠금은 루트의 fixed inset-0 + z-[120] 을 보고 전역 ScrollLock 이 건다
-      <div role="dialog" aria-modal="true" aria-label={`S${h.season} 시즌 기록`} className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/60" onClick={close}>
-        <div className="desk-in w-full sm:w-[520px] max-h-[92dvh] overflow-y-auto bg-white text-[#131313] text-left rounded-t-3xl sm:rounded-3xl p-5 pb-7 sm:p-7" onClick={(e) => e.stopPropagation()}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`S${h.season} 시즌 기록`}
+        className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/60${pastLeaving ? " pointer-events-none" : ""}`}
+        style={pastLeaving ? { animation: BG_OUT } : undefined}
+        onClick={close}
+      >
+        <style>{BG_OUT_CSS}</style>
+        <div
+          ref={pastBoxRef}
+          className={`${pastLeaving ? "" : "desk-in "}w-full sm:w-[520px] max-h-[92dvh] overflow-y-auto bg-white text-[#131313] text-left rounded-t-3xl sm:rounded-3xl p-5 pb-7 sm:p-7`}
+          style={pastLeaving ? { animation: sheetNow() ? OUT_DOWN : OUT_ANIM } : undefined}
+          onClick={(e) => e.stopPropagation()}
+        >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-[19px] sm:text-[20px] font-black tracking-tight truncate"><span className="text-[#e91e3f] mr-1">S{h.season}</span>{sn?.name || h.name || ""}</p>
               {period && <p className="mt-1 text-[12px] font-extrabold text-[#8a8a8a] tabular-nums">{period}</p>}
             </div>
-            <button type="button" onClick={close} aria-label="닫기" className="shrink-0 w-9 h-9 -mr-1.5 -mt-1 rounded-full flex items-center justify-center text-[#8a8a8a] hover:text-[#131313] hover:bg-[#f2f2f2] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40">
+            <button ref={pastCloseRef} type="button" onClick={close} aria-label="닫기" className="shrink-0 w-9 h-9 -mr-1.5 -mt-1 rounded-full flex items-center justify-center text-[#8a8a8a] hover:text-[#131313] hover:bg-[#f2f2f2] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40">
               <svg aria-hidden viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
           </div>

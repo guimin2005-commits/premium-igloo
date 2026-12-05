@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import SkinFrame from "../components/SkinFrame";
-import { SceneBack, barStyleOfKey, GhostTrailBar, CloverVineBar } from "../components/SceneBack";
+import { SceneBack, barStyleOfKey, GhostTrailBar, CloverVineBar, EcBar } from "../components/SceneBack";
 import { sceneMetaOf } from "@/lib/cardScenes";
 import TierEmblem from "../components/TierEmblem";
 import AvatarFrame, { frameRoom } from "../components/AvatarFrame";
@@ -183,7 +183,8 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame }: { who:
     >
       {sceneOn ? <SceneBack scene={scene} glow={glow} /> : <div className="absolute inset-0 opacity-70 pointer-events-none" style={GRID_DARK}></div>}
       {skin && <SkinFrame skin={skin} scene={scene} />}
-      <span className="absolute -right-3 -bottom-10 text-[150px] font-black text-white/[0.035] leading-none tracking-tighter tabular-nums select-none pointer-events-none">{who.level}</span>
+      {/* 레벨 페이지 카드와 같이 — 배경을 끼우면 뒤 큰 레벨 숫자는 뺀다(2026-11-15) */}
+      {!sceneOn && <span className="absolute -right-3 -bottom-10 text-[150px] font-black text-white/[0.035] leading-none tracking-tighter tabular-nums select-none pointer-events-none">{who.level}</span>}
 
       <div className="relative z-10 p-7">
         {/* 정체성 — 아바타(진행 링) 옆에 이름 · 랭크 칩 */}
@@ -235,6 +236,8 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame }: { who:
             <div data-skin-bar className="ml-[12px]"><GhostTrailBar pct={max ? 100 : pct} /></div>
           ) : barStyle === "cloverVine" ? (
             <div data-skin-bar><CloverVineBar pct={max ? 100 : pct} /></div>
+          ) : String(barStyle).startsWith("ec") ? (
+            <div data-skin-bar><EcBar kind={barStyle} pct={max ? 100 : pct} /></div>
           ) : (
             <div data-skin-bar className="h-2.5 rounded-full bg-white/10 overflow-hidden">
               <div className="h-full rounded-full bg-[#e91e3f]" style={{ width: `${max ? 100 : pct}%` }}></div>

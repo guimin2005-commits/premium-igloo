@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { siteHref } from "@/lib/siteLink";
+import { useShowHidden, bannerShownToUser } from "./hiddenView";
 
 // 📌 ARCTIC 상단 이미지 배너 — 홈 맨 위 · 스토어 시즌 탭 맨 위 · 테마 탭 맨 위가 이 한 벌을 같이 쓴다.
 //    배너는 관리자가 노출 위치(홈 · 시즌 탭 · 테마 탭)를 골라 등록한다 (관리자 → 상점 관리 → 배너, app/api/shop/banners).
@@ -36,6 +37,9 @@ const lastCount: Record<BannerPlacement, number> = {};
 // 바탕 · 바깥 여백은 배너와 자리(불러오는 중)가 한 벌 — 둘의 높이가 어긋나지 않게
 const BOX = "max-w-7xl mx-auto px-5 md:px-8 pt-5 md:pt-6";
 const FRAME = "relative overflow-hidden bg-[#f2f2f2]";
+// 📌 2026-11-15 장 넘김 — 옆으로 미끄러지는 시간(자동 · 점 · 화살표 · 끌기 놓은 뒤 모두). 움직임 줄이기 설정이면 바로 바뀐다
+const SLIDE_MS = 480;
+const reduceMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 // ── 배너 상태 한 벌 (위치 하나) ──
 //    status 는 next-auth 세션 상태 — 세션이 정해진 뒤에 받는다(관리자는 숨김 배너까지 ?all=1).
@@ -51,7 +55,16 @@ export function useBanners(placement: BannerPlacement, status: string, isAdmin: 
   // 받은 목록 — 어느 위치 것인지 함께(받기 실패도 그 위치는 받음으로 친다 — 빈 목록)
   const [got, setGot] = useState<{ place: BannerPlacement; list: any[] } | null>(null);
   const mine = got?.place === placement;
-  const fetched = mine ? got.list : NO_BANNERS;
+  // 📌 관리자도 기본은 켜진 배너만 — 「관리 도구」 「숨김 상품 보기」를 켰을 때만 숨김 배너까지(./hiddenView).
+  //    기본 배너(withDefaults)는 거른 뒤에 얹는다 — 손님과 똑같이(숨김으로 등록된 그림이면 손님에겐 기본 배너가 돈다)
+  const showHidden = useShowHidden();
+  const seeHidden = isAdmin && showHidden;
+  const fetched = useMemo(() => {
+    const list = mine && got ? got.list : NO_BANNERS;
+    return seeHidden || !isAdmin ? list : list.filter(bannerShownToUser);
+  }, [mine, got, seeHidden, isAdmin]);
+  // 지난번 배너 수는 보이는 것 기준 — 숨김뿐인 자리는 다음에 들어올 때 자리를 잡지 않는다
+  useEffect(() => { if (mine) lastCount[placement] = fetched.length; }, [mine, fetched, placement]);
   // 📌 목록을 받기 전에는 배너 자리를 미리 잡아 둔다(BannerSlider) — 받은 뒤 배너가 생기며 아래 내용이 밀리지 않게.
   //    지난번에 받아 보니 0개였던 자리는 처음부터 '받음'으로 쳐 자리를 잡지 않는다(잡았다 없애면 한 번 줄어든다) — 기본 배너가 있으면 그때도 기본 배너를 바로 보인다
   const loaded = mine || lastCount[placement] === 0;
@@ -78,7 +91,6 @@ export function useBanners(placement: BannerPlacement, status: string, isAdmin: 
       .then((d) => {
         if (!live) return;
         const list = Array.isArray(d?.data) ? d.data : [];
-        lastCount[placement] = list.length;
         setRatio(PC_RATIO);
         setGot({ place: placement, list });
         // 📌 다시 받아 장 수가 줄면(관리자 '유저 화면' 미리보기 → 숨김 배너 빠짐) 보던 장 번호가 목록 밖이라 틀이 회색으로 비었다 — 첫 장으로
@@ -97,7 +109,8 @@ export function useBanners(placement: BannerPlacement, status: string, isAdmin: 
     return () => clearTimeout(t);
   }, [playing, banners.length, idx]);
 
-  return { banners, loaded, idx, setIdx, ratio, fitRatio };
+  // 숨김을 끄며 장 수가 줄면 보던 장 번호가 목록 밖일 수 있다 — 첫 장으로(틀이 회색으로 비지 않게)
+  return { banners, loaded, idx: idx < banners.length ? idx : 0, setIdx, ratio, fitRatio };
 }
 
 type Props = {
@@ -138,6 +151,122 @@ export default function BannerSlider({ banners, bannerIdx, setBannerIdx, bannerR
     return rs.length ? Math.min(M_RATIO_MAX, Math.max(M_RATIO_MIN, Math.max(...rs))) : M_RATIO_DEFAULT;
   }, [banners, mRatios]);
 
+  // 📌 2026-11-15 운영자 "배너 넘기는 거 좀 개선해줘" — 예전엔 장이 겹쳐 흐려지며(0.7초) 바뀌었고, 폰은 손을 뗄 때까지 아무것도 안 움직였다(40px 넘게 밀면 그제야 흐려짐).
+  //    이제 장이 옆으로 미끄러져 넘어간다(자동 · 점 · 화살표 · 끌기 모두). 손가락 · 마우스로 끌면 배너가 손을 따라오고 옆 장이 함께 들어온다.
+  //    폭의 18% 넘게 또는 빠르게 튕기면 넘기고, 아니면 제자리로. 세로 스크롤은 그대로(touch-action: pan-y — 가로로 먼저 움직였을 때만 끌기).
+  //    끈 뒤엔 링크가 열리지 않는다. PC 는 마우스를 올리면 양옆에 ‹ › 단추. 보이는 배너(shows)끼리 돈다
+  const order = banners.map((b, i) => (shows(b) ? i : -1)).filter((i) => i >= 0);
+  const count = order.length;
+  const pos = Math.max(0, order.indexOf(bannerIdx));
+  const neighborOf = (d: 1 | -1) => order[(pos + d + count) % count];
+  // 다음에 바뀌는 장의 방향 — 화살표 · 끌기는 그 방향, 자동 · 점은 가까운 쪽(아래 효과가 정한다)
+  const navDir = useRef<1 | -1 | 0>(0);
+  const fromDrag = useRef(false);
+  const stepBy = (d: 1 | -1, viaDrag = false) => {
+    if (count < 2) return;
+    navDir.current = d;
+    fromDrag.current = viaDrag;
+    setBannerIdx(neighborOf(d));
+  };
+  const goTo = (i: number) => {
+    if (i === bannerIdx) return;
+    navDir.current = 0;
+    fromDrag.current = false;
+    setBannerIdx(i);
+  };
+  // 움직임 — a: 가운데로 오는 장, b: 비켜 나가는 장(bEnd %). go 가 false 면 출발 자리에 먼저 세워 두고(옮김 없음) 다음 화면에 움직인다
+  type Move = { a: number; aStart: number; b: number; bEnd: number; go: boolean; key: number };
+  const [move, setMove] = useState<Move | null>(null);
+  const [drag, setDrag] = useState<{ dx: number; dir: 1 | -1 } | null>(null);
+  const prevIdx = useRef(bannerIdx);
+  const moveSeq = useRef(0);
+  useLayoutEffect(() => {
+    const prev = prevIdx.current;
+    prevIdx.current = bannerIdx;
+    if (prev === bannerIdx || !order.includes(prev) || !order.includes(bannerIdx)) { setMove(null); return; }
+    const from = order.indexOf(prev);
+    const to = order.indexOf(bannerIdx);
+    const fwd = (to - from + count) % count;
+    const dir: 1 | -1 = navDir.current || (fwd <= count / 2 ? 1 : -1);
+    navDir.current = 0;
+    const key = ++moveSeq.current;
+    if (fromDrag.current) {
+      // 끈 자리에서 이어서 — 들어오던 옆 장이 가운데로, 보던 장은 반대쪽으로
+      fromDrag.current = false;
+      setMove({ a: bannerIdx, aStart: dir * 100, b: prev, bEnd: -dir * 100, go: true, key });
+    } else {
+      setMove({ a: bannerIdx, aStart: dir * 100, b: prev, bEnd: -dir * 100, go: false, key });
+      requestAnimationFrame(() => requestAnimationFrame(() => setMove((m) => (m && m.key === key ? { ...m, go: true } : m))));
+    }
+    const t = setTimeout(() => setMove((m) => (m && m.key === key ? null : m)), SLIDE_MS + 60);
+    return () => clearTimeout(t);
+  }, [bannerIdx]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 끌기 — 포인터 하나(손가락 · 마우스 왼쪽). 6px 안쪽은 아직 탭, 가로로 먼저 움직이면 끌기 · 세로면 놓아 준다(스크롤)
+  const frameRef = useRef<HTMLDivElement>(null);
+  const ptr = useRef<{ id: number; x: number; y: number; t: number; on: boolean; lastX: number; lastT: number } | null>(null);
+  const dragged = useRef(false); // 방금 끌었는가 — 그 뒤 따라오는 click 은 링크를 열지 않는다
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (count < 2 || (e.pointerType === "mouse" && e.button !== 0)) return;
+    ptr.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, on: false, lastX: e.clientX, lastT: e.timeStamp };
+    dragged.current = false;
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    const p = ptr.current;
+    if (!p || p.id !== e.pointerId) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    if (!p.on) {
+      if (Math.abs(dy) > 6 && Math.abs(dy) >= Math.abs(dx)) { ptr.current = null; return; }
+      if (Math.abs(dx) <= 6) return;
+      p.on = true;
+      dragged.current = true;
+      try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
+      setMove(null);
+    }
+    p.lastX = e.clientX;
+    p.lastT = e.timeStamp;
+    setDrag({ dx, dir: dx < 0 ? 1 : -1 });
+  };
+  const endDrag = (e: React.PointerEvent, cancel = false) => {
+    const p = ptr.current;
+    ptr.current = null;
+    if (!p || p.id !== e.pointerId || !p.on) return;
+    const dx = e.clientX - p.x;
+    const w = frameRef.current?.clientWidth || 1;
+    const dt = Math.max(1, e.timeStamp - p.t);
+    const fast = Math.abs(dx) > 24 && Math.abs(dx) / dt > 0.45; // 짧게 튕김
+    const dir: 1 | -1 = dx < 0 ? 1 : -1;
+    setDrag(null);
+    if (!cancel && (Math.abs(dx) > w * 0.18 || fast)) { stepBy(dir, true); return; }
+    // 제자리로 — 보던 장은 가운데로, 들어오던 옆 장은 제 쪽으로 돌아간다
+    const key = ++moveSeq.current;
+    setMove({ a: bannerIdx, aStart: 0, b: neighborOf(dir), bEnd: dir * 100, go: true, key });
+    setTimeout(() => setMove((m) => (m && m.key === key ? null : m)), SLIDE_MS + 60);
+  };
+  // 끈 뒤 따라오는 click 은 삼킨다(링크 열림 · 점 눌림 없게)
+  const onClickCapture = (e: React.MouseEvent) => {
+    if (!dragged.current) return;
+    dragged.current = false;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  // 장 하나의 자리 · 움직임(인라인) — 가운데 0, 옆 장은 ±100%. 끄는 중엔 손을 따라(옮김 없음)
+  const slideStyle = (i: number): React.CSSProperties => {
+    const ease = reduceMotion() ? "none" : `transform ${SLIDE_MS}ms cubic-bezier(.22,.8,.2,1)`;
+    if (drag) {
+      if (i === bannerIdx) return { transform: `translate3d(${drag.dx}px,0,0)`, transition: "none" };
+      if (i === neighborOf(drag.dir)) return { transform: `translate3d(calc(${drag.dir * 100}% + ${drag.dx}px),0,0)`, transition: "none" };
+      return { transform: "translate3d(100%,0,0)", visibility: "hidden", transition: "none" };
+    }
+    if (move) {
+      if (i === move.a) return { transform: `translate3d(${move.go ? 0 : move.aStart}%,0,0)`, transition: move.go ? ease : "none" };
+      if (i === move.b) return { transform: `translate3d(${move.go ? move.bEnd : 0}%,0,0)`, transition: move.go ? ease : "none" };
+      return { transform: "translate3d(100%,0,0)", visibility: "hidden", transition: "none" };
+    }
+    return i === bannerIdx ? { transform: "translate3d(0,0,0)", transition: ease } : { transform: "translate3d(100%,0,0)", visibility: "hidden", transition: "none" };
+  };
+
   /* 📌 목록을 받는 동안 — 배너와 같은 바탕 · 여백 · 비율(모바일 3:2 · PC 4:1)의 빈 자리.
         폭 판정은 CSS(md) 로 한다 — 첫 화면(SSR)에서도 폰은 폰 비율로 잡히게(useNarrow 는 서버에서 늘 PC). */
   if (!loaded) {
@@ -156,15 +285,18 @@ export default function BannerSlider({ banners, bannerIdx, setBannerIdx, bannerR
   if (banners.length === 0) return null;
   return (
     <section className={BOX}>
-      <div className={FRAME}>
-        <div className="relative" style={{ aspectRatio: String(mobileArt ? mRatio : bannerRatio) }}>
+      <div className={`${FRAME} group/banner`}>
+        <div ref={frameRef} className={`relative ${shownCount > 1 ? "touch-pan-y select-none" : ""} ${drag ? "cursor-grabbing" : ""}`} style={{ aspectRatio: String(mobileArt ? mRatio : bannerRatio) }}
+          onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+          onPointerUp={(e) => endDrag(e)} onPointerCancel={(e) => endDrag(e, true)} onClickCapture={onClickCapture}
+          onDragStart={(e) => e.preventDefault()}>
           {banners.map((b, i) => {
             if (!shows(b)) return null;
             const mUrl = String(b.mobileImageUrl || "").trim();
             const inner = (
               <>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={mobileArt ? mUrl : b.imageUrl} alt={b.title || ""}
+                <img src={mobileArt ? mUrl : b.imageUrl} alt={b.title || ""} draggable={false}
                   onLoad={(e) => (mobileArt ? fitMobile(mUrl, e.currentTarget) : fitRatio(e.currentTarget))}
                   className="absolute inset-0 w-full h-full object-cover" />
                 {(b.title || b.subtitle) && (
@@ -176,19 +308,30 @@ export default function BannerSlider({ banners, bannerIdx, setBannerIdx, bannerR
               </>
             );
             return (
-              <div key={b._id}
-                className={`absolute inset-0 transition-opacity duration-700 ${i === bannerIdx ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
+              <div key={b._id} aria-hidden={i !== bannerIdx || undefined}
+                className={`absolute inset-0 will-change-transform ${i === bannerIdx ? "" : "pointer-events-none"}`} style={slideStyle(i)}>
                 {/* 우리 사이트 전체 주소로 넣은 링크도 지금 화면 안에서 연다(siteHref) */}
-                {b.link ? <Link href={siteHref(b.link)} className="block w-full h-full relative">{inner}</Link> : inner}
+                {b.link ? <Link href={siteHref(b.link)} draggable={false} tabIndex={i === bannerIdx ? undefined : -1} className="block w-full h-full relative">{inner}</Link> : inner}
               </div>
             );
           })}
         </div>
+        {/* 📌 2026-11-15 PC 양옆 ‹ › — 마우스를 올렸을 때만(폰은 끌기). 흰 동그라미 · 그림 위에서도 보이게 그림자 */}
+        {shownCount > 1 && ([-1, 1] as const).map((d) => (
+          <button key={d} type="button" onClick={() => stepBy(d)} aria-label={d < 0 ? "이전 배너" : "다음 배너"}
+            className={`hidden md:flex absolute top-1/2 -translate-y-1/2 ${d < 0 ? "left-4" : "right-4"} z-10 w-10 h-10 rounded-full items-center justify-center bg-white/90 text-[#131313] shadow-[0_4px_14px_rgba(0,0,0,0.18)] opacity-0 group-hover/banner:opacity-100 focus-visible:opacity-100 hover:bg-white transition-opacity duration-200`}>
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.6} stroke="currentColor" aria-hidden><path strokeLinecap="round" strokeLinejoin="round" d={d < 0 ? "M15.75 19.5L8.25 12l7.5-7.5" : "M8.25 4.5l7.5 7.5-7.5 7.5"} /></svg>
+          </button>
+        ))}
+        {/* 📌 2026-11-14 점 — 보이는 모양(높이 6px · 사이 6px · 오른쪽 아래 자리)은 그대로, 누르는 칸만 넓혔다(높이 40px · 점 양옆 3px).
+               칸이 점보다 커진 만큼 줄 자리를 옮겨 점은 예전 자리에 그대로 선다(아래 -1px · 오른쪽 17px) */}
         {shownCount > 1 && (
-          <div className="absolute bottom-4 right-5 flex gap-1.5 z-10">
+          <div className="absolute bottom-[-1px] right-[17px] flex z-10">
             {banners.map((b, i) => !shows(b) ? null : (
-              <button key={b._id} onClick={() => setBannerIdx(i)} aria-label={`배너 ${i + 1}`}
-                className={`h-1.5 rounded-full transition-all duration-300 ${i === bannerIdx ? "w-6 bg-white" : "w-1.5 bg-white/50 hover:bg-white/80"}`}></button>
+              <button key={b._id} type="button" onClick={() => goTo(i)} aria-label={`배너 ${i + 1}`} aria-current={i === bannerIdx || undefined}
+                className="group/dot h-10 px-[3px] flex items-center">
+                <span aria-hidden className={`block h-1.5 rounded-full transition-all duration-300 ${i === bannerIdx ? "w-6 bg-white" : "w-1.5 bg-white/50 group-hover/dot:bg-white/80"}`}></span>
+              </button>
             ))}
           </div>
         )}

@@ -22,6 +22,7 @@ import { BACKDROP_OF } from "@/lib/itemBackdrops";
 import { ITEM_TYPE_OPTIONS, STORE_TYPE_OPTIONS, itemTypeLabel, itemTypeColor, normalizeItemGroup, ITEM_GROUP_MAX, ITEM_NAME_MAX, DESCRIPTION_MAX, copyNameOf } from "@/lib/items";
 import { CATEGORY_OPTIONS, CATEGORY_MAX, normalizeCategory, resolveCategory, shortNameOf } from "@/lib/itemCategory";
 import { RARITIES, normalizeRarity, rarityOf, rarityRank } from "@/lib/rarity";
+import { PETS, petArtOf } from "@/lib/pets";
 import {
   TRIGGERS, TRIGGER_OF, EFFECT_KINDS, SKINS, SCENES, BARS, FRAMES, FIELD_RANGE, DAY_LABELS, MAX_EFFECTS, amountMaxOf,
   normalizeEffects, describeEffect, againXpOf, describeItemBasic, CANDY_TIERS, CANDY_TIER_MAX, CANDY_XP_MAX, normalizeCandyTiers, describeRoleBuff, cashbackRuleOf, hasConsumable, skinsOf, scenesOf, barsOf, framesOf,
@@ -42,6 +43,7 @@ import { BUNDLE_TYPE, BUNDLE_MAX, BUNDLE_QTY_MAX, BUNDLE_DAYS_MAX, isBundle } fr
 import { groupList, moveUnit, moveInGroup, moveToGroup, groupUnitKey, itemUnitKey, nestParents, orderParentBlocks, parentList, orderGroupsNested } from "@/lib/itemOrder";
 import type { ProductForm, BundleRow, SaleMode } from "../../arctic/productForm";
 import {
+  DateTimeInput,
   AdminPage,
   AdminTabs,
   Segmented,
@@ -178,8 +180,8 @@ function RarityPicker({ value, onChange }: { value: string; onChange: (v: string
         const on = cur === r.v;
         return (
           <button key={r.v} type="button" aria-pressed={on} onClick={() => { if (value !== r.v) onChange(r.v); }}
-            className={`min-w-0 inline-flex items-center justify-center gap-1.5 h-8 px-2 rounded-full border text-[13px] font-bold whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/30 ${
-              on ? "border-[#131313] ring-1 ring-[#131313] text-[#131313]" : "border-[#a3a3a3] text-[#5a5a5a] hover:border-[#131313] hover:text-[#131313]"
+            className={`min-w-0 inline-flex items-center justify-center gap-1.5 h-8 text-[13px] font-extrabold whitespace-nowrap transition-colors outline-none focus-visible:underline ${
+              on ? "text-[#131313] shadow-[inset_0_-2px_0_#131313]" : "text-[#5a5a5a] hover:text-[#131313]"
             }`}>
             <RarityDot r={r} />
             {r.l}
@@ -274,7 +276,7 @@ const cosmeticKeysProp = (ri: { type?: string; effects?: { list?: unknown } } | 
 //    open(조건 펼침)은 화면 상태라 저장하지 않는다. chText 는 채널 목록을 못 불러왔을 때 쓰는 ID 입력칸의 날 글자
 type EffectDraft = {
   id: string; on: string; mode: string; amount: string; minMinutes: string; everyN: string;
-  chance: string; minMembers: string; seconds: string; skin: string; frame: string; scene: string; bar: string;
+  chance: string; minMembers: string; seconds: string; skin: string; frame: string; scene: string; bar: string; pet: string;
   again: string; // 다시 오른 레벨 몫(levelUp — "" = 크기의 절반 · lib/itemEffects againXpOf)
   candy: CandyRow[]; // 보상 구간 표(voiceCandy — 처음엔 기본 표 · 기본 표와 같으면 저장하지 않는다 · lib/itemEffects normalizeCandyTiers)
   maxPct: string; // 최대 %(voiceStay — 머물수록 증가의 끝)
@@ -300,7 +302,7 @@ const candyTiersError = (rows: CandyRow[]): string => {
 };
 const newEffectId = () => Math.random().toString(36).slice(2, 10);
 const newEffect = (): EffectDraft => ({
-  id: newEffectId(), on: "chat", mode: "add", amount: "", minMinutes: "", everyN: "", chance: "", minMembers: "", seconds: "", skin: "", frame: "", scene: "", bar: "", again: "", maxPct: "",
+  id: newEffectId(), on: "chat", mode: "add", amount: "", minMinutes: "", everyN: "", chance: "", minMembers: "", seconds: "", skin: "", frame: "", scene: "", bar: "", pet: "", again: "", maxPct: "",
   candy: candyRowsOf(CANDY_TIERS),
   days: [], hourFrom: "", hourTo: "", channelIds: [], chText: "", open: false,
 });
@@ -311,7 +313,7 @@ const effectOf = (d: EffectDraft) => ({
   id: d.id, on: d.on, mode: d.mode, amount: TRIGGER_OF[d.on]?.needs === "seconds" ? undefined : numOrNone(d.amount),
   minMinutes: numOrNone(d.minMinutes), everyN: numOrNone(d.everyN),
   chance: numOrNone(d.chance), minMembers: numOrNone(d.minMembers), seconds: numOrNone(d.seconds), skin: d.skin || undefined, frame: d.frame || undefined,
-  scene: d.scene || undefined, bar: d.bar || undefined,
+  scene: d.scene || undefined, bar: d.bar || undefined, pet: d.pet || undefined,
   // 📌 유물(2026-11-02) — 키는 하나(사건의 지평선)라 고르는 칸 없이 그 키로
   relic: TRIGGER_OF[d.on]?.needs === "relic" ? "horizon" : undefined,
   againAmount: TRIGGER_OF[d.on]?.again ? numOrNone(d.again) : undefined,
@@ -350,7 +352,7 @@ const draftOf = (e: any): EffectDraft => {
     amount: e?.amount ? String(e.amount) : "", minMinutes: e?.minMinutes ? String(e.minMinutes) : "", everyN: e?.everyN ? String(e.everyN) : "",
     chance: e?.chance ? String(e.chance) : "", minMembers: e?.minMembers ? String(e.minMembers) : "",
     seconds: e?.seconds ? String(e.seconds) : "", skin: typeof e?.skin === "string" ? e.skin : "",
-    frame: typeof e?.frame === "string" ? e.frame : "", scene: typeof e?.scene === "string" ? e.scene : "", bar: typeof e?.bar === "string" ? e.bar : "",
+    frame: typeof e?.frame === "string" ? e.frame : "", scene: typeof e?.scene === "string" ? e.scene : "", bar: typeof e?.bar === "string" ? e.bar : "", pet: typeof e?.pet === "string" ? e.pet : "",
     again: e?.againAmount != null ? String(e.againAmount) : "",
     maxPct: e?.maxPct ? String(e.maxPct) : "",
     candy: candyRowsOf(normalizeCandyTiers(e?.candyTiers) || CANDY_TIERS),
@@ -883,6 +885,7 @@ const SKIN_GROUPS: { l: string; has: (s: { v: string }) => boolean }[] = [
   { l: "할로윈", has: (s) => s.v.startsWith("hw_") || (s.v.startsWith("ev_") && !INVITE_SKINS.includes(s.v)) }, // ev_* — 할로윈 이벤트(유령 펭귄의 초대)
   { l: "친구 초대", has: (s) => INVITE_SKINS.includes(s.v) },
   { l: "서버 부스터", has: (s) => s.v.startsWith("bs_") },
+  { l: "시즌 3", has: (s) => s.v.startsWith("ec_") },
 ];
 const FRAME_GROUPS: { l: string; all?: boolean; has: (f: { v: string }) => boolean }[] = [
   { l: "등급", all: true, has: (f) => !f.v.includes("_") },
@@ -890,14 +893,17 @@ const FRAME_GROUPS: { l: string; all?: boolean; has: (f: { v: string }) => boole
   { l: "시즌 2", has: (f) => f.v.startsWith("nwf_") },
   { l: "친구 초대", has: (f) => INVITE_FRAMES.includes(f.v) },
   { l: "서버 부스터", has: (f) => f.v.startsWith("bsf_") },
+  { l: "시즌 3", has: (f) => f.v.startsWith("ecf_") },
 ];
 // 📌 카드 배경(2026-10-15) — 이벤트마다 늘어난다. 묶음에 없는 새 배경은 「기타」에(목록에서 빠지지 않게)
 const SCENE_HALLOWEEN = ["sc_ghost"];
 const SCENE_INVITE = ["sc_clover"]; // 친구 초대 「네잎클로버 덩굴」 한 벌(2026-10-25)
+const SCENE_EC = ["sc_eclipse", "sc_ecdawn", "sc_ecrogue", "sc_eccave"]; // 시즌 3 일식(2026-11-07)
 const SCENE_GROUPS: { l: string; has: (s: { v: string }) => boolean }[] = [
   { l: "할로윈", has: (s) => SCENE_HALLOWEEN.includes(s.v) },
   { l: "친구 초대", has: (s) => SCENE_INVITE.includes(s.v) },
-  { l: "기타", has: (s) => !SCENE_HALLOWEEN.includes(s.v) && !SCENE_INVITE.includes(s.v) },
+  { l: "시즌 3", has: (s) => SCENE_EC.includes(s.v) },
+  { l: "기타", has: (s) => !SCENE_HALLOWEEN.includes(s.v) && !SCENE_INVITE.includes(s.v) && !SCENE_EC.includes(s.v) },
 ];
 const subLabel = "mb-1.5 text-[12px] font-bold text-[#5a5a5a]";
 
@@ -905,15 +911,18 @@ const subLabel = "mb-1.5 text-[12px] font-bold text-[#5a5a5a]";
 //    배경 · 카드 테두리는 그 아이콘(lib/cosmeticArt artOfScene · artOfSkin), 프로필 테두리는 테두리 그림(public/avatar-borders — 등급 전체는 아이콘) + 이름.
 //    판은 높이 고정(안에서 스크롤) — 효과 줄 높이가 고른 것에 따라 바뀌지 않게. 열 때 고른 칸이 보이게 판 안에서만 굴린다
 const COSMETIC_BOX_H = 264;
-const PICKER_LABEL = { skin: "카드 테두리", scene: "카드 배경", bar: "레벨바", frame: "프로필 테두리" } as const;
+const PICKER_LABEL = { skin: "카드 테두리", scene: "카드 배경", bar: "레벨바", frame: "프로필 테두리", pet: "펫" } as const;
 // 레벨 막대 묶음(2026-10-31) — 배경과 같은 묶음 이름(할로윈 · 친구 초대 · 기타)
 const BAR_GROUPS: { l: string; has: (s: { v: string }) => boolean }[] = [
   { l: "할로윈", has: (s) => s.v === "bar_ghost" },
   { l: "친구 초대", has: (s) => s.v === "bar_clover" },
-  { l: "기타", has: (s) => s.v !== "bar_ghost" && s.v !== "bar_clover" },
+  { l: "시즌 3", has: (s) => s.v.startsWith("bar_ec") },
+  { l: "기타", has: (s) => s.v !== "bar_ghost" && s.v !== "bar_clover" && !s.v.startsWith("bar_ec") },
 ];
-function CosmeticPicker({ kind, value, onChange }: { kind: "skin" | "scene" | "bar" | "frame"; value: string; onChange: (v: string) => void }) {
-  const groups = kind === "skin"
+function CosmeticPicker({ kind, value, onChange }: { kind: "skin" | "scene" | "bar" | "frame" | "pet"; value: string; onChange: (v: string) => void }) {
+  const groups = kind === "pet"
+    ? [{ l: "펫", opts: PETS }]
+    : kind === "skin"
     ? SKIN_GROUPS.map((g) => ({ l: g.l, opts: SKINS.filter(g.has) }))
     : kind === "scene"
       ? SCENE_GROUPS.map((g) => ({ l: g.l, opts: SCENES.filter(g.has) }))
@@ -936,7 +945,7 @@ function CosmeticPicker({ kind, value, onChange }: { kind: "skin" | "scene" | "b
           <div className="grid gap-1.5" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(72px, 1fr))" }}>
             {g.opts.map((o) => {
               const on = value === o.v;
-              const img = kind === "frame" ? frameImageOf(o.v) : "";
+              const img = kind === "frame" ? frameImageOf(o.v) : kind === "pet" ? petArtOf(o.v) : "";
               return (
                 <button key={o.v} type="button" title={o.l} aria-label={o.l} aria-pressed={on} onClick={() => onChange(o.v)}
                   className={`min-w-0 block rounded-lg border px-1 pt-2 pb-1.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 ${on ? "border-[#131313] ring-2 ring-[#131313] bg-black/[0.04]" : "border-[#ededed] bg-white hover:border-[#a3a3a3]"}`}>
@@ -944,7 +953,7 @@ function CosmeticPicker({ kind, value, onChange }: { kind: "skin" | "scene" | "b
                     {img ? (
                       <>
                         {/* 사진 자리(테두리 그림 가운데 구멍 — 128칸 중 48칸) */}
-                        <span aria-hidden className="absolute rounded-full bg-[#d4d4d4]" style={{ width: 15, height: 15 }} />
+                        {kind === "frame" && <span aria-hidden className="absolute rounded-full bg-[#d4d4d4]" style={{ width: 15, height: 15 }} />}
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={img} alt="" className="absolute inset-0 w-full h-full" />
                       </>
@@ -1028,6 +1037,7 @@ function EffectsEditor({
       ...(t.needs === "frame" && !d.frame ? { frame: FRAMES[0].v } : {}),
       ...(t.needs === "scene" && !d.scene && SCENES[0] ? { scene: SCENES[0].v } : {}),
       ...(t.needs === "bar" && !d.bar && BARS[0] ? { bar: BARS[0].v } : {}),
+      ...(t.needs === "pet" && !d.pet && PETS[0] ? { pet: PETS[0].v } : {}),
       // 머물수록 증가 — 최대 % 는 비우면 저장되지 않으므로 20 으로 채워 둔다
       ...(t.maxPct && !d.maxPct ? { maxPct: "20" } : {}),
     });
@@ -1051,7 +1061,7 @@ function EffectsEditor({
       {basicLines.length > 0 && (
         <div className="mb-5">
           <div className={labelClass}>기본 효과</div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-[#f7f7f7] px-3.5 py-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-1">
             <span className="min-w-0 flex-1 text-[13px] font-bold text-[#131313] tabular-nums break-keep">
               {basicLines.map((l) => <span key={l} className="block">{l}</span>)}
             </span>
@@ -1073,7 +1083,7 @@ function EffectsEditor({
           .filter((c) => !d.channelIds.includes(c.id))
           .map((c) => ({ value: c.id, label: `${CH_ICON[c.type] || "#"} ${c.name}`, hint: CH_LABEL[c.type], indent: !!c.parentId }));
         return (
-          <div key={d.id} className="mb-2 rounded-xl border border-[#ededed] p-3">
+          <div key={d.id} className="py-3 border-b border-[#ededed]">
             <div className="flex items-center gap-2">
               {/* 종류가 많아 묶음(발동 · 상시 · 소모 · 꾸미기)으로 나눠 고른다 */}
               <select value={d.on} onChange={(e) => pickOn(i, e.target.value)} aria-label="효과" className={`${inputClass} min-w-0 flex-1`}>
@@ -1094,7 +1104,7 @@ function EffectsEditor({
             </div>
 
             {/* 값 줄 — 효과마다 필요한 칸만. 크기가 없는 효과(보호막 · 배지)는 줄이 없다. 카드 배경 · 카드 테두리 · 프로필 테두리는 아래 그림 칸 */}
-            {(!t.noAmount || (t.needs && t.needs !== "skin" && t.needs !== "frame" && t.needs !== "scene" && t.needs !== "bar")) && (
+            {(!t.noAmount || (t.needs && t.needs !== "skin" && t.needs !== "frame" && t.needs !== "scene" && t.needs !== "bar" && t.needs !== "pet")) && (
               <Inline className="mt-2">
                 {t.needs === "minMinutes" && (
                   <>
@@ -1171,7 +1181,7 @@ function EffectsEditor({
               const setCandy = (rows: CandyRow[]) => setRow(i, { candy: rows });
               const sum = Math.round(d.candy.reduce((s, r) => s + (Math.round(Number(r.w) * 10) / 10 || 0), 0) * 10) / 10;
               return (
-                <div className="mt-2.5 rounded-lg bg-[#f7f7f7] px-3 py-2.5">
+                <div className="mt-2.5 pl-3 py-1 border-l-2 border-[#ededed]">
                   <div className="mb-1.5 flex items-center justify-between gap-2">
                     <span className="text-[12px] font-bold text-[#131313]">보상 구간</span>
                     <Btn variant="secondary" size="sm" disabled={sameCandy(d.candy)} onClick={() => { sfxTick(); setCandy(candyRowsOf(CANDY_TIERS)); }}>기본으로</Btn>
@@ -1207,6 +1217,7 @@ function EffectsEditor({
             {/* 📌 스킨 · 테두리 — 그림 칸(목록 칸은 길어 찾기 어려웠다). key: 효과 종류가 바뀌면 판을 새로 열어 고른 칸으로 굴린다 */}
             {t.needs === "scene" && <CosmeticPicker key={`${d.id}:scene`} kind="scene" value={d.scene} onChange={(v) => setRow(i, { scene: v })} />}
             {t.needs === "bar" && <CosmeticPicker key={`${d.id}:bar`} kind="bar" value={d.bar} onChange={(v) => setRow(i, { bar: v })} />}
+            {t.needs === "pet" && <CosmeticPicker key={`${d.id}:pet`} kind="pet" value={d.pet} onChange={(v) => setRow(i, { pet: v })} />}
             {t.needs === "skin" && <CosmeticPicker key={`${d.id}:skin`} kind="skin" value={d.skin} onChange={(v) => setRow(i, { skin: v })} />}
             {t.needs === "frame" && <CosmeticPicker key={`${d.id}:frame`} kind="frame" value={d.frame} onChange={(v) => setRow(i, { frame: v })} />}
             {t.needs === "relic" && <p className="mt-2 text-[12px] font-bold text-[#5a5a5a]">사건의 지평선</p>}
@@ -1220,12 +1231,12 @@ function EffectsEditor({
                     value={dayPreset}
                     onChange={(v) => setRow(i, { days: v === "wd" ? WEEKDAYS : v === "we" ? WEEKEND : [] })}
                   />
-                  <div className="inline-flex p-1 rounded-full bg-[#f2f2f2]" role="group" aria-label="요일">
+                  <div className="inline-flex gap-1" role="group" aria-label="요일">
                     {DAY_LABELS.map((l, day) => {
                       const on = d.days.includes(day);
                       return (
                         <button key={day} type="button" aria-pressed={on} onClick={() => toggleDay(i, day)}
-                          className={`shrink-0 w-8 h-8 rounded-full text-[13px] font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/30 ${on ? "bg-white text-[#131313] ring-1 ring-black/[0.06]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
+                          className={`shrink-0 w-7 h-8 text-[13px] font-extrabold transition-colors outline-none focus-visible:underline ${on ? "text-[#131313] shadow-[inset_0_-2px_0_#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
                           {l}
                         </button>
                       );
@@ -1335,7 +1346,7 @@ function EffectTextField({ custom, text, auto, className = "", onChange, onTempl
           </div>
         </>
       ) : (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-[#f7f7f7] px-3.5 py-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-1">
           <span className="min-w-0 flex-1 text-[13px] font-bold text-[#131313] break-keep">
             {auto.length ? auto.map((l, i) => <span key={i} className="block">{l}</span>) : <span className="text-[#a3a3a3]">없음</span>}
           </span>
@@ -1537,7 +1548,7 @@ function BundleEditor({ rows, regItems, shops, onChange }: { rows: BundleRow[]; 
         const solo = soloPriceOf(shops, r.itemId, r.timed ? Math.floor(Number(r.days) || 0) : 0, qty);
         return (
           <div key={r.key} data-drag-row data-drag-seg={BUNDLE_SEG} style={dnd.rowStyle(BUNDLE_SEG, i)}
-            className={`mb-2 rounded-xl border border-[#ededed] p-3 ${dnd.isLifted(BUNDLE_SEG, i) ? "bg-white shadow-[0_14px_30px_-14px_rgba(0,0,0,0.35)]" : "bg-white"}`}>
+            className={`py-3 border-b border-[#ededed] ${dnd.isLifted(BUNDLE_SEG, i) ? "bg-white shadow-[0_14px_30px_-14px_rgba(0,0,0,0.35)]" : "bg-white"}`}>
             <div className="flex items-center gap-2.5 min-w-0">
               {/* 손잡이 — 구성 차례 바꾸기(줄이 하나뿐이면 흐리게) */}
               <span className="shrink-0 -ml-1.5"><DragHandle {...dnd.handleProps(BUNDLE_SEG, i)} /></span>
@@ -2491,8 +2502,8 @@ function RenameSheet({ mode, items, allItems, busy, onClose, onSubmit }: {
           설명에도
         </label>
       )}
-      <div className="rounded-xl border border-[#ededed] overflow-hidden">
-        <div className="hidden sm:grid gap-x-3 px-3.5 py-2 bg-[#f7f7f7] border-b border-[#ededed] text-[11px] font-bold text-[#8a8a8a]" style={RENAME_GRID}>
+      <div className="border-t border-[#ededed]">
+        <div className="hidden sm:grid gap-x-3 py-2 border-b border-[#ededed] text-[11px] font-bold text-[#8a8a8a]" style={RENAME_GRID}>
           <span>지금</span>
           <span />
           <span>{dup ? "복제본 이름" : "바뀐 이름"}</span>
@@ -2575,7 +2586,7 @@ const kstSend = (v: string) => (v ? `${v}:59+09:00` : "");
 type PreviewRow = { id: string; name: string; tag?: string; from: string; to: string; flag?: { l: string; bad: boolean } | null };
 function BatchPreview({ rows }: { rows: PreviewRow[] }) {
   return (
-    <div className="rounded-xl border border-[#ededed] overflow-hidden">
+    <div className="border-t border-[#ededed]">
       {rows.map((r) => (
         <div key={r.id} className="px-3.5 py-2 border-b border-[#f2f2f2] last:border-b-0">
           <div className="flex items-center gap-2 min-w-0 h-5">
@@ -2710,7 +2721,7 @@ function ProdBatchSheet({ mode, items, busy, at, onClose, onSubmit }: {
   const dateRow = (label: string) => (
     <Field label={label} hint={pastNote}>
       <div className="flex items-center gap-2">
-        <input type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)} className={inputClass} />
+        <DateTimeInput value={until} onChange={(e) => setUntil(e.target.value)} className={inputClass} />
         {until && <Btn variant="ghost" size="sm" onClick={() => setUntil("")}>지우기</Btn>}
       </div>
     </Field>
@@ -2988,7 +2999,7 @@ function CouponCodesSheet({ name, codes, onClose, onCopy, onCsv }: { name: strin
           <Btn onClick={onClose}>닫기</Btn>
         </>
       }>
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-1.5 rounded-xl bg-[#f7f7f7] px-3.5 py-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-1.5 py-2">
         {codes.map((c) => <span key={c} className="truncate font-mono text-[13px] font-bold text-[#131313]">{c}</span>)}
       </div>
     </FormSheet>
@@ -6733,7 +6744,7 @@ export default function AdminShopPage() {
                         {discountPct > 0 && (
                           <Field label="할인 종료" hint={form.discountUntil && new Date(`${form.discountUntil}:00+09:00`).getTime() <= Date.now() ? <span className="font-bold text-[#d01634]">이미 지난 시각입니다</span> : "비우면 계속"}>
                             <div className="flex items-center gap-2">
-                              <input type="datetime-local" value={form.discountUntil} onChange={(e) => setForm({ ...form, discountUntil: e.target.value })} className={inputClass} />
+                              <DateTimeInput value={form.discountUntil} onChange={(e) => setForm({ ...form, discountUntil: e.target.value })} className={inputClass} />
                               {form.discountUntil && <Btn variant="ghost" size="sm" onClick={() => setForm({ ...form, discountUntil: "" })}>지우기</Btn>}
                             </div>
                           </Field>
@@ -6822,7 +6833,7 @@ export default function AdminShopPage() {
                         {/* 📌 판매 종료 — 그 시각(KST)이 지나면 상점에서 빠지고 구매가 막힌다(할인 종료와 같은 칸). 비우면 계속 */}
                         <Field label="판매 종료" hint={form.saleUntil && new Date(`${form.saleUntil}:00+09:00`).getTime() <= Date.now() ? <span className="font-bold text-[#d01634]">이미 지난 시각입니다</span> : "비우면 계속"}>
                           <div className="flex items-center gap-2">
-                            <input type="datetime-local" value={form.saleUntil} onChange={(e) => setForm({ ...form, saleUntil: e.target.value })} className={inputClass} />
+                            <DateTimeInput value={form.saleUntil} onChange={(e) => setForm({ ...form, saleUntil: e.target.value })} className={inputClass} />
                             {form.saleUntil && <Btn variant="ghost" size="sm" onClick={() => setForm({ ...form, saleUntil: "" })}>지우기</Btn>}
                           </div>
                         </Field>
@@ -7155,8 +7166,8 @@ export default function AdminShopPage() {
                         const on = (couponForm.kind || "discount") === o.v;
                         return (
                           <button key={o.v} type="button" aria-pressed={on} onClick={() => setCouponForm({ ...couponForm, kind: o.v })}
-                            className={`min-w-0 px-3.5 py-2.5 rounded-lg text-left border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/30 ${
-                              on ? "border-[#131313] ring-1 ring-[#131313]" : "border-[#a3a3a3] hover:border-[#131313]"
+                            className={`min-w-0 py-1.5 pl-3 text-left border-l-2 transition-colors outline-none focus-visible:underline ${
+                              on ? "border-[#131313]" : "border-[#ededed] opacity-60 hover:opacity-100"
                             }`}>
                             <span className={`block text-[13px] font-bold ${on ? "text-[#131313]" : "text-[#5a5a5a]"}`}>{o.l}</span>
                             <span className="block mt-0.5 text-[12px] text-[#5a5a5a] break-keep">{o.d}</span>
@@ -7250,7 +7261,7 @@ export default function AdminShopPage() {
                         placeholder="1" className={inputClass} />
                     </Field>
                     <Field label="만료 일시" hint="비우면 무기한">
-                      <input type="datetime-local" value={couponForm.expiresAt} onChange={(e) => setCouponForm({ ...couponForm, expiresAt: e.target.value })}
+                      <DateTimeInput value={couponForm.expiresAt} onChange={(e) => setCouponForm({ ...couponForm, expiresAt: e.target.value })}
                         className={inputClass} />
                     </Field>
                   </Two>
@@ -7742,7 +7753,7 @@ export default function AdminShopPage() {
             <h2 className="text-[17px] font-black tracking-tight">발송 처리</h2>
             <p className="mt-1 text-[13px] text-[#5a5a5a] break-keep">{noteTarget.userName} · {orderName(noteTarget)}</p>
             {noteTarget.contact && (
-              <div className="mt-4 text-[13px] text-[#5a5a5a] bg-[#f2f2f2] rounded-lg px-3 py-2 whitespace-pre-wrap break-words">{noteTarget.contact}</div>
+              <div className="mt-4 pl-3 border-l-2 border-[#ededed] text-[13px] text-[#5a5a5a] whitespace-pre-wrap break-words">{noteTarget.contact}</div>
             )}
             <input type="text" value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="운송장 번호 등 메모 (선택)"
               className={`${inputClass} mt-4`} />

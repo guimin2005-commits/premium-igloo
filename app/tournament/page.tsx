@@ -10,6 +10,7 @@ import { PHASES, phaseOf, phaseMeta, phaseShows, statusOf } from "@/lib/tourname
 
 import { useAdminView } from "../components/AdminView";
 import { openLogin } from "../components/LoginPrompt";
+import { podiumOf, shortPeriod } from "./podium";
 
 const RenderFormattedText = ({ text, onCopy }: { text: string; onCopy?: () => void }) => {
   if (!text) return null;
@@ -242,6 +243,34 @@ export default function TournamentPage() {
 
   const filtered = activeFilter === "all" ? sorted : sorted.filter(t => getStatus(t) === activeFilter);
 
+  /* 📌 2026-11-29 NOW — 끝나지 않은 대회 하나를 크게(진행 중 → 접수 중 → 예정 순). 「전체」 탭 목록에서는 빼서 두 번 안 보이게 */
+  const featured = (["진행중", "모집중", "예정됨"] as const).map((s) => sorted.find((t) => getStatus(t) === s)).find(Boolean) || null;
+  const gridList = activeFilter === "all" && featured ? filtered.filter((t) => t._id !== featured._id) : filtered;
+  const countOf = (id: string) => (id === "all" ? tournaments.length : tournaments.filter((t) => getStatus(t) === id).length);
+
+  // NOW 대회에 묶인 경매(팀 배정) — 진행 중이면 10초마다(화면이 보일 때만) 지금 매물 · 낙찰 수를 새로 받는다
+  const [nowDraftRaw, setNowDraft] = useState<any>(null);
+  const nowId = featured?.tournamentAuctionId ? featured._id : "";
+  const nowDraft = nowId && nowDraftRaw?.forId === nowId ? nowDraftRaw : null;
+  useEffect(() => {
+    if (!nowId) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const pull = () => {
+      if (document.visibilityState !== "visible") { timer = setTimeout(pull, 10000); return; }
+      fetch(`/api/tournament/${nowId}/draft`, { cache: "no-store" })
+        .then((r) => r.json())
+        .then((d) => {
+          if (!alive || !d?.success) return;
+          setNowDraft({ ...d, forId: nowId });
+          if (d.auction?.status === "진행중") timer = setTimeout(pull, 10000);
+        })
+        .catch(() => {});
+    };
+    pull();
+    return () => { alive = false; if (timer) clearTimeout(timer); };
+  }, [nowId]);
+
   // 참가 신청은 "모집중" 상태에서만 가능
   const handleApply = (t: any) => {
     if (getStatus(t) !== "모집중") return;
@@ -366,7 +395,7 @@ export default function TournamentPage() {
       <EsportsStyles />
 
       {/* ── HERO ── */}
-      <section className="relative w-full pt-14 pb-0 md:pt-20 px-6 overflow-hidden">
+      <section className="relative w-full pt-9 pb-0 md:pt-12 px-6 overflow-hidden">
         <div className="absolute inset-0 esp-mesh pointer-events-none" />
         <div className="absolute inset-0 esp-scan pointer-events-none opacity-40" />
         <div className="absolute top-[-160px] left-1/2 -translate-x-1/2 w-[720px] h-[320px] bg-[#00e07b]/[0.09] blur-[130px] rounded-full pointer-events-none" />
@@ -384,59 +413,27 @@ export default function TournamentPage() {
                 대회 공지
               </button>
             </div>
-            <div className="flex flex-wrap items-end justify-between gap-6">
-              <div>
-                <h1 className="text-5xl md:text-7xl font-black tracking-tighter leading-[0.9] mb-3">
-                  <span className="text-white">TOUR</span><span className="text-[#00e07b]">NAMENT</span>
-                </h1>
-                <p className="text-gray-400 text-sm md:text-base">고급 이글루 e스포츠 룸에서 열리는 모든 리그를 신청하고 확인하는 곳입니다.</p>
-              </div>
+            {/* 📌 2026-11-29 머리 줄임 — 설명 문장 · 00 지표 줄 · 큰 「대회 룸 운영」 카드를 걷고, 룸 운영은 「대회 등록」 옆 단추로 */}
+            <div className="flex flex-wrap items-end justify-between gap-5">
+              <h1 className="text-[40px] md:text-6xl font-black tracking-tighter leading-[0.9]">
+                <span className="text-white">TOUR</span><span className="text-[#00e07b]">NAMENT</span>
+              </h1>
               {isAdmin && (
-                <button onClick={() => router.push("/write?category=대회")} className="group/btn relative shrink-0 esp-cut-sm bg-[#00e07b] text-[#04120b] font-black text-xs px-6 py-3.5 hover:bg-[#3dffa6] transition-all active:scale-95">
-                  + 대회 등록
-                </button>
+                <div className="flex gap-2 shrink-0">
+                  <button onClick={() => router.push("/admin/room")} className="esp-cut-sm bg-white/[0.06] text-gray-300 hover:text-white hover:bg-white/[0.1] font-black text-xs px-5 py-3.5 transition-all active:scale-95">
+                    대회 룸 운영
+                  </button>
+                  <button onClick={() => router.push("/write?category=대회")} className="group/btn relative shrink-0 esp-cut-sm bg-[#00e07b] text-[#04120b] font-black text-xs px-6 py-3.5 hover:bg-[#3dffa6] transition-all active:scale-95">
+                    + 대회 등록
+                  </button>
+                </div>
               )}
             </div>
           </Reveal>
 
-          {/* HUD 지표 스트립 */}
-          <Reveal delay={120}>
-            <div className="mt-8 grid grid-cols-2 md:grid-cols-4 border-t border-[#00e07b]/20">
-              {[
-                { k: "TOTAL", l: "전체 대회", v: tournaments.length, c: "text-white" },
-                { k: "OPEN", l: "접수 중", v: tournaments.filter((x) => getStatus(x) === "모집중").length, c: "text-amber-300" },
-                { k: "LIVE", l: "진행 중", v: tournaments.filter((x) => getStatus(x) === "진행중").length, c: "text-[#ff6b83]" },
-                { k: "CLOSED", l: "종료", v: tournaments.filter((x) => getStatus(x) === "종료됨").length, c: "text-gray-500" },
-              ].map((m, i) => (
-                <div key={m.k} className={`py-4 md:px-5 ${i > 0 ? "md:border-l border-white/[0.07]" : ""} ${i % 2 === 1 ? "border-l border-white/[0.07] pl-5 md:pl-5" : ""} ${i < 2 ? "border-b md:border-b-0 border-white/[0.07]" : ""}`}>
-                  <p className="text-[9px] font-black esp-mono text-gray-600 mb-1.5">{m.k}</p>
-                  <p className="flex items-baseline gap-1.5">
-                    <span className={`text-2xl md:text-3xl font-black tabular-nums ${m.c}`}>{String(m.v).padStart(2, "0")}</span>
-                    <span className="text-[11px] font-bold text-gray-600">{m.l}</span>
-                  </p>
-                </div>
-              ))}
-            </div>
-          </Reveal>
-
           {/* 📌 내 팀 룸 — 로스터에 내 디스코드 ID가 있으면 바로 들어가는 입구.
-                 선수는 팀 id를 알 수 없으므로 시스템이 찾아서 띄워준다. */}
-          {!myTeam && isAdmin && (
-            <Reveal delay={180}>
-              <button onClick={() => router.push("/admin/room")}
-                className="mt-8 w-full text-left esp-cut-sm border border-white/[0.09] bg-white/[0.02] hover:bg-white/[0.05] transition-colors p-5 flex items-center gap-4">
-                <span className="grid place-items-center shrink-0 w-12 h-12 esp-cut-sm text-[#00e07b] text-xl font-black" style={{ background: "rgba(0,224,123,.10)", border: "1px solid rgba(0,224,123,.35)" }}>⚙</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[9px] font-black esp-mono text-[#00e07b] mb-1.5">ROOM OPERATIONS</span>
-                  <span className="block text-white font-black text-base leading-tight">대회 룸 운영</span>
-                  <span className="block text-[11px] font-bold text-gray-500 mt-1.5">팀 등록 · 대회 공지 · 스크림 매칭 · 기간 설정. 소속 팀이 없어도 모든 팀 룸에 들어갈 수 있습니다.</span>
-                </span>
-                <span className="shrink-0 text-gray-600 text-2xl">›</span>
-              </button>
-            </Reveal>
-          )}
-
-          {myTeam && (
+                 선수는 팀 id를 알 수 없으므로 시스템이 찾아서 띄워준다. NOW 칸이 팀 룸 단추를 보이면(연습 주간) 겹치니 뺀다 */}
+          {myTeam && !(featured && phaseOf(featured) === "연습") && (
             <Reveal delay={180}>
               <button
                 onClick={() => router.push(`/tournament/team/${myTeam._id}`)}
@@ -462,6 +459,119 @@ export default function TournamentPage() {
         </div>
       </section>
 
+      {/* ── NOW — 끝나지 않은 대회 하나를 크게: 배너 · 단계 줄 · 지금 할 일(팀 배정 날엔 경매 진행 + 경매장 입장) ── */}
+      {featured && (() => {
+        const t = featured;
+        const st = getStatus(t);
+        const meta = STATUS_META[st];
+        const ph = phaseOf(t);
+        const idx = PHASES.findIndex((p) => p.id === ph);
+        const chip = st === "예정됨" ? "오픈 예정" : ph === "접수" ? "참가 접수 중" : ph === "팀배정" ? "팀 배정 중" : ph === "연습" ? "연습 주간" : ph === "당일" ? "대회 당일" : meta.label;
+        const md = (v: string) => (v || "").replace(/-/g, ".").slice(5);
+        const metas = [
+          { k: "PRIZE", v: t.tournamentPrize },
+          { k: "DRAFT", v: md(t.tournamentTeamDay) },
+          { k: "MATCHDAY", v: md(t.tournamentEventDay) },
+        ].filter((m) => m.v);
+        const A = nowDraft?.auction || null;
+        const showDraft = !nowDraft?.confirmed && (ph === "팀배정" || A?.status === "진행중");
+        const draftName = A?.current?.alias || (!A ? "경매 준비 중" : A.status === "준비중" ? "경매 준비 중" : A.status === "종료" ? "경매 종료" : "다음 매물 대기");
+        const cta: { label: string; go: () => void } | null =
+          A && showDraft ? { label: "경매장 입장", go: () => router.push(`/auction/${A._id}`) }
+          : st === "모집중" ? { label: t.survey?.enabled ? (t.survey.closed ? "접수 마감" : "참가 신청서 작성") : "참가 신청하기", go: () => handleApply(t) }
+          : showDraft ? null
+          : ph === "연습" && myTeam ? { label: "팀 룸 입장", go: () => router.push(`/tournament/team/${myTeam._id}`) }
+          : { label: ph === "당일" ? "대진표 보기" : "대회 보기", go: () => router.push(`/tournament/${t._id}`) };
+        return (
+          <section className="w-full px-6 mt-6 md:mt-8">
+            <div className="max-w-6xl mx-auto">
+              <Reveal>
+                <div className="group esp-frame esp-cut">
+                  <div onClick={() => router.push(`/tournament/${t._id}`)} className="esp-cut relative bg-[#0b0b0b] flex flex-col lg:flex-row cursor-pointer overflow-hidden">
+                    <div className="relative lg:w-[51%] shrink-0 aspect-[16/8] lg:aspect-auto lg:min-h-[330px] bg-[#0f0f0f] overflow-hidden">
+                      {t.bannerUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={t.bannerUrl} alt={t.title} className="absolute inset-0 w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-700 ease-out" />
+                      ) : (
+                        <div className="absolute inset-0 esp-mesh opacity-80" />
+                      )}
+                      <div className="absolute inset-0 esp-scan opacity-40 pointer-events-none" />
+                      <div className="absolute inset-0 bg-gradient-to-b from-transparent from-50% to-[#0b0b0b] lg:bg-gradient-to-r lg:from-55%" />
+                      <span className="absolute left-4 top-4 z-[1] flex items-center gap-2 text-[10px] font-black esp-mono text-[#00e07b]">
+                        <span className="w-2 h-2 bg-[#00e07b] esp-blink" style={{ clipPath: "polygon(50% 0,100% 50%,50% 100%,0 50%)" }} />NOW
+                      </span>
+                    </div>
+
+                    <div className="flex-1 min-w-0 px-4 py-[18px] lg:px-7 lg:pt-[26px] lg:pb-6 flex flex-col">
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-[10px] font-black esp-mono text-[#00e07b] uppercase truncate">{t.tournamentGame || "TOURNAMENT"}</span>
+                        <span className={`ml-auto shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-black esp-cut-sm ${meta.badge}`}>
+                          {st !== "예정됨" && <span className={`w-1.5 h-1.5 rounded-full ${meta.dot} esp-blink`} />}
+                          {chip}
+                        </span>
+                      </div>
+                      <h2 className="mt-3 text-[22px] lg:text-[30px] font-black tracking-tighter leading-[1.1] text-white break-keep line-clamp-2 group-hover:text-[#00e07b] transition-colors">{t.title}</h2>
+                      {metas.length > 0 && (
+                        <div className="flex flex-wrap gap-x-[26px] gap-y-3 mt-4">
+                          {metas.map((m) => (
+                            <div key={m.k} className="min-w-0">
+                              <p className="text-[9px] font-black esp-mono text-gray-600">{m.k}</p>
+                              <p className="mt-1.5 text-sm font-black text-white whitespace-nowrap tabular-nums">{m.v}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* 단계 줄 — 상세 머리와 같은 결 */}
+                      <div className="flex gap-1 mt-5">
+                        {PHASES.map((p, i) => {
+                          const done = i < idx, on = i === idx;
+                          return (
+                            <div key={p.id} className="flex-1 min-w-0">
+                              <div className="h-1" style={{ background: on ? "#00e07b" : done ? "rgba(0,224,123,.35)" : "rgba(255,255,255,.08)" }} />
+                              <p className={`mt-2 text-[9px] font-black esp-mono truncate max-sm:tracking-[.06em]! ${on ? "text-[#00e07b]" : done ? "text-gray-500" : "text-gray-700"}`}>{p.code}</p>
+                              <p className={`mt-0.5 text-[10px] font-bold truncate ${on ? "text-white" : "text-gray-600"}`}>{p.label}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {(showDraft || cta) && (
+                        <div className="mt-auto pt-5 flex flex-col sm:flex-row gap-2.5">
+                          {showDraft && (
+                            <div className="flex-1 min-w-0 border border-[#00e07b]/35 bg-[#00e07b]/[0.05] px-3.5 py-3">
+                              <p className="flex items-center gap-1.5 text-[9px] font-black esp-mono text-[#00e07b]">
+                                {A?.status === "진행중" && <span className="w-1.5 h-1.5 rounded-full bg-[#ff3b5c] esp-blink" />}
+                                {A ? "DRAFT LIVE" : "DRAFT"}
+                              </p>
+                              <div className="mt-2 flex items-baseline gap-3">
+                                <p className="flex-1 min-w-0 truncate text-[15px] font-black text-white">{draftName}</p>
+                                {A?.current && <p className="shrink-0 text-[17px] font-black text-[#00e07b] tabular-nums">{A.current.price.toLocaleString()} Pt</p>}
+                              </div>
+                              {A && <p className="mt-1 text-[11px] font-bold text-gray-500 tabular-nums">낙찰 {A.sold} / {A.total}</p>}
+                            </div>
+                          )}
+                          {cta && (
+                            <button
+                              onClick={(e) => { e.stopPropagation(); cta.go(); }}
+                              className={`${showDraft ? "sm:w-[200px]" : "w-full"} shrink-0 min-h-[50px] px-5 flex items-center justify-center gap-2 bg-[#00e07b] text-[#04120b] text-sm font-black hover:bg-[#3dffa6] active:scale-[.99] transition-all`}
+                              style={{ clipPath: "polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px)" }}
+                            >
+                              {cta.label}
+                              <svg className="w-4 h-4 shrink-0 transition-transform group-hover:translate-x-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" /></svg>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </Reveal>
+            </div>
+          </section>
+        );
+      })()}
+
       {/* ── 탭 (앵귤러 세그먼트 · 스티키) ── */}
       <div className="w-full px-6 bg-[#090909]/90 backdrop-blur-xl border-b border-white/[0.07] mt-8">
         <div className="max-w-6xl mx-auto flex gap-1 overflow-x-auto whitespace-nowrap no-bar py-2.5">
@@ -477,13 +587,16 @@ export default function TournamentPage() {
               >
                 <span className={`text-[9px] esp-mono ${on ? "text-[#04120b]/60" : "text-gray-700"}`}>{tab.code}</span>
                 {tab.label}
+                <span className={`text-[10px] tabular-nums ${on ? "text-[#04120b]/60" : "text-gray-600"}`}>{countOf(tab.id)}</span>
               </button>
             );
           })}
         </div>
       </div>
 
-      <div className="w-full max-w-6xl mx-auto px-6 py-10 flex-1 flex flex-col">
+      {/* 📌 max-w-6xl 안에 px-6 을 두면 위 칸보다 좌우 24px 좁아진다 — 바깥에 px, 안에 폭(머리 · NOW 와 같은 줄) */}
+      <div className="w-full px-6 py-10 flex-1 flex flex-col">
+      <div className="w-full max-w-6xl mx-auto flex-1 flex flex-col">
 
       {isLoading ? (
         <div className="text-center py-24">
@@ -503,17 +616,16 @@ export default function TournamentPage() {
             </div>
           </div>
         </div>
-      ) : (
-        /* 📌 e스포츠 매치 모듈 — 각진 프레임 + 내부는 헤어라인(박스 중첩 없음) */
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          {filtered.map((t, listIdx) => {
+      ) : gridList.length === 0 ? null : (
+        /* 📌 e스포츠 매치 모듈 — 각진 프레임 + 내부는 헤어라인(박스 중첩 없음). 2026-11-29 넓은 화면 세 칸 · 상태 표시는 배지 하나 · 끝난 대회는 아래 줄에 우승 */
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+          {gridList.map((t, listIdx) => {
             const st = getStatus(t);
             const meta = STATUS_META[st];
-            const ph = phaseOf(t);
-            const isRecruit = phaseShows(ph).survey; // 접수 단계면 신청 카드로 보인다
             const isLive = st === "모집중" || st === "진행중";
+            const podium = st === "종료됨" ? podiumOf(t) : null;
             return (
-              <Reveal key={t._id} delay={Math.min(listIdx, 5) * 70} className={`group h-full ${st === "종료됨" ? "opacity-65 hover:opacity-100 transition-opacity" : ""}`}>
+              <Reveal key={t._id} delay={Math.min(listIdx, 5) * 70} className="group h-full">
               <div className="esp-frame esp-cut h-full">
               <div onClick={() => router.push(`/tournament/${t._id}`)} className="esp-cut esp-sweep relative bg-[#0b0b0b] h-full flex flex-col cursor-pointer overflow-hidden">
                 {/* 상단 상태 바 */}
@@ -532,16 +644,12 @@ export default function TournamentPage() {
                   <div className="absolute inset-0 esp-scan opacity-50 pointer-events-none" />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#0b0b0b] via-[#0b0b0b]/30 to-transparent" />
 
-                  {/* 매치 번호 */}
-                  <span className="absolute top-3 left-4 text-[10px] font-black esp-mono text-white/35">MATCH {String(listIdx + 1).padStart(2, "0")}</span>
-
-                  {/* 상태 + 타입 뱃지 (그린 사용 안 함 — 브랜드 컬러와 구분) */}
-                  <div className="absolute top-3 right-3 flex flex-col items-end gap-1.5">
+                  {/* 상태 뱃지 (그린 사용 안 함 — 브랜드 컬러와 구분) */}
+                  <div className="absolute top-3 right-3">
                     <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-black esp-cut-sm ${meta.badge}`}>
                       {isLive && <span className="relative flex w-1.5 h-1.5"><span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${meta.dot} opacity-60`}></span><span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${meta.dot}`}></span></span>}
                       {meta.label}
                     </span>
-                    <span className={`text-[9px] font-black esp-mono px-2 py-0.5 esp-cut-sm ${isRecruit ? "bg-white/[0.07] text-gray-300 border border-white/15" : "bg-white/[0.07] text-gray-400 border border-white/12"}`}>{isRecruit ? "참가 신청" : "대진표"}</span>
                   </div>
 
                   {isAdmin && (
@@ -561,7 +669,6 @@ export default function TournamentPage() {
                     <span className="w-3 h-3 shrink-0 border border-[#00e07b]/60" style={{ clipPath: "polygon(0 0,100% 0,100% 35%,35% 35%,35% 100%,0 100%)" }} />
                     <span className="text-[10px] font-black esp-mono text-gray-500 uppercase truncate">{t.tournamentGame || "TOURNAMENT"}</span>
                     {isAdmin && t.hidden && <span className="shrink-0 text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-400/15 text-amber-300 border border-amber-400/30">숨김</span>}
-                    <span className={`ml-auto text-[9px] font-black esp-mono shrink-0 ${meta.text}`}>{meta.code}</span>
                   </div>
                   <h3 className="text-xl font-black text-white leading-tight line-clamp-2 break-keep group-hover:text-[#00e07b] transition-colors">{t.title}</h3>
                 </div>
@@ -574,7 +681,7 @@ export default function TournamentPage() {
                   </div>
                   <div className="px-5 py-3.5 min-w-0 border-l border-white/[0.07]">
                     <p className="text-[9px] font-black esp-mono text-gray-600 mb-1">PERIOD</p>
-                    <p className="text-[13px] font-black text-gray-300 truncate">{t.tournamentDate || "미정"}</p>
+                    <p className="text-[13px] font-black text-gray-300 truncate tabular-nums">{t.tournamentDate ? shortPeriod(t.tournamentDate) : "미정"}</p>
                   </div>
                 </div>
 
@@ -590,7 +697,14 @@ export default function TournamentPage() {
 
                 <div className="flex-1" />
 
-                {/* CTA — 모듈 하단 전면 바 (그린 = 실행) */}
+                {/* CTA — 모듈 하단 전면 바 (그린 = 실행). 끝난 대회는 우승 팀 줄 */}
+                {podium ? (
+                  <div className="w-full px-5 py-4 border-t border-white/[0.07] flex items-center gap-2.5 min-w-0">
+                    <svg className="w-4 h-4 shrink-0 text-amber-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M16.5 18.75h-9m9 0a3 3 0 013 3h-15a3 3 0 013-3m9 0v-3.375c0-.621-.503-1.125-1.125-1.125h-.871M7.5 18.75v-3.375c0-.621.504-1.125 1.125-1.125h.872m5.007 0H9.497m5.007 0a7.454 7.454 0 01-.982-3.172M9.497 14.25a7.454 7.454 0 00.981-3.172M5.25 4.236c-.982.143-1.954.317-2.916.52A6.003 6.003 0 007.73 9.728M5.25 4.236V4.5c0 2.108.966 3.99 2.48 5.228M5.25 4.236V2.721C7.456 2.41 9.71 2.25 12 2.25c2.291 0 4.545.16 6.75.47v1.516M7.73 9.728a6.726 6.726 0 002.748 1.35m8.272-6.842V4.5c0 2.108-.966 3.99-2.48 5.228m2.48-5.492a46.32 46.32 0 012.916.52 6.003 6.003 0 01-5.395 4.972m0 0a6.726 6.726 0 01-2.749 1.35" /></svg>
+                    <span className="shrink-0 text-[9px] font-black esp-mono text-gray-500">WINNER</span>
+                    <span className="min-w-0 truncate text-[13px] font-black text-gray-100">{podium.first}</span>
+                  </div>
+                ) : (
                 <button
                   disabled={st !== "모집중"}
                   onClick={(e) => { e.stopPropagation(); handleApply(t); }}
@@ -604,6 +718,7 @@ export default function TournamentPage() {
                     <svg className="w-4 h-4 shrink-0 transition-transform group-hover:translate-x-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" /></svg>
                   )}
                 </button>
+                )}
               </div>
               </div>
               </Reveal>
@@ -908,6 +1023,7 @@ export default function TournamentPage() {
           </div>
         </div>
       )}
+      </div>
       </div>
     </main>
   );

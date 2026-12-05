@@ -24,17 +24,32 @@ const ambiguous = (rows) =>
   }, { status: 409 });
 
 // ── [조회] 최근 수동 지급 이력 ──
-export async function GET() {
+// 📌 2026-11-15 지급·내역 — ?limit(기본 50 · 최대 300) · before(이보다 옛 것, ISO — 이어 붙이기) · userId(그 유저만) · since · until(기간)
+//    hasMore — 더 옛 건이 남았나(limit + 1 건을 읽어 본다)
+export async function GET(request) {
   try {
     const { deny } = await requireAdmin();
     if (deny) return deny;
 
     await connectToDatabase();
-    const rows = await Payout.find({ source: { $in: ["manual", "admin"] } })
+    const sp = new URL(request.url).searchParams;
+    const limit = Math.min(300, Math.max(1, parseInt(sp.get("limit") || "50", 10) || 50));
+    const filter = { source: { $in: ["manual", "admin"] } };
+    const userId = sp.get("userId");
+    if (userId && /^\d{5,25}$/.test(userId)) filter.userId = userId;
+    const day = (k) => { const v = sp.get(k); const d = v ? new Date(v) : null; return d && !isNaN(d) ? d : null; };
+    const before = day("before"), since = day("since"), until = day("until");
+    if (before || since || until) {
+      filter.createdAt = {};
+      if (since) filter.createdAt.$gte = since;
+      const lt = [before, until].filter(Boolean).sort((a, b) => a - b)[0];
+      if (lt) filter.createdAt.$lt = lt;
+    }
+    const got = await Payout.find(filter)
       .sort({ createdAt: -1 })
-      .limit(50)
+      .limit(limit + 1)
       .lean();
-    return NextResponse.json({ success: true, data: rows });
+    return NextResponse.json({ success: true, data: got.slice(0, limit), hasMore: got.length > limit });
   } catch (e) {
     return NextResponse.json({ success: false, data: [] }, { status: 500 });
   }
@@ -174,6 +189,8 @@ export async function POST(request) {
     // 📌 기본 사유는 유저 내역에 그대로 보인다 — 관리자 이름을 붙이지 않고 by 에 따로 남긴다(감사용)
     const who = session?.user?.name || "admin";
     const baseReason = (reason || "").trim() || `관리자 ${value > 0 ? "지급" : "회수"}`;
+    // 📌 2026-11-15 지급 칸 「받은 사람에게 DM」 — 지급(양수)만. 봇 features/payoutDm.js 가 paid 가 된 뒤 한 통(회수는 DM 없음)
+    const dmOn = body?.dm === true && value > 0;
 
     // ── 빙옥 — 봇 큐 없이 즉시 반영하고, 감사 기록은 paid 로 남긴다 ──
     if (isPoint) {
@@ -199,6 +216,7 @@ export async function POST(request) {
             status: "paid",
             paidAt: new Date(),
             currency: "point",
+            ...(dmOn ? { grantDm: true } : {}),
           });
         }
       } catch (e) {
@@ -253,6 +271,7 @@ export async function POST(request) {
         source: "manual",
         by: who,
         currency: "xp",
+        ...(dmOn ? { grantDm: true } : {}),
       });
     }
 

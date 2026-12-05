@@ -8,6 +8,8 @@ import { ICON_PATHS } from "../components/Icons";
 import { InventoryPopup } from "../components/Inventory";
 import { openLogin, LOGIN_CTX } from "../components/LoginPrompt";
 import { CART_KEY, WISH_KEY, readShopList, useShopUid } from "./shopStore";
+import ArcticWallet, { WALLET_ICON, warmWallet } from "./ArcticWallet";
+import { Sk } from "./skeletons/Sk";
 
 // 📌 하위 화면 경로 줄 — 상품 상세 · 장바구니 · 구매 내역 위의 한 줄.
 //    상점 메인의 유형 줄 · 검색창을 그대로 붙이면 상세 위가 무거워진다. 여기는 "ARCTIC › 유형 › 상품" 경로와
@@ -30,6 +32,9 @@ const Badge = ({ n }: { n: number }) => (
 export default function ArcticStoreBar({ crumbs = [], active = "", cartCount, wishCount, width = "max-w-5xl" }: { crumbs?: Crumb[]; active?: string; cartCount?: number; wishCount?: number; width?: string }) {
   const [stored, setStored] = useState({ cart: 0, wish: 0 });
   const [invOpen, setInvOpen] = useState(false);
+  // 📌 2026-11-15 지갑(./ArcticWallet) — 상점 메인과 같은 창. 이 줄은 잔액을 모르니 지갑이 열 때 직접 읽는다
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [walletAnchor, setWalletAnchor] = useState<HTMLElement | null>(null);
   const { status } = useSession();
   const { uid, ready } = useShopUid();
   const guest = status === "unauthenticated";
@@ -84,14 +89,29 @@ export default function ArcticStoreBar({ crumbs = [], active = "", cartCount, wi
           })}
         </nav>
 
-        {/* 인벤토리 — 산 것 · 받은 것을 그 자리에서 팝업으로. 모바일도 여기서 연다 (하단바 다섯 칸은 찼다) */}
+        {/* 📌 2026-11-15 운영자 "지갑이 추가되었으니 그에 맞는 뼈대도" — 로그인을 확인하는 동안(loading)은 지갑 · 인벤토리 자리에 같은 크기 뼈대 칸 둘.
+               예전엔 비워 뒀다가 확인이 끝나면 두 아이콘이 툭 나타났다(장바구니 · 찜 · 구매 내역은 이 줄을 진짜로 먼저 그린다) */}
+        {status === "loading" && (
+          <div aria-hidden className="shrink-0 flex items-center gap-1">
+            {[0, 1].map((k) => <span key={k} className="w-9 h-9 flex items-center justify-center"><Sk className="w-[18px] h-[18px] rounded-md" /></span>)}
+          </div>
+        )}
+        {/* 지갑 · 인벤토리 — 그 자리에서 창으로. 모바일도 여기서 연다 (하단바 다섯 칸은 찼다). 둘은 붙여(gap-1) 아래 찜 · 장바구니와 간격을 맞춘다 */}
         {status === "authenticated" && (
+          <div className="shrink-0 flex items-center gap-1">
+          <button type="button" onClick={(e) => { setWalletAnchor(e.currentTarget); setWalletOpen((v) => !v); }} onPointerDown={() => warmWallet(true)} aria-label="지갑" title="지갑" aria-expanded={walletOpen}
+            className="relative shrink-0 flex items-center justify-center w-9 h-9 rounded-full transition-colors text-[#5a5a5a] hover:text-[#131313] hover:bg-black/[0.05] outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40">
+            <svg className="w-[19px] h-[19px]" fill="none" viewBox="0 0 24 24" strokeWidth={1.7} stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" d={WALLET_ICON} />
+            </svg>
+          </button>
           <button type="button" onClick={() => setInvOpen(true)} aria-label="인벤토리" title="인벤토리"
             className="relative shrink-0 flex items-center justify-center w-9 h-9 rounded-full transition-colors text-[#5a5a5a] hover:text-[#131313] hover:bg-black/[0.05] outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40">
             <svg className="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.bag} />
             </svg>
           </button>
+          </div>
         )}
 
         {/* 찜 · 장바구니 — 상점 메인과 같은 모양 (모바일은 하단바가 맡는다). 인벤토리와 붙여 세 아이콘 간격을 맞춘다 */}
@@ -113,6 +133,7 @@ export default function ArcticStoreBar({ crumbs = [], active = "", cartCount, wi
         </div>
       </div>
       <InventoryPopup open={invOpen} onClose={() => setInvOpen(false)} />
+      <ArcticWallet open={walletOpen} onClose={() => setWalletOpen(false)} anchor={walletAnchor} />
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { ArtIcon } from "../components/ItemIcon";
 import { isArtKey } from "@/lib/itemArt";
 import { playTone } from "@/lib/sfx";
 import { ACHIEVEMENTS_ON } from "@/lib/achievements";
+import { usePresence, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
 
 // 📌 업적 — 레벨 대시보드 프로필 카드의 「업적」 칸으로 여는 창 + 달성 알림 + 데이터 훅.
 //    서버는 app/api/xp/achievements (GET 목록 · POST claim / seen). 화면은 그 응답 모양만 믿는다.
@@ -429,6 +430,11 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
 
   const closeRef = useRef(null);
   const listRef = useRef(null);
+  // 📌 2026-11-14 닫힘 움직임 — 닫아도 0.22초 그대로 그려 두고 판은 내려가며 흐려진다(폰 아래 시트는 아래로), 바탕막은 색 · 흐림만 걷힌 뒤 빠진다.
+  //    Tab 은 창 안에서만, 닫으면 연 칸(카드 「업적」)으로 포커스가 돌아간다 — 가두기가 연 자리를 먼저 잡도록 닫기 단추 포커스보다 앞에 둔다
+  const panelRef = useRef(null);
+  const { shown, leaving } = usePresence(open, 220);
+  useFocusTrap(panelRef, open);
   useEffect(() => { if (open) closeRef.current?.focus({ preventScroll: true }); }, [open]);
   useEffect(() => {
     if (!open) return;
@@ -470,7 +476,7 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
       .slice(0, 3);
   }, [items]);
 
-  if (!open || !ACHIEVEMENTS_ON) return null;
+  if (!shown || !ACHIEVEMENTS_ON) return null;
 
   const total = Number(data?.total) || items.length;
   const unlocked = Number(data?.unlocked) || items.filter((i) => i.unlocked).length;
@@ -503,17 +509,18 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-6"
-      style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}
+      className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-6${leaving ? " pointer-events-none" : ""}`}
+      style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)", animation: leaving ? "lvBgOut .22s ease-in forwards" : undefined }}
       onClick={onClose}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label="업적"
         onClick={(e) => e.stopPropagation()}
         className="ach-pop relative w-full sm:max-w-[980px] h-[88dvh] sm:h-[min(720px,90dvh)] overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white text-[#131313] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] flex flex-col"
-        style={{ animation: "achIn .32s cubic-bezier(0.16,1,0.3,1)" }}
+        style={{ animation: leaving ? (typeof window !== "undefined" && window.matchMedia?.("(max-width: 639.98px)").matches ? OUT_DOWN : OUT_ANIM) : "achIn .32s cubic-bezier(0.16,1,0.3,1)" }}
       >
         <style>{ACH_CSS}</style>
 
@@ -727,6 +734,7 @@ export function AchievementNotice({ notice, onOpen }) {
 
 const ACH_CSS = `
 @keyframes achIn { from { opacity: 0; transform: translateY(16px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes lvBgOut { to { background-color: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }
 .ach-scroll { scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: #d0d0d0 transparent; }
 .ach-side { scrollbar-width: none; }
 .ach-side::-webkit-scrollbar { display: none; }

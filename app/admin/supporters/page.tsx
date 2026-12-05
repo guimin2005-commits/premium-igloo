@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, type ReactNode } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import Dropdown from "../../components/Dropdown";
 import {
+  DateTimeInput,
   inputClass,
   numClass,
   labelClass,
@@ -19,6 +20,7 @@ import {
   EmptyRow,
   Btn,
   Toggle,
+  Switch,
   Panel,
   PanelGrid,
   FieldRow,
@@ -32,7 +34,7 @@ import {
 } from "../ui";
 import { ADMIN_COUNTS_EVENT } from "../adminIndex";
 
-// 📌 서포터즈 관리 화면 — 세 탭(?tab=).
+// 📌 서포터즈 관리 화면 — 다섯 탭(?tab=, 아래 2026-11-10 참고).
 //    평가: 역할 보유자 전원의 그 달 활동(채팅·음성)을 한 표로 놓고 등급·XP·POINT·코멘트를
 //          적어 임시 저장(draft)한 뒤, 확인을 거쳐 지급(paid)한다. 활동량은 근거일 뿐 금액을
 //          정하는 건 관리자다 — 그래서 자동 계산 없이 입력칸으로 둔다. 지급은 되돌릴 수 없어 paid 행은 잠근다.
@@ -44,6 +46,13 @@ import { ADMIN_COUNTS_EVENT } from "../adminIndex";
 //    예전엔 표 한 줄에 입력칸 · 저장 · 지급을 다 넣어 최소폭 1120px 로 가로 스크롤이 생겼고,
 //    코멘트 · 답변은 모달을 따로 열었다. 이제 표는 읽기만 하고, 줄을 누르면 상세 칸에서
 //    평가 입력(코멘트 포함) · 저장 · 지급, 답변 · 처리 상태 · 삭제를 한곳에서 한다.
+//
+// 📌 2026-11-10 탭 다섯(평가 · 신고 · 일정 · 제재 · 설정). 「신고·피드백」은 「신고」로(탭 글에 가운데 점 금지).
+//    일정: 서포터즈 홈 달력에 뜨는 서버 일정(SupporterSchedule) — 달마다 표, 줄을 누르거나 「일정 추가」로 오른쪽 칸에서 쓴다.
+//          /api/admin/supporters/schedule(GET ?month · POST · PATCH · DELETE ?id). 날짜는 KST 달력 날짜 "YYYY-MM-DD".
+//    제재: 서포터즈 「제재」 탭 · 홈에 뜨는 제재 기록(SupporterSanction) — 관리자가 직접 쓴다.
+//          /api/admin/supporters/sanctions(GET · POST · PATCH · DELETE ?id). 입력칸은 KST 로 읽고 +09:00 붙인 ISO 로 보낸다.
+//    두 칸 모두 1280 이상은 목록 옆에 붙는 칸(DetailPane docked), 그 아래는 예전 칸 · 폰은 아래 판. 삭제는 한 번에(두 번 확인 없음).
 
 type Eval = {
   grade: string;
@@ -81,12 +90,97 @@ type Report = {
   createdAt: string;
 };
 
-type TabId = "eval" | "reports" | "settings";
+type TabId = "eval" | "reports" | "schedule" | "sanctions" | "settings";
+// 탭 차례 = 이 객체 차례
 const TAB_META: Record<TabId, { short: string }> = {
   eval: { short: "평가" },
-  reports: { short: "신고·피드백" },
+  reports: { short: "신고" },
+  schedule: { short: "일정" },
+  sanctions: { short: "제재" },
   settings: { short: "설정" },
 };
+const TAB_IDS = Object.keys(TAB_META) as TabId[];
+
+// ── 일정 ─────────────────────────────────────────
+//    종류 넷(차례 고정) — 서포터즈 홈 달력의 점 색과 같은 값
+type SchedKind = "sup" | "ev" | "hot" | "srv";
+const SCHED_KINDS: { v: SchedKind; l: string; c: string }[] = [
+  { v: "sup", l: "서포터즈", c: "#3f83b8" },
+  { v: "ev", l: "이벤트", c: "#e91e3f" },
+  { v: "hot", l: "핫타임", c: "#e8890c" },
+  { v: "srv", l: "서버", c: "#131313" },
+];
+const SCHED_KIND_OF = Object.fromEntries(SCHED_KINDS.map((k) => [k.v, k])) as Record<SchedKind, (typeof SCHED_KINDS)[number]>;
+type Sched = { id: string; title: string; kind: SchedKind; start: string; end: string; time: string; memo: string; createdBy: string; updatedAt: string };
+// 칸에서 고치는 값 — id "" 는 새 일정
+type SchedForm = { id: string; title: string; kind: SchedKind; start: string; end: string; time: string; memo: string };
+const SCHED_TITLE_MAX = 40;
+const SCHED_MEMO_MAX = 80;
+const SCHED_SPAN_MAX = 62;
+const normSched = (r: any): Sched => ({
+  id: String(r?.id || r?._id || ""),
+  title: String(r?.title || ""),
+  kind: SCHED_KINDS.some((k) => k.v === r?.kind) ? (r.kind as SchedKind) : "sup",
+  start: String(r?.start || ""),
+  end: String(r?.end || r?.start || ""),
+  time: typeof r?.time === "string" ? r.time : "",
+  memo: String(r?.memo || ""),
+  createdBy: String(r?.createdBy || ""),
+  updatedAt: String(r?.updatedAt || ""),
+});
+const schedFormOf = (s: Sched): SchedForm => ({ id: s.id, title: s.title, kind: s.kind, start: s.start, end: s.end, time: s.time, memo: s.memo });
+const schedSig = (f: SchedForm) => JSON.stringify({ t: f.title.trim(), k: f.kind, s: f.start, e: f.end || f.start, h: f.time, m: f.memo.trim() });
+
+// ── 제재 ─────────────────────────────────────────
+type SancAction = "warn" | "timeout" | "kick" | "ban";
+const SANC_ACTIONS: { v: SancAction; l: string }[] = [
+  { v: "warn", l: "경고" },
+  { v: "timeout", l: "타임아웃" },
+  { v: "kick", l: "추방" },
+  { v: "ban", l: "차단" },
+];
+const SANC_LABEL = Object.fromEntries(SANC_ACTIONS.map((a) => [a.v, a.l])) as Record<SancAction, string>;
+type Sanc = {
+  id: string;
+  name: string;
+  targetId: string;
+  action: SancAction;
+  label: string;
+  from: string;
+  until: string | null;
+  reason: string;
+  status: "on" | "off";
+  visible: boolean;
+  createdBy: string;
+  updatedAt: string;
+};
+// from · until 은 datetime-local 값(KST "YYYY-MM-DDTHH:MM") — 보낼 때 +09:00 을 붙인다
+type SancForm = { id: string; name: string; targetId: string; action: SancAction; from: string; until: string; reason: string; visible: boolean };
+const SANC_NAME_MAX = 32;
+const SANC_REASON_MAX = 80;
+const SANC_TIMEOUT_MAX_DAYS = 366;
+const SNOWFLAKE = /^\d{5,25}$/;
+const normSanc = (r: any): Sanc => {
+  const action: SancAction = SANC_ACTIONS.some((a) => a.v === r?.action) ? (r.action as SancAction) : "warn";
+  return {
+    id: String(r?.id || r?._id || ""),
+    name: String(r?.name || ""),
+    targetId: String(r?.targetId || ""),
+    action,
+    label: String(r?.label || SANC_LABEL[action]),
+    from: String(r?.from || ""),
+    until: r?.until ? String(r.until) : null,
+    reason: String(r?.reason || ""),
+    status: r?.status === "on" ? "on" : "off",
+    visible: r?.visible !== false,
+    createdBy: String(r?.createdBy || ""),
+    updatedAt: String(r?.updatedAt || ""),
+  };
+};
+// 끝 일시가 있는 조치(경고 · 추방은 한 시점)
+const sancRanged = (a: SancAction) => a === "timeout" || a === "ban";
+const sancSig = (f: SancForm) =>
+  JSON.stringify({ n: f.name.trim(), i: f.targetId.trim(), a: f.action, f: f.from, u: sancRanged(f.action) ? f.until : "", r: f.reason.trim(), v: f.visible });
 
 // 설정 탭 칸 — BotSetting 의 서포터즈 칸(app/api/bot-settings PATCH 가 받는 이름 그대로). 입력 중엔 글자로 든다
 type SupSet = { supporterRoleId: string; supporterBaseXp: string; supporterGoalChat: string; supporterGoalVoiceMin: string };
@@ -118,6 +212,78 @@ const monthKeyKST = (offset = 0) => {
   const n = new Date(Date.now() + KST);
   const d = new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth() + offset, 1));
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+};
+
+// ── KST 날짜 · 일시(일정 · 제재) ──────────────────────
+//    일정의 "YYYY-MM-DD" 는 KST 달력 날짜 그대로 — 시간대 계산 없이 UTC 자정으로만 놓고 요일 · 날 수를 센다
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const dayUTC = (k: string) => {
+  if (!DAY_RE.test(k)) return NaN;
+  const [y, m, d] = k.split("-").map(Number);
+  const t = Date.UTC(y, m - 1, d);
+  const dt = new Date(t);
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d ? t : NaN;
+};
+// n 날 뒤 "YYYY-MM-DD"(못 읽는 날이면 "")
+const addDays = (k: string, n: number) => {
+  const t = dayUTC(k);
+  return Number.isFinite(t) ? new Date(t + n * 86400000).toISOString().slice(0, 10) : "";
+};
+const todayKST = () => new Date(Date.now() + KST).toISOString().slice(0, 10);
+const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
+const mmdd = (k: string) => `${k.slice(5, 7)}.${k.slice(8, 10)}`;
+// 「11.12 목」 · 「11.18 ~ 11.20」
+const schedDateText = (s: Sched) => {
+  if (s.end && s.end !== s.start) return `${mmdd(s.start)} ~ ${mmdd(s.end)}`;
+  const t = dayUTC(s.start);
+  return Number.isFinite(t) ? `${mmdd(s.start)} ${WEEK[new Date(t).getUTCDay()]}` : s.start;
+};
+const monthIdx = (k: string) => {
+  const [y, m] = k.split("-").map(Number);
+  return y * 12 + (m - 1);
+};
+const monthOfIdx = (i: number) => `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`;
+const monthLabel = (k: string) => {
+  const [y, m] = k.split("-").map(Number);
+  return `${y}년 ${m}월`;
+};
+const monthLastDay = (k: string) => {
+  const [y, m] = k.split("-").map(Number);
+  return `${k}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
+};
+// 서버가 받는 달 범위(이번 달 앞뒤 24달)
+const SCHED_MONTH_SPAN = 24;
+const overlapsMonth = (f: { start: string; end: string }, m: string) => f.start <= monthLastDay(m) && (f.end || f.start) >= `${m}-01`;
+
+//    제재 일시 — 입력칸(datetime-local)은 KST 로 읽고 쓴다. 표는 「11.08 03:30」(올해가 아니면 앞에 연도)
+const kstLocal = (t: number) => new Date(t + KST).toISOString().slice(0, 16);
+const isoToLocal = (iso?: string | null) => {
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(t) ? kstLocal(t) : "";
+};
+const localToIso = (v: string) =>
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v) ? `${v}:00+09:00` : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(v) ? `${v}+09:00` : "";
+const kstShort = (iso: string, withTime: boolean, year: string) => {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "";
+  const s = kstLocal(t);
+  const y = s.slice(0, 4);
+  return `${y !== year ? `${y}.` : ""}${s.slice(5, 7)}.${s.slice(8, 10)}${withTime ? ` ${s.slice(11, 16)}` : ""}`;
+};
+const sancFormOf = (s: Sanc): SancForm => ({
+  id: s.id,
+  name: s.name,
+  targetId: s.targetId,
+  action: s.action,
+  from: isoToLocal(s.from),
+  until: isoToLocal(s.until),
+  reason: s.reason,
+  visible: s.visible,
+});
+const sancPeriodText = (s: Sanc, year: string) => {
+  if (!sancRanged(s.action)) return kstShort(s.from, false, year);
+  const from = kstShort(s.from, true, year);
+  return s.until ? `${from} ~ ${kstShort(s.until, true, year)}` : `${from} ~`;
 };
 
 const toInt = (v: any) => {
@@ -181,6 +347,29 @@ const Mob = ({ children }: { children: ReactNode }) => (
 
 const Loading = () => <div className="py-12 text-center text-[13px] text-[#8a8a8a]">불러오는 중…</div>;
 
+// 일정 종류 — 색 점 + 이름
+const KindTag = ({ kind }: { kind: SchedKind }) => (
+  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+    <span aria-hidden className="w-2 h-2 rounded-full shrink-0" style={{ background: SCHED_KIND_OF[kind].c }} />
+    <span className="font-bold text-[#131313]">{SCHED_KIND_OF[kind].l}</span>
+  </span>
+);
+
+// 달 넘기기 ‹ › — 가운데 글자 칸은 폭을 잡아 둔다(넘길 때 화살표가 흔들리지 않게)
+const MONTH_BTN =
+  "w-8 h-8 rounded-full inline-flex items-center justify-center text-[#5a5a5a] hover:text-[#131313] hover:bg-[#f2f2f2] outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/30 disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-default";
+const MonthNav = ({ month, canPrev, canNext, onShift }: { month: string; canPrev: boolean; canNext: boolean; onShift: (n: number) => void }) => (
+  <span className="inline-flex items-center">
+    <button type="button" aria-label="이전 달" disabled={!canPrev} onClick={() => onShift(-1)} className={MONTH_BTN}>
+      <svg aria-hidden viewBox="0 0 20 20" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 5l-5 5 5 5" /></svg>
+    </button>
+    <span className="text-center text-[14px] font-black text-[#131313] tabular-nums" style={{ minWidth: 104 }}>{monthLabel(month)}</span>
+    <button type="button" aria-label="다음 달" disabled={!canNext} onClick={() => onShift(1)} className={MONTH_BTN}>
+      <svg aria-hidden viewBox="0 0 20 20" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8 5l5 5-5 5" /></svg>
+    </button>
+  </span>
+);
+
 export default function AdminSupportersPage() {
   // 화면 가리개일 뿐이다 — 실제 방어는 /api/admin/supporters* 가 서버에서 한 번 더 한다
   const { isAdmin, gate } = useAdminGuard();
@@ -189,7 +378,7 @@ export default function AdminSupportersPage() {
 
   const searchParams = useSearchParams();
   const rawTab = searchParams.get("tab");
-  const tab: TabId = rawTab === "reports" || rawTab === "settings" ? rawTab : "eval";
+  const tab: TabId = TAB_IDS.includes(rawTab as TabId) ? (rawTab as TabId) : "eval";
 
   const thisMonth = useMemo(() => monthKeyKST(0), []);
   const lastMonth = useMemo(() => monthKeyKST(-1), []);
@@ -504,6 +693,244 @@ export default function AdminSupportersPage() {
     ? SUP_KEYS.filter(supChanged).map((k) => `${SUP_LABEL[k]} ${supText(k, supSaved[k])} → ${supText(k, supDraft[k])}`)
     : [];
 
+  // ── 일정 ─────────────────────────────────────
+  //    schedForm: 오른쪽 칸에 연 일정(null = 닫힘 · id "" = 새 일정) · schedBase: 연 때 값(고친 것 판정)
+  const [schedMonth, setSchedMonth] = useState(thisMonth);
+  const [schedItems, setSchedItems] = useState<Sched[]>([]);
+  const [schedLoading, setSchedLoading] = useState(true);
+  const [schedFailed, setSchedFailed] = useState(false);
+  const [schedForm, setSchedForm] = useState<SchedForm | null>(null);
+  const [schedBase, setSchedBase] = useState<SchedForm | null>(null);
+  const [schedBusy, setSchedBusy] = useState<"" | "save" | "del">("");
+  // 달을 빠르게 넘기면 늦게 온 앞 달 응답이 표를 덮지 않게 — 마지막 요청만 받는다
+  const schedReq = useRef(0);
+  // 표에 그려 둔 달 — 탭에 다시 들어올 때 같은 달이면 표를 비우지 않고 조용히 다시 받는다
+  const schedShown = useRef("");
+  const fetchSched = useCallback((m: string, quiet = false) => {
+    const seq = ++schedReq.current;
+    if (!quiet) setSchedLoading(true);
+    fetch(`/api/admin/supporters/schedule?month=${m}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .catch(() => null)
+      .then((d) => {
+        if (seq !== schedReq.current) return;
+        if (d?.success && Array.isArray(d.items)) {
+          setSchedItems(d.items.map(normSched));
+          setSchedFailed(false);
+          schedShown.current = m;
+        } else if (!quiet) {
+          schedShown.current = "";
+          setSchedItems([]);
+          setSchedFailed(true);
+        }
+      })
+      .finally(() => { if (seq === schedReq.current) setSchedLoading(false); });
+  }, []);
+  useEffect(() => {
+    if (isAdmin && tab === "schedule") fetchSched(schedMonth, schedShown.current === schedMonth);
+  }, [isAdmin, tab, schedMonth, fetchSched]);
+
+  const schedOff = monthIdx(schedMonth) - monthIdx(thisMonth);
+  // 일정 날짜가 들 수 있는 범위 — 달 넘기기와 같은 앞뒤 24달(그 밖에 저장하면 이 화면에서 다시 열 수 없다)
+  const schedMinDay = `${monthOfIdx(monthIdx(thisMonth) - SCHED_MONTH_SPAN)}-01`;
+  const schedMaxDay = monthLastDay(monthOfIdx(monthIdx(thisMonth) + SCHED_MONTH_SPAN));
+  const shiftSchedMonth = (n: number) => {
+    if (schedBusy) return;
+    const next = schedOff + n;
+    if (next < -SCHED_MONTH_SPAN || next > SCHED_MONTH_SPAN) return;
+    setSchedMonth(monthOfIdx(monthIdx(thisMonth) + next));
+  };
+  const openSched = (s: Sched) => {
+    if (schedBusy) return;
+    const f = schedFormOf(s);
+    setSchedForm(f);
+    setSchedBase(f);
+  };
+  const newSched = () => {
+    if (schedBusy) return;
+    // 보고 있는 달이 이번 달이면 오늘, 아니면 그 달 1일
+    const day = schedMonth === thisMonth ? todayKST() : `${schedMonth}-01`;
+    const f: SchedForm = { id: "", title: "", kind: "sup", start: day, end: day, time: "", memo: "" };
+    setSchedForm(f);
+    setSchedBase(f);
+  };
+  const setSched = (patch: Partial<SchedForm>) => setSchedForm((f) => (f ? { ...f, ...patch } : f));
+  // 시작을 옮기면 끝이 비었거나 · 시작과 같았거나 · 시작보다 앞이 되면 끝도 같이 옮긴다(하루짜리 일정이 기본)
+  const setSchedStart = (v: string) =>
+    setSchedForm((f) => (f ? { ...f, start: v, end: !f.end || f.end === f.start || f.end < v ? v : f.end } : f));
+  const schedDirty = !!schedForm && !!schedBase && schedSig(schedForm) !== schedSig(schedBase);
+
+  const saveSched = async () => {
+    // 고친 것 없는 기존 일정은 보내지 않는다(Ctrl+S 포함)
+    if (!schedForm || schedBusy || (schedForm.id && !schedDirty)) return;
+    const f = schedForm;
+    const title = f.title.trim();
+    const end = f.end || f.start;
+    if (!title) return toast("제목을 입력해 주세요.", true);
+    if (title.length > SCHED_TITLE_MAX) return toast(`제목은 ${SCHED_TITLE_MAX}자까지입니다.`, true);
+    if (!Number.isFinite(dayUTC(f.start)) || f.start < schedMinDay || f.start > schedMaxDay) return toast("시작 날짜를 확인해 주세요.", true);
+    if (!Number.isFinite(dayUTC(end))) return toast("끝 날짜를 확인해 주세요.", true);
+    if (end < f.start) return toast("끝 날짜가 시작 날짜보다 앞입니다.", true);
+    // 서버와 같이 두 날 모두 센다(같은 날이면 1일)
+    if ((dayUTC(end) - dayUTC(f.start)) / 86400000 + 1 > SCHED_SPAN_MAX) return toast(`기간은 ${SCHED_SPAN_MAX}일까지입니다.`, true);
+    if (f.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(f.time)) return toast("시간을 확인해 주세요.", true);
+    const memo = f.memo.trim();
+    if (memo.length > SCHED_MEMO_MAX) return toast(`메모는 ${SCHED_MEMO_MAX}자까지입니다.`, true);
+
+    const body = { title, kind: f.kind, start: f.start, end, time: f.time, memo };
+    setSchedBusy("save");
+    const res = await fetch("/api/admin/supporters/schedule", {
+      method: f.id ? "PATCH" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(f.id ? { id: f.id, ...body } : body),
+    }).catch(() => null);
+    const d = await res?.json().catch(() => null);
+    setSchedBusy("");
+    if (res?.ok && d?.success && d.item) {
+      const saved = schedFormOf(normSched(d.item));
+      setSchedForm(saved);
+      setSchedBase(saved);
+      toast(f.id ? "일정을 저장했습니다." : "일정을 추가했습니다.");
+      // 보고 있는 달에 안 걸리는 일정이면 그 일정의 달로 넘긴다(넘기면 그 달을 새로 받는다)
+      if (!overlapsMonth(saved, schedMonth) && Math.abs(monthIdx(saved.start.slice(0, 7)) - monthIdx(thisMonth)) <= SCHED_MONTH_SPAN) setSchedMonth(saved.start.slice(0, 7));
+      else fetchSched(schedMonth, true);
+    } else {
+      toast(d?.error || d?.message || "저장하지 못했습니다.", true);
+    }
+  };
+  const deleteSched = async () => {
+    if (!schedForm?.id || schedBusy) return;
+    const id = schedForm.id;
+    setSchedBusy("del");
+    const res = await fetch(`/api/admin/supporters/schedule?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => null);
+    const d = await res?.json().catch(() => null);
+    setSchedBusy("");
+    if (res?.ok && d?.success) {
+      setSchedItems((prev) => prev.filter((x) => x.id !== id));
+      setSchedForm(null);
+      setSchedBase(null);
+      toast("일정을 삭제했습니다.");
+      fetchSched(schedMonth, true);
+    } else {
+      toast(d?.error || d?.message || "삭제하지 못했습니다.", true);
+    }
+  };
+
+  // ── 제재 ─────────────────────────────────────
+  const [sancItems, setSancItems] = useState<Sanc[]>([]);
+  const [sancLoading, setSancLoading] = useState(true);
+  const [sancFailed, setSancFailed] = useState(false);
+  const [sancForm, setSancForm] = useState<SancForm | null>(null);
+  const [sancBase, setSancBase] = useState<SancForm | null>(null);
+  const [sancBusy, setSancBusy] = useState<"" | "save" | "del">("");
+  // 한 번 받은 뒤 탭에 다시 들어오면 표를 비우지 않고 조용히 다시 받는다
+  const sancReady = useRef(false);
+  // 저장 뒤 · 삭제 뒤 다시 받기가 겹치면 늦게 온 앞 응답이 지운 줄을 되살리지 않게 — 마지막 요청만 받는다
+  const sancReq = useRef(0);
+  const fetchSanc = useCallback((quiet = false) => {
+    const seq = ++sancReq.current;
+    if (!quiet) setSancLoading(true);
+    fetch("/api/admin/supporters/sanctions", { cache: "no-store" })
+      .then((r) => r.json())
+      .catch(() => null)
+      .then((d) => {
+        if (seq !== sancReq.current) return;
+        if (d?.success && Array.isArray(d.items)) {
+          setSancItems(d.items.map(normSanc));
+          setSancFailed(false);
+          sancReady.current = true;
+        } else if (!quiet) {
+          setSancItems([]);
+          setSancFailed(true);
+        }
+      })
+      .finally(() => { if (seq === sancReq.current) setSancLoading(false); });
+  }, []);
+  useEffect(() => {
+    if (isAdmin && tab === "sanctions") fetchSanc(sancReady.current);
+  }, [isAdmin, tab, fetchSanc]);
+
+  const openSanc = (s: Sanc) => {
+    if (sancBusy) return;
+    const f = sancFormOf(s);
+    setSancForm(f);
+    setSancBase(f);
+  };
+  const newSanc = () => {
+    if (sancBusy) return;
+    const f: SancForm = { id: "", name: "", targetId: "", action: "timeout", from: kstLocal(Date.now()), until: "", reason: "", visible: true };
+    setSancForm(f);
+    setSancBase(f);
+  };
+  const setSanc = (patch: Partial<SancForm>) => setSancForm((f) => (f ? { ...f, ...patch } : f));
+  const sancDirty = !!sancForm && !!sancBase && sancSig(sancForm) !== sancSig(sancBase);
+
+  const saveSanc = async () => {
+    if (!sancForm || sancBusy || (sancForm.id && !sancDirty)) return;
+    const f = sancForm;
+    const name = f.name.trim();
+    const targetId = f.targetId.trim();
+    const reason = f.reason.trim();
+    if (!name) return toast("대상을 입력해 주세요.", true);
+    if (name.length > SANC_NAME_MAX) return toast(`대상은 ${SANC_NAME_MAX}자까지입니다.`, true);
+    if (targetId && !SNOWFLAKE.test(targetId)) return toast("디스코드 ID를 확인해 주세요.", true);
+    const from = localToIso(f.from);
+    if (!from || !Number.isFinite(Date.parse(from))) return toast("시작 일시를 입력해 주세요.", true);
+    // 경고 · 추방은 끝 없음(입력해 둔 값은 칸에만 남기고 보내지 않는다)
+    let until: string | null = null;
+    if (sancRanged(f.action) && f.until) {
+      until = localToIso(f.until);
+      if (!until || !Number.isFinite(Date.parse(until))) return toast("끝 일시를 확인해 주세요.", true);
+      if (Date.parse(until) <= Date.parse(from)) return toast("끝 일시가 시작 일시보다 뒤여야 합니다.", true);
+    }
+    if (f.action === "timeout") {
+      if (!until) return toast("타임아웃은 끝 일시를 입력해 주세요.", true);
+      if (Date.parse(until) - Date.parse(from) > SANC_TIMEOUT_MAX_DAYS * 86400000) return toast(`타임아웃은 ${SANC_TIMEOUT_MAX_DAYS}일까지입니다.`, true);
+    }
+    if (!reason) return toast("사유를 입력해 주세요.", true);
+    if (reason.length > SANC_REASON_MAX) return toast(`사유는 ${SANC_REASON_MAX}자까지입니다.`, true);
+
+    const body = { name, targetId, action: f.action, from, until, reason, visible: f.visible };
+    setSancBusy("save");
+    const res = await fetch("/api/admin/supporters/sanctions", {
+      method: f.id ? "PATCH" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(f.id ? { id: f.id, ...body } : body),
+    }).catch(() => null);
+    const d = await res?.json().catch(() => null);
+    setSancBusy("");
+    if (res?.ok && d?.success && d.item) {
+      const saved = normSanc(d.item);
+      const next = sancFormOf(saved);
+      // 경고 · 추방으로 바꿔 저장해도 칸에 적어 둔 끝 일시는 그대로 둔다(다시 타임아웃으로 바꿀 때)
+      if (!sancRanged(saved.action) && f.until) next.until = f.until;
+      setSancForm(next);
+      setSancBase(next);
+      setSancItems((prev) => (prev.some((x) => x.id === saved.id) ? prev.map((x) => (x.id === saved.id ? saved : x)) : [saved, ...prev]));
+      toast(f.id ? "제재 기록을 저장했습니다." : "제재 기록을 추가했습니다.");
+      fetchSanc(true);
+    } else {
+      toast(d?.error || d?.message || "저장하지 못했습니다.", true);
+    }
+  };
+  const deleteSanc = async () => {
+    if (!sancForm?.id || sancBusy) return;
+    const id = sancForm.id;
+    setSancBusy("del");
+    const res = await fetch(`/api/admin/supporters/sanctions?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => null);
+    const d = await res?.json().catch(() => null);
+    setSancBusy("");
+    if (res?.ok && d?.success) {
+      setSancItems((prev) => prev.filter((x) => x.id !== id));
+      setSancForm(null);
+      setSancBase(null);
+      toast("제재 기록을 삭제했습니다.");
+      fetchSanc(true);
+    } else {
+      toast(d?.error || d?.message || "삭제하지 못했습니다.", true);
+    }
+  };
+
   if (gate) return gate;
 
   const hasGoal = goals.chat > 0 || goals.voiceMin > 0;
@@ -712,11 +1139,76 @@ export default function AdminSupportersPage() {
     },
   ];
 
+  const schedCols: Column<Sched>[] = [
+    {
+      key: "date",
+      label: "날짜",
+      className: "w-36",
+      render: (r) => <span className="font-bold text-[#131313] tabular-nums whitespace-nowrap">{schedDateText(r)}</span>,
+    },
+    { key: "kind", label: "종류", className: "w-28", render: (r) => <KindTag kind={r.kind} /> },
+    {
+      key: "title",
+      label: "제목",
+      mobile: "title",
+      render: (r) => <span className="block max-w-64 md:max-w-md truncate font-bold text-[#131313]">{r.title}</span>,
+    },
+    {
+      key: "time",
+      label: "시간",
+      className: "w-20",
+      render: (r) =>
+        r.time ? <span className="text-[#131313] tabular-nums">{r.time}</span> : <span className="hidden md:inline text-[#a3a3a3]">-</span>,
+    },
+    {
+      key: "memo",
+      label: "메모",
+      render: (r) =>
+        r.memo ? <span className="block max-w-64 md:max-w-sm truncate text-[#5a5a5a]">{r.memo}</span> : <span className="hidden md:inline text-[#a3a3a3]">-</span>,
+    },
+  ];
+
+  const thisYear = todayKST().slice(0, 4);
+  const sancCols: Column<Sanc>[] = [
+    {
+      key: "who",
+      label: "대상",
+      mobile: "title",
+      render: (r) => (
+        <span className="block max-w-40 truncate font-bold text-[#131313]" title={r.targetId || undefined}>{r.name}</span>
+      ),
+    },
+    {
+      key: "act",
+      label: "조치",
+      // 시안(admin-pc) — 빨간 조치만 굵게, 경고는 보통 굵기 회색
+      render: (r) => <span className={`whitespace-nowrap ${r.action === "warn" ? "text-[#5a5a5a]" : "font-bold text-[#e91e3f]"}`}>{r.label}</span>,
+    },
+    {
+      key: "reason",
+      label: "사유",
+      render: (r) => <span className="block max-w-64 md:max-w-md truncate text-[#5a5a5a]">{r.reason}</span>,
+    },
+    {
+      key: "period",
+      label: "기간",
+      render: (r) => <span className="text-[#5a5a5a] tabular-nums whitespace-nowrap">{sancPeriodText(r, thisYear)}</span>,
+    },
+    {
+      key: "vis",
+      label: "공개",
+      mobile: "title",
+      render: (r) => (r.visible ? <StatusChip tone="info">공개</StatusChip> : <StatusChip tone="neutral">숨김</StatusChip>),
+    },
+  ];
+
   // 상세 칸 — 탭을 옮기면 다른 탭의 칸은 닫힌 것으로 본다
   const selRow = tab === "eval" ? rows.find((r) => r.userId === selId) || null : null;
   const sel = selRow ? stateOf(selRow) : null;
   // 삭제로 목록에서 빠진 건은 칸도 닫는다
   const replyOpen = tab === "reports" && !!replyTarget && reports.some((x) => x._id === replyTarget._id);
+  const schedOpen = tab === "schedule" && !!schedForm;
+  const sancOpen = tab === "sanctions" && !!sancForm;
 
   return (
     <>
@@ -724,6 +1216,14 @@ export default function AdminSupportersPage() {
         section="운영"
         // 📌 제목은 탭과 무관하게 고정 — 탭마다 바꾸면 글자 수 따라 머리가 달라져 탭 줄이 밀린다(메모: tabs-never-move)
         title="서포터즈"
+        // 오른쪽 위 단추(높이 40)는 제목 칸(구역명 + 제목)보다 낮아 머리 높이 · 탭 줄 자리가 그대로다
+        actions={
+          tab === "schedule" ? (
+            <Btn onClick={newSched} disabled={!!schedBusy}>일정 추가</Btn>
+          ) : tab === "sanctions" ? (
+            <Btn onClick={newSanc} disabled={!!sancBusy}>기록 추가</Btn>
+          ) : undefined
+        }
         footer={
           tab === "settings" ? (
             <SaveBar dirty={supDirty} changes={supChanges} onSave={saveSup} onReset={() => setSupDraft(null)} saving={supSaving} />
@@ -903,6 +1403,271 @@ export default function AdminSupportersPage() {
                 selectedKey={replyOpen && replyTarget ? replyTarget._id : null}
               />
             )}
+          </>
+        )}
+
+        {/* ═══ 일정 ═══ */}
+        {tab === "schedule" && (
+          <>
+            <Toolbar>
+              <MonthNav
+                month={schedMonth}
+                // 저장 · 삭제 중엔 달을 못 넘긴다 — 끝난 뒤 다시 받는 달이 넘긴 달을 덮지 않게
+                canPrev={!schedBusy && schedOff > -SCHED_MONTH_SPAN}
+                canNext={!schedBusy && schedOff < SCHED_MONTH_SPAN}
+                onShift={shiftSchedMonth}
+              />
+            </Toolbar>
+
+            {schedLoading ? (
+              <Loading />
+            ) : schedFailed ? (
+              <EmptyRow>
+                목록을 불러오지 못했습니다.{" "}
+                <button onClick={() => fetchSched(schedMonth)} className="text-[#e91e3f] font-bold underline underline-offset-2 outline-none focus-visible:underline">
+                  다시 불러오기
+                </button>
+              </EmptyRow>
+            ) : schedItems.length === 0 ? (
+              <EmptyRow>등록된 일정이 없습니다.</EmptyRow>
+            ) : (
+              <DataTable
+                columns={schedCols}
+                rows={schedItems}
+                rowKey={(r) => r.id}
+                onRowClick={openSched}
+                selectedKey={schedOpen && schedForm?.id ? schedForm.id : null}
+              />
+            )}
+
+            {/* 일정 칸 — 1280 이상은 표 옆에 붙는다(AdminPage 안에 두어야 붙는 자리를 안다) */}
+            <DetailPane
+              open={schedOpen}
+              onClose={() => { if (!schedBusy) { setSchedForm(null); setSchedBase(null); } }}
+              docked
+              dockKey="supporters-schedule"
+              dirty={schedDirty}
+              onSave={saveSched}
+              title={schedForm?.id ? "일정 수정" : "일정 추가"}
+              footer={
+                schedForm ? (
+                  <>
+                    {schedForm.id && (
+                      <Btn variant="secondary" className="ml-auto" onClick={deleteSched} disabled={!!schedBusy}>
+                        {schedBusy === "del" ? "삭제 중…" : "삭제"}
+                      </Btn>
+                    )}
+                    <Btn className={schedForm.id ? "" : "ml-auto"} onClick={saveSched} disabled={!!schedBusy || (!!schedForm.id && !schedDirty)}>
+                      {schedBusy === "save" ? "저장 중…" : "저장"}
+                    </Btn>
+                  </>
+                ) : null
+              }
+            >
+              {schedForm && (
+                <>
+                  {/* 칸은 1280 아래에서 PC 판 · 폰 판 두 벌로 그려진다 — id 로 잇지 말고 label 로 감싼다 */}
+                  <label className="block mb-4">
+                    <span className={labelClass}>제목</span>
+                    <input
+                      type="text"
+                      maxLength={SCHED_TITLE_MAX}
+                      value={schedForm.title}
+                      disabled={!!schedBusy}
+                      onChange={(ev) => setSched({ title: ev.target.value })}
+                      className={inputClass}
+                    />
+                  </label>
+                  <div className="mb-4">
+                    <span className={labelClass}>종류</span>
+                    <Segmented
+                      options={SCHED_KINDS.map((k) => ({ v: k.v, l: k.l }))}
+                      value={schedForm.kind}
+                      disabled={!!schedBusy}
+                      onChange={(v) => setSched({ kind: v as SchedKind })}
+                    />
+                  </div>
+                  <div className="mb-4">
+                    <span className={labelClass}>날짜</span>
+                    {/* 임의 grid-template 클래스가 안 먹는 빌드라 인라인으로(메모: tailwind-v4-quirks) */}
+                    <div className="grid items-center" style={{ gridTemplateColumns: "minmax(0,1fr) auto minmax(0,1fr)", columnGap: 8 }}>
+                      <input
+                        type="date"
+                        aria-label="시작"
+                        min={schedMinDay}
+                        max={schedMaxDay}
+                        value={schedForm.start}
+                        disabled={!!schedBusy}
+                        onChange={(ev) => setSchedStart(ev.target.value)}
+                        className={`${inputClass} tabular-nums`}
+                      />
+                      <span aria-hidden className="text-[13px] text-[#5a5a5a]">~</span>
+                      <input
+                        type="date"
+                        aria-label="끝"
+                        min={schedForm.start || undefined}
+                        max={addDays(schedForm.start, SCHED_SPAN_MAX - 1) || undefined}
+                        value={schedForm.end}
+                        disabled={!!schedBusy}
+                        onChange={(ev) => setSched({ end: ev.target.value })}
+                        className={`${inputClass} tabular-nums`}
+                      />
+                    </div>
+                  </div>
+                  <label className="block mb-4">
+                    <span className={labelClass}>시간</span>
+                    <input
+                      type="time"
+                      value={schedForm.time}
+                      disabled={!!schedBusy}
+                      onChange={(ev) => setSched({ time: ev.target.value })}
+                      className={`${inputClass} !w-40 tabular-nums`}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className={labelClass}>메모</span>
+                    <input
+                      type="text"
+                      maxLength={SCHED_MEMO_MAX}
+                      value={schedForm.memo}
+                      disabled={!!schedBusy}
+                      onChange={(ev) => setSched({ memo: ev.target.value })}
+                      className={inputClass}
+                    />
+                  </label>
+                </>
+              )}
+            </DetailPane>
+          </>
+        )}
+
+        {/* ═══ 제재 ═══ */}
+        {tab === "sanctions" && (
+          <>
+            {sancLoading ? (
+              <Loading />
+            ) : sancFailed ? (
+              <EmptyRow>
+                목록을 불러오지 못했습니다.{" "}
+                <button onClick={() => fetchSanc()} className="text-[#e91e3f] font-bold underline underline-offset-2 outline-none focus-visible:underline">
+                  다시 불러오기
+                </button>
+              </EmptyRow>
+            ) : sancItems.length === 0 ? (
+              <EmptyRow>등록된 제재 기록이 없습니다.</EmptyRow>
+            ) : (
+              <DataTable
+                columns={sancCols}
+                rows={sancItems}
+                rowKey={(r) => r.id}
+                onRowClick={openSanc}
+                selectedKey={sancOpen && sancForm?.id ? sancForm.id : null}
+              />
+            )}
+
+            {/* 제재 칸 — 시작 · 끝 일시 두 칸이 한 줄에 들어가게 처음 폭을 520 으로 */}
+            <DetailPane
+              open={sancOpen}
+              onClose={() => { if (!sancBusy) { setSancForm(null); setSancBase(null); } }}
+              docked
+              dockKey="supporters-sanctions"
+              width={520}
+              dirty={sancDirty}
+              onSave={saveSanc}
+              title={sancForm?.id ? "제재 기록 수정" : "제재 기록 추가"}
+              footer={
+                sancForm ? (
+                  <>
+                    {sancForm.id && (
+                      <Btn variant="secondary" className="ml-auto" onClick={deleteSanc} disabled={!!sancBusy}>
+                        {sancBusy === "del" ? "삭제 중…" : "삭제"}
+                      </Btn>
+                    )}
+                    <Btn className={sancForm.id ? "" : "ml-auto"} onClick={saveSanc} disabled={!!sancBusy || (!!sancForm.id && !sancDirty)}>
+                      {sancBusy === "save" ? "저장 중…" : "저장"}
+                    </Btn>
+                  </>
+                ) : null
+              }
+            >
+              {sancForm && (
+                <>
+                  {/* 칸은 1280 아래에서 PC 판 · 폰 판 두 벌로 그려진다 — id 로 잇지 말고 label 로 감싼다 */}
+                  <label className="block mb-4">
+                    <span className={labelClass}>대상</span>
+                    <input
+                      type="text"
+                      maxLength={SANC_NAME_MAX}
+                      value={sancForm.name}
+                      disabled={!!sancBusy}
+                      onChange={(ev) => setSanc({ name: ev.target.value })}
+                      className={inputClass}
+                    />
+                  </label>
+                  <label className="block mb-4">
+                    <span className={labelClass}>디스코드 ID</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={25}
+                      value={sancForm.targetId}
+                      disabled={!!sancBusy}
+                      // 멘션(<@123…>)을 붙여 넣어도 숫자만 남긴다
+                      onChange={(ev) => setSanc({ targetId: ev.target.value.replace(/\D/g, "") })}
+                      className={`${inputClass} tabular-nums`}
+                    />
+                  </label>
+                  <div className="mb-4">
+                    <span className={labelClass}>조치</span>
+                    <Segmented
+                      options={SANC_ACTIONS}
+                      value={sancForm.action}
+                      disabled={!!sancBusy}
+                      onChange={(v) => setSanc({ action: v as SancAction })}
+                    />
+                  </div>
+                  <div className="mb-4">
+                    <span className={labelClass}>{sancRanged(sancForm.action) ? "기간" : "일시"}</span>
+                    {/* PC 는 「시작 ~ 끝」 한 줄, 폰은 위아래(좁은 판에서 일시 칸이 잘리지 않게) */}
+                    <div className="flex flex-col md:flex-row md:items-center">
+                      <DateTimeInput aria-label="시작"
+                        value={sancForm.from}
+                        disabled={!!sancBusy}
+                        onChange={(ev) => setSanc({ from: ev.target.value })}
+                        className={`${inputClass} md:flex-1 md:min-w-0 tabular-nums`}
+                      />
+                      {sancRanged(sancForm.action) && (
+                        <>
+                          <span aria-hidden className="hidden md:inline px-2 text-[13px] text-[#5a5a5a]">~</span>
+                          <DateTimeInput aria-label="끝"
+                            min={sancForm.from || undefined}
+                            value={sancForm.until}
+                            disabled={!!sancBusy}
+                            onChange={(ev) => setSanc({ until: ev.target.value })}
+                            className={`${inputClass} mt-2 md:mt-0 md:flex-1 md:min-w-0 tabular-nums`}
+                          />
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <label className="block mb-5">
+                    <span className={labelClass}>사유</span>
+                    <input
+                      type="text"
+                      maxLength={SANC_REASON_MAX}
+                      value={sancForm.reason}
+                      disabled={!!sancBusy}
+                      onChange={(ev) => setSanc({ reason: ev.target.value })}
+                      className={inputClass}
+                    />
+                  </label>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[13px] font-bold text-[#131313]">서포터즈에게 보이기</span>
+                    <Switch on={sancForm.visible} disabled={!!sancBusy} onChange={(v) => setSanc({ visible: v })} label="서포터즈에게 보이기" />
+                  </div>
+                </>
+              )}
+            </DetailPane>
           </>
         )}
       </AdminPage>

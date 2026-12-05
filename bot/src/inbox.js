@@ -24,12 +24,15 @@ const NOTE = {
   expired: (v) => ({ title: `${v.item} 기간 만료`, summary: `이용 기간 ${v.days}일이 끝나 회수되었습니다.`, link: ["다시 구매", "/arctic"] }),
   refunded: (v) => ({ title: `${v.item} 환불 완료`, summary: "결제한 XP와 빙옥을 돌려드렸습니다." }),
   itemGrantNotice: (v) => ({ title: `${v.item} ${v.qty} 지급`, summary: v.reason, link: v.ticket ? DRAW : INV }),
+  xpGrantNotice: (v) => ({ title: `${v.amount} 지급`, summary: v.reason, link: ["내 레벨", "/level"] }),
   goedamVoiceTicket: (v) => ({ title: `추첨권 ${v.count}장을 받았습니다`, summary: `괴담회 음성 채널 ${v.minutes}분 참여 보상입니다.`, link: DRAW }),
   goedamPromo: (v) => ({ title: `${v.prize || "문화상품권"} ${v.count}장 추가`, summary: v.until ? `${v.until}까지 추첨할 수 있습니다.` : "괴담회 추첨에서 뽑을 수 있습니다.", link: DRAW }),
   goedamGiftNotice: (v) => ({ title: `괴담회 뽑기 ${v.prize} 당첨`, summary: "번호는 내 당첨에서 확인할 수 있습니다.", link: ["번호 확인", "/level?event=goedam"] }),
   passUnclaimed: (v) => ({ title: `받지 않은 시즌 패스 보상 ${v.claimable}개`, summary: `${v.until} 시즌 종료`, link: ["보상 받기", "/level?tab=pass"] }),
   boosterBonus: (v) => ({ title: "최초 부스팅 보상 지급", summary: `${v.xp} XP와 빙옥 ${v.point}개를 받았습니다.` }),
   boosterStep: (v) => ({ title: `연속 부스팅 ${v.months}개월 보상 지급`, summary: `${v.xp} XP와 빙옥 ${v.point}개를 받았습니다.` }),
+  // 📌 2026-11-15 음성채널 생성 금지 중에 만들기 채널에 들어옴(features/voiceRooms.js)
+  voiceRoomBlocked: (v) => ({ title: v.title || "음성채널 생성 제한", summary: v.until ? `${v.until}까지` : "기간 없음" }),
 };
 
 // 사이트 주소 → 경로(테스트 사이트에서도 그 자리로). 다른 곳 주소 · 이상한 값이면 ""(단추 없음)

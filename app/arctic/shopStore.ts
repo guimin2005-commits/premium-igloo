@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 
 // 📌 2026-10-04 장바구니 · 찜은 계정마다(운영자 확정) — 이 브라우저 저장소 키 끝에 디스코드 id 를 붙인다(iglooShopCart:<id>).
@@ -81,9 +82,51 @@ export function removeShopKey(base: ShopKey, uid: string) {
   try { localStorage.removeItem(shopKeyOf(base, uid)); } catch {}
 }
 
+// 📌 2026-11-15 운영자 "장바구니 > 결제로 넘어가고 결제에서 다시 장바구니로 돌아가지 못하는 문제" — 결제 화면 왼쪽 위 돌아가는 길은 들어온 곳으로.
+//    장바구니에서 오면 「장바구니」, 상품 상세 「구매하기」로 오면 그 상품 이름(상세 주소 그대로). 적힌 게 없으면(주소로 바로 열기) 「ARCTIC」.
+//    이 탭에서만 기억한다(sessionStorage) — 다른 탭 · 다른 계정과 섞이지 않게
+const FROM_KEY = "iglooCheckoutFrom";
+export type CheckoutFrom = { href: string; label: string };
+export function setCheckoutFrom(from: CheckoutFrom) {
+  try { sessionStorage.setItem(FROM_KEY, JSON.stringify(from)); } catch {}
+}
+export function readCheckoutFrom(): CheckoutFrom | null {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(FROM_KEY) || "null");
+    return v && typeof v.href === "string" && v.href.startsWith("/arctic") && typeof v.label === "string" && v.label ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 // 지금 계정 — uid 는 로그인했을 때만(디스코드 id), ready 는 세션을 다 읽었는지(읽기 전에는 저장소를 건드리지 않는다)
 export function useShopUid() {
   const { data: session, status } = useSession();
   const uid = status === "authenticated" ? String((session?.user as { id?: string } | undefined)?.id || "") : "";
+  // 마지막으로 로그인한 계정을 적어 둔다 — 다음에 열 때 세션을 받기 전 뼈대 장수만 맞추는 데 쓴다(useShopGuess). 로그아웃이면 지운다
+  useEffect(() => {
+    try {
+      if (uid) localStorage.setItem(LAST_UID, uid);
+      else if (status === "unauthenticated") localStorage.removeItem(LAST_UID);
+    } catch {}
+  }, [uid, status]);
   return { uid, ready: status !== "loading" };
+}
+
+// 📌 2026-11-14 운영자 "찜, 장바구니 뼈대는 언제 개선되는 거야?" — 세션을 받기 전엔 계정을 몰라 찜은 늘 4장 · 장바구니는 늘 3줄로 그렸다가
+//    실제 개수로 줄어들었다. 마지막 계정의 목록으로 줄 수(rows) · 수량 합(qty)을 미리 센다 — 뼈대 전용(목록 읽기 · 쓰기는 늘 지금 계정 useShopUid).
+//    서버 그림과 어긋나지 않게 처음 그린 직후(그리기 전) 한 번 읽는다. 적어 둔 계정이 없으면 null
+const LAST_UID = "iglooShopLastUid";
+const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+export function useShopGuess(base: ShopKey) {
+  const [guess, setGuess] = useState<{ rows: number; qty: number } | null>(null);
+  useIsoLayoutEffect(() => {
+    try {
+      const last = localStorage.getItem(LAST_UID);
+      if (!last) return;
+      const list = parseList(localStorage.getItem(shopKeyOf(base, last)));
+      setGuess({ rows: list.length, qty: list.reduce<number>((n, r) => n + (Number((r as { qty?: unknown } | null)?.qty) || 1), 0) });
+    } catch {}
+  }, [base]);
+  return guess;
 }

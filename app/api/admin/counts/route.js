@@ -7,6 +7,7 @@ import Inquiry from "@/app/models/Inquiry";
 import Apply from "@/app/models/Apply";
 import Purchase from "@/models/Purchase";
 import SupporterReport from "@/models/SupporterReport";
+import { levelAlertCount } from "@/lib/levelOverview";
 
 // 📌 관리자 좌측 메뉴(app/admin/AdminNav.tsx) · 기능 검색의 「확인할 일」 빨간 숫자 — 읽기만 한다(쓰기 없음). 관리자 전용.
 //    GET → { success, inquiry, apply, orders, supportReports }
@@ -15,6 +16,7 @@ import SupporterReport from "@/models/SupporterReport";
 //      · orders         — 상점 관리 › 구매 내역 「대기」 줄 수. 화면은 한 결제(orderId)의 같은 상품(세트는 구성 아이템까지) 건을
 //                         한 줄로 묶어 센다(app/admin/shop groupOrderRows · lib/orderGroups.js) — 탭 숫자와 같게 DB 에서 같은 열쇠로 묶는다
 //      · supportReports — 서포터즈 › 신고·피드백 미처리(status "open")
+//      · levelAlerts    — 📌 2026-11-14 SYSTEM : LEVEL 현황의 바로잡을 것(종료됐는데 공개 중인 세션 등 — lib/levelOverview.js)
 //    예전엔 메뉴가 페이지를 옮길 때마다 문의 · 지원서 전체 목록을 받아 화면에서 셌다 — 개수만 센다.
 //    한 칸이 실패해도 나머지는 내보낸다(그 칸만 0)
 
@@ -56,16 +58,17 @@ export async function GET() {
     if (deny) return deny;
     await connectToDatabase();
 
-    const [inquiry, apply, orders, supportReports] = await Promise.all([
+    const [inquiry, apply, orders, supportReports, levelAlerts] = await Promise.all([
       safe("inquiry", Inquiry.countDocuments({ status: "접수 중" })),
       // $in 의 null 은 칸이 없는 문서까지 잡는다
       safe("apply", Apply.countDocuments({ status: { $in: ["심사 중", "", null] } })),
       safe("orders", pendingOrderRows()),
       safe("supportReports", SupporterReport.countDocuments({ status: "open" })),
+      safe("levelAlerts", levelAlertCount()),
     ]);
 
     return NextResponse.json(
-      { success: true, inquiry, apply, orders, supportReports },
+      { success: true, inquiry, apply, orders, supportReports, levelAlerts },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (e) {

@@ -1,10 +1,27 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ICON_PATHS } from "../components/Icons";
 import { useAdminView } from "../components/AdminView";
+import { Sk, SkWrap } from "../arctic/skeletons/Sk";
+import { toast } from "../components/Toast";
+
+// 📌 2026-11-14 로딩 뼈대 — 공지 줄과 같은 틀(날짜 · 태그 · 제목 · ›)
+const TITLE_W = ["64%", "52%", "72%", "46%", "60%", "56%"];
+const RowsSkeleton = () => (
+  <SkWrap>
+    {TITLE_W.map((w, i) => (
+      <div key={i} className="flex items-center gap-3 md:gap-4 py-4 border-b border-[#ededed]">
+        <span className="w-[46px] md:w-[64px] shrink-0"><Sk i={i} className="h-[13px] w-10 rounded" /></span>
+        <span className="hidden md:block w-14 shrink-0"><Sk i={i} className="h-[12px] w-8 rounded" /></span>
+        <span className="flex-1 min-w-0"><Sk i={i} className="h-[19px] rounded" style={{ width: w }} /></span>
+      </div>
+    ))}
+  </SkWrap>
+);
 
 // 📌 공지사항 목록 — 화이트 & 블랙. 제목 · 밑줄 탭 · 검색 · 줄 목록(날짜 · 태그 · 제목 · ›).
 //    읽는 것은 페이지(이동 규칙 1): 줄을 누르면 /notice/[id] 로 간다. 목록 위 모달·본문 미리보기는 없다.
@@ -60,7 +77,6 @@ export default function NoticeClient() {
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [dcMap, setDcMap] = useState<Record<string, DcRow>>({});
   const [dcAlso, setDcAlso] = useState(false); // 삭제 창 — 봇이 보낸 디스코드 글도 지우기
-  const [toast, setToast] = useState("");
 
   // 읽은 공지 (N 배지용)
   useEffect(() => {
@@ -108,8 +124,10 @@ export default function NoticeClient() {
     const withDc = dcAlso && !!dcMap[deleteConfirmId]?.hasMessage;
     try {
       const res = await fetch(`/api/posts/${deleteConfirmId}${withDc ? "?discord=delete" : ""}`, { method: "DELETE" });
-      if (res.ok) { setToast(withDc ? "공지사항을 삭제했습니다 · 디스코드 글도 지웁니다" : "공지사항을 삭제했습니다"); setTimeout(() => setToast(""), 1800); fetchNotices(!!isAdmin); }
-    } catch {} finally { setDeleteConfirmId(null); setDcAlso(false); }
+      // 📌 2026-11-14 사이트 공통 토스트(app/components/Toast) · 「 · 」로 말 잇지 않는다
+      if (res.ok) { toast(withDc ? "공지사항을 삭제하고 디스코드 글도 지웁니다" : "공지사항을 삭제했습니다", "ok"); fetchNotices(!!isAdmin); }
+      else toast("삭제하지 못했습니다", "err");
+    } catch { toast("삭제하지 못했습니다", "err"); } finally { setDeleteConfirmId(null); setDcAlso(false); }
   };
 
   const sorted = [...notices].sort((a, b) => {
@@ -159,16 +177,18 @@ export default function NoticeClient() {
 
         {/* 줄 목록 */}
         {isLoading ? (
-          <p className="py-20 text-center text-sm text-[#8a8a8a]">불러오는 중...</p>
+          <RowsSkeleton />
         ) : filtered.length === 0 ? (
           <p className="py-20 text-center text-sm text-[#8a8a8a]">등록된 공지가 없습니다.</p>
         ) : (
-          <div>
+          <div className="ux-fade">
             {filtered.map((n) => {
               const tag = tagOf(n);
               return (
-                <div key={n._id} onClick={() => { markAsRead(n._id); router.push(`/notice/${n._id}`); }}
-                  className="group flex items-center gap-3 md:gap-4 py-4 border-b border-[#ededed] cursor-pointer">
+                // 📌 2026-11-14 줄 전체가 링크(Tab 으로 간다) — 관리자 수정 · 삭제 단추만 그 위에 따로(relative z-10)
+                <div key={n._id} className="group relative flex items-center gap-3 md:gap-4 py-4 border-b border-[#ededed]">
+                  <Link href={`/notice/${n._id}`} onClick={() => markAsRead(n._id)} aria-label={n.title}
+                    className="absolute inset-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#131313]/25" />
                   <span className="w-[46px] md:w-[64px] shrink-0 text-[11.5px] text-[#8a8a8a] tabular-nums">{fmtDate(shownAt(n))}</span>
                   <span className={`hidden md:block w-14 shrink-0 text-[10.5px] font-black ${tag.cls}`}>{tag.label}</span>
                   <span className="flex-1 min-w-0 flex items-center gap-2 text-[15px] font-extrabold leading-snug">
@@ -184,14 +204,15 @@ export default function NoticeClient() {
                     {isAdmin && n.hidden && <span className="shrink-0 text-[10px] font-black text-[#131313]">숨김</span>}
                     {isAdmin && (() => {
                       const dc = dcLabelOf(dcMap[n._id]);
-                      return dc ? <span title={dcMap[n._id]?.error || undefined} className={`shrink-0 text-[10px] font-black ${dc.cls}`}>{dc.l}</span> : null;
+                      // relative z-10 — 실패 사유(title)가 줄 링크에 가리지 않게
+                      return dc ? <span title={dcMap[n._id]?.error || undefined} className={`relative z-10 shrink-0 text-[10px] font-black ${dc.cls}`}>{dc.l}</span> : null;
                     })()}
                   </span>
                   <span className="flex items-center gap-3 shrink-0">
                     {isAdmin && (
-                      <span className="hidden md:flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <button onClick={(e) => { e.stopPropagation(); router.push(`/write?id=${n._id}`); }} className="text-[11px] font-bold text-[#8a8a8a] hover:text-[#131313] transition-colors">수정</button>
-                        <button onClick={(e) => { e.stopPropagation(); setDeleteConfirmId(n._id); }} className="text-[11px] font-bold text-[#e91e3f] hover:text-[#d01634] transition-colors">삭제</button>
+                      <span className="relative z-10 hidden md:flex items-center gap-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+                        <button type="button" onClick={(e) => { e.stopPropagation(); router.push(`/write?id=${n._id}`); }} className="text-[11px] font-bold text-[#8a8a8a] hover:text-[#131313] transition-colors">수정</button>
+                        <button type="button" onClick={(e) => { e.stopPropagation(); setDeleteConfirmId(n._id); }} className="text-[11px] font-bold text-[#e91e3f] hover:text-[#d01634] transition-colors">삭제</button>
                       </span>
                     )}
                     <span className="text-[#a3a3a3] font-black">›</span>
@@ -224,11 +245,6 @@ export default function NoticeClient() {
         </div>
       )}
 
-      {toast && (
-        <div className="fixed bottom-24 md:bottom-8 right-4 md:right-6 z-[200] pointer-events-none">
-          <div className="px-5 py-3 rounded-2xl bg-[#131313] text-white text-xs font-bold shadow-2xl">{toast}</div>
-        </div>
-      )}
     </main>
   );
 }

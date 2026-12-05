@@ -78,12 +78,19 @@ const EFFECT_TRIGGERS = {
   muteRelief: { kind: "perk", modes: ["percent"], cap: 100 },      // 음소거 감소율 −%p (실제 상한은 감소율 전체 — perksOf)
   // ── 소모형 · 꾸미기형 ──
   streakShield: { kind: "consumable", modes: ["add"], noAmount: true },          // 연속 출석 보호막 1회
+  // 📌 2026-11-15 권한형 — 음성 방 조작판 버튼을 여는 권한(features/voiceRooms.js · perksOf().access). 사이트 lib/itemEffects.js 권한형과 같다
+  voiceRoomName: { kind: "access", modes: ["add"], noAmount: true },  // 음성 방 이름 바꾸기
+  voiceRoomLimit: { kind: "access", modes: ["add"], noAmount: true }, // 음성 방 인원 정하기
+  voiceRoomLock: { kind: "access", modes: ["add"], noAmount: true },  // 음성 방 잠금
+  voiceRoomHide: { kind: "access", modes: ["add"], noAmount: true },  // 음성 방 숨김
   cardScene: { kind: "cosmetic", modes: ["add"], needs: "scene", noAmount: true }, // 카드 배경(2026-10-15 — 카드 테두리와 따로 고르고 함께 입는다)
   cardBar: { kind: "cosmetic", modes: ["add"], needs: "bar", noAmount: true }, // 레벨 막대(2026-10-31 — 배경 · 테두리와 따로 고르고 함께 입는다)
   cardSkin: { kind: "cosmetic", modes: ["add"], needs: "skin", noAmount: true }, // 이미지 카드 스킨
   profileBadge: { kind: "cosmetic", modes: ["add"], noAmount: true },            // 사이트 — 프로필 배지
   avatarFrame: { kind: "cosmetic", modes: ["add"], needs: "frame", noAmount: true }, // 사이트 — 아바타 테두리
+  relic: { kind: "cosmetic", modes: ["add"], needs: "relic", noAmount: true }, // 유물(2026-11-02 「사건의 지평선」 — 입으면 /레벨 · 레벨업 카드를 통째로 그린다 · src/relic)
 };
+const RELIC_KEYS = new Set(["horizon"]); // 사이트 lib/itemEffects.js RELIC_OF 와 같다
 // 📌 카드 스킨 키 — 사이트 lib/itemEffects.js SKINS · botCards.js CARD_SKINS 와 같아야 한다(모르는 키는 저장 때처럼 버린다)
 //    등급 카드 스킨 「랭크 깃발」 rank_<등급>(2026-10-10 — 시즌 티어 보상) · rank_all(9종 전부, 관리자 테스트 아이템 — 사이트 SKIN_RANK_ALL)
 const RANK_SKIN_KEYS = ["bronze", "silver", "gold", "platinum", "diamond", "master", "grandmaster", "challenger", "igloo"].map((k) => `rank_${k}`);
@@ -94,7 +101,9 @@ const HW_SKIN_KEYS = ["hw_pumpkin", "hw_ghost", "hw_witch", "hw_candy", "hw_grav
 const EV_SKIN_KEYS = ["ev_ghost", "ev_clover"];
 // 📌 서버 부스터 전용 카드 테두리 「흩날리는 깃털과 엔젤 링」(bs_feather — 2026-10-25)
 const BS_SKIN_KEYS = ["bs_feather"];
-const SKIN_KEYS = new Set(["gold", "aurora", "ice", "crimson", "newworld", "chart", "airship", ...RANK_SKIN_KEYS, SKIN_RANK_ALL, ...HW_SKIN_KEYS, ...EV_SKIN_KEYS, ...BS_SKIN_KEYS]);
+// 📌 시즌 3 일식 카드 테두리 넷(2026-11-07)
+const EC_SKIN_KEYS = ["ec_ring", "ec_multi", "ec_rogue", "ec_crystal", "ec_voyage"];
+const SKIN_KEYS = new Set(["gold", "aurora", "ice", "crimson", "newworld", "chart", "airship", ...RANK_SKIN_KEYS, SKIN_RANK_ALL, ...HW_SKIN_KEYS, ...EV_SKIN_KEYS, ...BS_SKIN_KEYS, ...EC_SKIN_KEYS]);
 // 효과의 skin 값 → 가진 것으로 치는 스킨 키들 — 사이트 skinsOf 와 같다
 export const skinsOf = (skin) => (skin === SKIN_RANK_ALL ? RANK_SKIN_KEYS : SKIN_KEYS.has(skin) ? [skin] : []);
 // 📌 유저가 고른 스킨 적용 — 사이트 lib/itemEffects.js pickCardSkin 과 같은 규칙
@@ -106,14 +115,14 @@ export function pickCardSkin(skins, pick) {
   return list.includes(pick) ? pick : "";
 }
 // 📌 카드 배경 키 sc_<영문>(2026-10-15) — 사이트 lib/itemEffects.js SCENES · botCards.js CARD_SCENES 와 같아야 한다(모르는 키는 저장 때처럼 버린다)
-const SCENE_KEYS = new Set(["sc_ghost", "sc_clover"]);
+const SCENE_KEYS = new Set(["sc_ghost", "sc_clover", "sc_eclipse", "sc_ecdawn", "sc_ecrogue", "sc_eccave"]);
 // 효과의 scene 값 → 가진 것으로 치는 배경 키들 — 사이트 scenesOf 와 같다
 export const scenesOf = (scene) => (SCENE_KEYS.has(scene) ? [scene] : []);
 // 📌 유저가 고른 배경(UserXp.cardScenePick) — 사이트 pickCardScene 과 같은 규칙(카드 스킨과 같다: "" 안 고름 · "none" 끔)
 export const pickCardScene = (scenes, pick) => pickCardSkin(scenes, pick);
 // 📌 레벨 막대 키 bar_<영문>(2026-10-31) — 사이트 lib/itemEffects.js BARS · SCENE_BAR · pickCardBar 와 같은 키 · 규칙(모르는 키는 저장 때처럼 버린다).
 //    BAR_STYLE = 그리는 모양(botCards ghostBar · cloverBar — 배경 meta.bar 와 같은 이름). 배경을 가진 사람은 짝 막대(SCENE_BAR)도 가진다(perksOf)
-const BAR_STYLE = { bar_ghost: "ghostTrail", bar_clover: "cloverVine" };
+const BAR_STYLE = { bar_ghost: "ghostTrail", bar_clover: "cloverVine", bar_ecgem: "ecGem", bar_ecorbit: "ecOrbit", bar_ecband: "ecBand", bar_ecvein: "ecVein" };
 const BAR_KEYS = new Set(Object.keys(BAR_STYLE));
 const SCENE_BAR = { sc_ghost: "bar_ghost", sc_clover: "bar_clover" };
 export const barsOf = (bar) => (BAR_KEYS.has(bar) ? [bar] : []);
@@ -128,7 +137,7 @@ export function pickCardBar(bars, pick) {
 // 📌 아바타 테두리 키(등급 키) — 사이트 lib/itemEffects.js FRAMES 와 같아야 한다(모르는 키는 저장 때처럼 버린다)
 //    앞 9개는 등급 키(시즌 티어 보상), 뒤는 꾸미기 테두리(할로윈 hwf_* · A New World nwf_* · 이벤트 evf_* · 서버 부스터 bsf_*)
 const TIER_FRAME_KEYS = ["bronze", "silver", "gold", "platinum", "diamond", "master", "grandmaster", "challenger", "igloo"];
-const FRAME_KEYS = new Set([...TIER_FRAME_KEYS, "hwf_pumpkin", "hwf_crystal", "hwf_ghost", "hwf_candy", "hwf_mummy", "hwf_window", "hwf_blackcat", "hwf_patch", "hwf_party", "hwf_witch", "hwf_shop", "hwf_grave", "nwf_world", "nwf_chart", "nwf_airship", "evf_ghost", "evf_clover", "bsf_aura", "evf_rec"]);
+const FRAME_KEYS = new Set([...TIER_FRAME_KEYS, "hwf_pumpkin", "hwf_crystal", "hwf_ghost", "hwf_candy", "hwf_mummy", "hwf_window", "hwf_blackcat", "hwf_patch", "hwf_party", "hwf_witch", "hwf_shop", "hwf_grave", "nwf_world", "nwf_chart", "nwf_airship", "evf_ghost", "evf_clover", "bsf_aura", "evf_rec", "ecf_glint", "ecf_moons", "ecf_ring", "ecf_crystal", "ecf_voyage"]);
 // 📌 유저가 고른 테두리(UserXp.avatarFramePick) — 사이트 pickAvatarFrame 과 같은 규칙(카드 스킨과 같다: "" 안 고름 · "none" 끔)
 export const pickAvatarFrame = (frames, pick) => pickCardSkin(frames, pick);
 // 📌 "all" — 테두리 9종 전부(관리자 테스트 아이템, 사이트 FRAME_ALL 과 같다). 효과의 frame 값 → 가진 것으로 치는 키들
@@ -238,6 +247,12 @@ function cleanEffects(list) {
       if (!SCENE_KEYS.has(sc)) return;
       if (out.some((x) => x.scene)) return; // 카드 배경은 아이템 하나에 하나(카드 스킨과는 함께 있어도 된다) — 사이트 normalizeEffects 와 같다
       e.scene = sc;
+    }
+    if (t.needs === "relic") {
+      const r = String(raw?.relic || "");
+      if (!RELIC_KEYS.has(r)) return;
+      if (out.some((x) => x.relic)) return; // 유물은 아이템 하나에 하나 — 사이트 normalizeEffects 와 같다
+      e.relic = r;
     }
     if (t.needs === "bar") {
       const b = String(raw?.bar || "");
@@ -760,10 +775,12 @@ export function wispHuntXp(member, { channel = null, kst = kstNow() } = {}) {
  *    cardBars: 가진 레벨 막대 전부 + 가진 배경의 짝 막대(중복 없음) — 고른 것은 pickCardBar (2026-10-31)
  *    avatarFrames: 가진 아바타 테두리 전부(관리자 순서 · 중복 없음) — 고른 것은 pickAvatarFrame (사이트 perksOfItems 와 같다)
  *    오류가 나도 0 · "" 을 돌려준다.
- * @returns {{ cooldownCut: number, muteRelief: number, passBoost: number, cardSkin: string, cardSkins: string[], cardScenes: string[], cardBars: string[], avatarFrames: string[] }}
+ *    relics: 가진 유물 키(2026-11-02) — 고른 값은 UserXp.relicPick (botMessages withSkin)
+ *    access: 가진 음성 방 권한 키(2026-11-15 — voiceRoomName · voiceRoomLimit · voiceRoomLock · voiceRoomHide, features/voiceRooms.js)
+ * @returns {{ cooldownCut: number, muteRelief: number, passBoost: number, cardSkin: string, cardSkins: string[], cardScenes: string[], cardBars: string[], avatarFrames: string[], relics: string[], access: string[] }}
  */
 export function perksOf(member) {
-  const out = { cooldownCut: 0, muteRelief: 0, passBoost: 0, cardSkin: "", cardSkins: [], cardScenes: [], cardBars: [], avatarFrames: [] };
+  const out = { cooldownCut: 0, muteRelief: 0, passBoost: 0, cardSkin: "", cardSkins: [], cardScenes: [], cardBars: [], avatarFrames: [], relics: [], access: [] };
   try {
     if (!state.effectsById.size) return out;
     const owned = ownedItemIds(member);
@@ -775,6 +792,8 @@ export function perksOf(member) {
     const scenes = [];
     const bars = [];
     const frames = [];
+    const relics = [];
+    const access = []; // 가진 음성 방 권한 키(2026-11-15 — 권한형)
     for (const [itemId, list] of state.effectsById) {
       if (!owned.has(itemId)) continue;
       for (const e of list) {
@@ -785,6 +804,8 @@ export function perksOf(member) {
         else if (e.on === "cardScene") for (const sc of scenesOf(e.scene)) { if (!scenes.includes(sc)) scenes.push(sc); }
         else if (e.on === "cardBar") for (const b of barsOf(e.bar)) { if (!bars.includes(b)) bars.push(b); }
         else if (e.on === "avatarFrame") for (const fk of framesOf(e.frame)) { if (!frames.includes(fk)) frames.push(fk); }
+        else if (e.on === "relic") { if (e.relic && !relics.includes(e.relic)) relics.push(e.relic); }
+        else if (EFFECT_TRIGGERS[e.on]?.kind === "access") { if (!access.includes(e.on)) access.push(e.on); }
       }
     }
     const s = getSettings();
@@ -797,6 +818,8 @@ export function perksOf(member) {
     for (const sc of scenes) { const b = SCENE_BAR[sc]; if (b && !bars.includes(b)) bars.push(b); } // 가진 배경의 짝 막대
     out.cardBars = bars;
     out.avatarFrames = frames;
+    out.relics = relics;
+    out.access = access;
   } catch (e) {
     console.error("아이템 효과 계산 오류 (perks):", e.message);
   }
