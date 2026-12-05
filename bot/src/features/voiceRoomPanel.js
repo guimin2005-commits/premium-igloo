@@ -29,9 +29,16 @@ const humans = (ch) => [...(ch?.members?.values?.() || [])].filter((m) => !m.use
 //    조작판은 모두가 같은 메시지를 보므로 「지금 방장」이 가진 권한(perksOf().access)으로 버튼을 잠근다(disabled — 회색 · 못 누름).
 //    방장이 없거나 조작판 금지(o.panelBlocked)면 네 버튼 모두 잠금. 방장 넘기기는 늘 열림(방장이 아니면 누를 때 안내)
 const ACTS = ["name", "limit", "lock", "hide"];
+// 📌 2026-12-05 운영자 "대장 펭귄 가지거나 관리 펭귄 가진 역할은 모두 걍 모든 권한 사용 가능하게" — 이 역할이 있으면 아이템 없이 네 권한 모두
+const STAFF_ROLE_IDS = ["1066677214977986590", "1067502985057407056"]; // 대장 펭귄 · 관리 펭귄
+const ALL_ACCESS = ACTS.map((a) => NEED[a].key);
+const isStaff = (m) => !!m?.roles?.cache && STAFF_ROLE_IDS.some((id) => m.roles.cache.has(id));
+const accessOf = (m) => (!m ? [] : isStaff(m) ? ALL_ACCESS : perksOf(m).access);
+// 📌 2026-12-05 운영자 "방장 넘기기 맨 뒤에 권한 구매하기 버튼 만들어서 상점 연결" — ARCTIC 「음성채널」 검색 결과
+const SHOP_URL = `${SITE_URL}/arctic?q=${encodeURIComponent("음성채널")}`;
 export function panelLocks(room, ch, o = {}) {
   const owner = room.ownerId ? ch?.guild?.members?.cache?.get(room.ownerId) : null;
-  const access = owner ? perksOf(owner).access : [];
+  const access = accessOf(owner);
   return ACTS.filter((a) => o.panelBlocked || !access.includes(NEED[a].key)).join(",");
 }
 
@@ -54,7 +61,7 @@ export function panelPayload(room, ch, o = {}) {
     embeds: [embed],
     components: [
       new ActionRowBuilder().addComponents(btn("name", "이름"), btn("limit", "인원"), btn("lock", "잠금", room.locked), btn("hide", "숨김", room.hidden)),
-      new ActionRowBuilder().addComponents(btn("owner", "방장 넘기기")),
+      new ActionRowBuilder().addComponents(btn("owner", "방장 넘기기"), new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("권한 구매하기").setURL(SHOP_URL)),
     ],
     allowedMentions: { parse: [] },
   };
@@ -65,7 +72,7 @@ const say = (i, content, extra = {}) => {
   return i.deferred || i.replied ? i.followUp(body) : i.reply(body);
 };
 const shopRow = () =>
-  new ActionRowBuilder().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("ARCTIC에서 보기").setURL(`${SITE_URL}/arctic`));
+  new ActionRowBuilder().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("권한 구매하기").setURL(SHOP_URL));
 
 /**
  * 조작판 버튼 · 입력창 · 고르기 처리. vr: 로 시작하지 않으면 false.
@@ -87,7 +94,7 @@ export async function handlePanelInteraction(i, ctx) {
     if (ctx.sanctionOf(i.user.id, "vcpanel")) return await say(i, "조작판 사용이 제한되어 있어요"), true;
     const act = parts.length >= 3 ? parts[1] : parts[0];
     const need = NEED[act];
-    if (need && !perksOf(i.member).access.includes(need.key)) {
+    if (need && !accessOf(i.member).includes(need.key)) {
       return await say(i, `「${need.label}」 권한이 없어요`, { components: [shopRow()] }), true;
     }
 
