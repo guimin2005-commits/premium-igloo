@@ -181,10 +181,14 @@ const baseOverwrites = (ch) =>
 const adminRoleIds = () => [...guildRef.roles.cache.values()].filter((r) => r.id !== guildRef.id && r.permissions.has(PermissionFlagsBits.Administrator)).map((r) => r.id);
 const noChat = (list) => chatOff(list, { everyoneId: guildRef.id, adminRoleIds: adminRoleIds() });
 
-// 잠금 · 숨김 적용 — 멤버 이동 권한 역할(서포터즈 · 부스터 등) · 관리자 역할 · 지금 채널 사람 · 방장은 그대로 들어온다(채팅은 늘 막힘)
+// 📌 2026-12-05 운영자 "어미 펭귄은 왜 채널 보기가 가능?" — 예전엔 「멤버 이동」 권한 역할을 모두 통과시켜 어미 펭귄도 숨긴 채널이 보였다.
+//    이제 잠금 · 숨김을 지나가는 역할은 관리자 권한 역할 + 이 넷만: 대장 펭귄 · 관리 펭귄 · 서포터즈 · 서버 부스터(초대 · 내보내기 · 차단이 이들 몫)
+const KEEP_ROLE_IDS = ["1066677214977986590", "1067502985057407056", "1417951357314273282", "1104242935664492666"];
+
+// 잠금 · 숨김 적용 — 위 역할 · 관리자 역할 · 지금 채널 사람 · 방장은 그대로 들어온다(채팅은 늘 막힘)
 async function applyAccess(room, ch) {
   const keepRoleIds = [...guildRef.roles.cache.values()]
-    .filter((r) => r.id !== guildRef.id && (r.permissions.has(PermissionFlagsBits.Administrator) || r.permissions.has(PermissionFlagsBits.MoveMembers)))
+    .filter((r) => r.id !== guildRef.id && (r.permissions.has(PermissionFlagsBits.Administrator) || KEEP_ROLE_IDS.includes(r.id)))
     .map((r) => r.id);
   const keepUserIds = [...new Set([...humanIds(ch.id), room.ownerId].filter(Boolean))];
   const list = noChat(accessOverwrites(baseOverwrites(ch), { locked: room.locked, hidden: room.hidden, everyoneId: guildRef.id, keepRoleIds, keepUserIds }));
@@ -582,7 +586,17 @@ export async function startVoiceRooms(client) {
   });
 
   wasOn = isOn();
-  serial("시작 정리", async () => { if (!loaded) return; await reconcile(); await adopt(); await sweepHubs(); });
+  serial("시작 정리", async () => {
+    if (!loaded) return;
+    await reconcile();
+    // 📌 잠기거나 숨긴 채널은 켜질 때 한 번 지금 규칙으로 권한을 다시 맞춘다(통과 역할 목록이 바뀌어도 남지 않게)
+    for (const room of [...rooms.values()]) {
+      const ch = chOf(room.channelId);
+      if (ch && (room.locked || room.hidden)) await applyAccess(room, ch).catch((e) => console.error(`음성채널 권한 다시 맞추기 오류 (${ch.id}):`, e?.message || e));
+    }
+    await adopt();
+    await sweepHubs();
+  });
   setInterval(() => {
     const on = isOn();
     const turnedOn = on && !wasOn;

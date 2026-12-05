@@ -1,8 +1,8 @@
 // ── 음성 방 조작판 (방 채팅의 메시지 하나 + 버튼 · 입력창) ──────────────────
 //    📌 2026-11-15 운영자 승인안(docs/superpowers/specs/2026-11-15-voice-rooms-design.md):
-//       버튼은 [이름][인원][잠금][숨김] + [방장 넘기기]. 방장만 누른다. 이름 · 인원 · 잠금 · 숨김은 방장이 가진 아이템 「권한」 효과
+//       버튼은 [이름][인원][잠금][숨김] + [방장 위임]. 방장만 누른다. 이름 · 인원 · 잠금 · 숨김은 방장이 가진 아이템 「권한」 효과
 //       (voiceRoomName · voiceRoomLimit · voiceRoomLock · voiceRoomHide — itemEffects.js perksOf().access)가 있어야 열린다.
-//       방장 넘기기는 무료. 초대 · 내보내기 · 차단은 서포터즈 · 부스터 권한이라 없다.
+//       방장 위임은 무료. 초대 · 내보내기 · 차단은 서포터즈 · 부스터 권한이라 없다.
 //    방 상태 · 저장 · 권한 적용은 features/voiceRooms.js 가 ctx 로 넘긴다(서로 import 하지 않게)
 import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, StringSelectMenuBuilder,
@@ -27,15 +27,15 @@ const humans = (ch) => [...(ch?.members?.values?.() || [])].filter((m) => !m.use
 
 // 📌 2026-12-05 운영자 "이모지 전부 없애기" · "권한이 없을 경우 잠금 처리로 보이기" — 버튼은 글자만.
 //    조작판은 모두가 같은 메시지를 보므로 「지금 방장」이 가진 권한(perksOf().access)으로 버튼을 잠근다(disabled — 회색 · 못 누름).
-//    방장이 없거나 조작판 금지(o.panelBlocked)면 네 버튼 모두 잠금. 방장 넘기기는 늘 열림(방장이 아니면 누를 때 안내)
+//    방장이 없거나 조작판 금지(o.panelBlocked)면 네 버튼 모두 잠금. 방장 위임은 늘 열림(방장이 아니면 누를 때 안내)
 const ACTS = ["name", "limit", "lock", "hide"];
 // 📌 2026-12-05 운영자 "대장 펭귄 가지거나 관리 펭귄 가진 역할은 모두 걍 모든 권한 사용 가능하게" — 이 역할이 있으면 아이템 없이 네 권한 모두
-const STAFF_ROLE_IDS = ["1066677214977986590", "1067502985057407056"]; // 대장 펭귄 · 관리 펭귄
+const STAFF_ROLE_IDS = ["1066677214977986590", "1067502985057407056", "1417951357314273282"]; // 대장 펭귄 · 관리 펭귄 · 서포터즈(12/05 운영자 "서포터즈도 넣어")
 const ALL_ACCESS = ACTS.map((a) => NEED[a].key);
 const isStaff = (m) => !!m?.roles?.cache && STAFF_ROLE_IDS.some((id) => m.roles.cache.has(id));
 const accessOf = (m) => (!m ? [] : isStaff(m) ? ALL_ACCESS : perksOf(m).access);
-// 📌 2026-12-05 운영자 "방장 넘기기 맨 뒤에 권한 구매하기 버튼 만들어서 상점 연결" — ARCTIC 「음성채널」 검색 결과
-const SHOP_URL = `${SITE_URL}/arctic?q=${encodeURIComponent("음성채널")}`;
+// 📌 2026-12-05 운영자 "방장 넘기기(→ 12/05 「방장 위임」으로 이름 바꿈) 맨 뒤에 권한 구매하기 버튼 만들어서 상점 연결" · "음성채널이 아니라 권한 상품으로" — ARCTIC 「권한」 탭(?type=perk)
+const SHOP_URL = `${SITE_URL}/arctic?type=perk`;
 export function panelLocks(room, ch, o = {}) {
   const owner = room.ownerId ? ch?.guild?.members?.cache?.get(room.ownerId) : null;
   const access = accessOf(owner);
@@ -61,7 +61,7 @@ export function panelPayload(room, ch, o = {}) {
     embeds: [embed],
     components: [
       new ActionRowBuilder().addComponents(btn("name", "이름"), btn("limit", "인원"), btn("lock", "잠금", room.locked), btn("hide", "숨김", room.hidden)),
-      new ActionRowBuilder().addComponents(btn("owner", "방장 넘기기"), new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("권한 구매하기").setURL(SHOP_URL)),
+      new ActionRowBuilder().addComponents(btn("owner", "방장 위임"), new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("권한 구매하기").setURL(SHOP_URL)),
     ],
     allowedMentions: { parse: [] },
   };
@@ -131,7 +131,7 @@ export async function handlePanelInteraction(i, ctx) {
       if (act === "owner") {
         // 📌 2026-12-05 운영자 "서버 전체 채널 인원이 아닌, 해당 음성채널에 있는 인원으로" — 디스코드 유저 고르기(서버 전체) 대신 이 채널 사람 목록(최대 25)
         const cand = humans(ch).filter((m) => m.id !== i.user.id && !ctx.sanctionOf(m.id, "vcban")).slice(0, 25);
-        if (!cand.length) return await say(i, "넘길 사람이 없어요"), true;
+        if (!cand.length) return await say(i, "위임할 사람이 없어요"), true;
         const pick = new StringSelectMenuBuilder().setCustomId(`${ID}s:owner:${chId}`).setPlaceholder("새 방장").setMinValues(1).setMaxValues(1)
           .addOptions(cand.map((m) => ({ label: String(m.displayName || m.user?.username || m.id).slice(0, 100), value: m.id })));
         await say(i, "새 방장을 고르세요", { components: [new ActionRowBuilder().addComponents(pick)] });
@@ -204,7 +204,7 @@ export async function handlePanelInteraction(i, ctx) {
         ctx.log(room, "owner", { by: "owner", userId: i.user.id, userName: i.member?.displayName || "", detail: `${i.member?.displayName || "-"} → ${toName || "-"}` });
         ctx.refresh(chId, true);
       });
-      await i.update({ content: "방장을 넘겼어요", components: [] });
+      await i.update({ content: "방장을 위임했어요", components: [] });
       return true;
     }
     return true;
