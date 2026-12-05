@@ -158,15 +158,10 @@ export const SP_CSS = `
 .sp-fold{display:grid;grid-template-rows:0fr;transition:grid-template-rows .22s cubic-bezier(.2,.8,.2,1)}
 .sp-fold.on{grid-template-rows:1fr}
 .sp-fold>div{min-height:0;overflow:hidden}
-@keyframes spStamp{0%{opacity:0;transform:rotate(-10deg) scale(1.7)}62%{opacity:1;transform:rotate(-10deg) scale(.93)}100%{opacity:1;transform:rotate(-10deg) scale(1)}}
-.sp-stamp{transform:rotate(-10deg);animation:spStamp .38s cubic-bezier(.2,.8,.2,1) .18s both}
-@keyframes spPrint{0%{transform:translateY(-100%)}99%,100%{transform:translateY(0)}}
-@media (prefers-reduced-motion:reduce){.sp-mo-n,.sp-mo-p,.sp-stamp{animation:none}.sp-fold{transition:none}}
+@media (prefers-reduced-motion:reduce){.sp-mo-n,.sp-mo-p{animation:none}.sp-fold{transition:none}}
 `;
 // 📌 2026-11-14 움직임 — sp-mo-n · sp-mo-p: 달을 넘긴 방향(다음 달은 오른쪽에서, 이전 달은 왼쪽에서)으로 달력 칸이 짧게 밀려 들어온다.
 //    sp-fold: 펼침 칸이 높이가 늘며 열린다(지난 평가). 움직임 줄이기면 다 꺼진다
-//    📌 2026-12-05 sp-stamp: 평가 영수증(EvalReceipt) 합계 줄 도장이 한 번 찍히듯 내려앉는다
-//    spPrint: 영수증 종이가 출력구에서 내려온다(EvalReceipt 가 종이 길이로 시간 · steps 칸 수를 붙인다 — ⚠ 끝 값을 99% 에도: steps 끝 단 멈춤)
 
 // 숫자는 크게, 단위는 작게 같은 기준선에
 const Num = ({ parts, cls, unit }: { parts: Part[]; cls: string; unit: string }) => (

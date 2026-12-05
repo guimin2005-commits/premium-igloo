@@ -571,7 +571,7 @@ export default function SupportersPage() {
                           <div className={`sp-fold${open ? " on" : ""}`} aria-hidden={!open}>
                             <div>
                               <div className="pt-1 pb-8">
-                                <EvalReceipt e={e} compact open={open} />
+                                <EvalReceipt e={e} compact />
                               </div>
                             </div>
                           </div>
