@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 
-// 📌 서포터즈 월간 평가 — 활동량은 객관 지표(채팅 횟수·음성 분)로 재고, 등급·지급액은 관리자가 직접 적는다.
+// 📌 서포터즈 월간 평가 — 활동량은 객관 지표(채팅 횟수·음성 분)로 재고, 2026-12-05 부터 평가표 점수 → 등급 → 지급액(관리자가 XP · 빙옥만 바꿀 수 있다).
 //    chatCount/voiceMin 은 평가를 저장한 시점의 스냅샷이다. XpLog 는 60일 TTL 이라
 //    나중에 다시 세면 값이 사라지므로, 지급 근거를 여기 굳혀 둔다.
 //    status: draft(평가 중 — 본인 화면엔 "평가 중"으로만) → paid(지급 완료, 잠금)
@@ -10,7 +10,11 @@ const SupporterEvalSchema = new mongoose.Schema({
   month: { type: String, required: true },      // "YYYY-MM" (KST)
   chatCount: { type: Number, default: 0 },
   voiceMin: { type: Number, default: 0 },
-  grade: { type: String, default: "" },         // 자유 표기 — "S/A/B/C" 등 관리자가 적는다
+  grade: { type: String, default: "" },         // 2026-12-05 부터 평가표 점수로 정한다(S~D) — 그 전 줄은 관리자가 적은 자유 표기
+  // 📌 2026-12-05 평가표 스냅샷(lib/supporterScore.js) — 저장 때 서버가 다시 계산해 굳힌다. null = 평가표 전 줄
+  //    { inputs: { care, events, manner, activeDays }, auto: { reportsDone, noticeAcked, noticeTotal, warns, timeouts, removed },
+  //      goal: { chat, voiceMin }, items: { chat, voice, report, care, event, notice, manner }, penalty, total, xpManual, pointManual }
+  scores: { type: mongoose.Schema.Types.Mixed, default: null },
   xp: { type: Number, default: 0 },
   point: { type: Number, default: 0 },
   note: { type: String, default: "" },          // 관리자 코멘트 — 본인에게 보인다
