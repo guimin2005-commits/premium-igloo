@@ -576,7 +576,8 @@ export default function ArcticShopBody({
     const q = submitted.trim().toLowerCase();
     return items.filter((it) => {
       // 유형 탭이 아닌 값은 이벤트 테마 키 — 그 테마 상품만(지운 테마 키를 가리키는 상품은 어느 테마 탭에도 없다)
-      if (typeFilter !== "all" && (typeFilter === "timed" ? !isTimed(it) : typeFilter === "season" ? !isPointOnly(it) : TYPE_VALUES.has(typeFilter) ? it.type !== typeFilter : it.theme !== typeFilter)) return false;
+      // 📌 2026-12-05 「권한」 탭은 권한 유형 + 분류가 「권한」인 상품(음성채널 권한 — 역할 없는 아이템 효과, lib/itemCategory.js autoCategoryOf)
+      if (typeFilter !== "all" && (typeFilter === "timed" ? !isTimed(it) : typeFilter === "season" ? !isPointOnly(it) : typeFilter === "perk" ? !(it.type === "perk" || categoryLabelOf(it) === "권한") : TYPE_VALUES.has(typeFilter) ? it.type !== typeFilter : it.theme !== typeFilter)) return false;
       if (wishOnly && !wish.includes(it._id)) return false;
       // 세트는 "세트"와 구성 아이템 이름 · 분류로도 찾는다
       const setText = isBundle(it) ? (Array.isArray(it.bundleItems) ? it.bundleItems.map((c: { name?: string; categoryLabel?: string }) => ` ${c?.name || ""} ${c?.categoryLabel || ""}`).join("") : "") : "";
