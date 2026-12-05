@@ -12,8 +12,9 @@ const SupporterEvalSchema = new mongoose.Schema({
   voiceMin: { type: Number, default: 0 },
   grade: { type: String, default: "" },         // 2026-12-05 부터 평가표 점수로 정한다(S~D) — 그 전 줄은 관리자가 적은 자유 표기
   // 📌 2026-12-05 평가표 스냅샷(lib/supporterScore.js) — 저장 때 서버가 다시 계산해 굳힌다. null = 평가표 전 줄
-  //    { inputs: { care, events, manner, activeDays }, auto: { reportsDone, noticeAcked, noticeTotal, warns, timeouts, removed },
-  //      goal: { chat, voiceMin }, items: { chat, voice, report, care, event, notice, manner }, penalty, total, xpManual, pointManual }
+  //    { inputs: { care, events, manner, activeDays, adjust, adjustNote }, auto: { reportsDone, noticeAcked, noticeTotal, warns, timeouts, removed },
+  //      goal: { chat, voiceMin }, items: { chat, voice, care, event, notice, manner }(기본), base, report(가산), adjust(운영자 가감), penalty, total, xpManual, pointManual }
+  //    (12/5 첫 판 스냅샷은 items.report 가 있고 base · report · adjust 가 없다)
   scores: { type: mongoose.Schema.Types.Mixed, default: null },
   xp: { type: Number, default: 0 },
   point: { type: Number, default: 0 },

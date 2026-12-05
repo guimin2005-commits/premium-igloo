@@ -103,7 +103,7 @@ const num = (v, def, max = EVAL_NUM_MAX) => {
 const str = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 // ── [저장] 평가 초안 upsert — 이미 지급된 달은 잠근다(409) ──
-//    body { userId, userName, month, care, events, manner, activeDays, xp, point, note }
+//    body { userId, userName, month, care, events, manner, activeDays, adjust, adjustNote, xp, point, note }
 //    📌 2026-12-05 평가표 — 등급은 화면이 보낸 값을 믿지 않고 서버가 점수로 다시 정한다(lib/supporterScore.js).
 //       xp · point 가 null(빈 칸)이면 그 등급의 값, 숫자면 관리자가 바꾼 값(xpManual · pointManual 로 남긴다)
 export async function PUT(request) {
@@ -148,7 +148,10 @@ export async function PUT(request) {
             xp: num(b.xp, g.xp),
             point: num(b.point, g.point),
             note: str(b.note, 1000),
-            scores: { inputs, auto, goal: sc.goal, items: sc.items, penalty: sc.penalty, total: sc.total, removed: sc.removed, xpManual, pointManual },
+            scores: {
+              inputs, auto, goal: sc.goal, items: sc.items, base: sc.base, report: sc.report, adjust: sc.adjust,
+              penalty: sc.penalty, total: sc.total, removed: sc.removed, xpManual, pointManual,
+            },
             chatCount: activity.chatCount,
             voiceMin: activity.voiceMin,
             status: "draft",

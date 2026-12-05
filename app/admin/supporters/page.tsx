@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, type ReactNode, type TextareaHTMLAttributes } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import Dropdown from "../../components/Dropdown";
@@ -37,6 +37,9 @@ import {
   EVENT_LEVELS,
   ACT_MAX,
   MANNER_MAX,
+  REPORT_MAX,
+  ADJUST_MAX,
+  ADJUST_NOTE_MAX,
   DEFAULT_GRADES,
   checkGrades,
   scoreOf,
@@ -50,6 +53,8 @@ import {
 //          이제 100점 만점 점수 → 등급(S~D) → 그 등급의 XP · 빙옥. 자동 칸(채팅 · 음성 · 신고와 피드백 · 공지 확인 · 제재)은 서버가 세고,
 //          운영자는 유저 응대 · 행사 참여 · 매너 · 활동 일수만 고른다. XP · 빙옥은 비우면 등급대로, 숫자를 적으면 그 값(「등급대로」로 되돌림).
 //          등급표(최소 점수 · XP · 빙옥)는 설정 탭. 「월 기본 XP」 칸은 등급표가 대신해 설정에서 뺐다(BotSetting 값은 그대로 둠).
+//          같은 날 운영자 "신고는 가산점으로" · "+-도 해서 좀 더 넓은 폭으로" → 상세 칸을 「기본」(활동량 60 · 기여 20 · 태도 20)과
+//          「가감」(신고와 피드백 건당 +2 최대 +10 · 운영자 가감 −20~+20 + 사유 · 제재)으로 나눴다.
 //    신고·피드백: 서포터즈가 올린 유저 신고·피드백을 읽고 답변·처리 상태를 남긴다.
 //    설정: 서포터즈 역할 · 월 기본 XP · 월 목표(2026-10-17 레벨 설정 › 역할에서 옮김). BotSetting 의 그 칸만 PATCH /api/bot-settings 로 저장한다
 //          (레벨 설정 저장(POST)은 이 칸을 쓰지 않는다 — 서로 되돌리지 않게)
@@ -68,12 +73,16 @@ import {
 
 // 평가표 자동 칸(서버가 센다) · 저장 때 굳힌 점수 한 벌
 type Auto = { reportsDone: number; noticeAcked: number; noticeTotal: number; warns: number; timeouts: number; removed: boolean };
-type Items = { chat: number; voice: number; report: number; care: number; event: number; notice: number; manner: number };
+// 12/5 첫 판 스냅샷은 items.report 가 있고 base · report · adjust 가 없다(지급한 줄을 보여 줄 때만 기댄다)
+type Items = { chat: number; voice: number; care: number; event: number; notice: number; manner: number; report?: number };
 type Scores = {
-  inputs?: { care?: string; events?: number; manner?: number; activeDays?: number };
+  inputs?: { care?: string; events?: number; manner?: number; activeDays?: number; adjust?: number; adjustNote?: string };
   auto?: Auto;
   goal?: { chat: number; voiceMin: number };
   items?: Items;
+  base?: number;
+  report?: number;
+  adjust?: number;
   penalty?: number;
   total?: number;
   removed?: boolean;
@@ -100,8 +109,18 @@ type Row = {
   eval: Eval | null;
 };
 // 입력 도중에는 숫자 칸을 비울 수 있어야 해서 문자열로 들고 있다가 저장할 때 숫자로 바꾼다.
-//    xp · point 빈 칸 = 등급대로
-type Edit = { care: string; events: number; manner: string; activeDays: string; xp: string; point: string; note: string };
+//    xp · point 빈 칸 = 등급대로 · adjust 빈 칸(또는 「-」만) = 0
+type Edit = {
+  care: string;
+  events: number;
+  manner: string;
+  activeDays: string;
+  adjust: string;
+  adjustNote: string;
+  xp: string;
+  point: string;
+  note: string;
+};
 type Goals = { chat: number; voiceMin: number };
 const ZERO_AUTO: Auto = { reportsDone: 0, noticeAcked: 0, noticeTotal: 0, warns: 0, timeouts: 0, removed: false };
 const normAuto = (a: any): Auto => ({
@@ -359,12 +378,20 @@ const fmtDateTime = (v?: string | null) => {
 
 // 저장 여부 비교용 지문 — 서버로 나가는 값만 담는다(빈 칸 = 등급대로 · 매너 빈 칸 = 만점 · 활동 일수 빈 칸 = 한 달 내내)
 const optInt = (v: string) => (v.trim() === "" ? null : toInt(v));
+// 운영자 가감 — 음수도 받는다. 빈 칸 · 「-」만 = 0, ±ADJUST_MAX 로 자른다
+const adjOf = (v: string) => {
+  const n = Math.trunc(Number(v.trim()));
+  return Number.isFinite(n) ? Math.max(-ADJUST_MAX, Math.min(ADJUST_MAX, n)) : 0;
+};
+const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "0");
 const sig = (e: Edit, monthDays: number) =>
   JSON.stringify({
     c: e.care,
     ev: e.events,
     m: e.manner.trim() === "" ? MANNER_MAX : Math.min(MANNER_MAX, toInt(e.manner)),
     d: e.activeDays.trim() === "" ? monthDays : Math.min(monthDays, Math.max(1, toInt(e.activeDays))),
+    a: adjOf(e.adjust),
+    an: e.adjustNote.trim(),
     xp: optInt(e.xp),
     pt: optInt(e.point),
     n: e.note.trim(),
@@ -378,6 +405,8 @@ const editOf = (ev: Eval | null, monthDays: number): Edit => {
     events: EVENT_LEVELS.some((x) => x.v === inp?.events) ? Number(inp?.events) : 0,
     manner: String(inp?.manner ?? MANNER_MAX),
     activeDays: String(inp?.activeDays ?? monthDays),
+    adjust: inp?.adjust ? String(inp.adjust) : "",
+    adjustNote: inp?.adjustNote || "",
     xp: ev && (!ev.scores || ev.scores.xpManual) ? String(ev.xp ?? 0) : "",
     point: ev && (!ev.scores || ev.scores.pointManual) ? String(ev.point ?? 0) : "",
     note: ev?.note || "",
@@ -419,20 +448,59 @@ const Mob = ({ children }: { children: ReactNode }) => (
 const Loading = () => <div className="py-12 text-center text-[13px] text-[#8a8a8a]">불러오는 중…</div>;
 
 // 평가표 한 줄(상세 칸) — 이름 · 근거나 고르기 · 점수(/ 만점). 상자 없이 줄로만 나눈다
-const ScoreLine = ({ label, pts, max, minus = false, children }: { label: string; pts?: number | null; max?: number; minus?: boolean; children: ReactNode }) => (
-  <div className="flex items-center gap-3 min-h-[48px] py-2 border-b border-[#ededed]">
-    <span className="w-[88px] shrink-0 text-[13px] font-bold text-[#5a5a5a] break-keep">{label}</span>
-    <span className="min-w-0 flex-1 text-[13px] text-[#131313] break-keep">{children}</span>
-    <span className={`shrink-0 min-w-[56px] text-right tabular-nums whitespace-nowrap ${minus && pts ? "text-[#e91e3f]" : "text-[#131313]"}`}>
-      {pts == null ? null : (
-        <>
-          <span className="text-[15px] font-black">{minus && pts ? `−${pts}` : pts}</span>
-          {max != null && <span className="text-[12px] font-bold text-[#a3a3a3]"> / {max}</span>}
-        </>
-      )}
-    </span>
+//    minus = 양수로 받아 「−n」(제재) · sign = 부호 그대로 「+n / −n」(가감)
+const ScoreLine = ({
+  label,
+  pts,
+  max,
+  minus = false,
+  sign = false,
+  children,
+}: {
+  label: string;
+  pts?: number | null;
+  max?: number;
+  minus?: boolean;
+  sign?: boolean;
+  children: ReactNode;
+}) => {
+  const red = pts != null && ((minus && pts > 0) || (sign && pts < 0));
+  return (
+    <div className="flex items-center gap-3 min-h-[48px] py-2 border-b border-[#ededed]">
+      <span className="w-[88px] shrink-0 text-[13px] font-bold text-[#5a5a5a] break-keep">{label}</span>
+      <div className="min-w-0 flex-1 text-[13px] text-[#131313] break-keep">{children}</div>
+      <span className={`shrink-0 min-w-[56px] text-right tabular-nums whitespace-nowrap ${red ? "text-[#e91e3f]" : "text-[#131313]"}`}>
+        {pts == null ? null : (
+          <>
+            <span className="text-[15px] font-black">{minus && pts ? `−${pts}` : sign ? signed(pts) : pts}</span>
+            {max != null && <span className="text-[12px] font-bold text-[#a3a3a3]"> / {max}</span>}
+          </>
+        )}
+      </span>
+    </div>
+  );
+};
+// 평가표 묶음 머리(기본 · 가감) — 이름과 그 묶음 합만
+const ScoreHead = ({ label, value }: { label: string; value: ReactNode }) => (
+  <div className="flex items-baseline justify-between gap-3 pt-5 pb-2 border-b border-[#ededed]">
+    <span className="text-[12px] font-bold text-[#8a8a8a]">{label}</span>
+    <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums whitespace-nowrap">{value}</span>
   </div>
 );
+// 글 높이만큼 자라는 한 줄 칸(사유 칸) — 값이 바뀔 때마다(입력 · 사람 바꿈 · 저장 뒤 되돌림) 높이를 다시 잰다
+function GrowArea({ value, ...rest }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "rows"> & { value: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [value]);
+  return <textarea ref={ref} rows={1} value={value} {...rest} />;
+}
+// 운영자 가감 −/+ 단추 — 폰 숫자 자판엔 「-」가 없어 단추로도 넘긴다
+const STEP_BTN =
+  "inline-flex items-center justify-center shrink-0 w-9 h-9 rounded-full border border-[#a3a3a3] bg-white text-[16px] font-black text-[#131313] transition-colors hover:border-[#131313] outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 disabled:opacity-40 disabled:cursor-default";
 // 평가표 숫자 칸(매너 · 활동 일수) — 짧게
 const SMALL_NUM = `${inputClass} !w-16 !min-h-9 !py-1.5 text-center tabular-nums`;
 // 등급표(설정) 칸 — 임의 grid-template 클래스는 이 빌드에서 안 먹어 style 로(메모 tailwind-v4-quirks)
@@ -655,6 +723,8 @@ export default function AdminSupportersPage() {
         events: e.events,
         manner: optInt(e.manner),
         activeDays: optInt(e.activeDays),
+        adjust: adjOf(e.adjust),
+        adjustNote: e.adjustNote.trim(),
         // 빈칸은 null — 서버가 그 등급의 값으로 저장한다. toInt("") 는 0 이라 0 XP 가 저장됐다
         xp: optInt(e.xp),
         point: optInt(e.point),
@@ -1087,9 +1157,14 @@ export default function AdminSupportersPage() {
   const calcOf = (r: Row, e: Edit) => {
     const sv = r.eval?.scores;
     if (r.eval?.status === "paid") {
+      const items = sv?.items || null;
       return {
         total: typeof sv?.total === "number" ? sv.total : null,
-        items: sv?.items || null,
+        items,
+        // 첫 판 스냅샷(신고가 기본 점수에 있던 때)은 items.report 를 가산 줄로 보여 준다
+        base: typeof sv?.base === "number" ? sv.base : items ? (["chat", "voice", "care", "event", "notice", "manner"] as const).reduce((s, k) => s + (Number(items[k]) || 0), 0) : null,
+        report: typeof sv?.report === "number" ? sv.report : Number(items?.report) || 0,
+        adjust: Number(sv?.adjust) || 0,
         penalty: sv?.penalty || 0,
         goal: sv?.goal || goals,
         auto: sv?.auto ? normAuto(sv.auto) : r.auto,
@@ -1105,13 +1180,16 @@ export default function AdminSupportersPage() {
       act: { chatCount: r.chatCount, voiceMin: r.voiceMin },
       goals,
       auto: r.auto,
-      inputs: { care: e.care, events: e.events, manner: e.manner, activeDays: e.activeDays },
+      inputs: { care: e.care, events: e.events, manner: e.manner, activeDays: e.activeDays, adjust: adjOf(e.adjust) },
       monthDays,
     });
     const g = gradeOf(sc.total, grades, sc.removed);
     return {
       total: sc.total as number | null,
       items: sc.items as Items | null,
+      base: sc.base as number | null,
+      report: sc.report,
+      adjust: sc.adjust,
       penalty: sc.penalty,
       goal: sc.goal,
       auto: r.auto,
@@ -1943,7 +2021,8 @@ export default function AdminSupportersPage() {
               </div>
             </div>
 
-            <div className="border-t border-[#ededed]">
+            <div>
+              <ScoreHead label="기본" value={sel.c.base == null ? "-" : `${sel.c.base} / 100`} />
               <ScoreLine label="활동 일수">
                 <span className="inline-flex items-center gap-2">
                   <input
@@ -1971,9 +2050,6 @@ export default function AdminSupportersPage() {
               <ScoreLine label="음성" pts={sel.c.items?.voice} max={ACT_MAX}>
                 <b className="tabular-nums">{selRow.voiceMin.toLocaleString()}분</b>
                 <span className="text-[#8a8a8a] tabular-nums"> {sel.c.goal.voiceMin > 0 ? `목표 ${sel.c.goal.voiceMin.toLocaleString()}분` : "목표 없음"}</span>
-              </ScoreLine>
-              <ScoreLine label="신고와 피드백" pts={sel.c.items?.report} max={10}>
-                처리 완료 <b className="tabular-nums">{sel.c.auto.reportsDone}</b>건
               </ScoreLine>
               <ScoreLine label="유저 응대" pts={sel.c.items?.care} max={10}>
                 <Segmented
@@ -2014,6 +2090,64 @@ export default function AdminSupportersPage() {
                   }}
                   placeholder={String(MANNER_MAX)}
                   className={SMALL_NUM}
+                />
+              </ScoreLine>
+
+              <ScoreHead label="가감" value={signed(sel.c.report + sel.c.adjust - sel.c.penalty)} />
+              <ScoreLine label="신고와 피드백" pts={sel.c.report} max={REPORT_MAX} sign>
+                처리 완료 <b className="tabular-nums">{sel.c.auto.reportsDone}</b>건
+              </ScoreLine>
+              <ScoreLine label="운영자 가감" pts={sel.c.adjust} sign>
+                <span className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="1점 빼기"
+                    disabled={sel.locked || sel.busy || adjOf(sel.e.adjust) <= -ADJUST_MAX}
+                    onClick={() => {
+                      const n = Math.max(-ADJUST_MAX, adjOf(sel.e.adjust) - 1);
+                      setEdit(selRow.userId, { adjust: n ? String(n) : "" });
+                    }}
+                    className={STEP_BTN}
+                  >
+                    −
+                  </button>
+                  <input
+                    aria-label="운영자 가감"
+                    type="text"
+                    inputMode="numeric"
+                    value={sel.e.adjust}
+                    disabled={sel.locked || sel.busy}
+                    // 「-」는 맨 앞 한 번만. 벗어날 때 −20 ~ +20 으로 자른다(빈 칸 · 「-」 = 0)
+                    onChange={(ev) => setEdit(selRow.userId, { adjust: ev.target.value.replace(/[^\d-]/g, "").replace(/(?!^)-/g, "").slice(0, 3) })}
+                    onBlur={() => {
+                      const n = adjOf(sel.e.adjust);
+                      setEdit(selRow.userId, { adjust: n ? String(n) : "" });
+                    }}
+                    placeholder="0"
+                    className={SMALL_NUM}
+                  />
+                  <button
+                    type="button"
+                    aria-label="1점 더하기"
+                    disabled={sel.locked || sel.busy || adjOf(sel.e.adjust) >= ADJUST_MAX}
+                    onClick={() => {
+                      const n = Math.min(ADJUST_MAX, adjOf(sel.e.adjust) + 1);
+                      setEdit(selRow.userId, { adjust: n ? String(n) : "" });
+                    }}
+                    className={STEP_BTN}
+                  >
+                    +
+                  </button>
+                </span>
+                {/* 사유는 칸 밖으로 숨지 않게 줄을 바꿔 자란다(메모 no-text-truncation) */}
+                <GrowArea
+                  aria-label="가감 사유"
+                  value={sel.e.adjustNote}
+                  maxLength={ADJUST_NOTE_MAX}
+                  disabled={sel.locked || sel.busy}
+                  onChange={(ev) => setEdit(selRow.userId, { adjustNote: ev.target.value.replace(/\n/g, " ") })}
+                  placeholder="사유"
+                  className={`${inputClass} !min-h-9 !py-1.5 mt-2 block w-full resize-none overflow-hidden leading-5 break-words`}
                 />
               </ScoreLine>
               <ScoreLine label="제재" pts={sel.c.penalty} minus>
