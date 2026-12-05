@@ -52,8 +52,9 @@ export default function RootLayout({
     <html lang="ko" suppressHydrationWarning>
       <head>
         {/* 📌 2026-12-05 아이폰이면 html[data-os=ios] — 펼친 아이폰 듀오는 사이트 세로 바를 오른쪽에 둔다(globals.css duo).
+               2026-12-06 안드로이드면 data-os=android — 실제 폴드 8 펼침(폭 1100 안팎)은 PC 판 + 세로 바(globals.css 「넓은 폴드」).
                첫 그림 전에 달아야 바가 왼쪽에 떴다가 오른쪽으로 튀지 않는다 */}
-        <script dangerouslySetInnerHTML={{ __html: `try{if(/iPhone|iPod/.test(navigator.userAgent))document.documentElement.setAttribute("data-os","ios")}catch(e){}` }} />
+        <script dangerouslySetInnerHTML={{ __html: `try{var u=navigator.userAgent;if(/iPhone|iPod/.test(u))document.documentElement.setAttribute("data-os","ios");else if(/Android/.test(u))document.documentElement.setAttribute("data-os","android")}catch(e){}` }} />
         {/* 📌 2026-11-14 LEVEL PC 항해 바탕 미리 — JS 가 오기 전 첫 HTML 부터 우주 바탕(흰 화면 → 어두운 바탕 깜빡임 방지).
                조건은 app/level/page.js 의 spacePreGuess 와 같다(지난번 항해 켜짐 · 로그인 · PC 폭). 정해지면 page.js 가 뗀다
                EXPLORE_ON(lib/wip — 본 사이트는 아직 꺼 둠) 이 false 면 넣지 않는다 */}

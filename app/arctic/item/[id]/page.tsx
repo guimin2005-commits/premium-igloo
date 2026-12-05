@@ -438,7 +438,7 @@ export default function ItemDetailPage() {
           </div>
 
           {/* 우 — 구매 칸 */}
-          <div className="relative mt-6 md:mt-0 md:ml-8 lg:ml-11 md:w-[340px] lg:w-[420px] md:shrink-0 md:sticky md:top-24 fold:top-6">
+          <div className="relative mt-6 md:mt-0 md:ml-8 lg:ml-11 md:w-[340px] lg:w-[420px] md:shrink-0 md:sticky md:top-24 rail:top-6">
             {/* 찜 — 이름 오른쪽 위. 📌 2026-11-14 상품 카드의 찜 단추와 같은 모양(운영자 「미리보기와 안쪽 찜 버튼이 다르다」):
                    찜하면 빨강 동그라미 + 흰 하트, 아니면 흰 동그라미(얇은 테 · 옅은 그림자) + 먹 하트 — ../../ProductCard CARD_BTN_CSS 와 같은 값 */}
             <button type="button" onClick={toggleWish} aria-label={wished ? "찜 해제" : "찜하기"} aria-pressed={wished}

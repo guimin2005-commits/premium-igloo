@@ -13,7 +13,7 @@ import {
 import { SEASON, SEASONS, getSeasonProgress, getSeasonDday, isVoiceTimeTracked, VOICE_TIME_START } from "@/lib/season";
 import { VOICE_TIERS, TIER_COLORS, getTierIndex, getVoiceBonus, tierRangeLabel, tierPaint, tierText } from "@/lib/voiceTiers";
 import { getCumulativeXpByLevel } from "@/lib/leveling";
-import { isLgNow, isFoldNow } from "@/lib/foldMedia";
+import { isLgNow, isFoldNow, isWideFoldNow } from "@/lib/foldMedia";
 import { itemTypeLabel, itemTypeColor } from "@/lib/items";
 import { buildEnhanceView, chatRange, enhanceCost } from "@/lib/enhance";
 import { ENH_PIXEL } from "@/lib/enhanceIcons";
@@ -4169,7 +4169,8 @@ export default function LevelPage() {
     const col = cardColRef.current, card = dashCardRef.current;
     if (!col || !card) return;
     const calc = () => {
-      const fold = isFoldNow();
+      // 📌 2026-12-06 넓은 폴드(실제 폴드 8 — PC 판 + 세로 바, 상단 바 없음)도 같은 길: 카드를 화면 키에 맞춰 세운다(판 zoom 은 1)
+      const fold = isFoldNow() || isWideFoldNow();
       if (!fold) { card.style.zoom = ""; deskGridRef.current?.style.removeProperty("--lv-cardw"); }
       if (!isLgNow()) { setFixTop(null); return; }
       if (!card.isConnected || !card.offsetHeight) return; // 탭을 옮겨 카드가 빠지는 순간 — 잰 값을 0 으로 덮지 않는다

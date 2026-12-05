@@ -5,7 +5,7 @@ import ItemIcon from "../components/ItemIcon";
 import { openLogin } from "../components/LoginPrompt";
 import { playTone } from "@/lib/sfx";
 import { GROUP_GAMES, GAME_OTHER } from "@/lib/goedamGames";
-import { FOLD_MQ } from "@/lib/foldMedia";
+import { FOLD_MQ, WIDEFOLD_MQ } from "@/lib/foldMedia";
 
 // 📌 「게임 그룹 지원」(방구석 심야 괴담회) 창 — 이벤트 창(./EventTabs.js EventHub) 안 탭 하나(embedded). 약속 .claude/mockups/goedam-group/SPEC.md 5절.
 //    서버는 app/api/goedam/group(GET 상태 · ?code= 초대 미리보기 · POST action — lib/goedamGroup.js). 인원 · 상태 · 참여 가능 여부 · 상품권 번호는 서버가 센다 — 화면은 받은 대로만 그린다.
@@ -352,6 +352,29 @@ const GG_CSS = `
   .grp-steps { margin-top: 8px; }
   .grp-foot { padding-top: 10px; }
   .grp-ghosts { margin-top: 2px; }
+}
+/* 📌 2026-12-06 넓은 폴드(실제 폴드 8 펼침 — lib/foldMedia WIDEFOLD_MQ · 안드로이드)도 창 맞춤이 이 창을 줄인다 — 같은 압축 */
+@media ${WIDEFOLD_MQ} {
+  :root[data-os="android"] .grp-main { padding-top: 16px; padding-bottom: 16px; }
+  :root[data-os="android"] .grp-seats, :root[data-os="android"] .grp-seats.multi { --seat: 112px; --av: 40px; --pt: 36px; }
+  :root[data-os="android"] .grp-sh { padding-top: 12px; }
+  :root[data-os="android"] .grp-n { margin-top: 8px; font-size: 14px; }
+  :root[data-os="android"] .grp-form { padding: 10px 16px; }
+  :root[data-os="android"] .grp-form .grp-t { font-size: 20px; line-height: 26px; }
+  :root[data-os="android"] .grp-fl { margin: 6px 0 4px; }
+  :root[data-os="android"] .grp-in { height: 36px; }
+  :root[data-os="android"] .grp-gm { height: 32px; padding: 0 11px 1px; font-size: 13px; }
+  :root[data-os="android"] .grp-games { gap: 5px 6px; }
+  :root[data-os="android"] .grp-fa { margin-top: 10px; }
+  :root[data-os="android"] .grp-gb.lg { height: 42px; font-size: 15px; }
+  :root[data-os="android"] .grp-big { padding: 12px 16px; }
+  :root[data-os="android"] .grp-box { padding: 10px 14px; }
+  :root[data-os="android"] .grp-box + .grp-box { margin-top: 10px; }
+  :root[data-os="android"] .grp-bonus { margin-top: 6px; padding-top: 7px; }
+  :root[data-os="android"] .grp-cau { margin-top: 4px; }
+  :root[data-os="android"] .grp-steps { margin-top: 8px; }
+  :root[data-os="android"] .grp-foot { padding-top: 10px; }
+  :root[data-os="android"] .grp-ghosts { margin-top: 2px; }
 }
 @media (prefers-reduced-motion: reduce) { .grp-win { animation: none !important; } }
 `;
