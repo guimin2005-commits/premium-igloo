@@ -1,6 +1,7 @@
 "use client";
 
 import React, { Fragment, startTransition, useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback, useSyncExternalStore } from "react";
+import { fitScale } from "@/lib/windowFit";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useSearchParams, useRouter } from "next/navigation";
@@ -12,6 +13,7 @@ import {
 import { SEASON, SEASONS, getSeasonProgress, getSeasonDday, isVoiceTimeTracked, VOICE_TIME_START } from "@/lib/season";
 import { VOICE_TIERS, TIER_COLORS, getTierIndex, getVoiceBonus, tierRangeLabel, tierPaint, tierText } from "@/lib/voiceTiers";
 import { getCumulativeXpByLevel } from "@/lib/leveling";
+import { isLgNow, isFoldNow } from "@/lib/foldMedia";
 import { itemTypeLabel, itemTypeColor } from "@/lib/items";
 import { buildEnhanceView, chatRange, enhanceCost } from "@/lib/enhance";
 import { ENH_PIXEL } from "@/lib/enhanceIcons";
@@ -509,7 +511,7 @@ const XpTableView = ({ myLevel = 0, myXp = null, perMin = 0, onTone, middle = nu
       return;
     }
     const a = row.getBoundingClientRect(), b = box.getBoundingClientRect();
-    box.scrollTop += a.top - b.top - (box.clientHeight - a.height) / 2;
+    box.scrollTop += (a.top - b.top) / fitScale(box) - (box.clientHeight - a.height / fitScale(box)) / 2;
   }, [lv, mine, myLevel]);
   useEffect(() => { centerRow(); }, [centerRow, tierTab, centerTick]);
   // XP 테이블은 숨긴 채(hidden) 먼저 그려져 있어 그때는 잴 수 없다 — 보이게 되는 순간(높이 0 → 생김)에 한 번 더 맞춘다
@@ -931,7 +933,7 @@ const EnhanceModal = ({ open, onClose, enh, balance, busy, onEnhance, voiceMin =
     const fit = () => {
       if (!window.matchMedia("(min-width: 640px)").matches) { setRowH(0); return; }
       // 표 위까지의 높이(판 위 여백 포함) — offsetTop 은 열림 움직임(transform)에 흔들리지 않는다
-      const top = rows.offsetParent === pane.offsetParent ? rows.offsetTop - pane.offsetTop : rows.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
+      const top = rows.offsetParent === pane.offsetParent ? rows.offsetTop - pane.offsetTop : (rows.getBoundingClientRect().top - pane.getBoundingClientRect().top) / fitScale(pane) + pane.scrollTop;
       const avail = pane.clientHeight - top - (parseFloat(getComputedStyle(pane).paddingBottom) || 0) - 1; // 1 = 표 윗줄
       setRowH(Math.max(24, Math.min(40, Math.floor(avail / rowCount))));
     };
@@ -1800,9 +1802,10 @@ const PassModal = ({ open, onClose, pass: passNow, tiers = [], tierNo = 0, maxTi
     if (!dlg || !box) return;
     // 위로 띄울 자리(말풍선 두 줄 + 꼬리)가 창 머리에 걸리면 아래로.
     //    📌 창(overflow hidden)도 장식 빛 무늬 때문에 스크롤 여유가 있어 포커스 등으로 밀릴 수 있다 — 창 안 좌표에 그 스크롤을 더한다
-    const below = t.top - box.top < 96;
+    const k = fitScale(dlg); // 줄인 창(lib/windowFit)이면 창 안 px 로
+    const below = (t.top - box.top) / k < 96;
     const sx = dlg.scrollLeft, sy = dlg.scrollTop;
-    setPeek({ key, r, cx: t.left + t.width / 2 - box.left + sx, y: (below ? t.bottom - box.top + 8 : t.top - box.top - 8) + sy, below, sx, boxW: dlg.clientWidth });
+    setPeek({ key, r, cx: (t.left + t.width / 2 - box.left) / k + sx, y: (below ? (t.bottom - box.top) / k + 8 : (t.top - box.top) / k - 8) + sy, below, sx, boxW: dlg.clientWidth });
     onTone?.();
   };
   const close = () => { setPeek(null); setView(null); onClose(); };
@@ -3844,7 +3847,8 @@ export default function LevelPage() {
       const box = findBoxRef.current, btn = findBtnRef.current, host = box?.closest("[data-rank-find]");
       if (!box || !btn || !host) return;
       const a = box.getBoundingClientRect(), b = btn.getBoundingClientRect(), h = host.getBoundingClientRect();
-      setFindPos({ left: Math.round(a.left - h.left), width: Math.round(b.right - a.left) });
+      const z = host.offsetWidth ? h.width / host.offsetWidth : 1; // 판째 줄인 화면(펼친 폴더블 .lv-page zoom)이면 되돌려 잰다
+      setFindPos({ left: Math.round((a.left - h.left) / z), width: Math.round((b.right - a.left) / z) });
     };
     measure();
     window.addEventListener("resize", measure);
@@ -4023,7 +4027,7 @@ export default function LevelPage() {
   // 판 맨 위(시즌 줄 · 제목 줄 · 폰 섹션 줄) 자리 — 내려 본 채 판을 바꾸면 새 판 중간에 떨어지므로 그 아래로 올린다
   const deskTopY = () => {
     const g = deskGridRef.current;
-    if (!g || window.innerWidth < 1024) return null;
+    if (!g || !isLgNow()) return null;
     const hd = document.querySelector("header");
     const HEAD = hd ? Math.round(hd.getBoundingClientRect().height) : 60;
     return Math.max(0, Math.round(g.getBoundingClientRect().top + window.scrollY - HEAD - 12));
@@ -4032,7 +4036,7 @@ export default function LevelPage() {
     // 빠지는 중에 원래 판으로 되돌아오면(빠지는 시간 안에 다시 누름) 옅어진 채로 남지 않게 되돌린다
     if (activeMainTab === deskView) { setDeskOut(false); return; }
     // 폰(lg 미만)은 카드가 그대로라 다른 섹션처럼 바로 바꾼다(빠짐 · 접힘 · 선은 PC 만)
-    if (performance.now() - deskMountAt.current < 800 || (activeMainTab === "my") === (deskView === "my") || window.innerWidth < 1024) {
+    if (performance.now() - deskMountAt.current < 800 || (activeMainTab === "my") === (deskView === "my") || !isLgNow()) {
       startTransition(() => { setDeskView(activeMainTab); setDeskOut(false); });
       return;
     }
@@ -4125,7 +4129,7 @@ export default function LevelPage() {
     setActiveMainTab("my");
     setMSec("record");
     playTone(620, 0.04, "sine", 0.025);
-    const phone = window.innerWidth < 1024;
+    const phone = !isLgNow();
     let n = 0;
     const go = () => {
       const el = document.getElementById("past-seasons");
@@ -4165,9 +4169,26 @@ export default function LevelPage() {
     const col = cardColRef.current, card = dashCardRef.current;
     if (!col || !card) return;
     const calc = () => {
-      if (window.innerWidth < 1024) { setFixTop(null); return; }
+      const fold = isFoldNow();
+      if (!fold) { card.style.zoom = ""; deskGridRef.current?.style.removeProperty("--lv-cardw"); }
+      if (!isLgNow()) { setFixTop(null); return; }
       if (!card.isConnected || !card.offsetHeight) return; // 탭을 옮겨 카드가 빠지는 순간 — 잰 값을 0 으로 덮지 않는다
       const h = card.offsetHeight, H = window.innerHeight;
+      // 📌 2026-12-05 펼친 폴더블(LEVEL 판 통째 0.8배) — 운영자 "카드 안 따라 내려오는데 이럴거면 그에 맞춰 뭘 수정을 하던지".
+      //    카드가 화면 키(540 안팎)보다 길어 붙이지 못했다 → 카드 묶음만 화면 키에 들어가게 더 줄여(zoom) PC 처럼 제자리에 세운다. 카드 칸 폭도 같이 줄인다(--lv-cardw · globals.css)
+      //    offsetHeight 는 자기 zoom 과 상관없는 안쪽 px 라 몇 번을 재도 같은 배율이 나온다(ResizeObserver 가 돌아도 흔들리지 않음). top 은 카드 안쪽 px(보이는 값 ÷ 배율)
+      if (fold) {
+        const pg = card.closest(".lv-page");
+        const zp = parseFloat(pg ? getComputedStyle(pg).zoom : "1") || 1;
+        const pr = card.querySelector("[data-pet-perch]") ? 41 : 0;
+        const kz = Math.min(1, Math.floor(((H - 24) / ((h + pr) * zp)) * 100) / 100);
+        card.style.zoom = kz < 1 ? String(kz) : "";
+        deskGridRef.current?.style.setProperty("--lv-cardw", `${Math.floor(360 * kz)}px`);
+        const z = zp * kz;
+        const home = col.getBoundingClientRect().top + window.scrollY;
+        setFixTop(Math.round(Math.max(12 + pr * z, Math.min(home, H - h * z - 12)) / z));
+        return;
+      }
       // 상단 바 높이는 재서 쓴다 — 카드는 절대 상단 바 밑으로 들어가지 않는다("랭킹 다녀오면 카드 윗부분이 바 밑에 숨는다")
       const hd = document.querySelector("header");
       const HEAD = Math.max(60, hd ? Math.round(hd.getBoundingClientRect().height) : 60);
@@ -5228,7 +5249,7 @@ export default function LevelPage() {
 
       {/* 와이드 HUD(7xl). 📌 2026-11-02 어느 탭이든 위아래 여백이 같다 — 탭이 대시보드 제목 줄에 있어 여백이 다르면 탭 글자가 움직인다 */}
       {/* 📌 lv-space(PC 항해 바탕) — 회색 글자 · 선 · 흰 칸을 어두운 바탕용으로 바꾼다(globals.css). 카드 · 먹 판 · 창은 lv-keep / 제외 규칙으로 그대로 */}
-      <div className={`w-full max-w-7xl mx-auto px-5 md:px-8 flex-1 py-6 md:py-10 ${spaceOn ? "lv-space" : ""}`}>
+      <div className={`fold-pc lv-page w-full max-w-7xl mx-auto px-5 md:px-8 fold:px-5 flex-1 py-6 md:py-10 fold:pt-14 ${spaceOn ? "lv-space" : ""}`}>
         {/* 📌 2026-10-31 운영자 "솔직히 난잡하지 않냐" → 본문 맨 위 머리 줄(워드마크 · 시즌 꼬리표 · D-day 막대)을 뺐다 — 「SYSTEM : LEVEL」은 맨 위 사이트 줄에 이미 있다.
                2026-11-02 따로 있던 탭 줄도 뺐다 — 탭은 대시보드 제목 줄, 시즌은 카드 위 한 줄. 제목은 화면 읽기용으로만 남긴다.
                핫타임 알약은 2026-10-25 카드 바로 아래 띠로 옮겼다(운영자 "상단이 아니라 카드 아래로") — ./HotTime.js */}
@@ -5252,11 +5273,11 @@ export default function LevelPage() {
                       랭킹 · XP 테이블 · 이벤트 · 1회 획득(정책 기본값)은 누구에게나 같은 공개 값이라 그대로 */}
             {authReady && (guest || (session?.user && meLoaded && me)) && (
               // 📌 2026-11-14 뼈대 → 내용 — 처음 나올 때 한 번 lv-fade(격자가 처음 붙을 때만 · 끝나면 남지 않음)
-              <div ref={deskGridRef} className="lv-fly-d lv-fade grid grid-cols-1 lg:grid-cols-12 gap-x-10 gap-y-5 lg:gap-y-14 items-start">
+              <div ref={deskGridRef} className="lv-fly-d lv-fade lv-grid grid grid-cols-1 lg:grid-cols-12 gap-x-10 gap-y-5 lg:gap-y-14 items-start">
 
                 {/* 왼쪽 기둥 — 세로 프로필 카드. PC 에서는 제자리에 서 있고 오른쪽 내용만 지나간다(기둥 높이 = 그리드 첫 줄, 오른쪽 열 끝까지)
                        lv-fly-l — 항해로 들어갈 때 왼쪽으로 빠진다(격자 lv-fly-d 는 아래로) */}
-                <div ref={cardColRef} className="lv-fly-l contents lg:block lg:col-span-4 lg:self-stretch min-w-0">
+                <div ref={cardColRef} className="lv-fly-l lv-cardcol contents lg:block lg:col-span-4 lg:self-stretch min-w-0">
                     {/* 📌 시즌 줄(카드 위)은 2026-11-02 「시즌」 탭으로 옮겨 뺐다 */}
                     {/* 📌 카드 묶음(2026-10-17) — 프로필 카드 + 바로 아래 이벤트 패스 띠를 한 덩어리로 세운다(PC 고정 · 폰 맨 앞).
                            잰 높이(fixTop) · 폰 섹션 이동(pickSec)은 이 묶음 기준.
@@ -5564,9 +5585,9 @@ export default function LevelPage() {
                 </div>
 
                 {/* 오른쪽 — 퀘스트는 위 한 줄 전체(내용이 잘리지 않게), 목록 둘은 아래에 반씩 */}
-                <div className="contents lg:grid lg:grid-cols-2 lg:gap-x-10 lg:gap-y-14 lg:col-span-8 lg:col-start-5 lg:items-start min-w-0">
+                <div className="lv-main contents lg:grid lg:grid-cols-2 lg:gap-x-10 lg:gap-y-14 lg:col-span-8 lg:col-start-5 lg:items-start min-w-0">
                     {/* 모바일 — 아래로 길게 늘어놓지 않고 아이콘으로 골라 하나씩 본다(랭킹 · 안내는 넓은 판 — 카드가 빠지고 그 자리에) */}
-                    <nav ref={mNavRef} aria-label="대시보드 섹션" className={`lg:hidden sticky top-14 md:top-[60px] z-30 -mx-5 px-5 md:-mx-8 md:px-8 border-b border-[#ededed] transition-colors ${mNavStuck ? "bg-white" : "bg-transparent"}`}>
+                    <nav ref={mNavRef} aria-label="대시보드 섹션" className={`lg:hidden sticky top-14 md:top-[60px] duofold:top-0 z-30 -mx-5 px-5 md:-mx-8 md:px-8 border-b border-[#ededed] transition-colors ${mNavStuck ? "bg-white" : "bg-transparent"}`}>
                       <div className="grid grid-flow-col auto-cols-fr">
                         {mobSecs.map((x) => {
                           const on = x.main ? activeMainTab === x.k : activeMainTab === "my" && mSecOn === x.k;
@@ -5604,8 +5625,8 @@ export default function LevelPage() {
                       {/* 탭 묶음 — 넓은 판(랭킹 · 안내)이면 밑선과 같은 시간 · 같은 곡선으로 왼쪽 끝(카드 칸 자리)까지 미끄러진다.
                              겹 폭 = 줄 폭이라 translateX(-50% - 20px) = 카드 칸 4 + 틈 4(밑선과 같은 길이). 겹은 누르기를 막지 않는다(pointer-events) */}
                       <div
-                        className="absolute left-0 top-0 w-full h-12 flex items-center gap-[18px] xl:gap-[22px] pointer-events-none transition-transform duration-[380ms] ease-[cubic-bezier(.4,0,.2,1)]"
-                        style={{ transform: deskWide ? "translateX(calc(-50% - 20px))" : "none" }}
+                        className="absolute left-0 top-0 w-full h-12 flex items-center gap-[18px] xl:gap-[22px] fold:gap-[13px] pointer-events-none transition-transform duration-[380ms] ease-[cubic-bezier(.4,0,.2,1)]"
+                        style={{ transform: deskWide ? "translateX(var(--lv-shift, calc(-50% - 20px)))" : "none" }}
                       >
                       {[
                         { k: "quest", l: "오늘" },
@@ -5613,7 +5634,8 @@ export default function LevelPage() {
                         { k: "table", l: "목표" },
                         { k: "season", l: "시즌", main: true },
                         // 📌 항해(PC · 항해가 열려 있을 때) — 판을 바꾸지 않고 대시보드를 걷어 바탕 우주로 들어간다(위 startVoyage)
-                        ...(spaceOn ? [{ k: "voyage", l: "항해", act: true }] : []),
+                        // 📌 2026-12-05 펼친 폴더블(fold)은 우주 바탕 없이 폰처럼 창(openExplore) — 카드 아이콘 줄에서 빠진 항해를 여기로
+                        ...(spaceOn || (exploreOn && session?.user) ? [{ k: "voyage", l: "항해", act: true }] : []),
                         { k: "rank", l: "랭킹", main: true },
                         { k: "intro", l: "안내", main: true },
                       ].map((t) => {
@@ -5626,14 +5648,14 @@ export default function LevelPage() {
                               aria-pressed={t.act ? undefined : on}
                               aria-haspopup={t.act ? "dialog" : undefined}
                               onClick={() => {
-                                if (t.act) return startVoyage();
+                                if (t.act) return spaceOn ? startVoyage() : openExplore();
                                 if (on) return;
                                 if (t.main) { setActiveMainTab(t.k); return; }
                                 if (activeMainTab !== "my") setActiveMainTab("my");
                                 setMSec(t.k);
                                 playTone(620, 0.04, "sine", 0.025);
                               }}
-                              className={`pointer-events-auto shrink-0 text-[24px] font-black tracking-[-0.02em] leading-8 transition-colors outline-none focus-visible:underline focus-visible:underline-offset-8 focus-visible:decoration-2 ${on ? "text-[#131313]" : "text-[#c4c4c4] hover:text-[#8a8a8a]"}`}
+                              className={`pointer-events-auto shrink-0 text-[24px] fold:text-[20px] font-black tracking-[-0.02em] leading-8 transition-colors outline-none focus-visible:underline focus-visible:underline-offset-8 focus-visible:decoration-2 ${on ? "text-[#131313]" : "text-[#c4c4c4] hover:text-[#8a8a8a]"}`}
                             >
                               {t.l}
                             </button>
@@ -5641,6 +5663,7 @@ export default function LevelPage() {
                         );
                       })}
                       </div>
+                      {/* 📌 2026-12-05 펼친 폴더블(fold) — 오른쪽 칸이 좁아 탭 글자 20 · 이벤트는 동그라미 아이콘만(빨간 점은 위 오른쪽) */}
                       {/* 오른쪽 끝 — 이벤트. 시즌은 「시즌」 탭으로(2026-11-02 — 여기 꼬리표는 운영자 "별론데"), ARCTIC 은 「시즌」 판 시즌 상점 · 위 사이트 줄 「콘텐츠」 · 폰 독 */}
                       <span className="ml-auto shrink-0 flex items-center gap-5">
                       {evItems.length > 0 && (
@@ -5649,14 +5672,14 @@ export default function LevelPage() {
                           onClick={openEvents}
                           aria-haspopup="dialog"
                           aria-label={evTotal > 0 ? `이벤트 ${evTotal}` : "이벤트"}
-                          className="lv-ev group shrink-0 inline-flex items-center gap-2.5 h-12 pl-5 pr-4 rounded-full text-white bg-[#131313] hover:bg-[#1f1f1f] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40"
+                          className="lv-ev group relative shrink-0 inline-flex items-center justify-center gap-2.5 h-12 pl-5 pr-4 fold:w-12 fold:px-0 rounded-full text-white bg-[#131313] hover:bg-[#1f1f1f] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40"
                         >
                           <svg aria-hidden viewBox="0 0 24 24" className="w-5 h-5 shrink-0 text-[#ff5c77]" fill="none" stroke="currentColor" strokeWidth="1.8"><path d={ICON_PATHS.gift} strokeLinecap="round" strokeLinejoin="round" /></svg>
-                          <span className="text-[15px] font-black leading-5">이벤트</span>
+                          <span className="text-[15px] font-black leading-5 fold:hidden">이벤트</span>
                           {/* 받을 것 있음 — 숫자 대신 빨간 점(2026-11-05 운영자 "왜 빨간 점으로 표현 안 하냐"). 빨간 판 위 점은 안 보여 판은 늘 먹색.
                               점이 뜨면 알약이 18px 길어진다 — 글자 위에 겹친 판은 운영자 "별로 안 이쁜데"로 되돌림 */}
-                          {evTotal > 0 && <span aria-hidden className="ux-pop shrink-0 w-2 h-2 rounded-full bg-[#e91e3f]"></span>}
-                          <svg aria-hidden viewBox="0 0 24 24" className="w-4 h-4 text-white/70 group-hover:text-white transition-colors" fill="none" stroke="currentColor" strokeWidth="2.4"><path d={ICON_PATHS.chevronRight} strokeLinecap="round" strokeLinejoin="round" /></svg>
+                          {evTotal > 0 && <span aria-hidden className="ux-pop shrink-0 w-2 h-2 rounded-full bg-[#e91e3f] fold:absolute fold:top-2.5 fold:right-2.5"></span>}
+                          <svg aria-hidden viewBox="0 0 24 24" className="fold:hidden w-4 h-4 text-white/70 group-hover:text-white transition-colors" fill="none" stroke="currentColor" strokeWidth="2.4"><path d={ICON_PATHS.chevronRight} strokeLinecap="round" strokeLinejoin="round" /></svg>
                         </button>
                       )}
                       </span>
@@ -5664,7 +5687,7 @@ export default function LevelPage() {
                       <span
                         aria-hidden
                         className="absolute bottom-0 right-0 h-px bg-[#131313] transition-[left] duration-[380ms] ease-[cubic-bezier(.4,0,.2,1)]"
-                        style={{ left: deskWide ? "calc(-50% - 20px)" : 0 }}
+                        style={{ left: deskWide ? "var(--lv-shift, calc(-50% - 20px))" : 0 }}
                       ></span>
                     </div>
 

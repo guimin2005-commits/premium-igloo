@@ -134,7 +134,7 @@ export default function ArcticDock({
 
   return (
     <nav aria-hidden={hidden || undefined}
-      className={`md:hidden fixed inset-x-3 mx-auto max-w-md bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-[92] p-1.5 rounded-full border border-[#ededed] bg-white/90 backdrop-blur-2xl shadow-[0_18px_44px_-14px_rgba(0,0,0,0.26)] grid grid-cols-5 transition-[transform,opacity] duration-[400ms] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none ${
+      className={`md:hidden duofold:hidden fixed inset-x-3 mx-auto max-w-md bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-[92] p-1.5 rounded-full border border-[#ededed] bg-white/90 backdrop-blur-2xl shadow-[0_18px_44px_-14px_rgba(0,0,0,0.26)] grid grid-cols-5 transition-[transform,opacity] duration-[400ms] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none ${
         hidden ? "translate-y-[calc(100%+28px)] opacity-0 pointer-events-none" : ""
       }`}>
       <style href="arctic-dock" precedence="default">{DOCK_CSS}</style>

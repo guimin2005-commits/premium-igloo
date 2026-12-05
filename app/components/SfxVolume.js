@@ -6,10 +6,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getSfx, setSfx, subscribeSfx, playTone, SFX_STEPS } from "@/lib/sfx";
+import { railPopStyle } from "@/lib/foldMedia";
 
 const NOTE = "M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z";
 
-export default function SfxVolume({ light = true, scrolled = false }) {
+// rail — 펼친 폴더블 세로 바 안 단추(바의 다른 칸과 같은 크기 · 창은 바 옆)
+export default function SfxVolume({ light = true, scrolled = false, rail = false }) {
   const [open, setOpen] = useState(false);
   const [s, setS] = useState({ vol: 7, off: false });
   const [pos, setPos] = useState(null);
@@ -21,7 +23,7 @@ export default function SfxVolume({ light = true, scrolled = false }) {
     if (!open) return undefined;
     const update = () => {
       const r = btnRef.current?.getBoundingClientRect();
-      if (r) setPos({ top: r.bottom + 10, right: Math.max(12, window.innerWidth - r.right), narrow: window.innerWidth < 640 });
+      if (r) setPos({ top: r.bottom + 10, right: Math.max(12, window.innerWidth - r.right), narrow: window.innerWidth < 640, side: railPopStyle(btnRef.current) });
     };
     update();
     setDark(!light || !!document.querySelector(".lv-space"));
@@ -48,18 +50,20 @@ export default function SfxVolume({ light = true, scrolled = false }) {
   const C = dark ? { on: "#ffffff", off: "rgba(255,255,255,0.14)", ring: "rgba(255,255,255,0.16)", ink: "#f2f2f4", dim: "rgba(255,255,255,0.4)" } : { on: "#131313", off: "#e6e6e6", ring: "#e6e6e6", ink: "#131313", dim: "#b5b5b5" };
 
   return (
-    <div className="relative flex items-center">
+    <div className={rail ? "flex flex-col" : "relative flex items-center"}>
       <button ref={btnRef} type="button" onClick={toggle} aria-label="효과음 크기" aria-expanded={open} title="효과음"
-        className={`relative transition-[padding,color] duration-500 ease-out outline-none focus:outline-none ${open ? "text-[#e91e3f]" : light ? "text-[#5a5a5a] hover:text-[#131313]" : "text-gray-400 hover:text-white"} ${scrolled ? "p-1.5" : "p-2"}`}>
-        <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={`transition-all duration-500 ${scrolled ? "w-[18px] h-[18px]" : "w-5 h-5"}`}>
+        className={rail
+          ? `flex items-center justify-center py-3 rounded-full transition-all active:scale-95 outline-none ${open ? "text-[#e91e3f] bg-[#e91e3f]/[0.1]" : light ? "text-[#8a8a8a] hover:text-[#131313]" : "text-gray-500 hover:text-white"}`
+          : `relative transition-[padding,color] duration-500 ease-out outline-none focus:outline-none ${open ? "text-[#e91e3f]" : light ? "text-[#5a5a5a] hover:text-[#131313]" : "text-gray-400 hover:text-white"} ${scrolled ? "p-1.5" : "p-2"}`}>
+        <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={`transition-all duration-500 ${rail ? "w-5 h-5" : scrolled ? "w-[18px] h-[18px]" : "w-5 h-5"}`}>
           <path d={NOTE} strokeLinecap="round" strokeLinejoin="round" />
           {s.off && <path d="M3 3l18 18" strokeLinecap="round" />}
         </svg>
       </button>
       {open && pos && createPortal(
         <div ref={panelRef} role="dialog" aria-label="효과음 크기"
-          style={pos.narrow ? { position: "fixed", top: pos.top, left: 12, right: 12, zIndex: 45 } : { position: "fixed", top: pos.top, right: pos.right, zIndex: 45 }}
-          className={`hdr-pop sm:w-[264px] rounded-2xl border overflow-hidden overlay-in backdrop-blur-xl ${light ? "bg-white/95 border-[#ededed] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "bg-[#141414]/90 border-white/[0.08] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.8)]"}`}>
+          style={pos.side || (pos.narrow ? { position: "fixed", top: pos.top, left: 12, right: 12, zIndex: 45 } : { position: "fixed", top: pos.top, right: pos.right, zIndex: 45 })}
+          className={`hdr-pop ${pos.side ? "w-[264px]" : "sm:w-[264px]"} rounded-2xl border overflow-hidden overlay-in backdrop-blur-xl ${light ? "bg-white/95 border-[#ededed] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "bg-[#141414]/90 border-white/[0.08] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.8)]"}`}>
           <div className={`px-5 h-12 flex items-center border-b ${light ? "border-[#ededed]" : "border-white/[0.07]"}`}>
             <span className="text-[14px] font-black" style={{ color: C.ink }}>효과음</span>
           </div>

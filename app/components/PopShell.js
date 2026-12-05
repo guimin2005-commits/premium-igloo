@@ -123,6 +123,8 @@ export const PopShell = ({ open, onClose, title, count, badge, icon, tabs, top, 
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        // 📌 2026-12-05 펼친 폴더블 전체 화면(lib/windowFit) — 큰 창(xl)은 모든 탭이 들어가는 안쪽 키를 미리 알려 둔다(탭을 바꿔도 배율이 그대로 · 탭 줄이 안 움직인다)
+        data-fit-h={size === "xl" ? 632 : undefined}
         onClick={(e) => e.stopPropagation()}
         className={`pop-anim${leaving ? " pop-out" : ""} relative w-full overflow-hidden flex flex-col shadow-[0_40px_90px_-30px_rgba(0,0,0,0.7)] ${compact ? "sm:max-w-[680px] max-h-[88dvh] sm:max-h-[88vh] rounded-t-3xl sm:rounded-2xl" : size === "fit" ? "sm:max-w-[860px] max-h-[88dvh] sm:max-h-[min(800px,92vh)] rounded-t-3xl sm:rounded-3xl" : `pop-snap ${size === "xl" ? "sm:max-w-[1100px] h-[86dvh] sm:h-[min(800px,92vh)]" : size === "wide" ? "sm:max-w-5xl h-[90dvh] sm:h-[min(820px,92vh)]" : "sm:max-w-3xl h-[86dvh] sm:h-[min(620px,88vh)]"} ${corner === "2xl" ? "rounded-t-2xl sm:rounded-2xl" : "rounded-t-3xl sm:rounded-3xl"}`}`}
         style={{ background: t.bg, ...(compact || size === "fit" ? null : SNAP[size] || SNAP[""]) }}
@@ -138,7 +140,7 @@ export const PopShell = ({ open, onClose, title, count, badge, icon, tabs, top, 
         {grab && <div aria-hidden className="sm:hidden relative z-10 flex justify-center pt-2.5"><span className="w-10 h-1 rounded-full bg-white/20"></span></div>}
 
         {/* 머리 */}
-        <div className="relative z-10 shrink-0 px-5 sm:px-7 pt-4 sm:pt-6 flex items-center justify-between gap-4">
+        <div className="relative z-10 shrink-0 px-5 sm:px-7 pt-4 sm:pt-6 fold:pt-4 flex items-center justify-between gap-4">
           <div className="min-w-0 flex items-center gap-3">
             {icon && (
               <svg aria-hidden viewBox="0 0 24 24" className="w-[22px] h-[22px] shrink-0 text-white/55" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -160,7 +162,7 @@ export const PopShell = ({ open, onClose, title, count, badge, icon, tabs, top, 
         </div>
 
         {/* 탭 */}
-        <div className={`relative z-10 shrink-0 ${compact ? "px-5 sm:px-9" : "px-5 sm:px-7 border-b border-white/[0.08]"} ${tabs ? (compact ? "pt-4 sm:pt-5 flex" : tabsWrap ? "py-1 sm:py-4 flex flex-wrap sm:flex-nowrap items-center gap-x-1.5 sm:overflow-x-auto no-bar" : "py-4 flex items-center gap-1.5 overflow-x-auto no-bar") : "pt-4"}`}>{tabs}</div>
+        <div className={`relative z-10 shrink-0 ${compact ? "px-5 sm:px-9" : "px-5 sm:px-7 border-b border-white/[0.08]"} ${tabs ? (compact ? "pt-4 sm:pt-5 flex" : tabsWrap ? "py-1 sm:py-4 fold:py-2 flex flex-wrap sm:flex-nowrap items-center gap-x-1.5 sm:overflow-x-auto no-bar" : "py-4 flex items-center gap-1.5 overflow-x-auto no-bar") : "pt-4"}`}>{tabs}</div>
 
         {/* 본문 — PC 는 왼쪽 요약 | 오른쪽 목록, 모바일은 위아래로 한 번에 스크롤. compact 는 한 칸 */}
         {compact ? (

@@ -102,7 +102,7 @@ export function ItemSkeleton() {
       </section>
 
       {/* 폰 — 아래 구매 띠(담기 + 구매 h-[54px] rounded-2xl) + 띠 위 동그라미 독(📌 2026-11-15 — 다 불러온 화면과 같은 자리 · 같은 부품) */}
-      <div className="md:hidden fixed inset-x-0 bottom-0 z-[91] bg-white rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 flex gap-2 pb-[calc(14px+env(safe-area-inset-bottom))]">
+      <div className="md:hidden fixed inset-x-0 bottom-0 duofold:right-[62px] z-[91] bg-white rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 flex gap-2 pb-[calc(14px+env(safe-area-inset-bottom))]">
         <Sk i={10} className="flex-1 h-[54px] rounded-2xl" />
         <Sk i={10} className="flex-1 h-[54px] rounded-2xl !bg-black/[0.12]" />
         <ArcticDockFold />

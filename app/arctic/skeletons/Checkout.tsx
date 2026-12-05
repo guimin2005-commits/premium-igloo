@@ -19,7 +19,7 @@ const FIELD = "h-[58px] rounded-[14px] !bg-black/[0.04]";
 export default function CheckoutSkeleton({ rows = 1 }: { rows?: number }) {
   const n = Math.max(1, Math.min(12, Math.floor(rows) || 1));
   return (
-    <SkWrap className="max-w-5xl mx-auto px-3 md:px-6 pt-6 md:pt-9 pb-12 lg:pb-24">
+    <SkWrap className="fold-pc arc-cart-fold max-w-5xl mx-auto px-3 md:px-6 pt-6 md:pt-9 pb-12 lg:pb-24">
       <div className="px-2 md:px-0">
         {/* 돌아가기 줄 — BackLink(inline · mb-3) */}
         <span className="inline-flex items-center gap-1.5 text-[12px] mb-3">
@@ -93,7 +93,7 @@ export default function CheckoutSkeleton({ rows = 1 }: { rows?: number }) {
       </div>
 
       {/* 폰 결제 띠 */}
-      <div className="lg:hidden fixed inset-x-0 bottom-0 z-[90] bg-white rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 pb-[calc(14px+env(safe-area-inset-bottom))]">
+      <div className="lg:hidden fold:hidden fixed inset-x-0 bottom-0 railr:right-[62px] z-[90] bg-white rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 pb-[calc(14px+env(safe-area-inset-bottom))]">
         <Sk i={6} className="h-[50px] rounded-[14px] !bg-black/[0.04]" />
         <Sk i={7} className="mt-2.5 h-14 rounded-2xl" />
       </div>

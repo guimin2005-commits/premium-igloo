@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
+import { fitScale } from "@/lib/windowFit";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useSession } from "next-auth/react";
@@ -291,7 +292,7 @@ const InvTab = ({ on, onClick, label }) => (
     onClick={onClick}
     // 📌 PC 는 큰 창(1100)에 맞춰 키운다 — 16px · 사이 24 · 줄 높이 72(2026-10-17 운영자 "탭줄도 키워봐"). 폰은 그대로
     //    폰은 줄이 접히므로(PopShell tabsWrap) 음수 여백 없이 높이 44 — 줄마다 밑줄이 제자리에
-    className={`group shrink-0 sm:-my-4 mr-3.5 sm:mr-6 h-11 sm:h-[72px] inline-flex items-center text-[13px] sm:text-[16px] font-extrabold whitespace-nowrap transition-colors outline-none focus-visible:text-white ${on ? "text-white" : "text-white/40 hover:text-white/75"}`}
+    className={`group shrink-0 sm:-my-4 fold:-my-2 mr-3.5 sm:mr-6 h-11 sm:h-[72px] fold:h-14 inline-flex items-center text-[13px] sm:text-[16px] font-extrabold whitespace-nowrap transition-colors outline-none focus-visible:text-white ${on ? "text-white" : "text-white/40 hover:text-white/75"}`}
   >
     <span className="rounded-sm group-focus-visible:outline-2 group-focus-visible:outline-offset-4 group-focus-visible:outline-white/60">{label}</span>
   </button>
@@ -443,6 +444,37 @@ const WornMark = ({ accent, anim = false }) => {
     </>
   );
 };
+// 📌 2026-12-05 칸 이름 맞춤(말줄임 금지 — 운영자 "아이템 이름 길면 다 이상해지고") — 정한 줄 수(lines)에 안 들면 글자를 10 → 9 → 8px 로 줄이고,
+//    그래도 넘치면 줄을 늘린다(잘리는 것보다 낫다). lift 를 주면(가방 칸) 늘어난 이름 · 상태 줄이 칸 바닥(아래 띠 위 7px)을 넘는 만큼 아이콘째 올린다(--lift)
+function useNameFit(ref, lines, key, lift = false) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const tile = lift ? el.closest("[data-inv-slot]") : null;
+    let lastW = -1;
+    const fit = () => {
+      const w = el.clientWidth;
+      if (!w || w === lastW) return;
+      lastW = w;
+      el.style.fontSize = "";
+      tile?.style.setProperty("--lift", "0px");
+      for (const fs of [9, 8]) {
+        if (el.offsetHeight <= parseFloat(getComputedStyle(el).lineHeight) * lines + 1) break;
+        el.style.fontSize = `${fs}px`;
+      }
+      if (tile) {
+        const g = el.parentElement;
+        const tr = tile.getBoundingClientRect(), k = tr.height / (tile.offsetHeight || 1) || 1;
+        const over = (g.getBoundingClientRect().bottom - tr.bottom) / k + 7;
+        if (over > 0) tile.style.setProperty("--lift", `${-Math.ceil(over)}px`);
+      }
+    };
+    fit();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [ref, lines, key, lift]);
+}
 // 📌 fav — 즐겨찾기에 넣은 칸(오른쪽 위 노란 별 — FavStar)
 const InvSlot = ({ it, on, onClick, worn = false, fav = false, onWear }) => {
   const dead = it.status === "pending" || it.status === "missing";
@@ -451,10 +483,14 @@ const InvSlot = ({ it, on, onClick, worn = false, fav = false, onWear }) => {
   const dday = ddayOf(it);
   const Tag = onClick ? "button" : "div";
   const born = useMountedRef();
+  const nameRef = useRef(null);
+  const nameLines = hasSlotStatus(it) || it.count != null ? 1 : 2;
+  useNameFit(nameRef, nameLines, `${invShortName(it)}|${hasSlotStatus(it)}`, true);
   return (
     <Tag
       {...(onClick ? { type: "button", onClick: onWear ? (e) => { if (e.detail > 1) return; onClick(e); } : onClick, ...(onWear ? { onDoubleClick: onWear } : {}) } : {})}
       title={it.name}
+      data-inv-slot
       className={`relative aspect-square flex flex-col items-center justify-center px-1.5 transition-[filter] ${SLOT_FOCUS} ${onClick && !on ? "hover:brightness-125" : ""}`}
       style={rarityTileStyle(rar, on)}
     >
@@ -467,16 +503,16 @@ const InvSlot = ({ it, on, onClick, worn = false, fav = false, onWear }) => {
       )}
       {/* 아이콘 자리는 늘 28px — 등급 문장(32)은 이 자리 가운데서 위아래로 2px 씩 넘친다(문장 그림에 여백이 있어 괜찮다).
           아이템 아이콘(28)과 칸마다 높이가 달라 아이콘이 오르내리지 않게 */}
-      <span aria-hidden className="mb-1.5 h-7 flex items-center justify-center">
+      <span aria-hidden className="mb-1.5 h-7 flex items-center justify-center" style={{ translate: "0 var(--lift, 0px)" }}>
         <InvIcon it={it} size={28} color={accent} dim={dead} />
       </span>
       {/* 📌 가운데 맞춤은 '아이콘 + 이름 첫 줄'로만 — 이름 둘째 줄 · 상태 줄은 그 아래로 늘어뜨린다.
              그래서 이름 줄 수 · 상태 줄이 칸마다 달라도 아이콘 · 이름 첫 줄이 모든 칸에서 같은 높이, 한 줄짜리 칸은 예전처럼 한가운데.
              늘어뜨리는 건 한 줄까지 — 상태 줄이 있으면 이름은 한 줄(말줄임), 좁은 폰 칸에서도 칸 밖으로 넘치지 않게 */}
-      <span className="relative w-full h-[12.5px]">
+      <span className="relative w-full h-[12.5px]" style={{ translate: "0 var(--lift, 0px)" }}>
         <span className="absolute inset-x-0 top-0 flex flex-col items-center">
-          {/* 이름은 낱말 단위로 줄바꿈(break-keep — "테/두리"처럼 끊기지 않게), 한 낱말이 칸보다 길 때만 그 안에서 */}
-          <span className={`w-full text-[10px] font-black leading-tight text-center break-keep [overflow-wrap:anywhere] ${hasSlotStatus(it) || it.count != null ? "line-clamp-1" : "line-clamp-2"} ${dead ? "text-white/35" : "text-white/85"}`}>
+          {/* 이름은 낱말 단위로 줄바꿈(break-keep — "테/두리"처럼 끊기지 않게), 한 낱말이 칸보다 길 때만 그 안에서. 말줄임 없이 글자 크기로 맞춘다(useNameFit) */}
+          <span ref={nameRef} className={`w-full text-[10px] font-black leading-tight text-center break-keep [overflow-wrap:anywhere] ${dead ? "text-white/35" : "text-white/85"}`}>
             {invShortName(it)}
           </span>
           {/* 상태 · 기간 — 모서리 배지 · 점 대신 이름 아래 한 줄 글자로 (3일 이하 · 확인 필요는 빨강) */}
@@ -1079,6 +1115,8 @@ function LookTileA({ it, on, worn, onClick, onWear, image, name, fav = false }) 
   const accent = invAccentOf(it);
   const rar = rarOf(it);
   const born = useMountedRef();
+  const nameRef = useRef(null);
+  useNameFit(nameRef, 1, invShortName(it));
   return (
     <button type="button" data-look-uid={it.uid} onClick={(e) => { if (e.detail > 1) return; onClick(); }} onDoubleClick={onWear} title={it.name} aria-pressed={on}
       className={`relative flex flex-col items-center pt-2 pb-2.5 px-1.5 aspect-[5/6] transition-[filter] ${SLOT_FOCUS} ${on ? "" : "hover:brightness-125"}`}
@@ -1086,7 +1124,7 @@ function LookTileA({ it, on, worn, onClick, onWear, image, name, fav = false }) 
       <RarityDeco r={rar} on={on} fav={fav} stripe={accent} />
       {worn && <WornMark accent={accent} anim={born.current} />}
       <span aria-hidden className="flex-1 min-h-0 w-full flex items-center justify-center pointer-events-none"><LookArt it={it} size={84} image={image} name={name} /></span>
-      <span className="relative mt-0.5 w-full text-[10px] font-black leading-tight text-center text-white/85 line-clamp-1 break-keep">{invShortName(it)}</span>
+      <span ref={nameRef} className="relative mt-0.5 w-full text-[10px] font-black leading-tight text-center text-white/85 break-keep [overflow-wrap:anywhere]">{invShortName(it)}</span>
     </button>
   );
 }
@@ -1503,7 +1541,7 @@ const belowOf = (el, box, k = 1) => {
       h += pxOf(getComputedStyle(cur).marginBottom);
       for (let s = cur.nextElementSibling; s; s = s.nextElementSibling) {
         const ss = getComputedStyle(s);
-        if (ss.display === "none" || ss.position === "absolute" || ss.position === "fixed") continue;
+        if (ss.display === "none" || ss.position === "absolute" || ss.position === "fixed" || s.hasAttribute("data-pager")) continue;
         h += s.getBoundingClientRect().height / k + pxOf(ss.marginTop) + pxOf(ss.marginBottom);
       }
     }
@@ -1527,7 +1565,8 @@ function useFitRows(ref, key, sig) {
       const cols = cs.gridTemplateColumns.split(" ").filter(Boolean).length || 1;
       const gap = pxOf(cs.rowGap);
       const kids = [...g.children];
-      let rows = 0;
+      let rows = 0, cap = 0, capP = 0;
+      const wide = window.matchMedia("(min-width: 640px)").matches;
       if (box && kids[0] && box.offsetHeight > 0) {
         const bb = box.getBoundingClientRect();
         const k = bb.height / box.offsetHeight || 1;
@@ -1541,8 +1580,15 @@ function useFitRows(ref, key, sig) {
         const room = box.clientHeight - top - belowOf(g, box, k) - used + (full.length ? 0 : gap);
         // 바닥에 0.25px 은 남긴다 — 소수 높이가 반올림돼 1px 스크롤이 생기지 않게
         rows = Math.ceil(full.length / cols) + Math.max(0, Math.floor((room - 0.25) / (emptyH + gap)));
+        // 📌 2026-12-05 쪽 넘기기(창 안 스크롤 금지) — 격자 위에서 칸 바닥까지 온전히 들어가는 줄 수(cap), 쪽 단추 줄(PAGER_H)을 둘 때(capP). PC · 폴드만(폰 시트는 예전처럼 본문째)
+        if (wide) {
+          const avail = box.clientHeight - top - belowOf(g, box, k);
+          const capOf = (a) => Math.max(1, Math.floor((a + gap - 0.25) / (emptyH + gap)));
+          cap = capOf(avail);
+          capP = capOf(avail - PAGER_H);
+        }
       }
-      setFit((f) => (f && f.key === key && f.cols === cols && f.rows === rows ? f : { key, cols, rows }));
+      setFit((f) => (f && f.key === key && f.cols === cols && f.rows === rows && f.cap === cap && f.capP === capP ? f : { key, cols, rows, cap, capP }));
     };
     measure();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
@@ -1553,6 +1599,24 @@ function useFitRows(ref, key, sig) {
   }, [ref, key, sig]);
   return fit && fit.key === key ? fit : null;
 }
+// 쪽 단추 줄 높이(위 여백 12 + 단추 28) — 쪽마다 칸 수(perOf)를 셀 때 뺀다
+const PAGER_H = 40;
+// 한 쪽 칸 수 — 다 들어가면 0(쪽 넘기기 없음)
+const perOf = (n, fit) => (fit?.cols && fit.cap && n > fit.cap * fit.cols ? Math.max(1, fit.capP) * fit.cols : 0);
+// 쪽 단추 — ‹ 1 / 3 ›
+const InvPager = ({ page, pages, onPage }) => (
+  <div data-pager className="mt-3 flex items-center justify-center gap-3">
+    <button type="button" aria-label="이전 쪽" disabled={page <= 0} onClick={() => onPage(page - 1)}
+      className="w-7 h-7 rounded-full border border-white/15 text-white/70 flex items-center justify-center transition-colors enabled:hover:text-white enabled:hover:border-white/35 disabled:opacity-30 outline-none focus-visible:ring-2 focus-visible:ring-white/60">
+      <svg aria-hidden viewBox="0 0 20 20" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M12 5l-5 5 5 5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+    </button>
+    <span className="min-w-12 h-7 text-center text-[12px] leading-7 font-black tabular-nums text-white/70">{page + 1} / {pages}</span>
+    <button type="button" aria-label="다음 쪽" disabled={page >= pages - 1} onClick={() => onPage(page + 1)}
+      className="w-7 h-7 rounded-full border border-white/15 text-white/70 flex items-center justify-center transition-colors enabled:hover:text-white enabled:hover:border-white/35 disabled:opacity-30 outline-none focus-visible:ring-2 focus-visible:ring-white/60">
+      <svg aria-hidden viewBox="0 0 20 20" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M8 5l5 5-5 5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+    </button>
+  </div>
+);
 // 칸 수 — 잰 값(fit)이 있으면 지금 칸 수로 마지막 줄 · 바닥까지, 재기 전 · 잴 격자가 아니면(fit null — 즐겨찾기 탭 위쪽 묶음) 마지막 줄만:
 //    폰 m칸 · PC p칸 줄 중 큰 수만큼 그리고 그 폭의 줄 밖 빈 칸은 숨긴다(cls)
 const fillOf = (n, m, p, fit) => {
@@ -2040,6 +2104,20 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
   const fillRef = useRef(null);
   const fillKey = active?.id === "cosmetic" || active?.id === "trial" ? "look" : "inv";
   const fit = useFitRows(fillRef, fillKey, `${open}|${active?.id}|${rows.length}|${sel}|${detailMin}|${subOn}|${favOnlyOn}|${loading}|${error}|${synced}`);
+  // 📌 2026-12-05 쪽 넘기기 — 목록이 칸 바닥을 넘으면 쪽으로 나눈다(창 안 스크롤 금지). 탭 · 종류 · 즐겨찾기 · 정렬을 바꾸면 첫 쪽.
+  //    꾸미기에서 보기(goLook)로 넘어오면 그 칸이 든 쪽(pageJump)
+  const [gridPage, setGridPage] = useState(0);
+  const pageJump = useRef("");
+  useEffect(() => { setGridPage(0); }, [open, active?.id, subOn, favOnlyOn, sort]);
+  const gridPer = perOf(rows.length, fit);
+  useEffect(() => {
+    const uid = pageJump.current;
+    if (!uid || !gridPer) return;
+    const i = rows.findIndex((r) => r.uid === uid);
+    if (i < 0) return;
+    pageJump.current = "";
+    setGridPage(Math.floor(i / gridPer));
+  }, [rows, gridPer]);
 
   // 📌 꾸미기에서 보기(goLook)로 넘어오면 — PC 는 그림 칸 목록(data-look-list)만 그 칸이 보이게 굴린다(무대는 그대로).
   //    폰은 굴리지 않는다 — 새 탭 본문은 맨 위(무대 카드에 입혀 보임)부터, 고른 칸은 아래 붙는 상세 줄에
@@ -2054,7 +2132,7 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
       const box = el?.closest("[data-look-list]");
       if (!el || !box) return;
       const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
-      if (r.top < b.top || r.bottom > b.bottom) box.scrollTop += r.top - b.top - (b.height - r.height) / 2;
+      if (r.top < b.top || r.bottom > b.bottom) box.scrollTop += (r.top - b.top - (b.height - r.height) / 2) / fitScale(box);
     });
     return () => cancelAnimationFrame(raf);
   }, [tab]);
@@ -2295,6 +2373,7 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
   const lookTabOn = groups.some((g) => g.id === "cosmetic") && active?.id !== "cosmetic" && active?.id !== "trial";
   const goLook = (it) => {
     lookJump.current = it.uid;
+    pageJump.current = it.uid;
     onTab("cosmetic");
     setSel(it.uid);
     setSub("all");
@@ -2344,12 +2423,18 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
   // 격자 — list 칸 뒤를 빈 칸으로(fillOf). cols: 칸 수 class(글자 그대로 — Tailwind 가 읽게) · m/p: 폰 · PC 칸 수(재기 전 마지막 줄 채우기용).
   //    last: 바닥까지 채울 맨 아래 격자(잰 값 fit · fillRef). note: 빈 목록 글자 — 빈 칸 위 가운데(격자 뒤에 두면 빈 칸이 바닥까지 찬 아래로 밀린다)
   const gridOf = (list, look, cols, m, p, last, note = "") => {
-    const f = fillOf(list.length, m, p, last ? fit : null);
+    // 쪽 넘기기는 바닥까지 채우는 맨 아래 격자(last)만 — 한 쪽 칸 수(per)만큼 그리고 뒤는 빈 칸
+    const per = last ? perOf(list.length, fit) : 0;
+    const pages = per ? Math.ceil(list.length / per) : 1;
+    const pg = per ? Math.min(gridPage, pages - 1) : 0;
+    const part = per ? list.slice(pg * per, pg * per + per) : list;
+    const f = per ? { total: per, cls: () => "" } : fillOf(list.length, m, p, last ? fit : null);
     return (
       <div className="relative">
         <div ref={last ? fillRef : undefined} data-ar={look ? 1.2 : 1} className={`grid ${cols} gap-2.5`}>
-          {Array.from({ length: f.total }, (_, i) => (i < list.length ? (look ? lookCell(list[i]) : invCell(list[i], i)) : emptyCell(i, look, f.cls(i))))}
+          {Array.from({ length: f.total }, (_, i) => (i < part.length ? (look ? lookCell(part[i]) : invCell(part[i], pg * per + i)) : emptyCell(i, look, f.cls(i))))}
         </div>
+        {per > 0 && <InvPager page={pg} pages={pages} onPage={(n) => { setGridPage(n); onTone(); }} />}
         {note && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <p className="px-3 py-1.5 rounded-full bg-[#131313] text-[12px] font-bold text-white/35 text-center">{note}</p>

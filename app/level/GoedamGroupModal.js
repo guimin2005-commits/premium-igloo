@@ -5,6 +5,7 @@ import ItemIcon from "../components/ItemIcon";
 import { openLogin } from "../components/LoginPrompt";
 import { playTone } from "@/lib/sfx";
 import { GROUP_GAMES, GAME_OTHER } from "@/lib/goedamGames";
+import { FOLD_MQ } from "@/lib/foldMedia";
 
 // 📌 「게임 그룹 지원」(방구석 심야 괴담회) 창 — 이벤트 창(./EventTabs.js EventHub) 안 탭 하나(embedded). 약속 .claude/mockups/goedam-group/SPEC.md 5절.
 //    서버는 app/api/goedam/group(GET 상태 · ?code= 초대 미리보기 · POST action — lib/goedamGroup.js). 인원 · 상태 · 참여 가능 여부 · 상품권 번호는 서버가 센다 — 화면은 받은 대로만 그린다.
@@ -327,6 +328,30 @@ const GG_CSS = `
   .grp-gm { height: 32px; padding: 0 11px 1px; font-size: 13px; }
   .grp-games { gap: 6px; }
   .grp-fa { margin-top: 12px; }
+}
+/* 📌 2026-12-05 펼친 폴더블 가로(lib/foldMedia FOLD_MQ) — 창 맞춤(lib/windowFit)이 이벤트 창을 줄이면 이 칸 안쪽 키가 커져 위 압축 규칙이 풀리고,
+     머리 배너는 폭 따라 같이 커져(보이는 키 그대로) 지원서가 30px 굴렀다(816×540) → 폴드에선 늘 가장 촘촘하게 + 여백 조금 더 */
+@media ${FOLD_MQ} {
+  .grp-main { padding-top: 16px; padding-bottom: 16px; }
+  .grp-seats, .grp-seats.multi { --seat: 112px; --av: 40px; --pt: 36px; }
+  .grp-sh { padding-top: 12px; }
+  .grp-n { margin-top: 8px; font-size: 14px; }
+  .grp-form { padding: 10px 16px; }
+  .grp-form .grp-t { font-size: 20px; line-height: 26px; }
+  .grp-fl { margin: 6px 0 4px; }
+  .grp-in { height: 36px; }
+  .grp-gm { height: 32px; padding: 0 11px 1px; font-size: 13px; }
+  .grp-games { gap: 5px 6px; }
+  .grp-fa { margin-top: 10px; }
+  .grp-gb.lg { height: 42px; font-size: 15px; }
+  .grp-big { padding: 12px 16px; }
+  .grp-box { padding: 10px 14px; }
+  .grp-box + .grp-box { margin-top: 10px; }
+  .grp-bonus { margin-top: 6px; padding-top: 7px; }
+  .grp-cau { margin-top: 4px; }
+  .grp-steps { margin-top: 8px; }
+  .grp-foot { padding-top: 10px; }
+  .grp-ghosts { margin-top: 2px; }
 }
 @media (prefers-reduced-motion: reduce) { .grp-win { animation: none !important; } }
 `;

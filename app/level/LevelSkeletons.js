@@ -147,9 +147,9 @@ export function DashSkeleton({ view = "my", space = false }) {
   // 📌 lib/wip — 본 사이트에서 꺼 둔 항해 · 업적 칸은 뼈대에도 없다(page.js 단추 줄과 칸 수를 맞춘다)
   const shortcuts = ["bag", "pass", ...(explore ? ["explore"] : []), "enhance", ...(ACHIEVEMENTS_ON ? ["ach"] : [])];
   return (
-    <div role="status" aria-label="불러오는 중" className="grid grid-cols-1 lg:grid-cols-12 gap-x-10 gap-y-5 lg:gap-y-14 items-start">
+    <div role="status" aria-label="불러오는 중" className="lv-grid grid grid-cols-1 lg:grid-cols-12 gap-x-10 gap-y-5 lg:gap-y-14 items-start">
       {/* 카드 묶음 — 프로필 카드 + (폰) 이벤트 단추. 넓은 판이면 PC 에서만 숨긴다(폰은 섹션 줄 아래에 판만 바뀐다) */}
-      <div className="lg:col-span-4 min-w-0">
+      <div className="lv-cardcol lg:col-span-4 min-w-0">
         <div className={`${wide ? "lg:hidden" : ""} ${pet ? "max-lg:mt-6" : ""}`}>
           <div className="relative rounded-3xl overflow-hidden bg-[#151515] p-5 md:p-7">
             {/* 정체성 — 링 86(폰) · 96(PC), 이름 20 · 26px 줄, 칩 h-6 두 개 */}
@@ -210,11 +210,11 @@ export function DashSkeleton({ view = "my", space = false }) {
         </div>
       </div>
 
-      <div className="lg:col-span-8 min-w-0 lg:grid lg:grid-cols-2 lg:gap-x-10 lg:gap-y-14 lg:items-start">
+      <div className="lv-main lg:col-span-8 min-w-0 lg:grid lg:grid-cols-2 lg:gap-x-10 lg:gap-y-14 lg:items-start">
         {/* PC 맨 위 한 줄 — 큰 제목 탭(오늘 기록 목표 | 시즌 (항해) 랭킹 안내) + 오른쪽 끝 이벤트 알약.
                넓은 판이면 탭 묶음 · 밑선이 왼쪽 끝(카드 칸 자리)까지 — page.js 와 같은 translateX(-50% - 20px) */}
         <div className="relative hidden lg:flex lg:col-span-2 lg:-mb-6 items-center h-16 pb-4">
-          <div className="absolute left-0 top-0 w-full h-12 flex items-center gap-[18px] xl:gap-[22px]" style={{ transform: wide ? "translateX(calc(-50% - 20px))" : "none" }}>
+          <div className="absolute left-0 top-0 w-full h-12 flex items-center gap-[18px] xl:gap-[22px]" style={{ transform: wide ? "translateX(var(--lv-shift, calc(-50% - 20px)))" : "none" }}>
             {tabs.map((k) => (
               <Fragment key={k}>
                 {k === "season" && <i aria-hidden className={`shrink-0 w-[1.5px] h-5 ${space ? "bg-white/20" : "bg-[#d6d6d6]"}`}></i>}
@@ -223,7 +223,7 @@ export function DashSkeleton({ view = "my", space = false }) {
             ))}
           </div>
           <Sk i={0} space={space} className="ml-auto shrink-0 h-12 w-[132px] rounded-full" />
-          <span aria-hidden className={`absolute bottom-0 right-0 h-px ${space ? "bg-white/30" : "bg-[#131313]"}`} style={{ left: wide ? "calc(-50% - 20px)" : 0 }}></span>
+          <span aria-hidden className={`absolute bottom-0 right-0 h-px ${space ? "bg-white/30" : "bg-[#131313]"}`} style={{ left: wide ? "var(--lv-shift, calc(-50% - 20px))" : 0 }}></span>
         </div>
         {/* 폰 — 섹션 아이콘 줄(오늘 · 기록 · 목표 · 시즌 · 랭킹 · 안내) — 칸 h-14 + 밑선 1px(page.js nav) */}
         <div className="lg:hidden -mx-5 px-5 md:-mx-8 md:px-8 border-b border-[#ededed]">

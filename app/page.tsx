@@ -3,13 +3,11 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { Reveal, CountUp } from "./components/Lux";
 import { statusOf } from "@/lib/tournamentPhase";
-import { SEASON, getSeasonDday } from "@/lib/season";
-import { useAdminView } from "./components/AdminView";
 
 // 📌 홈 — 화이트 & 블랙 편집형 골격 (승인된 2안 목업).
 //    마스트헤드(상자 없음) → 헤어라인 티커 → 소식(공지사항 · 지금 진행 중, 번호 없음)
-//    티커 아래는 레벨 · 스토어 바로가기 한 줄, 더 즐기기는 잉크 배너(레벨 · 상점 · 대회 · 부스터) 2×2.
-//    → 지금 이글루 → 더 즐기기 (맨 아래 "참여" 띠는 뺐다 — 마스트헤드의 서버 바로가기와 중복). 번호는 붙이지 않는다. 섹션 제목 아래 설명 줄은 두지 않는다.
+//    → 지금 이글루로 끝난다(맨 아래 "참여" 띠는 뺐다 — 마스트헤드의 서버 바로가기와 중복). 번호는 붙이지 않는다. 섹션 제목 아래 설명 줄은 두지 않는다.
+//    📌 2026-12-05 잉크 배너 넉 장 「더 즐기기」는 뺐다(운영자 "메인 화면의 더 즐기기 없애 걍") — 다시 넣지 말 것
 //    소식이 맨 위라 조금만 내려도 공지가 바로 보인다. 커튼(sticky) 구조는 없앴다.
 
 const DISCORD = "https://discord.gg/V2uW2nUczU";
@@ -114,36 +112,6 @@ function Sec({ no, title, desc, more, right, children }: { no?: string; title: R
   );
 }
 
-// 📌 잉크 배너 — 홈 "더 즐기기" 전용 (검정 + 격자 + 번짐 + 워터마크 + 알약). 다른 곳에 쓰면 반려된 디자인이다.
-//    2×2 로 놓이므로 글자 · 워터마크는 반 폭에 맞춘다. 문구는 제목 한 줄 + 사실만 나열한 부제.
-function InkBanner({ href, eyebrow, title, sub, mark, pill, glow, dot }: { href: string; eyebrow: string; title: React.ReactNode; sub: string; mark: string; pill: string; glow: string; dot: string }) {
-  return (
-    <Link href={href} className="group relative flex h-full overflow-hidden bg-[#131313] text-white px-7 md:px-9 py-8 md:py-9">
-      <div aria-hidden className="absolute inset-0 pointer-events-none"
-        style={{
-          backgroundImage: "linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px)",
-          backgroundSize: "46px 46px",
-          WebkitMaskImage: "radial-gradient(ellipse 80% 70% at 30% 0%, #000 30%, transparent 100%)",
-          maskImage: "radial-gradient(ellipse 80% 70% at 30% 0%, #000 30%, transparent 100%)",
-        }} />
-      <div aria-hidden className="absolute -right-16 -top-20 w-[340px] h-[280px] rounded-full blur-[110px] pointer-events-none" style={{ background: glow }} />
-      <div className="relative w-full flex flex-col md:flex-row md:items-end gap-6">
-        <div className="flex-1 min-w-0">
-          <div className="text-[11px] font-black tracking-[0.3em] text-[#ff5c77] mb-3.5">{eyebrow}</div>
-          <h4 className="text-[24px] md:text-[30px] font-black tracking-tight leading-[1.1] break-keep">{title}</h4>
-          <p className="mt-3.5 text-[13.5px] md:text-[14px] text-white/70 break-keep">{sub}</p>
-        </div>
-        <div className="md:text-right shrink-0">
-          <div aria-hidden className="hidden md:block text-[76px] font-black tracking-[-0.05em] leading-[0.9] text-white/[0.08] tabular-nums">{mark}</div>
-          <span className="inline-flex items-center gap-2 md:-mt-3 px-3.5 py-2 rounded-full border border-white/30 text-[12px] font-black tabular-nums whitespace-nowrap">
-            <i className="w-1.5 h-1.5 rounded-full" style={{ background: dot }} />{pill}
-          </span>
-        </div>
-      </div>
-    </Link>
-  );
-}
-
 const rowCls = "flex items-center gap-4 md:gap-[18px] py-[18px] border-b border-[#ededed] last:border-b-0 group";
 
 export default function Home() {
@@ -151,14 +119,6 @@ export default function Home() {
   const [schedule, setSchedule] = useState<any[]>([]);
   const [scheduleLoaded, setScheduleLoaded] = useState(false);
   const [notices, setNotices] = useState<any[]>([]);
-  const [tnCount, setTnCount] = useState({ all: 0, open: 0 });
-  // 닫힌 상태로 시작한다 — 공개 전 레벨 배너가 응답 전에 잠깐 떴다 사라지지 않게 (전역 바와 같은 기본값)
-  const [policy, setPolicy] = useState({ levelPublic: false, shopPublic: false });
-
-  useEffect(() => {
-    fetch("/api/xp/policy", { cache: "no-store" }).then((r) => r.json())
-      .then((d) => setPolicy({ levelPublic: !!d?.data?.levelPublic, shopPublic: !!d?.data?.shopPublic })).catch(() => {});
-  }, []);
 
   useEffect(() => {
     fetch("/api/stats")
@@ -174,7 +134,6 @@ export default function Home() {
     ]).then(([ev, tn, au, no]) => {
       const tnAll = Array.isArray(tn?.data) ? tn.data : [];
       const tnOpen = tnAll.filter((p: any) => statusOf(p) !== "종료됨");
-      setTnCount({ all: tnAll.length, open: tnOpen.length });
 
       const liveAuctions = (Array.isArray(au?.data) ? au.data : [])
         .filter((a: any) => a.status === "진행중" && !a.isTest && !a.isPrivate)
@@ -202,12 +161,6 @@ export default function Home() {
       setNotices(noticeList);
     });
   }, []);
-
-  // 레벨 · 상점 배너는 공개됐을 때만 — 관리자는 공개 전에도 본다 (전역 메뉴 · 독과 같은 기준)
-  //   📌 관리자 판정은 useAdminView().admin — 「유저 화면으로 보기」를 켜면 유저처럼 비공개 배너가 빠진다
-  const { admin: isAdmin } = useAdminView();
-  const levelOpen = policy.levelPublic || isAdmin;
-  const shopOpen = levelOpen && (policy.shopPublic || isAdmin);
 
   return (
     <main className="flex-1 w-full flex flex-col text-[#131313]">
@@ -265,7 +218,8 @@ export default function Home() {
       {/* ── 소식 — 왼쪽 공지사항(전체 보기는 이 칸에만), 오른쪽 지금 진행 중 ── */}
       <section className="w-full border-b border-[#ededed]">
         <div className="max-w-7xl mx-auto px-6 md:px-10 py-9 md:py-11">
-        <style>{`.homeNewsGrid{display:grid;grid-template-columns:1fr;gap:36px}@media (min-width:768px){.homeNewsGrid{grid-template-columns:1.55fr 1fr;gap:56px}}`}</style>
+        {/* 📌 2026-12-05 두 칸은 1024 부터 — 태블릿 · 펼친 폴더블(폭 760 안팎)은 두 칸이면 제목이 반도 안 보여 위아래로 쌓는다 */}
+        <style>{`.homeNewsGrid{display:grid;grid-template-columns:1fr;gap:36px}@media (min-width:1024px){.homeNewsGrid{grid-template-columns:1.55fr 1fr;gap:56px}}`}</style>
         <h3 className="text-[24px] md:text-[28px] font-black tracking-tight mb-4">소식</h3>
         <div className="relative homeNewsGrid">
           {/* 공지사항 — "전체 보기"는 공지 목록에만 해당하므로 섹션 머리가 아니라 이 칸 머리에 둔다 */}
@@ -287,7 +241,7 @@ export default function Home() {
                       <span className="flex items-center gap-2.5">
                         <b className={`w-[46px] shrink-0 text-[11px] font-black whitespace-nowrap ${t.cls}`}>{t.label}</b>
                         {!!n.isPinned && <PinIcon />}
-                        <span className="flex-1 min-w-0 text-[15px] font-extrabold truncate group-hover:text-[#e91e3f] transition-colors">{n.title}</span>
+                        <span className="flex-1 min-w-0 text-[15px] font-extrabold leading-snug break-keep [overflow-wrap:anywhere] group-hover:text-[#e91e3f] transition-colors">{n.title}</span>
                         {isNew(n.publishAt || n.createdAt) && (
                           <i className="shrink-0 w-[15px] h-[15px] rounded-full bg-[#e91e3f] text-white text-[9px] font-black not-italic leading-none flex items-center justify-center">N</i>
                         )}
@@ -313,10 +267,10 @@ export default function Home() {
                       {it.live && <i className="inline-block w-1.5 h-1.5 rounded-full bg-[#e91e3f] mr-1.5 align-[1px]" />}{it.chip}
                     </span>
                     <span className="flex-1 min-w-0">
-                      <span className="block text-[15px] font-extrabold truncate group-hover:text-[#e91e3f] transition-colors">{it.title}</span>
-                      {it.sub && <span className="block mt-1 text-[12px] text-[#8a8a8a] truncate">{it.sub}</span>}
+                      <span className="block text-[15px] font-extrabold leading-snug break-keep [overflow-wrap:anywhere] group-hover:text-[#e91e3f] transition-colors">{it.title}</span>
+                      {it.sub && <span className="block mt-1 text-[12px] text-[#8a8a8a] break-keep [overflow-wrap:anywhere]">{it.sub}</span>}
                     </span>
-                    {it.when && <span className="hidden sm:block shrink-0 max-w-[104px] truncate text-[12px] text-[#8a8a8a] tabular-nums">{it.when}</span>}
+                    {it.when && <span className="hidden sm:block shrink-0 whitespace-nowrap text-[12px] text-[#8a8a8a] tabular-nums">{it.when}</span>}
                     <span className="shrink-0 text-[#a3a3a3] font-black">›</span>
                   </Link>
                 ))}
@@ -359,45 +313,6 @@ export default function Home() {
             </div>
           </div>
         </Reveal>
-      </Sec>
-
-      {/* ── 더 즐기기 — 잉크 배너 넉 장(레벨 · 상점 · 대회 · 부스터). PC 는 2×2, 모바일은 한 장씩.
-             레벨 · 상점은 공개됐을 때만(관리자는 늘) — 닫힌 곳으로 보내지 않는다. 장수가 홀수면 마지막 장이 한 줄을 다 쓴다. ── */}
-      <Sec title="더 즐기기">
-        {(() => {
-          const dday = getSeasonDday();
-          const cards = [
-            levelOpen && (
-              <InkBanner key="level" href="/level" eyebrow="SYSTEM : LEVEL" glow="rgba(255,176,64,0.2)" dot="#ffb040"
-                title={<>쌓이는 만큼 오르는 <span className="text-[#e91e3f]">레벨</span></>}
-                sub="채팅 · 음성 · 출석 · 등급 10단계" mark="1000"
-                pill={`SEASON ${SEASON.number} · ${dday.ended ? "종료" : `D-${dday.days}`}`} />
-            ),
-            shopOpen && (
-              <InkBanner key="arctic" href="/arctic" eyebrow="ARCTIC" glow="rgba(79,182,216,0.22)" dot="#4fb6d8"
-                title={<>XP로 사는 <span className="text-[#e91e3f]">상점</span></>}
-                sub="역할 · 권한 · 아이템 · 꾸미기 · 기프트카드" mark="XP"
-                pill="XP · 빙옥으로 결제" />
-            ),
-            <InkBanner key="tournament" href="/tournament" eyebrow="e스포츠 대회" glow="rgba(233,30,63,0.2)" dot="#e91e3f"
-              title={<>직접 뛰는 <span className="text-[#e91e3f]">리그</span></>}
-              sub="접수 · 대진표 · 팀 룸" mark={String(tnCount.all).padStart(2, "0")}
-              pill={`대회 ${tnCount.all} · 접수 중 ${tnCount.open}`} />,
-            <InkBanner key="booster" href="/booster" eyebrow="서버 부스터" glow="rgba(255,65,207,0.2)" dot="#ff41cf"
-              title={<>부스터 전용 <span className="text-[#e91e3f]">혜택</span></>}
-              sub="채팅 · 음성 · 출석 XP 추가" mark="+XP"
-              pill="시즌 패스 프리미엄 자동 해금" />,
-          ].filter(Boolean) as React.ReactElement[];
-          return (
-            <div className="relative mt-7 md:mt-8 grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5">
-              {cards.map((c, i) => (
-                <Reveal key={c.key} delay={(i % 2) * 80} className={cards.length % 2 === 1 && i === cards.length - 1 ? "md:col-span-2" : ""}>
-                  {c}
-                </Reveal>
-              ))}
-            </div>
-          );
-        })()}
       </Sec>
 
     </main>

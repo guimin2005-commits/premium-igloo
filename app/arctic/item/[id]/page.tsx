@@ -438,7 +438,7 @@ export default function ItemDetailPage() {
           </div>
 
           {/* 우 — 구매 칸 */}
-          <div className="relative mt-6 md:mt-0 md:ml-8 lg:ml-11 md:w-[340px] lg:w-[420px] md:shrink-0 md:sticky md:top-24">
+          <div className="relative mt-6 md:mt-0 md:ml-8 lg:ml-11 md:w-[340px] lg:w-[420px] md:shrink-0 md:sticky md:top-24 fold:top-6">
             {/* 찜 — 이름 오른쪽 위. 📌 2026-11-14 상품 카드의 찜 단추와 같은 모양(운영자 「미리보기와 안쪽 찜 버튼이 다르다」):
                    찜하면 빨강 동그라미 + 흰 하트, 아니면 흰 동그라미(얇은 테 · 옅은 그림자) + 먹 하트 — ../../ProductCard CARD_BTN_CSS 와 같은 값 */}
             <button type="button" onClick={toggleWish} aria-label={wished ? "찜 해제" : "찜하기"} aria-pressed={wished}
@@ -730,7 +730,7 @@ export default function ItemDetailPage() {
       </section>
 
       {/* 폰 — 아래 구매 띠(늘 보임) + 띠 위 오른쪽 동그라미 독(누르면 가로로 펼침) */}
-      <div className="md:hidden fixed inset-x-0 bottom-0 z-[91] bg-white rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 pb-[calc(14px+env(safe-area-inset-bottom))] flex gap-2">
+      <div className="md:hidden fixed inset-x-0 bottom-0 duofold:right-[62px] z-[91] bg-white rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 pb-[calc(14px+env(safe-area-inset-bottom))] flex gap-2">
         {actionsOf(true)}
         <ArcticDockFold />
       </div>

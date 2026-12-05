@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { fitScale } from "@/lib/windowFit";
 import { createPortal } from "react-dom";
 import { exploreSfx } from "@/lib/exploreSfx";
 import { startBgm, stopBgm, isBgmMuted, setBgmMuted, getBgmVolume, setBgmVolume, BGM_STEPS } from "@/lib/exploreBgm";
@@ -1260,7 +1261,8 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         const r = el.getBoundingClientRect();
         x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top); x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom);
       }
-      let h = { x: x0 - b.left, y: y0 - b.top, w: x1 - x0, h: y1 - y0 };
+      const k = fitScale(root); // 줄인 창(lib/windowFit)이면 창 안 px 로
+      let h = { x: (x0 - b.left) / k, y: (y0 - b.top) / k, w: (x1 - x0) / k, h: (y1 - y0) / k };
       if (st.here) { const cx = h.x + h.w / 2, cy = h.y + h.h / 2; h = { x: cx - 88, y: cy - 66, w: 176, h: 160 }; }
       if (st.minW && h.w < st.minW) h = { ...h, x: h.x + h.w / 2 - st.minW / 2, w: st.minW };
       const r = { x: Math.round(h.x), y: Math.round(h.y), w: Math.round(h.w), h: Math.round(h.h) };
@@ -2455,7 +2457,8 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                 e.stopPropagation();
                 const r = e.currentTarget.getBoundingClientRect();
                 cancelAnimationFrame(glideRaf.current);
-                centerOn((e.clientX - r.left) / mk, (e.clientY - r.top) / mk, true, 520);
+                const k = fitScale(e.currentTarget);
+                centerOn((e.clientX - r.left) / k / mk, (e.clientY - r.top) / k / mk, true, 520);
                 sfx.pick();
               }}
               style={{ position: "absolute", left: 10, top: 10, overflow: "hidden", cursor: "pointer" }}

@@ -17,7 +17,7 @@ export function CartSkeleton({ rows, count }: { rows?: number; count?: number })
   const n = rows == null ? 3 : Math.min(Math.max(0, rows), 12);
   return (
     // 📌 2026-11-15 폰(lg 아래)은 다 불러온 화면처럼 연회색 바탕 위 둥근 흰 카드(테 없음) · 줄은 값이 이름 아래(sm 아래) — 바탕색은 page.tsx 로딩 판이 깐다
-    <section className="max-w-5xl mx-auto px-3 md:px-6 pt-8 lg:pt-9 pb-24">
+    <section className="fold-pc arc-cart-fold max-w-5xl mx-auto px-3 md:px-6 pt-8 lg:pt-9 pb-24">
       <SkWrap>
         {/* 제목 — 📌 2026-11-14 찜 화면과 같게 글자는 처음부터 진짜(수는 다 불러온 뒤 빨갛게 붙는다) */}
         <div className="flex items-baseline justify-between gap-4 mb-5 md:mb-8 lg:mb-6 px-2 md:px-0">
@@ -123,7 +123,7 @@ export function CartSkeleton({ rows, count }: { rows?: number; count?: number })
       {/* 📌 2026-11-14 폰(lg 미만) 아래 고정 결제 띠 — 다 불러온 화면과 같은 칸(예상 결제 두 줄 | 단추 w-[56%] h-[54px]) */}
       {n > 0 && (
         // 📌 2026-11-15 띠 위 동그라미 독 — 다 불러온 화면과 같은 부품 · 같은 자리(띠는 맨 아래)
-        <div className="lg:hidden fixed inset-x-0 bottom-0 z-[91] bg-white rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 pb-[calc(14px+env(safe-area-inset-bottom))]">
+        <div className="lg:hidden fold:hidden fixed inset-x-0 bottom-0 railr:right-[62px] z-[91] bg-white rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 pb-[calc(14px+env(safe-area-inset-bottom))]">
           <ArcticDockFold />
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1 pl-2">

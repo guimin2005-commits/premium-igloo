@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { ICON_PATHS } from "../components/Icons";
 import { usePresence, useFocusTrap } from "../components/usePresence";
 import { Sk } from "./skeletons/Sk";
+import { railPopStyle } from "@/lib/foldMedia";
 
 // 📌 2026-11-15 ARCTIC 지갑 — 운영자 "차라리 지갑을 만들까" → 시안(.claude/mockups/arctic-buy/mock-wallet.mjs) 「넣어」 · "기록까지는 좀 그런 듯"(내역 뺌)
 //    안: 보유 XP · 빙옥 큰 숫자 두 칸(같은 크기) → 보유 쿠폰. 쿠폰이 많으면 기한 가까운 순 3장 + 「외 N장」(그 자리에서 펼침 — 결제 완료 창 「외 N개」와 같은 결)
@@ -94,7 +95,7 @@ export default function ArcticWallet({ open, onClose, anchor, xp, point }: {
   const own = xp === undefined;
   const { shown, leaving } = usePresence(open, 220);
   const [sheet, setSheet] = useState(true);
-  const [pos, setPos] = useState<{ top: number; left?: number; right?: number }>({ top: 0 });
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; left?: number; right?: number; maxHeight?: number }>({ top: 0 });
   const [coupons, setCoupons] = useState<Coupon[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [more, setMore] = useState(false);
@@ -106,9 +107,14 @@ export default function ArcticWallet({ open, onClose, anchor, xp, point }: {
   // 열 때 — 폰/PC 모양 고르기 · PC 는 단추 아래 자리(단추가 화면 왼쪽 반이면 왼쪽 맞춤, 아니면 오른쪽 맞춤) · 쿠폰 새로 읽기
   useEffect(() => {
     if (!open) return;
-    const isSheet = window.matchMedia("(max-width: 767px)").matches;
+    // 📌 2026-12-05 세로 바(#site-rail — 펼친 폴더블 · 접은 듀오) 안 단추면 폰 폭이어도 바 옆 창(알림 · 프로필 창과 같은 자리 규칙)
+    const side = railPopStyle(anchor);
+    const isSheet = !side && window.matchMedia("(max-width: 767px)").matches;
     setSheet(isSheet);
-    if (!isSheet && anchor) {
+    if (side) {
+      const { left, right, top, bottom } = side as { left?: number; right?: number; top?: number; bottom?: number };
+      setPos({ left, right, top, bottom, maxHeight: window.innerHeight - (top ?? bottom ?? 12) - 12 });
+    } else if (!isSheet && anchor) {
       const r = anchor.getBoundingClientRect();
       const leftSide = r.left + r.width / 2 < window.innerWidth / 2;
       setPos(leftSide ? { top: r.bottom + 12, left: Math.max(12, r.left - 12) } : { top: r.bottom + 12, right: Math.max(12, window.innerWidth - r.right - 12) });

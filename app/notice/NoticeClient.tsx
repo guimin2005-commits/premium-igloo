@@ -199,7 +199,7 @@ export default function NoticeClient() {
                       </svg>
                     )}
                     <span className={`md:hidden shrink-0 text-[10.5px] font-black ${tag.cls}`}>{tag.label}</span>
-                    <span className="truncate group-hover:text-[#e91e3f] transition-colors">{n.title}</span>
+                    <span className="min-w-0 break-keep [overflow-wrap:anywhere] group-hover:text-[#e91e3f] transition-colors">{n.title}</span>
                     {isNewNotice(n) && <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-[#e91e3f] text-white text-[9px] font-black leading-none">N</span>}
                     {isAdmin && n.hidden && <span className="shrink-0 text-[10px] font-black text-[#131313]">숨김</span>}
                     {isAdmin && (() => {

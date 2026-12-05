@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, Suspense, FormEvent, RefObject, ReactNode } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore, Suspense, FormEvent, RefObject, ReactNode, CSSProperties } from "react";
+import { isRailNow, subscribeRail, railPopStyle } from "@/lib/foldMedia";
+import { startWindowFit } from "@/lib/windowFit";
 import { createPortal } from "react-dom";
 import { signIn, signOut, useSession } from "next-auth/react";
 import { useSearchParams, usePathname, useRouter } from "next/navigation";
@@ -8,10 +10,12 @@ import Link from "next/link";
 import { ICON_PATHS } from "./components/Icons";
 import AdminNav from "./admin/AdminNav";
 import ScrollLock from "./components/ScrollLock";
-import { LoginSheet, GuestInquirySheet, onLoginRequest, type LoginContext } from "./components/LoginPrompt";
+import { LoginSheet, GuestInquirySheet, onLoginRequest, LOGIN_CTX, type LoginContext } from "./components/LoginPrompt";
+import { useStoredCounts } from "./arctic/ArcticDock";
 import { useArcticFromLevel, ARCTIC_FROM_KEY, ARCTIC_ORIGIN_KEY } from "./arctic/fromLevel";
 import { agoLabel } from "@/lib/ago";
-import { INBOX_CATS, inboxRowOf, answerRowOf } from "@/lib/inboxKinds";
+import { inboxRowOf, answerRowOf } from "@/lib/inboxKinds";
+import { replaceItemTags } from "@/lib/itemTag";
 import { isConsolePath } from "@/lib/adminView";
 import { nickOf } from "@/lib/nick";
 import { AdminViewProvider, useAdminView, useAdminToolList, AdminToolRow, UserViewSwitchRow } from "./components/AdminView";
@@ -22,7 +26,6 @@ import { VerifyIcon, VerifyBadge } from "./components/VerifyMark";
 import SfxVolume from "./components/SfxVolume";
 import { toast as siteToast, toastKindOf, Toaster, type ToastKind } from "./components/Toast";
 import { usePresence, useFocusTrap } from "./components/usePresence";
-import { playTone } from "@/lib/sfx";
 
 // 📌 2026-11-14 헤더 창(알림 · 프로필) 안쪽 내용이 0.16s 내려오며 들어온다 — 블러 판 자체는 움직이지 않는다(transform 이 backdrop-filter 를 늦게 건다, globals .overlay-in).
 //    모바일 서랍 · 뒤 딤 움직임도 클래스로 — 움직임 줄이기를 켠 사람은 다 꺼진다
@@ -37,9 +40,20 @@ const CHROME_CSS = `
 .mm-bg-out{animation:mmFadeOut .24s ease-in forwards}
 .mm-in{animation:mmSlideIn .32s cubic-bezier(0.22,1,0.36,1)}
 .mm-out{animation:mmSlideOut .26s cubic-bezier(0.4,0,1,1) forwards}
-@media (prefers-reduced-motion:reduce){.hdr-drop,.mm-bg-in,.mm-bg-out,.mm-in,.mm-out{animation:none}}
+@keyframes railPop{from{opacity:0;transform:translateX(var(--rp-x,-8px))}}
+.rail-pop{animation:railPop .18s cubic-bezier(.2,.8,.2,1) both}
+@media (prefers-reduced-motion:reduce){.hdr-drop,.mm-bg-in,.mm-bg-out,.mm-in,.mm-out,.rail-pop{animation:none}}
 `;
+// 메뉴 줄 아이콘 — 모바일 서랍 · 펼친 폴더블 「전체 메뉴」 판이 같이 쓴다
+const NAV_ICON: Record<string, string> = {
+  "/notice": ICON_PATHS.megaphone, "/event": ICON_PATHS.gift, "/recruit": ICON_PATHS.briefcase,
+  "/level": ICON_PATHS.chart, "/arctic": ICON_PATHS.bag, "/tournament": ICON_PATHS.trophy, "/auction": ICON_PATHS.flag,
+  "/hall-of-fame": ICON_PATHS.star, "/booster": ICON_PATHS.sparkles, "/support": ICON_PATHS.chat, "/faq": ICON_PATHS.search,
+};
 const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+// 📌 지금 펼친 폴더블 가로(FOLD)인가 — 상단 바 오른쪽 묶음을 세로 바로 옮길 때 쓴다(펼치고 접으면 바로 바뀐다). 서버 · 첫 그림은 false
+// 세로 바가 있는 화면 — 펼친 폴더블 · 접은 아이폰 듀오(lib/foldMedia isRailNow)
+const useRailNow = () => useSyncExternalStore(subscribeRail, isRailNow, () => false);
 
 // 📌 헤더에서 내려오는 카드(알림·내 프로필)
 //    헤더 자체가 backdrop-blur를 갖고 있어, 그 안에 두면 카드가 뒤 배경을 읽지 못해 블러가 걸리지 않는다.
@@ -54,7 +68,7 @@ function HeaderPopover({
   children: ReactNode;
   offset?: number;
 }) {
-  const [pos, setPos] = useState<{ top: number; right: number; narrow: boolean } | null>(null);
+  const [pos, setPos] = useState<{ top: number; right: number; narrow: boolean; side: CSSProperties | null } | null>(null);
 
   useEffect(() => {
     const update = () => {
@@ -62,7 +76,8 @@ function HeaderPopover({
       if (!el) return;
       const r = el.getBoundingClientRect();
       // 좁은 화면에서는 버튼에 매달지 않고 화면 폭에 맞춘다 (구석에 몰려 답답해 보이지 않게)
-      setPos({ top: r.bottom + offset, right: Math.max(12, window.innerWidth - r.right), narrow: window.innerWidth < 640 });
+      // 📌 펼친 폴더블 세로 바 안 단추면 바 옆으로(lib/foldMedia railPopStyle)
+      setPos({ top: r.bottom + offset, right: Math.max(12, window.innerWidth - r.right), narrow: window.innerWidth < 640, side: railPopStyle(el) as CSSProperties | null });
     };
     update();
     window.addEventListener("resize", update);
@@ -78,7 +93,12 @@ function HeaderPopover({
     <div
       ref={panelRef}
       style={
-        pos.narrow
+        pos.side
+          ? // 좁은 화면(접은 듀오 466)은 폰처럼 바 반대쪽 화면 끝 12px 까지 채운다 — 폭 자동 창이 글자 폭만큼 좁게 떴다
+            pos.narrow
+            ? { ...pos.side, ...(pos.side.right != null ? { left: 12 } : { right: 12 }) }
+            : pos.side
+          : pos.narrow
           ? { position: "fixed", top: pos.top, left: 12, right: 12, zIndex: 45 }
           : { position: "fixed", top: pos.top, right: pos.right, zIndex: 45 }
       }
@@ -89,6 +109,33 @@ function HeaderPopover({
     </div>,
     document.body
   );
+}
+
+// 📌 종 알림 창(2026-12-05 B안) — 창 안 스크롤 없이 화면 키에 들어가는 줄 수만. 많아도 BELL_MAX 줄, 나머지는 알림함 화면
+const BELL_MAX = 5;
+// 요약 글의 서식 기호 · 아이템 태그를 글자로(알림함 화면 stripMd 와 같다)
+const bellPlain = (t: string) =>
+  replaceItemTags(t || "").replace(/\*\*(.*?)\*\*/g, "$1").replace(/__(.*?)__/g, "$1").replace(/~~(.*?)~~/g, "$1").replace(/==(.*?)==/g, "$1").replace(/\{([^}]+)\}/g, "$1");
+// 창이 화면 밖으로 넘치면 한 줄씩 뺀다(위에 매단 창은 아래 끝, 세로 바 옆 창은 위 끝을 본다). 화면 크기가 바뀌면 처음부터 다시
+//    창(.hdr-pop)은 body 로 빼서 그리므로 이 조각이 창 안에서 자기 자리로 창을 찾는다(부모 ref 는 아이 effect 뒤에 붙는다)
+function BellFit({ n, setN }: { n: number; setN: (n: number) => void }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useIsoLayoutEffect(() => {
+    const p = ref.current?.closest<HTMLElement>(".hdr-pop");
+    if (!p || n <= 1) return;
+    const h = p.offsetHeight, vh = window.innerHeight;
+    // 폰 판은 아래 독(#site-rail — 화면 아래쪽에 있을 때만)을 덮지 않게 그 위까지(듀오 접음 466×590 에서 독을 반쯤 덮었다)
+    const dock = document.getElementById("site-rail")?.getBoundingClientRect();
+    const floor = dock && dock.height && dock.top > vh / 2 ? dock.top - 8 : vh - 12;
+    const over = p.style.top ? parseFloat(p.style.top) + h - floor : p.style.bottom ? 12 - (vh - parseFloat(p.style.bottom) - h) : 0;
+    if (over > 0) setN(n - 1);
+  });
+  useEffect(() => {
+    const on = () => setN(BELL_MAX);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, [setN]);
+  return <span ref={ref} hidden />;
 }
 
 // 📌 관리자 패널(좌측)을 띄울 경로 — /admin 하위 + 관리자만 쓰는 외부 페이지들
@@ -303,6 +350,19 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
   }, [gnbOpen]);
+  // 📌 2026-12-05 펼친 폴더블 — 상단 카테고리 줄 대신 세로 바 「전체 메뉴」 판. 페이지가 바뀌거나 바깥 · Esc 면 닫는다
+  const [railMenu, setRailMenu] = useState(false);
+  // 📌 2026-12-05 낮은 화면 창 맞춤 — 창이 화면 키에 끼어 안에서 구르면 넘친 만큼 창을 줄여 그린다(lib/windowFit)
+  useEffect(() => startWindowFit(), []);
+  useEffect(() => { setRailMenu(false); }, [pathname]);
+  useEffect(() => {
+    if (!railMenu) return;
+    const onDown = (e: PointerEvent) => { if (!(e.target as HTMLElement | null)?.closest?.("[data-rail-menu]")) setRailMenu(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setRailMenu(false); };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [railMenu]);
 
   // 📌 토스트 — 로그인 취소 · 실패 안내, 비회원 문의 결과, 알림 전체 삭제.
   //    2026-11-14 사이트 공통 토스트 한 벌(app/components/Toast — 위 가운데 흰 판)로 옮겼다. 예전 아래 가운데 먹 알약은 없앴다
@@ -506,7 +566,11 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
   const [adminNotifs, setAdminNotifs] = useState<any[]>([]);
   const [seenNotifIds, setSeenNotifIds] = useState<Set<string>>(new Set());
   const [isNotifOpen, setIsNotifOpen] = useState(false);
-  const [bellCat, setBellCat] = useState("전체"); // 종 알림 창 칩(lib/inboxKinds.js INBOX_CATS)
+  // 📌 2026-12-05 종 알림 창 B안(운영자 "디자인 개선" → 시안 .claude/mockups/inbox/bell2.png 「B안 빠른 보기만」) —
+  //    종류 칩 · 전체 삭제는 알림함 화면(app/profile/notice)에만. 창은 「새 알림」 / 「지난 알림」 두 묶음 + 머리 오른쪽 「알림함」.
+  //    새 알림 = 창을 연 순간 안 읽은 줄(열면 문의 답변을 본 것으로 적으니, 여는 순간 목록을 잡아 둔다)
+  const [bellNewKeys, setBellNewKeys] = useState<Set<string>>(new Set());
+  const [bellFit, setBellFit] = useState(BELL_MAX); // 창 안 스크롤 금지 — 화면 키에 들어가는 줄 수(BellFit 이 줄인다)
   const notifRef = useRef<HTMLDivElement>(null);
   const notifPanelRef = useRef<HTMLDivElement>(null);
 
@@ -568,7 +632,7 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
   const notifBtnRef = useRef<HTMLButtonElement>(null);
   const profileBtnRef = useRef<HTMLButtonElement>(null);
 
-  // 📌 전체 삭제(누르면 바로) — 운영팀 알림은 서버에서 지우고(본인 것만), 문의 답변은 문의 내역에 남으니 종 목록에서만 치운다
+  // 📌 알림함 화면에서 지운 문의 답변(이 기기 기록) — 종 목록에서도 뺀다. 전체 삭제는 알림함 화면에만(2026-12-05 B안)
   const [clearedAnswerIds, setClearedAnswerIds] = useState<Set<string>>(new Set());
   useEffect(() => {
     try {
@@ -577,41 +641,53 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
     } catch {}
   }, []);
   const visibleAnswers = notifications.filter((n) => !clearedAnswerIds.has(n._id));
-  // 📌 2026-11-14 먼저 비우고, 서버가 못 지우면 목록을 되돌린다(예전엔 실패해도 비워 새로고침하면 되살아났다). 결과는 소리 + 토스트
-  const clearingRef = useRef(false);
-  const clearAllNotifs = async () => {
-    if (clearingRef.current) return;
-    clearingRef.current = true;
-    const prevAdmin = adminNotifs;
-    const prevCleared = clearedAnswerIds;
-    const next = new Set(clearedAnswerIds);
-    notifications.forEach((n) => next.add(n._id));
-    setAdminNotifs([]);
-    setClearedAnswerIds(next);
-    let ok = false;
-    try {
-      const r = await fetch("/api/notifications?mine=all", { method: "DELETE" });
-      const d = await r.json().catch(() => null);
-      ok = r.ok && !!d?.success;
-    } catch {}
-    if (ok) {
-      try { localStorage.setItem("clearedAnswerIds", JSON.stringify(Array.from(next).slice(-300))); } catch {}
-      playTone(660, 0.08);
-      showToast("알림을 모두 삭제했습니다", "ok");
-    } else {
-      setAdminNotifs(prevAdmin);
-      setClearedAnswerIds(prevCleared);
-      showToast("삭제하지 못했습니다", "err");
-    }
-    clearingRef.current = false;
-  };
   // 종 목록 — 운영팀 알림 · 봇 DM 기록 · 문의 답변을 받은 시각 순으로 한 줄에(알림함과 같은 줄 — lib/inboxKinds.js · 2026-10-31 개편)
   const bellAll = [
     ...adminNotifs.map((n) => inboxRowOf(n)),
     ...visibleAnswers.map((n) => answerRowOf(n, seenNotifIds)),
   ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
-  const bellUnreadCats = new Set(bellAll.filter((r) => r.unread).map((r) => r.cat));
-  const bellItems = (bellCat === "전체" ? bellAll : bellAll.filter((r) => r.cat === bellCat)).slice(0, 8);
+  // 새 알림(위) → 지난 알림(아래), 화면 키에 들어가는 만큼만
+  const bellIsNew = (r: { key: string; unread: boolean }) => r.unread || bellNewKeys.has(r.key);
+  const bellShown = [...bellAll.filter(bellIsNew), ...bellAll.filter((r) => !bellIsNew(r))].slice(0, bellFit);
+  const bellNewShown = bellShown.filter(bellIsNew);
+  const bellOldShown = bellShown.filter((r) => !bellIsNew(r));
+  const bellNewCount = bellAll.filter(bellIsNew).length;
+  // 알림 한 줄 — 종류 · 시각 / 제목(줄 바꿈, 자르지 않음) / 요약 + DM 과 같은 단추. 줄 전체가 상세로, 단추만 그 위에 따로
+  const bellRow = (it: ReturnType<typeof inboxRowOf>, isNew: boolean) => {
+    const L = isLightPage;
+    const summary = bellPlain(it.summary);
+    return (
+      <div key={it.key} className={`relative flex gap-3 px-5 py-3.5 transition-colors ${L ? "hover:bg-[#f7f7f7]" : "hover:bg-white/[0.04]"}`}>
+        <Link href={it.href} onClick={() => setIsNotifOpen(false)} aria-label={it.title} className="absolute inset-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e91e3f]/40" />
+        <span aria-hidden className={`relative pointer-events-none shrink-0 w-10 h-10 flex items-center justify-center ${L ? "bg-[#f2f2f2]" : "bg-white/[0.06]"}`}>
+          <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke={it.warn ? "#d01634" : L ? "#131313" : "rgba(255,255,255,0.85)"} strokeWidth={1.6}><path strokeLinecap="round" strokeLinejoin="round" d={(ICON_PATHS as Record<string, string>)[it.icon] || ICON_PATHS.bell} /></svg>
+        </span>
+        <div className="relative pointer-events-none min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2 mb-0.5">
+            <span className={`text-[11px] font-black ${it.warn ? "text-[#d01634]" : L ? "text-[#5a5a5a]" : "text-gray-400"}`}>{it.label}</span>
+            <span className={`shrink-0 text-[11px] font-bold tabular-nums ${L ? "text-[#8a8a8a]" : "text-gray-500"}`}>{agoLabel(it.at)}</span>
+          </div>
+          {/* 안 읽음 점은 제목 앞 틈에 — 자리를 차지하지 않는다 */}
+          <p className={`relative text-[14px] font-black leading-5 break-keep [overflow-wrap:anywhere] ${L ? "text-[#131313]" : "text-white"}`}>
+            {isNew && <span aria-hidden className="absolute -left-[9px] top-[7px] w-[5px] h-[5px] rounded-full bg-[#e91e3f]" />}
+            {it.title}
+          </p>
+          {(summary || it.link) && (
+            <div className="flex items-end justify-between gap-2.5">
+              {summary ? <p className={`min-w-0 mt-0.5 text-[12px] leading-[17px] break-keep [overflow-wrap:anywhere] ${L ? "text-[#5a5a5a]" : "text-gray-400"}`}>{summary}</p> : <span />}
+              {it.link && (
+                <Link href={it.link.url} onClick={() => setIsNotifOpen(false)}
+                  className={`pointer-events-auto relative z-[1] shrink-0 inline-flex items-center gap-0.5 h-7 mt-1 pl-[11px] pr-2 border text-[11.5px] font-black whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 ${L ? "border-[#131313] bg-white text-[#131313] hover:bg-[#f2f2f2]" : "border-white/55 text-white hover:bg-white/[0.08]"}`}>
+                  {it.link.label}
+                  <svg aria-hidden viewBox="0 0 24 24" width={12} height={12} fill="none" stroke="currentColor" strokeWidth={2.4}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.chevronRight} /></svg>
+                </Link>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   const unreadAdminCount = adminNotifs.filter((n) => !n.read).length;
   const unseenCount = visibleAnswers.filter((n) => !seenNotifIds.has(n._id)).length + unreadAdminCount;
@@ -741,8 +817,201 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
     </div>
   ) : null;
 
+  // 📌 2026-12-05 상단 바 오른쪽 묶음(유저 화면 칩 · 효과음 · 알림 · 프로필 · 로그인 · 햄버거).
+  //    펼친 폴더블 가로(railFold)에서는 상단 바를 통째로 빼고 이 묶음이 세로 바(#site-rail) 아래 칸으로 간다 — rail 이면 세로 · 아이콘만
+  //    세로 바가 있는 화면(railOn — 경매 방 · 인증은 바가 없어 상단 바 그대로)에서만. ARCTIC 은 폰에선 자기 독을 쓰지만 펼친 폴더블은 이 세로 바(운영자 "상점은 대응이 안됐는데")
+  //    📌 2026-12-05 접은 아이폰 듀오(폰 판)도 같은 세로 바 — 운영자 "듀오 접었을 때도 우측 바에 아이콘이 있어야 해"
+  const isRail = useRailNow();
+  const railOn = !isVerifyPage && !isAuctionRoom;
+  const railFold = isRail && railOn && mounted;
+  // 📌 2026-12-05 ARCTIC(과 ARCTIC 에서 온 내 정보)의 세로 바 — 폰처럼 사이트 탭 대신 ARCTIC 독(app/arctic/ArcticDock 과 같은 칸: 홈 · 찜 · 검색 · 장바구니 · 내 정보).
+  //    운영자 "아이콘 너무 많아.." → 「ARCTIC 독으로」. 지갑 · 인벤토리는 폰처럼 스토어 줄 끝. 검색은 접은 듀오만(펼친 폴드는 스토어 줄에 검색창)
+  const arcticRail = isShopPage || isArcticProfile;
+  const shopCounts = useStoredCounts(railFold && arcticRail && status === "authenticated");
+  const arcticTabs = [
+    { key: "home", name: "ARCTIC 홈", path: "/arctic", icon: ICON_PATHS.home, on: pathname === "/arctic", n: 0 },
+    { key: "wish", name: "찜한 상품", path: "/arctic/wish", icon: ICON_PATHS.heart, on: pathname === "/arctic/wish", n: shopCounts.wish },
+    { key: "search", name: "상품 검색", path: "/arctic?panel=search", icon: ICON_PATHS.search, on: false, n: 0 },
+    { key: "cart", name: "장바구니", path: "/arctic/cart", icon: ICON_PATHS.cart, on: pathname === "/arctic/cart", n: shopCounts.cart },
+    { key: "me", name: "내 정보", path: "/profile?from=arctic", icon: ICON_PATHS.user, on: isArcticProfile, n: 0 },
+  ];
+  // 상점 메인이면 그 자리 검색 판(ArcticShopBody 가 듣는다), 다른 화면이면 상점 메인 검색 판으로
+  const arcticSearch = () => {
+    if (pathname === "/arctic") window.dispatchEvent(new Event("arctic:search"));
+    else router.push("/arctic?panel=search");
+  };
+  // 세로 바 한 덩이의 판(폰 아래 독과 같은 판) — 바(#site-rail)는 투명한 기둥이고 덩이마다 이 판을 입는다
+  //    아이폰 듀오(railr)는 위 끝에 카메라가 있어 바를 56px 아래부터(운영자 "위에 카메라 있고 그래서 저기까지는 못 넣을 텐데")
+  const railCap = `rail:pointer-events-auto rail:p-1.5 rail:rounded-full rail:border rail:backdrop-blur-2xl ${isLightPage ? "rail:border-black/[0.07] rail:bg-white/85 rail:shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)]" : "rail:border-white/[0.07] rail:bg-[#0b0b0b]/75 rail:shadow-[0_20px_50px_-12px_rgba(0,0,0,0.85)]"}`;
+  //    세로 바 칸은 바의 다른 칸(링크)과 같은 결 — 아이콘만 · 가운데 · 위아래 12
+  const railBtn = (on: boolean) => `relative w-full flex items-center justify-center py-3 rounded-full transition-all active:scale-95 outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 ${on ? "text-[#e91e3f] bg-[#e91e3f]/[0.1]" : isLightPage ? "text-[#8a8a8a] hover:text-[#131313]" : "text-gray-500 hover:text-white"}`;
+  const renderTools = (rail: boolean, scrolled: boolean) => (
+  /* 「유저 화면」 칩이 있을 때만 폰 간격을 한 단 좁혀 한 줄에 들어가게 한다 */
+  <div className={rail ? "flex flex-col gap-1" : `order-3 flex flex-1 md:basis-0 min-w-0 justify-end items-center ${userView ? "gap-2" : "gap-3"} md:gap-4 relative z-10 h-full`}>
+              {!mounted || status === "loading" ? (
+                 <div className={rail ? "h-[92px]" : "w-20 h-8"}></div>
+              ) : status === "authenticated" && session ? (
+                <>
+                {/* 📌 「유저 화면」 칩 — 켜져 있는 동안만. 누르면(×) 끈다. 상단 바 한 줄 안에 들어가게 작게.
+                       세로 바에서는 눈 아이콘 한 칸(빨간 점 — 켜져 있다는 표시) */}
+                {userView && rail && (
+                  <button type="button" onClick={() => setUserView(false)} aria-label="유저 화면 끄기" title="유저 화면 끄기" className={railBtn(false)}>
+                    <svg aria-hidden viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={1.6}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.eye} /></svg>
+                    <span aria-hidden className="absolute top-2.5 right-3 w-2 h-2 rounded-full bg-[#e91e3f]" />
+                  </button>
+                )}
+                {userView && !rail && (
+                  <button type="button" onClick={() => setUserView(false)} aria-label="유저 화면 끄기"
+                    className={`shrink-0 inline-flex items-center gap-0.5 h-6 pl-2 pr-1.5 rounded-full text-[10px] font-black whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 ${isLightPage ? "bg-[#131313] text-white hover:bg-[#2a2a2a]" : "bg-white text-[#131313] hover:bg-white/85"}`}>
+                    유저 화면
+                    <svg aria-hidden viewBox="0 0 24 24" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2.4}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.close} /></svg>
+                  </button>
+                )}
+                {/* 📌 2026-11-15 운영자 "쿠폰함 지우는 건 모든 페이지 다" — 상단 바 쿠폰 아이콘(알림 옆)은 없앴다.
+                       쿠폰함은 프로필 창(내 정보 아래) · 모바일 메뉴 · 내 정보 화면으로 간다. ARCTIC 은 지갑(app/arctic/ArcticWallet)도 쿠폰을 보여 준다 */}
+                {/* 📌 효과음 크기(2026-11-13) — LEVEL 에서만, 알림 종 왼쪽 ♪ */}
+                {pathname?.startsWith("/level") && <SfxVolume light={isLightPage} scrolled={scrolled} rail={rail} />}
+                {/* 📌 알림 센터 종 아이콘 */}
+                <div className={rail ? "flex flex-col" : "relative flex items-center"} ref={notifRef}>
+                  <button ref={notifBtnRef} type="button" onClick={() => {
+                    if (!isNotifOpen) {
+                      setBellNewKeys(new Set(bellAll.filter((r) => r.unread).map((r) => r.key))); // 여는 순간의 안 읽은 줄 = 「새 알림」
+                      setBellFit(BELL_MAX);
+                      markNotifsSeen();
+                    }
+                    setIsNotifOpen(!isNotifOpen);
+                  }} aria-label="알림" aria-haspopup="true" aria-expanded={isNotifOpen}
+                    className={rail ? railBtn(isNotifOpen) : `relative rounded-full transition-[padding,color] duration-500 ease-out outline-none focus-visible:ring-2 ${isLightPage ? "focus-visible:ring-[#131313]/25" : "focus-visible:ring-white/50"} ${isNotifOpen ? "text-[#e91e3f]" : isLightPage ? "text-[#5a5a5a] hover:text-[#131313]" : "text-gray-400 hover:text-white"} ${scrolled ? "p-1.5" : "p-2"}`}>
+                    <svg xmlns="http://www.w3.org/2000/svg" fill={isNotifOpen ? "currentColor" : "none"} viewBox="0 0 24 24" strokeWidth={rail ? 1.6 : 1.8} stroke="currentColor" className={`transition-all duration-500 ${rail ? "w-5 h-5" : scrolled ? "w-[18px] h-[18px]" : "w-5 h-5"}`}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.bell} /></svg>
+                    {unseenCount > 0 && (
+                      <span className={`absolute w-2 h-2 rounded-full bg-[#e91e3f] shadow-[0_0_6px_rgba(233,30,63,0.8)] ${rail ? "top-2.5 right-3" : "top-1.5 right-1.5"}`}></span>
+                    )}
+                  </button>
+  
+                  {notifPres.shown && (
+                    <HeaderPopover anchorRef={notifRef} panelRef={notifPanelRef} className={`w-auto sm:w-[372px] rounded-2xl border overflow-hidden backdrop-blur-xl ${notifPres.leaving ? "ux-out-bg" : "overlay-in"} ${isLightPage ? "bg-white/95 border-[#ededed] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "bg-[#141414]/90 border-white/[0.08] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.8)]"}`}>
+                      <BellFit n={bellFit} setN={setBellFit} />
+                      <div className="hdr-drop">
+                      {/* 머리 — 「알림」 + 새 알림 수 알약 · 오른쪽 「알림함」(종류 칩 · 전체 삭제는 알림함 화면에). 판은 프로필 창과 같은 블러 (색 번짐 없음) */}
+                      <div className="px-5 h-[54px] flex items-center justify-between">
+                        <span className={`flex items-center text-[16px] font-black ${isLightPage ? "text-[#131313]" : "text-white"}`}>
+                          알림
+                          {bellNewCount > 0 && <span className="ml-2 inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-[#e91e3f] text-white text-[11px] font-black leading-5 tabular-nums">{bellNewCount}</span>}
+                        </span>
+                        <Link href="/profile/notice" onClick={() => setIsNotifOpen(false)}
+                          className={`inline-flex items-center gap-0.5 h-8 -mr-1.5 pl-2 pr-1.5 text-[12px] font-black transition-colors outline-none focus-visible:underline ${isLightPage ? "text-[#131313] hover:text-[#e91e3f]" : "text-white hover:text-[#e91e3f]"}`}>
+                          알림함
+                          <svg aria-hidden viewBox="0 0 24 24" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={2.2}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.chevronRight} /></svg>
+                        </Link>
+                      </div>
+                      {bellShown.length === 0 ? (
+                        <div className={`px-5 py-10 text-center text-[12px] border-t ${isLightPage ? "text-[#8a8a8a] border-[#ededed]" : "text-gray-500 border-white/[0.07]"}`}>알림이 없습니다.</div>
+                      ) : (
+                        ([["새 알림", bellNewShown], ["지난 알림", bellOldShown]] as const).map(([title, rows]) => rows.length > 0 && (
+                          <section key={title} className={`border-t ${isLightPage ? "border-[#ededed]" : "border-white/[0.07]"}`}>
+                            <p className={`px-5 pt-2.5 pb-0.5 text-[11px] font-black ${isLightPage ? "text-[#8a8a8a]" : "text-gray-500"}`}>{title}</p>
+                            <div className={`divide-y ${isLightPage ? "divide-[#f0f0f0]" : "divide-white/[0.05]"}`}>
+                              {rows.map((it) => bellRow(it, title === "새 알림"))}
+                            </div>
+                          </section>
+                        ))
+                      )}
+                      </div>
+                    </HeaderPopover>
+                  )}
+                </div>
+  
+                <div className={rail ? "flex flex-col" : "relative flex items-center h-full"} ref={profileDropdownRef}>
+                  <button ref={profileBtnRef} type="button" onClick={() => setIsProfileOpen(!isProfileOpen)} aria-haspopup="true" aria-expanded={isProfileOpen} aria-label={rail ? "내 계정" : undefined}
+                    className={rail ? `w-full flex items-center justify-center py-2 rounded-full transition-all active:scale-95 outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 ${isProfileOpen ? "bg-[#e91e3f]/[0.1]" : ""}` : `hidden md:flex items-center gap-2 rounded-full hover:bg-white/5 transition-all duration-500 outline-none focus-visible:ring-2 ${isLightPage ? "focus-visible:ring-[#131313]/25" : "focus-visible:ring-white/50"} ${scrolled ? "p-1" : "p-1.5"}`}>
+                    <img src={session.user?.image || ""} alt="Profile" className={`rounded-full bg-gray-700 transition-all duration-500 ${rail ? `w-8 h-8 ${isProfileOpen ? "ring-2 ring-[#e91e3f]" : ""}` : scrolled ? "w-7 h-7" : "w-8 h-8"}`} />
+                    <div className={`${rail ? "hidden" : "flex"} items-center gap-2 ml-1 fold:hidden`}>
+                      <span className={`font-bold transition-[font-size,letter-spacing] duration-500 ease-out ${isLightPage ? "text-[#131313]" : "text-white"} ${scrolled ? "text-[13px]" : "text-sm"}`}>{nickOf(session.user)}</span>{/* 📌 2026-11-01 서버 별명(조회 · 관리자 판정은 session.user.name 그대로) */}
+                      <VerifyIcon isVerified={isVerified} hasScrimRole={hasScrimRole} dark={!isLightPage} />
+                    </div>
+                  </button>
+                  
+                  {profilePres.shown && (
+                    <HeaderPopover anchorRef={profileDropdownRef} panelRef={profilePanelRef} className={`w-auto sm:w-[280px] rounded-2xl border overflow-hidden backdrop-blur-xl ${profilePres.leaving ? "ux-out-bg" : "overlay-in"} ${isLightPage ? "bg-white/95 border-[#ededed] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "bg-[#141414]/90 border-white/[0.08] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.8)]"}`}>
+                      <div className="hdr-drop">
+                      {/* 머리 — 사진 · 이름 · 배지. 판은 색 번짐 없이 뒤가 살짝 비치는 블러 (헤더 바와 같은 결) */}
+                      <div className="px-5 pt-5 pb-4 flex items-center gap-3.5">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={session.user?.image || ""} alt="" className="w-11 h-11 rounded-full bg-gray-700 shrink-0" />
+                        <div className="min-w-0">
+                          <p className={`text-[15px] font-black truncate ${isLightPage ? "text-[#131313]" : "text-white"}`}>{nickOf(session.user)}</p>
+                          <div className="mt-1.5 flex items-center gap-1 flex-wrap">
+                            <VerifyBadge isVerified={isVerified} hasScrimRole={hasScrimRole} dark={!isLightPage} />
+                            {isBooster && <span className={`inline-flex items-center h-5 px-2 rounded-full text-[10px] font-bold bg-[#ff41cf]/10 border border-[#ff41cf]/25 ${isLightPage ? "text-[#c2189b]" : "text-[#ff6fdc]"}`}>SERVER BOOSTER</span>}
+                            {isSupporter && <span className={`inline-flex items-center h-5 px-2 rounded-full text-[10px] font-bold bg-[#3f83b8]/10 border border-[#3f83b8]/25 ${isLightPage ? "text-[#2f6fa3]" : "text-[#7db4df]"}`}>SUPPORTERS</span>}
+                          </div>
+                        </div>
+                      </div>
+                      {/* 메뉴 — 아이콘 + 이름 한 줄씩 (관리자도 같은 모양, 빨강은 로그아웃에만) */}
+                      <div className={`border-t px-2 py-2 ${isLightPage ? "border-[#ededed]" : "border-white/[0.07]"}`}>
+                        {!isVerifyPage && (
+                          <Link href="/profile" onClick={() => setIsProfileOpen(false)} className={`flex items-center gap-3 h-10 px-3 rounded-xl text-[13px] font-bold transition-colors ${isLightPage ? "text-[#131313] hover:bg-[#f2f2f2]" : "text-gray-200 hover:bg-white/[0.06]"}`}>
+                            <svg aria-hidden viewBox="0 0 24 24" className={`w-[18px] h-[18px] -translate-y-px ${isLightPage ? "text-[#5a5a5a]" : "text-gray-400"}`} fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.user} /></svg>
+                            내 정보
+                          </Link>
+                        )}
+                        {/* 📌 2026-11-15 상단 바 쿠폰 아이콘을 없애고 여기(내 정보 아래)로 — 예전 아이콘처럼 인증 유저만 */}
+                        {!isVerifyPage && isVerified && (
+                          <Link href="/profile/coupons" onClick={() => setIsProfileOpen(false)} className={`flex items-center gap-3 h-10 px-3 rounded-xl text-[13px] font-bold transition-colors ${isLightPage ? "text-[#131313] hover:bg-[#f2f2f2]" : "text-gray-200 hover:bg-white/[0.06]"}`}>
+                            <svg aria-hidden viewBox="0 0 24 24" className={`w-[18px] h-[18px] -translate-y-px ${isLightPage ? "text-[#5a5a5a]" : "text-gray-400"}`} fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.ticket} /></svg>
+                            쿠폰함
+                          </Link>
+                        )}
+                        {!isVerifyPage && (isSupporter || isAdmin) && (
+                          <Link href="/supporters" onClick={() => setIsProfileOpen(false)} className={`flex items-center gap-3 h-10 px-3 rounded-xl text-[13px] font-bold transition-colors ${isLightPage ? "text-[#131313] hover:bg-[#f2f2f2]" : "text-gray-200 hover:bg-white/[0.06]"}`}>
+                            <svg aria-hidden viewBox="0 0 24 24" className={`w-[18px] h-[18px] -translate-y-px ${isLightPage ? "text-[#5a5a5a]" : "text-gray-400"}`} fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.shieldCheck} /></svg>
+                            서포터즈
+                          </Link>
+                        )}
+                        {isAdmin && (
+                          <Link href="/admin" onClick={() => setIsProfileOpen(false)} className={`flex items-center gap-3 h-10 px-3 rounded-xl text-[13px] font-bold transition-colors ${isLightPage ? "text-[#131313] hover:bg-[#f2f2f2]" : "text-gray-200 hover:bg-white/[0.06]"}`}>
+                            <svg aria-hidden viewBox="0 0 24 24" className={`w-[18px] h-[18px] -translate-y-px ${isLightPage ? "text-[#5a5a5a]" : "text-gray-400"}`} fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.key} /></svg>
+                            관리자 페이지
+                          </Link>
+                        )}
+                        {/* 📌 「유저 화면으로 보기」 — 관리자 계정만(켜져 있어도 보인다 — 여기서 끈다) */}
+                        <UserViewSwitchRow light={!!isLightPage} />
+                      </div>
+                      {/* 📌 관리 도구 — 지금 화면이 올린 테스트 도구만(없으면 칸째 없음). 관리자로 보는 중일 때만 */}
+                      {isAdmin && adminTools.length > 0 && (
+                        <div className={`border-t px-2 py-2 ${isLightPage ? "border-[#ededed]" : "border-white/[0.07]"}`}>
+                          <p className={`px-3 pt-1 pb-1.5 text-[11px] font-black tracking-[0.08em] ${isLightPage ? "text-[#8a8a8a]" : "text-gray-500"}`}>관리 도구</p>
+                          {adminTools.map((t) => <AdminToolRow key={t.key} tool={t} light={!!isLightPage} />)}
+                        </div>
+                      )}
+                      <div className={`border-t px-2 py-2 ${isLightPage ? "border-[#ededed]" : "border-white/[0.07]"}`}>
+                        <button type="button" onClick={() => { setIsProfileOpen(false); signOut(); }} className={`w-full h-10 px-3 rounded-xl text-left text-[13px] font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 ${isLightPage ? "text-[#d01634] hover:bg-[#e91e3f]/[0.06]" : "text-[#ff5c77] hover:bg-[#e91e3f]/10"}`}>로그아웃</button>
+                      </div>
+                      </div>
+                    </HeaderPopover>
+                  )}
+                </div>
+                </>
+              ) : rail ? (
+                /* 세로 바 — 글자 알약 대신 디스코드 색 동그라미(들어가기 아이콘) */
+                <button type="button" onClick={() => openLoginModal(null, null, window.location.pathname)} aria-label="로그인" title="로그인"
+                  className="mx-auto my-1 w-10 h-10 rounded-full flex items-center justify-center bg-[#5865F2] hover:bg-[#4752C4] text-white transition-colors active:scale-95 outline-none focus-visible:ring-2 focus-visible:ring-[#5865F2]/40">
+                  <svg aria-hidden viewBox="0 0 24 24" className="w-5 h-5 -translate-x-px" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l3 3m0 0l-3 3m3-3H2.25" /></svg>
+                </button>
+              ) : (
+                <button onClick={() => openLoginModal(null, null, window.location.pathname)} className={`flex items-center px-4 py-1.5 bg-[#5865F2] hover:bg-[#4752C4] text-white text-[13px] font-bold rounded-full transition-colors outline-none focus-visible:ring-2 ${isLightPage ? "focus-visible:ring-[#131313]/25" : "focus-visible:ring-white/50"}`}>로그인</button>
+              )}
+
+              {!rail && !isVerifyPage && mounted && (
+                <button onClick={() => { setIsMenuClosing(false); setIsMobileMenuOpen(true); }} aria-label="메뉴 열기" className={`pc-hidden md:hidden p-2 -mr-1 outline-none ${isLightPage ? "text-[#5a5a5a] hover:text-[#131313]" : "text-gray-300 hover:text-white"}`}>
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-6 h-6"><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.menu} /></svg>
+                </button>
+              )}
+            </div>
+  );
+
   return (
-    <div className={`flex flex-col min-h-screen ${isWhitePage ? "bg-white" : isLightPage ? "bg-[#f4f3f2]" : "bg-[#090909]"}`}>
+    <div className={`site-wrap flex flex-col min-h-screen ${isWhitePage ? "bg-white" : isLightPage ? "bg-[#f4f3f2]" : "bg-[#090909]"}`}>
       <ScrollLock />
       <style dangerouslySetInnerHTML={{ __html: CHROME_CSS }} />
       <RouteProgress pathname={pathname} />
@@ -752,8 +1021,10 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
              처음엔 두 줄(로고 · 카테고리), 내리면 한 줄로 접혀 카테고리가 계속 따라온다.
              ⚠️ sticky 가 아니라 fixed + 같은 높이의 자리(아래 spacer)다. sticky 로 두면 바가 접힐 때
                 문서 높이가 76px 줄고, 그만큼 스크롤 위치가 당겨져 다시 펴지는 일이 반복돼 카테고리가 위아래로 튄다. */}
-      {!isAuctionRoom && <div aria-hidden className="h-16 md:h-[72px] flex-shrink-0" />}
-      <div className={`fixed top-0 left-0 right-0 z-40 ${isAuctionRoom ? "hidden" : ""}`}>
+      {/* 📌 2026-12-05 펼친 폴더블 가로(fold) — 세로 바가 있는 화면은 상단 바를 통째로 뺀다(키 540 안팎에서 72px 가 아깝다).
+             로고 줄은 없고, 알림 · 프로필 · 효과음은 세로 바 아래 칸으로(renderTools), 카테고리는 바의 「전체 메뉴」로 */}
+      {!isAuctionRoom && <div aria-hidden className={`h-16 md:h-[72px] flex-shrink-0 ${railOn ? "rail:hidden" : ""}`} />}
+      <div className={`fixed top-0 left-0 right-0 z-40 ${isAuctionRoom ? "hidden" : ""} ${railOn ? "rail:hidden" : ""}`}>
       <header className={`w-full border-b backdrop-blur-md transition-colors duration-300 ${
         isWhitePage ? "border-[#ededed] bg-white/95"
           : isLightPage ? "border-black/[0.08] bg-[#f4f3f2]/95"
@@ -761,7 +1032,9 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
       }`}>
         {/* 관리자 화면은 본문이 화면 끝까지라 상단 바도 넓게 — 로고가 좌측 메뉴와 같은 줄에 선다 */}
         <div className={`${isAdminSurface ? "max-w-none" : "max-w-7xl"} mx-auto px-5 md:px-6 flex items-center gap-4 md:gap-6 relative transition-[height] duration-200 ease-out ${barH}`}>
-          <div className="flex items-center gap-3 md:gap-4 h-full z-10 min-w-0 flex-1 md:basis-0">
+          {/* 📌 2026-12-05 펼친 폴더블 가로(fold) — 가운데 정렬로는 「고급 이글루 | SYSTEM : LEVEL」과 카테고리가 겹친다(816 폭).
+                 왼쪽 묶음을 가장 긴 구역명 폭(320)으로 고정하고 카테고리를 바로 뒤에 — 페이지마다 카테고리 자리는 같다 */}
+          <div className="flex items-center gap-3 md:gap-4 h-full z-10 min-w-0 flex-1 md:basis-0 fold:flex-none fold:w-[320px]">
             {isVerifyPage ? (
               <span className={`shrink-0 font-black tracking-[0.04em] leading-none cursor-default select-none transition-[font-size] duration-200 ease-out ${scrolled ? "text-[18px] md:text-[20px]" : "text-[19px] md:text-[22px]"} ${isLightPage ? "text-[#131313]" : "text-white"}`}>고급 이글루</span>
             ) : (
@@ -775,10 +1048,10 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
                     <span className={`hidden md:block shrink-0 w-px h-4 ${isLightPage ? "bg-[#d4d4d4]" : "bg-white/20"}`} />
                     {section.parent && (
                       <>
-                        <Link href={section.parent.href} className={`hidden lg:inline shrink-0 font-black tracking-[0.14em] leading-none whitespace-nowrap transition-colors ${scrolled ? "text-[14px] md:text-[15px]" : "text-[15px] md:text-[17px]"} ${isLightPage ? "text-[#a3a3a3] hover:text-[#131313]" : "text-white/40 hover:text-white"}`}>
+                        <Link href={section.parent.href} className={`hidden lg:inline fold:hidden shrink-0 font-black tracking-[0.14em] leading-none whitespace-nowrap transition-colors ${scrolled ? "text-[14px] md:text-[15px]" : "text-[15px] md:text-[17px]"} ${isLightPage ? "text-[#a3a3a3] hover:text-[#131313]" : "text-white/40 hover:text-white"}`}>
                           {section.parent.name}
                         </Link>
-                        <span aria-hidden className={`hidden lg:inline shrink-0 font-black leading-none ${isLightPage ? "text-[#c4c4c4]" : "text-white/25"}`}>›</span>
+                        <span aria-hidden className={`hidden lg:inline fold:hidden shrink-0 font-black leading-none ${isLightPage ? "text-[#c4c4c4]" : "text-white/25"}`}>›</span>
                       </>
                     )}
                     <Link href={section.href} className={`hidden md:inline shrink-0 font-black tracking-[0.14em] leading-none whitespace-nowrap transition-colors ${scrolled ? "text-[14px] md:text-[15px]" : "text-[15px] md:text-[17px]"} ${isLightPage ? "text-[#131313] hover:text-[#e91e3f]" : "text-white hover:text-[#ff5c77]"}`}>
@@ -790,177 +1063,14 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
             )}
           </div>
           
-{/* 「유저 화면」 칩이 있을 때만 폰 간격을 한 단 좁혀 한 줄에 들어가게 한다 */}
-<div className={`order-3 flex flex-1 md:basis-0 min-w-0 justify-end items-center ${userView ? "gap-2" : "gap-3"} md:gap-4 relative z-10 h-full`}>
-            {!mounted || status === "loading" ? (
-               <div className="w-20 h-8"></div>
-            ) : status === "authenticated" && session ? (
-              <>
-              {/* 📌 「유저 화면」 칩 — 켜져 있는 동안만. 누르면(×) 끈다. 상단 바 한 줄 안에 들어가게 작게 */}
-              {userView && (
-                <button type="button" onClick={() => setUserView(false)} aria-label="유저 화면 끄기"
-                  className={`shrink-0 inline-flex items-center gap-0.5 h-6 pl-2 pr-1.5 rounded-full text-[10px] font-black whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 ${isLightPage ? "bg-[#131313] text-white hover:bg-[#2a2a2a]" : "bg-white text-[#131313] hover:bg-white/85"}`}>
-                  유저 화면
-                  <svg aria-hidden viewBox="0 0 24 24" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2.4}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.close} /></svg>
-                </button>
-              )}
-              {/* 📌 2026-11-15 운영자 "쿠폰함 지우는 건 모든 페이지 다" — 상단 바 쿠폰 아이콘(알림 옆)은 없앴다.
-                     쿠폰함은 프로필 창(내 정보 아래) · 모바일 메뉴 · 내 정보 화면으로 간다. ARCTIC 은 지갑(app/arctic/ArcticWallet)도 쿠폰을 보여 준다 */}
-              {/* 📌 효과음 크기(2026-11-13) — LEVEL 에서만, 알림 종 왼쪽 ♪ */}
-              {pathname?.startsWith("/level") && <SfxVolume light={isLightPage} scrolled={scrolled} />}
-              {/* 📌 알림 센터 종 아이콘 */}
-              <div className="relative flex items-center" ref={notifRef}>
-                <button ref={notifBtnRef} type="button" onClick={() => { setIsNotifOpen(!isNotifOpen); if (!isNotifOpen) markNotifsSeen(); }} aria-label="알림" aria-haspopup="true" aria-expanded={isNotifOpen}
-                  className={`relative rounded-full transition-[padding,color] duration-500 ease-out outline-none focus-visible:ring-2 ${isLightPage ? "focus-visible:ring-[#131313]/25" : "focus-visible:ring-white/50"} ${isNotifOpen ? "text-[#e91e3f]" : isLightPage ? "text-[#5a5a5a] hover:text-[#131313]" : "text-gray-400 hover:text-white"} ${scrolled ? "p-1.5" : "p-2"}`}>
-                  <svg xmlns="http://www.w3.org/2000/svg" fill={isNotifOpen ? "currentColor" : "none"} viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className={`transition-all duration-500 ${scrolled ? "w-[18px] h-[18px]" : "w-5 h-5"}`}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.bell} /></svg>
-                  {unseenCount > 0 && (
-                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#e91e3f] shadow-[0_0_6px_rgba(233,30,63,0.8)]"></span>
-                  )}
-                </button>
-
-                {notifPres.shown && (
-                  <HeaderPopover anchorRef={notifRef} panelRef={notifPanelRef} className={`w-auto sm:w-[320px] rounded-2xl border overflow-hidden backdrop-blur-xl ${notifPres.leaving ? "ux-out-bg" : "overlay-in"} ${isLightPage ? "bg-white/95 border-[#ededed] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "bg-[#141414]/90 border-white/[0.08] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.8)]"}`}>
-                    <div className="hdr-drop">
-                    {/* 머리 — 제목 · 새 알림 수 · 전체 삭제. 판은 프로필 창과 같은 블러 (색 번짐 없음) */}
-                    <div className={`px-5 h-12 flex items-center justify-between border-b ${isLightPage ? "border-[#ededed]" : "border-white/[0.07]"}`}>
-                      <span className={`text-[14px] font-black ${isLightPage ? "text-[#131313]" : "text-white"}`}>
-                        알림{unseenCount > 0 && <span className="ml-1.5 text-[#e91e3f] tabular-nums">{unseenCount}</span>}
-                      </span>
-                      {bellAll.length > 0 && (
-                        <button type="button" onClick={clearAllNotifs} className={`text-[11px] font-bold transition-colors outline-none focus-visible:underline ${isLightPage ? "text-[#8a8a8a] hover:text-[#131313]" : "text-gray-500 hover:text-white"}`}>
-                          전체 삭제
-                        </button>
-                      )}
-                    </div>
-                    {/* 종류 칩 — 폭 고정(눌러도 줄이 밀리지 않는다) · 안 읽은 칸에 점 */}
-                    <div role="tablist" aria-label="알림 종류" className="flex gap-1 px-3.5 pt-2.5 pb-1">
-                      {INBOX_CATS.map((c) => {
-                        const on = bellCat === c;
-                        return (
-                          <button key={c} type="button" role="tab" aria-selected={on} onClick={() => setBellCat(c)}
-                            className={`relative shrink-0 w-[52px] h-[26px] rounded-full border text-center text-[11px] font-bold leading-[24px] transition-colors outline-none ${on ? (isLightPage ? "bg-[#131313] border-[#131313] text-white" : "bg-white border-white text-[#131313]") : (isLightPage ? "bg-white border-[#a3a3a3] text-[#5a5a5a] hover:text-[#131313]" : "border-white/20 text-gray-400 hover:text-white")}`}>
-                            {c}
-                            {c !== "전체" && bellUnreadCats.has(c) && <span aria-hidden className="absolute top-[3px] right-[7px] w-1 h-1 rounded-full bg-[#e91e3f]"></span>}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {bellItems.length === 0 ? (
-                      <div className={`px-5 py-10 text-center text-[12px] ${isLightPage ? "text-[#8a8a8a]" : "text-gray-500"}`}>알림이 없습니다.</div>
-                    ) : (
-                      <div className={`max-h-80 overflow-y-auto [&::-webkit-scrollbar]:hidden divide-y ${isLightPage ? "divide-[#f0f0f0]" : "divide-white/[0.05]"}`}>
-                        {bellItems.map((it) => (
-                          <Link key={it.key} href={it.href} onClick={() => setIsNotifOpen(false)} className={`flex items-center gap-3 px-4 py-3 transition-colors ${isLightPage ? "hover:bg-[#f7f7f7]" : "hover:bg-white/[0.04]"}`}>
-                            <span aria-hidden className={`shrink-0 w-[38px] h-[38px] flex items-center justify-center ${isLightPage ? "bg-[#f2f2f2]" : "bg-white/[0.06]"}`}>
-                              <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke={it.warn ? "#d01634" : isLightPage ? "#131313" : "rgba(255,255,255,0.85)"} strokeWidth={1.6}><path strokeLinecap="round" strokeLinejoin="round" d={(ICON_PATHS as Record<string, string>)[it.icon] || ICON_PATHS.bell} /></svg>
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 mb-0.5">
-                                <span className={`text-[11px] font-black ${it.warn ? "text-[#d01634]" : isLightPage ? "text-[#5a5a5a]" : "text-gray-400"}`}>{it.label}</span>
-                                {it.unread && <span className="w-1.5 h-1.5 rounded-full bg-[#e91e3f]" />}
-                              </div>
-                              <p className={`text-[13px] font-bold line-clamp-1 ${isLightPage ? "text-[#131313]" : "text-gray-100"}`}>{it.title}</p>
-                            </div>
-                            {/* 언제 왔는지 */}
-                            <span className={`shrink-0 pt-0.5 text-[11px] tabular-nums ${isLightPage ? "text-[#8a8a8a]" : "text-gray-500"}`}>{agoLabel(it.at)}</span>
-                          </Link>
-                        ))}
-                      </div>
-                    )}
-                    <Link href="/profile/notice" onClick={() => setIsNotifOpen(false)}
-                      className={`block text-center px-5 py-3.5 text-[12px] font-black border-t transition-colors ${isLightPage ? "border-[#ededed] text-[#131313] hover:bg-[#f7f7f7]" : "border-white/[0.07] text-white hover:bg-white/[0.05]"}`}>
-                      알림함 열기
-                    </Link>
-                    </div>
-                  </HeaderPopover>
-                )}
-              </div>
-
-              <div className="relative flex items-center h-full" ref={profileDropdownRef}>
-                <button ref={profileBtnRef} type="button" onClick={() => setIsProfileOpen(!isProfileOpen)} aria-haspopup="true" aria-expanded={isProfileOpen}
-                  className={`hidden md:flex items-center gap-2 rounded-full hover:bg-white/5 transition-all duration-500 outline-none focus-visible:ring-2 ${isLightPage ? "focus-visible:ring-[#131313]/25" : "focus-visible:ring-white/50"} ${scrolled ? "p-1" : "p-1.5"}`}>
-                  <img src={session.user?.image || ""} alt="Profile" className={`rounded-full bg-gray-700 transition-all duration-500 ${scrolled ? "w-7 h-7" : "w-8 h-8"}`} />
-                  <div className="flex items-center gap-2 ml-1">
-                    <span className={`font-bold transition-[font-size,letter-spacing] duration-500 ease-out ${isLightPage ? "text-[#131313]" : "text-white"} ${scrolled ? "text-[13px]" : "text-sm"}`}>{nickOf(session.user)}</span>{/* 📌 2026-11-01 서버 별명(조회 · 관리자 판정은 session.user.name 그대로) */}
-                    <VerifyIcon isVerified={isVerified} hasScrimRole={hasScrimRole} dark={!isLightPage} />
-                  </div>
-                </button>
-                
-                {profilePres.shown && (
-                  <HeaderPopover anchorRef={profileDropdownRef} panelRef={profilePanelRef} className={`w-auto sm:w-[280px] rounded-2xl border overflow-hidden backdrop-blur-xl ${profilePres.leaving ? "ux-out-bg" : "overlay-in"} ${isLightPage ? "bg-white/95 border-[#ededed] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "bg-[#141414]/90 border-white/[0.08] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.8)]"}`}>
-                    <div className="hdr-drop">
-                    {/* 머리 — 사진 · 이름 · 배지. 판은 색 번짐 없이 뒤가 살짝 비치는 블러 (헤더 바와 같은 결) */}
-                    <div className="px-5 pt-5 pb-4 flex items-center gap-3.5">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={session.user?.image || ""} alt="" className="w-11 h-11 rounded-full bg-gray-700 shrink-0" />
-                      <div className="min-w-0">
-                        <p className={`text-[15px] font-black truncate ${isLightPage ? "text-[#131313]" : "text-white"}`}>{nickOf(session.user)}</p>
-                        <div className="mt-1.5 flex items-center gap-1 flex-wrap">
-                          <VerifyBadge isVerified={isVerified} hasScrimRole={hasScrimRole} dark={!isLightPage} />
-                          {isBooster && <span className={`inline-flex items-center h-5 px-2 rounded-full text-[10px] font-bold bg-[#ff41cf]/10 border border-[#ff41cf]/25 ${isLightPage ? "text-[#c2189b]" : "text-[#ff6fdc]"}`}>SERVER BOOSTER</span>}
-                          {isSupporter && <span className={`inline-flex items-center h-5 px-2 rounded-full text-[10px] font-bold bg-[#3f83b8]/10 border border-[#3f83b8]/25 ${isLightPage ? "text-[#2f6fa3]" : "text-[#7db4df]"}`}>SUPPORTERS</span>}
-                        </div>
-                      </div>
-                    </div>
-                    {/* 메뉴 — 아이콘 + 이름 한 줄씩 (관리자도 같은 모양, 빨강은 로그아웃에만) */}
-                    <div className={`border-t px-2 py-2 ${isLightPage ? "border-[#ededed]" : "border-white/[0.07]"}`}>
-                      {!isVerifyPage && (
-                        <Link href="/profile" onClick={() => setIsProfileOpen(false)} className={`flex items-center gap-3 h-10 px-3 rounded-xl text-[13px] font-bold transition-colors ${isLightPage ? "text-[#131313] hover:bg-[#f2f2f2]" : "text-gray-200 hover:bg-white/[0.06]"}`}>
-                          <svg aria-hidden viewBox="0 0 24 24" className={`w-[18px] h-[18px] -translate-y-px ${isLightPage ? "text-[#5a5a5a]" : "text-gray-400"}`} fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.user} /></svg>
-                          내 정보
-                        </Link>
-                      )}
-                      {/* 📌 2026-11-15 상단 바 쿠폰 아이콘을 없애고 여기(내 정보 아래)로 — 예전 아이콘처럼 인증 유저만 */}
-                      {!isVerifyPage && isVerified && (
-                        <Link href="/profile/coupons" onClick={() => setIsProfileOpen(false)} className={`flex items-center gap-3 h-10 px-3 rounded-xl text-[13px] font-bold transition-colors ${isLightPage ? "text-[#131313] hover:bg-[#f2f2f2]" : "text-gray-200 hover:bg-white/[0.06]"}`}>
-                          <svg aria-hidden viewBox="0 0 24 24" className={`w-[18px] h-[18px] -translate-y-px ${isLightPage ? "text-[#5a5a5a]" : "text-gray-400"}`} fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.ticket} /></svg>
-                          쿠폰함
-                        </Link>
-                      )}
-                      {!isVerifyPage && (isSupporter || isAdmin) && (
-                        <Link href="/supporters" onClick={() => setIsProfileOpen(false)} className={`flex items-center gap-3 h-10 px-3 rounded-xl text-[13px] font-bold transition-colors ${isLightPage ? "text-[#131313] hover:bg-[#f2f2f2]" : "text-gray-200 hover:bg-white/[0.06]"}`}>
-                          <svg aria-hidden viewBox="0 0 24 24" className={`w-[18px] h-[18px] -translate-y-px ${isLightPage ? "text-[#5a5a5a]" : "text-gray-400"}`} fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.shieldCheck} /></svg>
-                          서포터즈
-                        </Link>
-                      )}
-                      {isAdmin && (
-                        <Link href="/admin" onClick={() => setIsProfileOpen(false)} className={`flex items-center gap-3 h-10 px-3 rounded-xl text-[13px] font-bold transition-colors ${isLightPage ? "text-[#131313] hover:bg-[#f2f2f2]" : "text-gray-200 hover:bg-white/[0.06]"}`}>
-                          <svg aria-hidden viewBox="0 0 24 24" className={`w-[18px] h-[18px] -translate-y-px ${isLightPage ? "text-[#5a5a5a]" : "text-gray-400"}`} fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.key} /></svg>
-                          관리자 페이지
-                        </Link>
-                      )}
-                      {/* 📌 「유저 화면으로 보기」 — 관리자 계정만(켜져 있어도 보인다 — 여기서 끈다) */}
-                      <UserViewSwitchRow light={!!isLightPage} />
-                    </div>
-                    {/* 📌 관리 도구 — 지금 화면이 올린 테스트 도구만(없으면 칸째 없음). 관리자로 보는 중일 때만 */}
-                    {isAdmin && adminTools.length > 0 && (
-                      <div className={`border-t px-2 py-2 ${isLightPage ? "border-[#ededed]" : "border-white/[0.07]"}`}>
-                        <p className={`px-3 pt-1 pb-1.5 text-[11px] font-black tracking-[0.08em] ${isLightPage ? "text-[#8a8a8a]" : "text-gray-500"}`}>관리 도구</p>
-                        {adminTools.map((t) => <AdminToolRow key={t.key} tool={t} light={!!isLightPage} />)}
-                      </div>
-                    )}
-                    <div className={`border-t px-2 py-2 ${isLightPage ? "border-[#ededed]" : "border-white/[0.07]"}`}>
-                      <button type="button" onClick={() => { setIsProfileOpen(false); signOut(); }} className={`w-full h-10 px-3 rounded-xl text-left text-[13px] font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 ${isLightPage ? "text-[#d01634] hover:bg-[#e91e3f]/[0.06]" : "text-[#ff5c77] hover:bg-[#e91e3f]/10"}`}>로그아웃</button>
-                    </div>
-                    </div>
-                  </HeaderPopover>
-                )}
-              </div>
-              </>
-            ) : (
-              <button onClick={() => openLoginModal(null, null, window.location.pathname)} className={`flex items-center px-4 py-1.5 bg-[#5865F2] hover:bg-[#4752C4] text-white text-[13px] font-bold rounded-full transition-colors outline-none focus-visible:ring-2 ${isLightPage ? "focus-visible:ring-[#131313]/25" : "focus-visible:ring-white/50"}`}>로그인</button>
-            )}
-
-            {!isVerifyPage && mounted && (
-              <button onClick={() => { setIsMenuClosing(false); setIsMobileMenuOpen(true); }} aria-label="메뉴 열기" className={`pc-hidden md:hidden p-2 -mr-1 outline-none ${isLightPage ? "text-[#5a5a5a] hover:text-[#131313]" : "text-gray-300 hover:text-white"}`}>
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-6 h-6"><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.menu} /></svg>
-              </button>
-            )}
-          </div>
+          {/* 📌 오른쪽 묶음 — 펼친 폴더블(railFold)이면 세로 바 안으로 옮겨 간다(renderTools) */}
+          {!railFold && renderTools(false, scrolled)}
 
           {/* ── 카테고리 줄 — 모든 화면이 같은 방식. 내리면 로고 옆으로 접혀 계속 보인다 ── */}
           {!isVerifyPage && (status !== "authenticated" || isVerified) && (
-            <div data-gnb onMouseLeave={() => setGnbOpen(false)} className="order-2 relative group/gnb hidden md:flex items-center shrink-0 h-full">
+            /* 📌 2026-12-05 펼친 폴더블 가로(fold) — 세로 바가 있는 화면에서는 이 줄을 빼고 바의 「전체 메뉴」 판이 맡는다.
+                   바가 없는 화면(경매 방 · ARCTIC · 인증)은 이 줄이 유일한 길이라 남긴다 */
+            <div data-gnb onMouseLeave={() => setGnbOpen(false)} className={`order-2 relative fold:static group/gnb hidden md:flex items-center shrink-0 h-full ${!isAuctionRoom && !isShopPage && !isArcticProfile ? "fold:hidden" : ""}`}>
               {/* 큰 분류만 이 줄에 세우고, 세부는 아래 패널 한 장이 전부 맡는다.
                      모바일은 펼치지 않고 햄버거 메뉴가 같은 일을 한다. ── */}
               <nav className="flex items-center gap-6 md:gap-10 h-full min-w-0 overflow-x-auto md:overflow-visible no-bar md:justify-center">
@@ -1018,7 +1128,7 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
       </div>
 
       {/* pb-24 — 떠 있는 알약 독(12px 여백 + 약 58px 높이)에 콘텐츠 끝이 가리지 않게 */}
-      <main className={`flex-1 flex flex-col w-full relative ${isShopPage ? "" : "pb-24 md:pb-0"}`}>
+      <main className={`flex-1 flex flex-col w-full relative ${isShopPage ? "" : "pb-24 md:pb-0 rail:pb-6"}`}>
         {/* 📌 페이지 영역만 Suspense — 쿼리를 읽는 RouteBody 가 서버에서 멈춰도 헤더 · 푸터는 첫 HTML 에 남는다 */}
         <Suspense fallback={<PagePlaceholder />}>
           <RouteBody
@@ -1037,24 +1147,105 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
       {/* 📌 모바일 하단 독 바 — 화면에 붙은 사각 바 대신 떠 있는 알약 독.
              스크롤 시 상단 헤더가 변하는 알약과 같은 톤(bg #0b0b0b/75 + backdrop-blur-2xl + 얇은 흰 테두리).
              ※ bottom은 홈 인디케이터/제스처 바를 피하도록 safe-area와 12px 중 큰 값.
-             (경매방에서는 오조작 방지를 위해 숨김) */}
-      {!isVerifyPage && !isAuctionRoom && !isShopPage && !isArcticProfile && mounted && (
-        <nav style={{ gridTemplateColumns: `repeat(${dockTabs.length}, minmax(0, 1fr))` }}
-          className={`md:hidden fixed inset-x-3 mx-auto max-w-md bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 p-1.5 rounded-full border backdrop-blur-2xl grid ${isLightPage ? "border-black/[0.07] bg-white/85 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)]" : "border-white/[0.07] bg-[#0b0b0b]/75 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.85)]"}`}>
-          {dockTabs.map((tab, i) => {
+             (경매방에서는 오조작 방지를 위해 숨김)
+             📌 2026-12-05 펼친 폴더블 가로(fold)에서는 같은 독을 세워 옆 바로 — 폴드는 왼쪽 가운데, 아이폰 듀오는 오른쪽 아래
+                (애플 듀오 규칙: 옆 바는 오른쪽 끝 · 아이콘만 · 탭 바는 아래로 붙음). 바 자리만큼 사이트를 민다(globals.css #site-rail) */}
+      {!isVerifyPage && !isAuctionRoom && mounted && (isRail || (!isShopPage && !isArcticProfile)) && (
+        <nav id="site-rail" style={{ gridTemplateColumns: `repeat(${dockTabs.length}, minmax(0, 1fr))` }}
+          className={`md:hidden fixed inset-x-3 mx-auto max-w-md bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 p-1.5 rounded-full border backdrop-blur-2xl grid rail:flex rail:flex-col rail:gap-2 rail:!p-0 rail:!border-0 rail:!bg-transparent rail:!shadow-none rail:backdrop-blur-none rail:rounded-none rail:pointer-events-none rail:left-[max(10px,env(safe-area-inset-left))] rail:right-auto rail:mx-0 rail:w-[52px] rail:max-w-none rail:top-[max(10px,env(safe-area-inset-top))] rail:bottom-[max(10px,env(safe-area-inset-bottom))] railr:left-auto railr:right-[max(10px,env(safe-area-inset-right))] railr:!top-[max(56px,calc(env(safe-area-inset-top)+12px))] ${isLightPage ? "border-black/[0.07] bg-white/85 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)]" : "border-white/[0.07] bg-[#0b0b0b]/75 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.85)]"}`}>
+          {/* 📌 2026-12-05 세로 바는 두 덩이 — 탭 묶음(탭 · 전체 메뉴)과 도구 묶음(알림 · 프로필)이 멀리 떨어져 있어 한 판으로 잇지 않고 따로 띄운다(운영자 "중간 바 연결이 아니라 좀 따로따로").
+                 폰 아래 독은 예전 그대로 한 판(이 칸은 contents — 탭이 nav 격자에 바로 선다) */}
+          <div className={`contents rail:flex rail:flex-col rail:gap-1 ${railCap}`}>
+          {railFold && arcticRail ? arcticTabs.map((t) => {
+            const cls = `relative flex items-center justify-center py-3 rounded-full transition-all active:scale-95 ${t.key === "search" ? "!hidden duofold:!flex " : ""}${t.on ? "text-[#e91e3f] bg-[#e91e3f]/[0.1]" : isLightPage ? "text-[#8a8a8a] active:text-[#131313]" : "text-gray-500 active:text-white"}`;
+            const icon = (
+              <>
+                <svg xmlns="http://www.w3.org/2000/svg" fill={t.on && t.key === "wish" ? "currentColor" : "none"} viewBox="0 0 24 24" strokeWidth={t.on ? 2 : 1.6} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d={t.icon} /></svg>
+                {t.n > 0 && <span key={t.n} className="count-pop absolute top-1 right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#e91e3f] text-white text-[9px] font-black flex items-center justify-center tabular-nums">{t.n}</span>}
+              </>
+            );
+            if (t.key === "search") return <button key={t.key} type="button" onClick={arcticSearch} aria-label={t.name} title={t.name} className={cls}>{icon}</button>;
+            return (
+              <Link key={t.key} href={t.path} aria-label={t.n ? `${t.name} (${t.n})` : t.name} title={t.name} className={cls}
+                onClick={(e) => { if (status === "unauthenticated" && t.key !== "home") { e.preventDefault(); openLoginModal(t.key === "me" ? null : LOGIN_CTX.arcticBuy); } }}>
+                {icon}
+              </Link>
+            );
+          }) : dockTabs.map((tab, i) => {
             if (!dockReady && i > 0 && i < dockTabs.length - 1) {
-              return <span key={`slot-${i}`} aria-hidden className="flex items-center justify-center py-2"><span className="block w-[19px] h-[19px]" /></span>;
+              return <span key={`slot-${i}`} aria-hidden className="flex items-center justify-center py-2 rail:py-3"><span className="block w-[19px] h-[19px] rail:w-5 rail:h-5" /></span>;
             }
             const isActive = pathname === tab.path;
             return (
               // 라벨 없이 아이콘만 (ARCTIC 하단바와 동일한 형태)
               <Link key={tab.path} href={tab.path} aria-label={tab.name} title={tab.name}
-                className={`flex items-center justify-center py-2 rounded-full transition-all active:scale-95 ${isActive ? "text-[#e91e3f] bg-[#e91e3f]/[0.1]" : isLightPage ? "text-[#8a8a8a] active:text-[#131313]" : "text-gray-500 active:text-white"}`}>
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={isActive ? 2 : 1.6} stroke="currentColor" className="w-[19px] h-[19px]"><path strokeLinecap="round" strokeLinejoin="round" d={tab.icon} /></svg>
+                className={`flex items-center justify-center py-2 rail:py-3 rounded-full transition-all active:scale-95 ${isActive ? "text-[#e91e3f] bg-[#e91e3f]/[0.1]" : isLightPage ? "text-[#8a8a8a] active:text-[#131313]" : "text-gray-500 active:text-white"}`}>
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={isActive ? 2 : 1.6} stroke="currentColor" className="w-[19px] h-[19px] rail:w-5 rail:h-5"><path strokeLinecap="round" strokeLinejoin="round" d={tab.icon} /></svg>
               </Link>
             );
           })}
+          {/* 📌 펼친 폴더블만 — 상단 카테고리 줄(소식 · 콘텐츠 · 지원)을 뺀 대신 바 끝 「전체 메뉴」. 폰 독에는 없다 */}
+          {(status !== "authenticated" || isVerified) && (
+            <>
+              <span aria-hidden className={`hidden rail:block mx-3 h-px ${isLightPage ? "bg-black/[0.08]" : "bg-white/[0.08]"}`} />
+              <button type="button" data-rail-menu onClick={() => setRailMenu((o) => !o)} aria-label="전체 메뉴" title="전체 메뉴" aria-expanded={railMenu}
+                className={`hidden rail:flex items-center justify-center py-3 rounded-full transition-all active:scale-95 outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 ${railMenu ? "text-[#e91e3f] bg-[#e91e3f]/[0.1]" : isLightPage ? "text-[#8a8a8a] hover:text-[#131313]" : "text-gray-500 hover:text-white"}`}>
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={railMenu ? 2 : 1.6} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.grid} /></svg>
+              </button>
+            </>
+          )}
+          </div>
+          {/* 📌 상단 바 오른쪽 묶음(효과음 · 알림 · 프로필) — 폴드는 바 아래 끝, 듀오는 바 위 끝(탭은 아래로 붙는 애플 규칙 · 도구는 위 오른쪽) */}
+          {railFold && (
+            <>
+              <span aria-hidden className="flex-1 railr:-order-1" />
+              <div className={`railr:-order-2 ${railCap}`}>{renderTools(true, false)}</div>
+            </>
+          )}
         </nav>
+      )}
+
+      {/* 📌 「전체 메뉴」 판 — 바 옆에 붙어 나온다(폴드: 바 오른쪽 가운데 · 듀오: 바 왼쪽 아래). 분류 셋을 세 칸으로 나란히 — 판 안 스크롤 없음 */}
+      {railMenu && railOn && (
+        <div data-rail-menu role="dialog" aria-label="전체 메뉴"
+          className={`rail-pop hidden rail:block fixed z-40 rail:left-[max(72px,calc(env(safe-area-inset-left)+62px))] rail:top-1/2 rail:-translate-y-1/2 railr:left-auto railr:right-[max(72px,calc(env(safe-area-inset-right)+62px))] railr:top-auto railr:translate-y-0 railr:bottom-[max(14px,env(safe-area-inset-bottom))] railr:[--rp-x:8px] rounded-2xl border backdrop-blur-2xl ${isLightPage ? "border-[#ededed] bg-white/97 shadow-[0_28px_56px_-20px_rgba(0,0,0,0.25)]" : "border-white/[0.08] bg-[#141414]/97 shadow-[0_28px_56px_-20px_rgba(0,0,0,0.8)]"}`}>
+          {/* 📌 2026-12-05 ARCTIC 에선 바의 홈이 ARCTIC 홈이고 로고 줄(상단 바)도 없어 메인 홈으로 나갈 길이 없었다(운영자 "ARCTIC에서 메인홈으로 나가려면" → 「전체 메뉴에 홈」).
+                 ARCTIC(· from=arctic 내 정보)에서만 판 맨 위 한 줄 — 다른 화면은 바 첫 칸이 이미 홈이라 두 번 두지 않는다 */}
+          {arcticRail && (
+            <div className={`mx-2.5 pt-2.5 pb-1.5 border-b ${isLightPage ? "border-[#ededed]" : "border-white/[0.08]"}`}>
+              <Link href="/" onClick={() => setRailMenu(false)}
+                className={`flex items-center gap-3 h-10 px-3 rounded-xl text-[14px] font-bold whitespace-nowrap transition-colors ${isLightPage ? "text-[#131313] hover:bg-[#f2f2f2]" : "text-gray-200 hover:bg-white/[0.06]"}`}>
+                <svg aria-hidden viewBox="0 0 24 24" className={`w-[18px] h-[18px] shrink-0 -translate-y-px ${isLightPage ? "text-[#5a5a5a]" : "text-gray-400"}`} fill="none" stroke="currentColor" strokeWidth={1.8}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.home} />
+                </svg>
+                고급 이글루 홈
+              </Link>
+            </div>
+          )}
+          {/* 접은 듀오(폭 466)는 세 칸이 안 들어가 두 칸씩 */}
+          <div className="flex gap-1 p-2.5 duofold:grid duofold:grid-cols-2">
+            {categoryGroups.map((group) => (
+              <div key={group.name} className="min-w-[150px]">
+                <p className={`px-3 pt-1.5 pb-1.5 text-[11px] font-black tracking-[0.08em] ${isLightPage ? "text-[#8a8a8a]" : "text-gray-500"}`}>{group.name}</p>
+                {group.items.map((it) => {
+                  const cur = pathname === it.path || !!pathname?.startsWith(it.path + "/");
+                  return (
+                    <Link key={it.path} href={it.path} onClick={() => setRailMenu(false)}
+                      className={`flex items-center gap-3 h-10 px-3 rounded-xl text-[14px] font-bold whitespace-nowrap transition-colors ${
+                        cur ? (isLightPage ? "bg-[#f2f2f2] text-[#131313]" : "bg-white/[0.08] text-white")
+                          : isLightPage ? "text-[#131313] hover:bg-[#f2f2f2]" : "text-gray-200 hover:bg-white/[0.06]"
+                      }`}>
+                      <svg aria-hidden viewBox="0 0 24 24" className={`w-[18px] h-[18px] shrink-0 -translate-y-px ${cur ? "text-[#e91e3f]" : isLightPage ? "text-[#5a5a5a]" : "text-gray-400"}`} fill="none" stroke="currentColor" strokeWidth={1.8}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d={NAV_ICON[it.path] || ICON_PATHS.chevronRight} />
+                      </svg>
+                      {it.name}
+                    </Link>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
       )}
 
       <footer className={`w-full mt-auto flex-shrink-0 ${isShopPage || isAdminSurface ? "hidden" : "hidden md:block"} relative overflow-hidden ${isLightPage ? "border-t border-black/[0.06] bg-white" : "border-t border-white/5 bg-[#090909]"}`}>
@@ -1135,12 +1326,6 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
         // 「유저 화면으로 보기」 스위치는 관리자 계정만 — 계정 묶음 끝 한 줄
         const showViewSwitch = status === "authenticated" && !!session && realAdmin;
         const showCategories = !isVerifyPage && (status !== "authenticated" || isVerified);
-        // 메뉴 줄 아이콘 — 프로필 창처럼 아이콘 + 이름 한 줄
-        const NAV_ICON: Record<string, string> = {
-          "/notice": ICON_PATHS.megaphone, "/event": ICON_PATHS.gift, "/recruit": ICON_PATHS.briefcase,
-          "/level": ICON_PATHS.chart, "/arctic": ICON_PATHS.bag, "/tournament": ICON_PATHS.trophy, "/auction": ICON_PATHS.flag,
-          "/hall-of-fame": ICON_PATHS.star, "/booster": ICON_PATHS.sparkles, "/support": ICON_PATHS.chat, "/faq": ICON_PATHS.search,
-        };
         const rowCls = (active: boolean) =>
           `w-full flex items-center gap-3 h-11 px-3 rounded-xl text-left text-[15px] font-bold outline-none transition-colors ${
             active ? (L ? "bg-[#f2f2f2] text-[#131313]" : "bg-white/[0.08] text-white")

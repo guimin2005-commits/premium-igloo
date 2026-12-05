@@ -253,7 +253,7 @@ export default function CartPage() {
   //    줄 수는 저장된 장바구니 수(읽기 전이면 3줄 · 비었으면 빈 장바구니 판). 경로 줄 개수는 저장소 값(cartCount 없이)
   if (status === "loading" || isLoading) {
     return (
-      <div className="w-full flex-1 bg-[#f2f2f2] lg:bg-white text-[#131313] min-h-screen">
+      <div className="rail-bleed w-full flex-1 bg-[#f2f2f2] lg:bg-white fold:bg-white text-[#131313] min-h-screen">
         <ArcticStoreBar crumbs={[{ label: "장바구니" }]} active="cart" />
         <CartSkeleton rows={cartLoaded ? cart.length : cartGuess?.rows} count={cartLoaded ? cart.reduce((n, c) => n + (c.qty || 1), 0) : cartGuess?.qty} />
         {/* 📌 2026-11-15 운영자 "찜, 장바구니에서 푸터가 보이는 점이 별로" — 결제 띠가 붙는 폭(lg 아래)에선 푸터를 빼고, 띠(독 몫 포함 ≈136px)가 본문 끝(pb-24)을 가리지 않게 모자란 만큼만 남긴다 */}
@@ -277,11 +277,11 @@ export default function CartPage() {
     // 📌 2026-11-15 운영자 "장바구니 PC 버전은 UI가 별로 변화한 게 없는데 · 결제탭이랑 딴판" → 시안(.claude/mockups/arctic-buy/cartpc/sheet-cart-pc.png) 「ㄱ」:
     //    PC(lg~)는 결제 화면 PC 와 같은 결 — 흰 바탕 · 왼쪽은 선으로만 나눔(상자 없음) · 오른쪽 둥근 테 상자 하나(결제 금액 · 따라 내려옴, 폭 384).
     //    체크는 결제 화면의 둥근 체크(폰도), 줄 아무 데나 누르면 선택(이름만 상세로 가는 링크) · 안 고른 줄은 흐리게(회색 칸 대신)
-    <div className="w-full flex-1 bg-[#f2f2f2] lg:bg-white text-[#131313] min-h-screen">
+    <div className="rail-bleed w-full flex-1 bg-[#f2f2f2] lg:bg-white fold:bg-white text-[#131313] min-h-screen">
       <style href="arctic-cart-row" precedence="default">{CART_CSS}</style>
       <ArcticStoreBar crumbs={[{ label: "장바구니" }]} active="cart" cartCount={shownCount} />
       {/* 📌 뼈대 → 내용은 처음 한 번 4px 떠오르며(ux-in) */}
-      <section className="ux-in max-w-5xl mx-auto px-3 md:px-6 pt-8 lg:pt-9 pb-24" onAnimationEnd={endIn}>
+      <section className="ux-in fold-pc arc-cart-fold max-w-5xl mx-auto px-3 md:px-6 pt-8 lg:pt-9 pb-24" onAnimationEnd={endIn}>
 
         <div className="flex items-baseline justify-between gap-4 mb-5 md:mb-8 lg:mb-6 px-2 md:px-0">
           <h1 className="text-3xl md:text-4xl lg:text-[32px] lg:leading-10 font-black tracking-tighter">
@@ -550,14 +550,15 @@ export default function CartPage() {
              독이 뜨는 폭(md 미만)은 독 자리만큼 아래를 비워 독(z-92)이 띠 위에 얹힌다 — 결제 단추와 겹치지 않는다 */}
       {showBar && (
         // 📌 2026-11-15 띠 아래 깔던 독은 띠 위 동그라미 하나(../ArcticDockFold — 누르면 가로로 펼침)로 — 띠는 맨 아래에 붙는다
-        <div className="lg:hidden fixed inset-x-0 bottom-0 z-[91] bg-white text-[#131313] rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 pb-[calc(14px+env(safe-area-inset-bottom))]">
+        <div className="lg:hidden fold:hidden fixed inset-x-0 bottom-0 railr:right-[62px] z-[91] bg-white text-[#131313] rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 pb-[calc(14px+env(safe-area-inset-bottom))]">
           <ArcticDockFold cartCount={shownCount} />
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1 pl-2">
               <p className="text-[11px] font-bold text-[#8a8a8a]">{hasPO ? "예상 결제" : "예상 결제 XP"}</p>
-              <p className={`mt-0.5 text-[17px] font-black tabular-nums truncate ${enoughXp ? "text-[#131313]" : "text-[#d01634]"}`}>
-                {(!hasPO || normal.length > 0) && <><Roll value={total} /> XP</>}
-                {hasPO && <>{normal.length > 0 ? " + " : ""}<Roll value={poPoint} /> 빙옥</>}
+              {/* 📌 2026-12-05 XP + 빙옥 둘 다면 한 줄에 다 안 들어가 「3,751,100 XP ...」로 잘렸다(글자 잘림 금지) — 둘이면 두 줄(PC 결제 금액 칸처럼 XP 줄 · 빙옥 줄), 글자를 줄여 결제 단추 키 안에 맞춘다 */}
+              <p className={`mt-0.5 font-black tabular-nums ${hasPO && normal.length > 0 ? "text-[15px] leading-[1.2]" : "text-[17px]"} ${enoughXp ? "text-[#131313]" : "text-[#d01634]"}`}>
+                {(!hasPO || normal.length > 0) && <span className="block"><Roll value={total} /> XP</span>}
+                {hasPO && <span className="block">{normal.length > 0 ? "+ " : ""}<Roll value={poPoint} /> 빙옥</span>}
               </p>
             </div>
             <Link href="/arctic/checkout" onClick={onPay} aria-disabled={!canCheckout}

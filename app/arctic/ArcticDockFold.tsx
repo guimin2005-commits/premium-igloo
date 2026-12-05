@@ -88,7 +88,7 @@ export default function ArcticDockFold({ cartCount, wishCount }: { cartCount?: n
   const isActive = (it: Item) => (it.key === "cart" ? pathname === "/arctic/cart" : it.key === "wish" ? pathname === "/arctic/wish" : false);
 
   return (
-    <div ref={rootRef} className={`adf md:hidden${open ? " open" : ""}${closing ? " closing" : ""}`}>
+    <div ref={rootRef} className={`adf md:hidden duofold:hidden${open ? " open" : ""}${closing ? " closing" : ""}`}>
       <style href="arctic-dock-fold" precedence="default">{FOLD_CSS + DOCK_CSS}</style>
       <div inert={!open}>
         {ITEMS.map((it, i) => {

@@ -3,6 +3,59 @@
    훑으면 Tailwind 가 그 연결을 따라 수만 개 파일을 읽느라 빌드가 시간 초과로 깨졌다(2026-10-18) */
 @source not "../.claude";
 
+/* 📌 2026-12-05 펼친 폴더블 가로(갤럭시 Z 폴드 8 · 아이폰 듀오) — 「fold」 판.
+   폭 768~1023 · 키 480~767 · 가로가 더 긴 화면. 폴드 8 펼침 약 816×616, 듀오 펼침 890×626(애플 화소 ÷ 3).
+   사이트 전체는 태블릿(md) 판 그대로 — PC(lg) 판을 이 폭에 억지로 넣으면 다 찌그러진다(운영자 "UI 다 뭉개지잖아").
+   PC 판을 쓰는 곳만 .fold-pc 를 단다(지금은 LEVEL — 운영자 "PC 2단으로", 판째 줄여 PC 비율 그대로: 아래 .lv-page).
+   lg = 1024 이상 또는 (fold 이면서 .fold-pc 안), max-lg 는 그 나머지. :where 로 묶어 선택자 무게는 그대로.
+   ⚠ 쉼표로 이은 조건 한 줄은 Tailwind 4 가 둘째 조건의 @media 를 빼먹어 깨진다 — 꼭 블록으로 쓴다.
+   ⚠ 조건을 바꾸면 lib/foldMedia.js(JS matchMedia) 도 같이 바꾼다(isLgNow 는 LEVEL 만 쓴다).
+   폰 가로(키 480 미만) · 세로로 든 태블릿 · 1024 이상은 예전 그대로.
+   duo = fold 이면서 아이폰(html[data-os=ios] — app/layout.tsx 첫 스크립트가 단다): 세로 바가 오른쪽(애플 듀오 규칙 — 옆 바는 오른쪽 끝, 아이콘만, 탭 바는 아래로 붙음) */
+@custom-variant lg {
+  @media (min-width: 64rem) { @slot; }
+  @media (min-width: 48rem) and (max-width: 63.99rem) and (min-height: 30rem) and (max-height: 47.99rem) and (orientation: landscape) {
+    &:where(.fold-pc, .fold-pc *) { @slot; }
+  }
+}
+@custom-variant max-lg {
+  @media (max-width: 47.99rem) { @slot; }
+  @media (min-width: 48rem) and (max-width: 63.99rem) and (orientation: portrait) { @slot; }
+  @media (min-width: 48rem) and (max-width: 63.99rem) and (max-height: 29.99rem) { @slot; }
+  @media (min-width: 48rem) and (max-width: 63.99rem) and (min-height: 48rem) { @slot; }
+  @media (min-width: 48rem) and (max-width: 63.99rem) and (min-height: 30rem) and (max-height: 47.99rem) and (orientation: landscape) {
+    &:not(:where(.fold-pc, .fold-pc *)) { @slot; }
+  }
+}
+@custom-variant fold (@media (min-width: 48rem) and (max-width: 63.99rem) and (min-height: 30rem) and (max-height: 47.99rem) and (orientation: landscape));
+@custom-variant duo {
+  @media (min-width: 48rem) and (max-width: 63.99rem) and (min-height: 30rem) and (max-height: 47.99rem) and (orientation: landscape) {
+    :root[data-os="ios"] & { @slot; }
+  }
+}
+/* 📌 2026-12-05 접은 아이폰 듀오(466×590 세로) — 운영자 "듀오 접었을 때도 우측 바에 아이콘이 있어야 해".
+   사이트는 폰 판 그대로, 상단 바 · 아래 독 대신 펼쳤을 때와 같은 오른쪽 세로 바. 폭 450~599(아이폰 가장 큰 폰 440 은 빠진다) · 세로 · 아이폰만.
+   rail = 세로 바가 있는 화면(fold + duofold), railr = 바가 오른쪽(duo + duofold). ⚠ JS 는 lib/foldMedia(DUOFOLD_MQ · isRailNow) — 같이 바꾼다 */
+@custom-variant duofold {
+  @media (min-width: 28.125rem) and (max-width: 37.49rem) and (min-height: 31.25rem) and (orientation: portrait) {
+    :root[data-os="ios"] & { @slot; }
+  }
+}
+@custom-variant rail {
+  @media (min-width: 48rem) and (max-width: 63.99rem) and (min-height: 30rem) and (max-height: 47.99rem) and (orientation: landscape) { @slot; }
+  @media (min-width: 28.125rem) and (max-width: 37.49rem) and (min-height: 31.25rem) and (orientation: portrait) {
+    :root[data-os="ios"] & { @slot; }
+  }
+}
+@custom-variant railr {
+  @media (min-width: 48rem) and (max-width: 63.99rem) and (min-height: 30rem) and (max-height: 47.99rem) and (orientation: landscape) {
+    :root[data-os="ios"] & { @slot; }
+  }
+  @media (min-width: 28.125rem) and (max-width: 37.49rem) and (min-height: 31.25rem) and (orientation: portrait) {
+    :root[data-os="ios"] & { @slot; }
+  }
+}
+
 :root {
   --background: #090909;
   --foreground: #ededed;
@@ -285,3 +338,49 @@ html[data-voyage="on"]:has(.lv-space) header, html[data-voyage="on"] .lv-space :
 @keyframes uxPop { 0% { transform: scale(0.4); } 60% { transform: scale(1.15); } 100% { transform: scale(1); } }
 .ux-pop { animation: uxPop .32s cubic-bezier(.3, 1.6, .5, 1) both; }
 @media (prefers-reduced-motion: reduce) { .ux-out, .ux-out-bg, .ux-out-down, .ux-in, .ux-fade, .ux-pop { animation: none; } }
+
+/* 📌 2026-12-05 펼친 폴더블 가로(fold 판 — 위 @custom-variant fold 와 같은 조건) ─────────────
+   ① 사이트 세로 바(ClientLayout #site-rail — 폰 아래 바를 세운 것): 폴드는 왼쪽, 듀오(아이폰)는 오른쪽. 바 자리만큼 사이트 전체를 민다.
+      바가 없는 화면(경매 방 · 인증)은 밀지 않는다(:has). ARCTIC 도 이 바(탭 자리는 ARCTIC 독 — ClientLayout arcticTabs).
+   ② LEVEL(.lv-page = .fold-pc) — PC 판을 통째로 0.8배(듀오 폭 860 이상 0.86배) 줄여 그린다: 카드 · 글자 비율이 PC 와 같다.
+      줄인 안쪽 폭(약 910)에 카드 칸 360 고정 + 오른쪽 나머지. 오른쪽 안 두 칸(랭킹 | 피드)은 한 줄로 쌓는다.
+      넓은 판(랭킹 · 안내) 탭 묶음 · 밑선은 카드 칸 + 틈(392)만큼 민다(--lv-shift). 창(인벤토리 등)은 판 밖이라 줄지 않는다 */
+@media (min-width: 48rem) and (max-width: 63.99rem) and (min-height: 30rem) and (max-height: 47.99rem) and (orientation: landscape) {
+  body:has(#site-rail) .site-wrap { padding-left: 56px; }
+  :root[data-os="ios"] body:has(#site-rail) .site-wrap { padding-left: 0; padding-right: 56px; }
+  /* .rail-bleed — 바 자리 여백까지 바탕(색 · 장식 그림)을 늘린다. 안쪽 자리는 그대로(늘린 만큼 안쪽 여백). 원래 옆 여백이 있으면 --rb-pad 로 알려 준다(대회 머리 px-6 = 24px).
+     운영자 "색깔이 다르잖아 오른쪽 왼쪽들이 · 배경색." — 바 자리 여백은 .site-wrap 바탕이라 회색 · 그림 바탕 화면에서 띠가 생겼다. ⚠ w-full 이라 음수 여백만으론 안 늘어난다 — 폭도 같이 */
+  body:has(#site-rail) .rail-bleed { width: calc(100% + 56px); margin-left: -56px; padding-left: calc(56px + var(--rb-pad, 0px)); }
+  body:has(#site-rail) .rail-bleed > .arc-storebar { width: calc(100% + 56px); margin-left: -56px; padding-left: 56px; }
+  :root[data-os="ios"] body:has(#site-rail) .rail-bleed { margin-left: 0; padding-left: var(--rb-pad, 0px); margin-right: -56px; padding-right: calc(56px + var(--rb-pad, 0px)); }
+  :root[data-os="ios"] body:has(#site-rail) .rail-bleed > .arc-storebar { margin-left: 0; padding-left: 0; margin-right: -56px; padding-right: 56px; }
+  /* 세로 바 칸이 바 키보다 많으면(짧은 화면 · 관리자 칸이 더 붙는 화면) 칸 키를 똑같이 줄여 다 넣는다 — 바 안 스크롤 · 잘림 없음. 자리가 남으면 44 그대로 */
+  /* 바 안 창(알림 · 프로필 · 효과음)은 body 로 빼서 그리므로 바 안의 a · button 은 모두 칸이다. 칸을 감싼 div(단추 속 div 제외)는 세로로 줄어들게 */
+  #site-rail :is(a, button), #site-rail > span.items-center { flex: 0 1 44px; min-height: 32px; padding-block: 0; }
+  #site-rail div:not(button div):not(:empty) { display: flex; flex-direction: column; min-height: 0; flex-shrink: 1; }
+
+  .lv-page { zoom: .8; }
+  /* ③ ARCTIC 장바구니 · 결제(.arc-cart-fold = .fold-pc) — 운영자 "장바구니 이게 맞냐"(태블릿 판 + 폰 결제 띠). PC 두 칸 판을 LEVEL 처럼 0.8배로, 아래 띠는 뺀다 */
+  .arc-cart-fold { zoom: .8; }
+  /* 카드 칸 폭 --lv-cardw — 카드가 화면 키에 들어가게 더 줄면(app/level/page.js fixTop) 칸도 같이 좁아진다 */
+  .lv-grid { grid-template-columns: var(--lv-cardw, 360px) minmax(0, 1fr); column-gap: 32px; --lv-shift: calc(-32px - var(--lv-cardw, 360px)); }
+  .lv-grid > * { grid-column: 1 / -1; }
+  .lv-grid > .lv-cardcol { grid-column: 1; }
+  .lv-grid > .lv-main { grid-column: 2; grid-template-columns: minmax(0, 1fr); }
+  .lv-grid > .lv-main > * { grid-column: 1 / -1; }
+}
+@media (min-width: 53.75rem) and (max-width: 63.99rem) and (min-height: 30rem) and (max-height: 47.99rem) and (orientation: landscape) {
+  .lv-page, .arc-cart-fold { zoom: .86; }
+}
+/* 📌 접은 아이폰 듀오(위 @custom-variant duofold) — 오른쪽 세로 바 자리만큼 사이트를 민다 */
+@media (min-width: 28.125rem) and (max-width: 37.49rem) and (min-height: 31.25rem) and (orientation: portrait) {
+  :root[data-os="ios"] body:has(#site-rail) .site-wrap { padding-right: 56px; }
+  /* 회색 바탕 화면(장바구니 · 결제 — 폰 판 #f2f2f2)은 바 뒤 칸까지 같은 바탕. 운영자 "색깔이 다르잖아 오른쪽 왼쪽들이 · 배경색." — 위 56px 여백이 .site-wrap 흰 바탕으로 남았다.
+     ⚠ 둘 다 w-full(폭 100% 고정)이라 음수 여백만으론 안 늘어난다(안쪽만 56 줄었다) — 폭을 100% + 56 으로 같이 준다.
+     .rail-bleed = 바탕만 바 자리까지 늘리고 안쪽 자리는 그대로(늘린 만큼 안쪽 여백). 맨 위 흰 경로 줄(.arc-storebar)도 같이 늘려 위 모서리가 회색으로 비지 않게 */
+  :root[data-os="ios"] body:has(#site-rail) .rail-bleed { width: calc(100% + 56px); margin-right: -56px; padding-right: calc(56px + var(--rb-pad, 0px)); }
+  :root[data-os="ios"] body:has(#site-rail) .rail-bleed > .arc-storebar { width: calc(100% + 56px); margin-right: -56px; padding-right: 56px; }
+  /* 세로 바 칸이 바 키보다 많으면(짧은 화면 · 관리자 칸이 더 붙는 화면) 칸 키를 똑같이 줄여 다 넣는다 — 바 안 스크롤 · 잘림 없음. 자리가 남으면 44 그대로 */
+  :root[data-os="ios"] #site-rail :is(a, button), :root[data-os="ios"] #site-rail > span.items-center { flex: 0 1 44px; min-height: 32px; padding-block: 0; }
+  :root[data-os="ios"] #site-rail div:not(button div):not(:empty) { display: flex; flex-direction: column; min-height: 0; flex-shrink: 1; }
+}

@@ -388,11 +388,11 @@ export default function CheckoutPage() {
   // 📌 2026-11-01 로딩 뼈대 — 다 불러온 결제 화면과 같은 틀(../skeletons/Checkout). 줄 수는 이미 읽은 장바구니 그대로
   if (status === "loading" || isLoading) {
     return (
-      <div className="w-full flex-1 bg-[#f2f2f2] lg:bg-white text-[#131313] min-h-screen">
+      <div className="rail-bleed w-full flex-1 bg-[#f2f2f2] lg:bg-white fold:bg-white text-[#131313] min-h-screen">
         <CheckoutSkeleton rows={cart.length || (shopReady ? (readShopRaw(CHECKOUT_KEY, shopUid) ? readShopList(CHECKOUT_KEY, shopUid) : readShopList(CART_KEY, shopUid)).length : 1)} />
         {/* 📌 2026-11-15 운영자 "모바일에서는 결제시 해당 부분(푸터) 안 보이게" — 결제 띠가 붙는 폭(lg 아래)에선 푸터를 빼고, 결제 띠 높이(≈140px)만큼만 아래 자리를 남긴다(본문 pb-12 + 104px = 마지막 카드가 띠 위 12px) */}
         <div className="hidden lg:block"><ArcticFooter /></div>
-        <div aria-hidden className="lg:hidden h-[calc(104px+env(safe-area-inset-bottom))]" />
+        <div aria-hidden className="lg:hidden fold:hidden h-[calc(104px+env(safe-area-inset-bottom))]" />
       </div>
     );
   }
@@ -578,9 +578,9 @@ export default function CheckoutPage() {
   );
 
   return (
-    <div className="w-full flex-1 bg-[#f2f2f2] lg:bg-white text-[#131313] min-h-screen">
+    <div className="rail-bleed w-full flex-1 bg-[#f2f2f2] lg:bg-white fold:bg-white text-[#131313] min-h-screen">
       <BuyFxStyle />
-      <section className="max-w-5xl mx-auto px-3 md:px-6 pt-6 md:pt-9 pb-12 lg:pb-24">
+      <section className="fold-pc arc-cart-fold max-w-5xl mx-auto px-3 md:px-6 pt-6 md:pt-9 pb-12 lg:pb-24">
         <div className="px-2 md:px-0">
           <BackLink href={from.href} label={from.label} className="mb-3" inline />
           <h1 className="text-[28px] md:text-[32px] leading-9 md:leading-10 font-black tracking-tighter mb-4 md:mb-6">결제</h1>
@@ -811,7 +811,7 @@ export default function CheckoutPage() {
       </section>
 
       {/* 폰 결제 띠 — 전체 동의 + 결제 단추가 늘 손 닿는 곳에. 실패 배너도 여기(단추 바로 위) */}
-      <div className="lg:hidden fixed inset-x-0 bottom-0 z-[90] bg-white text-[#131313] rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 pb-[calc(14px+env(safe-area-inset-bottom))]">
+      <div className="lg:hidden fold:hidden fixed inset-x-0 bottom-0 railr:right-[62px] z-[90] bg-white text-[#131313] rounded-t-[20px] shadow-[0_-1px_0_#ededed] px-3 pt-2.5 pb-[calc(14px+env(safe-area-inset-bottom))]">
         {fail && <FailBanner key={fail.key} msg={fail.msg} onClose={() => setFail(null)} />}
         {agreeBlock(true)}
         {payArea}
@@ -819,7 +819,7 @@ export default function CheckoutPage() {
 
       {/* 📌 2026-11-15 운영자 "모바일에서는 결제시 해당 부분(푸터) 안 보이게" — 결제 띠가 붙는 폭(lg 아래)에선 푸터를 빼고, 결제 띠 높이(≈140px)만큼만 아래 자리를 남긴다(본문 pb-12 + 104px = 마지막 카드가 띠 위 12px) */}
       <div className="hidden lg:block"><ArcticFooter /></div>
-      <div aria-hidden className="lg:hidden h-[calc(104px+env(safe-area-inset-bottom))]" />
+      <div aria-hidden className="lg:hidden fold:hidden h-[calc(104px+env(safe-area-inset-bottom))]" />
 
       {/* 결제 완료 — 상점으로 · 인벤토리 보기(그 자리 팝업) */}
       {done && <DoneModal snap={done} onShop={() => router.push("/arctic")} onInventory={() => setInvOpen(true)} />}

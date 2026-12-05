@@ -225,6 +225,12 @@ export default function ArcticShopBody({
   // 스토어 줄 — 모바일 검색 시트
   //  (알림·프로필은 전역 상단 바가 가져갔다 · 필터 시트는 ShopFilterBar 가 들고 있다)
   const [showMobileSearch, setShowMobileSearch] = useState(false);
+  // 📌 2026-12-05 접은 아이폰 듀오 — 사이트 세로 바의 ARCTIC 독 「검색」(ClientLayout arcticSearch)이 이 화면에선 그 자리 검색 판을 연다
+  useEffect(() => {
+    const open = () => setShowMobileSearch(true);
+    window.addEventListener("arctic:search", open);
+    return () => window.removeEventListener("arctic:search", open);
+  }, []);
   // 모바일 "카테고리 ▾" 칩 패널 — 바깥을 누르거나 Esc 면 닫힌다
   const [catOpen, setCatOpen] = useState(false);
   // 📌 2026-11-14 닫힐 때도 움직이게 — 꺼져도 잠깐(0.18s) 그려 두고 들어온 길로 걷힌다(../components/usePresence)
@@ -864,6 +870,8 @@ export default function ArcticShopBody({
   //    2026-11-15 md~xl 은 왼쪽 재화 칸이 없어 오른쪽에 지갑 아이콘이 하나 더(4개 = 168) — 좌우 같은 최소 폭이라 검색창은 그대로 가운데
   //    좌우가 같은 최소 폭이라 검색창이 정가운데에 남는다 (도구 모양을 바꾸면 이 값도 같이). 재화는 xl 부터(lg 에 두면 검색창이 너무 줄었다)
   const storeSide = isLoggedIn ? "min-w-[168px] xl:min-w-[188px]" : "";
+  // 📌 2026-12-05 접힌 줄은 1024 아래(태블릿 · 펼친 폴더블)에서 왼쪽 빈 칸을 비운다 — 같은 최소 폭이면 유형 탭이 「기…」에서 잘렸다
+  const dockSide = isLoggedIn ? "lg:min-w-[168px] xl:min-w-[188px]" : "";
   // 소지 — 보는 값이라 조용하게, 글자만. 2026-11-14 검색 줄 왼쪽 빈 칸으로(예전엔 오른쪽 아이콘 옆에 몰려 있었다)
   //    📌 폭 고정 — 자릿수가 늘어도 칸이 그대로다(메모: tabs-never-move). 1억 XP · 10만 빙옥까지 한 칸에 든다
   const balances = isLoggedIn ? (
@@ -936,7 +944,9 @@ export default function ArcticShopBody({
              📌 좌우 칸은 flex-1 basis-0 에 같은 최소 폭을 준다 → 검색창은 늘 정가운데.
                 2026-11-14 다듬기: 재화는 왼쪽 빈 칸으로(오른쪽은 인벤토리 · 찜 · 장바구니만), 검색창은 굵은 검정 테두리 대신 연회색 채운 칸(누르면 흰 바탕 + 먹 테) */}
         <div className="hidden md:flex max-w-7xl mx-auto px-6 h-[60px] items-center">
-          <div className={`flex-1 basis-0 ${storeSide} flex items-center`}>{balances}</div>
+          <div className={`flex-1 basis-0 ${storeSide} flex items-center`}>
+            {balances}
+          </div>
 
           <div className="relative basis-[560px] min-w-0">
             <div className="relative h-11 rounded-full bg-[#f2f2f2] overflow-hidden transition-[background-color,box-shadow] duration-200 hover:bg-[#ebebeb] focus-within:bg-white focus-within:shadow-[inset_0_0_0_1.5px_#131313]">
@@ -962,11 +972,11 @@ export default function ArcticShopBody({
 
           <div className={`flex-1 basis-0 ${storeSide} flex items-center justify-end`}>
             {isLoggedIn && (
+              /* 📌 2026-12-05 세로 바 화면(rail)은 찜 · 장바구니가 바의 ARCTIC 독에 있다(ClientLayout arcticTabs) — 지갑 · 인벤토리만 폰처럼 여기 */
               <div className="flex items-center gap-2 shrink-0">
                 {walletButton("xl:hidden")}
                 {invButton}
-                {wishLink}
-                {cartLink}
+                <span className="contents rail:hidden">{wishLink}{cartLink}</span>
               </div>
             )}
           </div>
@@ -1051,7 +1061,7 @@ export default function ArcticShopBody({
                   바깥 칸이 overflow-hidden 으로 잘라 줄이 전역 바 뒤에 숨지 않게 한다(숨으면 전역 바 블러가 그 글자를 비춘다).
                 숨어 있을 땐 inert(누를 수도 · 탭으로 갈 수도 없다) ── */}
       {!embedded && (
-        <div inert={!docked} className={`fixed left-0 right-0 top-14 md:top-[60px] z-[35] overflow-hidden ${docked ? "" : "pointer-events-none"}`}>
+        <div inert={!docked} className={`fixed left-0 right-0 top-14 md:top-[60px] rail:top-0 fold:left-14 railr:left-0 railr:right-14 z-[35] overflow-hidden ${docked ? "" : "pointer-events-none"}`}>
         <div
           className="bg-white/95 backdrop-blur-md border-b border-[#ededed] motion-reduce:!transition-none"
           style={{
@@ -1059,16 +1069,16 @@ export default function ArcticShopBody({
             transition: docked ? "transform .32s cubic-bezier(.22,1,.36,1)" : "transform .2s cubic-bezier(.4,0,1,1)",
           }}>
           <div className="hidden md:flex max-w-7xl mx-auto px-6 h-[50px] items-center">
-            <div aria-hidden className={`flex-1 basis-0 ${storeSide}`} />
+            <div aria-hidden className={`flex-1 basis-0 ${dockSide}`} />
             <div className="min-w-0 h-full overflow-x-auto overflow-y-hidden no-bar">
-              <nav className="w-max mx-auto flex items-center gap-7 h-full">{pcTabs}</nav>
+              <nav className="w-max mx-auto flex items-center gap-5 lg:gap-7 h-full">{pcTabs}</nav>
             </div>
-            <div className={`flex-1 basis-0 ${storeSide} flex items-center justify-end gap-2`}>
+            <div className={`flex-1 basis-0 ${dockSide} flex items-center justify-end gap-2`}>
               <button type="button" onClick={dockSearch} aria-label="검색"
                 className="flex items-center justify-center w-9 h-9 rounded-full text-[#5a5a5a] hover:text-[#131313] hover:bg-black/[0.05] transition-colors">
                 <svg className="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.search} /></svg>
               </button>
-              {isLoggedIn && <>{wishLink}{cartLink}</>}
+              {isLoggedIn && <span className="contents rail:hidden">{wishLink}{cartLink}</span>}
             </div>
           </div>
           <div className="md:hidden px-5 h-[52px] flex items-center gap-3">

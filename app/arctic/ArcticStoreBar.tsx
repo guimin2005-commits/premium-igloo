@@ -65,7 +65,7 @@ export default function ArcticStoreBar({ crumbs = [], active = "", cartCount, wi
   const path: Crumb[] = [home, ...crumbs];
 
   return (
-    <div className="w-full bg-white border-b border-[#ededed]">
+    <div className="arc-storebar w-full bg-white border-b border-[#ededed]">
       <style>{`
         @keyframes countPop { 0% { transform: scale(0.4); } 55% { transform: scale(1.3); } 100% { transform: scale(1); } }
         .count-pop { animation: countPop 0.38s cubic-bezier(0.16,1,0.3,1); }
@@ -82,7 +82,7 @@ export default function ArcticStoreBar({ crumbs = [], active = "", cartCount, wi
                 {c.href && !last ? (
                   <Link href={c.href} className="shrink-0 text-[#8a8a8a] hover:text-[#131313] transition-colors">{c.label}</Link>
                 ) : (
-                  <span className="min-w-0 truncate text-[#131313]" aria-current={last ? "page" : undefined}>{c.label}</span>
+                  <span className="min-w-0 leading-tight break-keep [overflow-wrap:anywhere] text-[#131313]" aria-current={last ? "page" : undefined}>{c.label}</span>
                 )}
               </Fragment>
             );
@@ -114,8 +114,8 @@ export default function ArcticStoreBar({ crumbs = [], active = "", cartCount, wi
           </div>
         )}
 
-        {/* 찜 · 장바구니 — 상점 메인과 같은 모양 (모바일은 하단바가 맡는다). 인벤토리와 붙여 세 아이콘 간격을 맞춘다 */}
-        <div className="hidden md:flex items-center gap-1 shrink-0 -ml-3">
+        {/* 찜 · 장바구니 — 상점 메인과 같은 모양 (모바일은 하단바, 세로 바 화면은 바의 ARCTIC 독이 맡는다). 인벤토리와 붙여 세 아이콘 간격을 맞춘다 */}
+        <div className="hidden md:flex rail:!hidden items-center gap-1 shrink-0 -ml-3">
           <Link href="/arctic/wish" aria-label={`찜한 상품 보기${wish ? ` (${wish})` : ""}`} onClick={guestLogin}
             className={`relative flex items-center justify-center w-9 h-9 rounded-full transition-colors ${active === "wish" ? "text-[#e91e3f]" : "text-[#5a5a5a] hover:text-[#131313] hover:bg-black/[0.05]"}`}>
             <svg className="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor">

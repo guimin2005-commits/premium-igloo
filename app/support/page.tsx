@@ -299,7 +299,7 @@ export default function SupportPage() {
                     {inq.status}
                   </span>
                   <span className="flex-1 min-w-0">
-                    <span className="block text-[14px] md:text-[15px] font-extrabold truncate group-hover:text-[#e91e3f] transition-colors">{inq.title}</span>
+                    <span className="block text-[14px] md:text-[15px] font-extrabold leading-snug break-keep [overflow-wrap:anywhere] group-hover:text-[#e91e3f] transition-colors">{inq.title}</span>
                     <span className="block mt-1 text-[11.5px] text-[#8a8a8a] truncate">
                       {inq.user}
                       {inq.mainType ? ` · ${inq.mainType}` : ""}

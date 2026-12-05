@@ -297,7 +297,7 @@ export default function RecruitPage() {
                       <span className={`text-[10.5px] font-black ${isEnded ? "text-[#8a8a8a]" : "text-[#e91e3f]"}`}>{isEnded ? "마감" : "모집 중"}</span>
                     </span>
                     <span className={`block text-[15px] font-extrabold leading-snug truncate transition-colors ${isEnded ? "text-[#5a5a5a]" : "group-hover:text-[#e91e3f]"}`}>{post.title}</span>
-                    {tasks && <span className="hidden md:block mt-1 text-[12px] text-[#8a8a8a] truncate">{tasks}</span>}
+                    {tasks && <span className="hidden lg:block mt-1 text-[12px] text-[#8a8a8a] truncate">{tasks}</span>}
                     {/* 기간 · 관리 (모바일) */}
                     <span className="md:hidden flex items-center gap-2 mt-1">
                       <span className="text-[11px] text-[#8a8a8a] tabular-nums">{period}</span>

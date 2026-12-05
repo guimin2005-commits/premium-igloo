@@ -395,7 +395,7 @@ export default function TournamentPage() {
       <EsportsStyles />
 
       {/* ── HERO ── */}
-      <section className="relative w-full pt-9 pb-0 md:pt-12 px-6 overflow-hidden">
+      <section className="rail-bleed [--rb-pad:24px] relative w-full pt-9 pb-0 md:pt-12 px-6 overflow-hidden">
         <div className="absolute inset-0 esp-mesh pointer-events-none" />
         <div className="absolute inset-0 esp-scan pointer-events-none opacity-40" />
         <div className="absolute top-[-160px] left-1/2 -translate-x-1/2 w-[720px] h-[320px] bg-[#00e07b]/[0.09] blur-[130px] rounded-full pointer-events-none" />
@@ -667,7 +667,7 @@ export default function TournamentPage() {
                 <div className="px-5 py-5">
                   <div className="flex items-center gap-2.5 mb-2">
                     <span className="w-3 h-3 shrink-0 border border-[#00e07b]/60" style={{ clipPath: "polygon(0 0,100% 0,100% 35%,35% 35%,35% 100%,0 100%)" }} />
-                    <span className="text-[10px] font-black esp-mono text-gray-500 uppercase truncate">{t.tournamentGame || "TOURNAMENT"}</span>
+                    <span className="min-w-0 text-[10px] font-black esp-mono text-gray-500 uppercase break-keep [overflow-wrap:anywhere]">{t.tournamentGame || "TOURNAMENT"}</span>
                     {isAdmin && t.hidden && <span className="shrink-0 text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-400/15 text-amber-300 border border-amber-400/30">숨김</span>}
                   </div>
                   <h3 className="text-xl font-black text-white leading-tight line-clamp-2 break-keep group-hover:text-[#00e07b] transition-colors">{t.title}</h3>

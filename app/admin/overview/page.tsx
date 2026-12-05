@@ -23,8 +23,8 @@ function Row({ it, right }: { it: Item; right?: React.ReactNode }) {
       <Link href={it.href} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 md:px-5 py-3 hover:bg-[#fafafa] outline-none focus-visible:bg-[#f7f7f7]">
         <span aria-hidden className="w-2 h-2 rounded-full shrink-0" style={{ background: KIND_DOT[it.kind] }} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[14px] font-black">{it.title}</span>
-          <span className="block text-[12px] font-bold text-[#8a8a8a] truncate">{it.sub}</span>
+          <span className="block text-[14px] font-black leading-snug break-keep [overflow-wrap:anywhere]">{it.title}</span>
+          <span className="block text-[12px] font-bold text-[#8a8a8a] break-keep [overflow-wrap:anywhere]">{it.sub}</span>
         </span>
         {right}
       </Link>
@@ -79,7 +79,7 @@ export default function AdminOverviewPage() {
     <div className="px-4 md:px-5 py-3.5 min-w-0">
       <p className="text-[12px] md:text-[13px] font-bold text-[#5a5a5a]">{label}</p>
       <p className="mt-1 text-[24px] md:text-[28px] font-black tabular-nums leading-tight">{value}</p>
-      {sub && <p className="mt-0.5 text-[12px] font-bold text-[#8a8a8a] truncate">{sub}</p>}
+      {sub && <p className="mt-0.5 text-[12px] font-bold text-[#8a8a8a] break-keep [overflow-wrap:anywhere]">{sub}</p>}
     </div>
   );
 

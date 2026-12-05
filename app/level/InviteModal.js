@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useSyncExternalStore } from "react";
+import { fitScale } from "@/lib/windowFit";
 import { useSession } from "next-auth/react";
 import ItemIcon from "../components/ItemIcon";
 import AvatarFrame from "../components/AvatarFrame";
@@ -614,7 +615,7 @@ function IvPreview({ r, onClose }) {
       style={{ background: "rgba(10,10,10,0.45)" }}
       onClick={(e) => { e.stopPropagation(); onClose(); }}
     >
-      <div role="dialog" aria-modal="true" aria-label={`${nameOf(r)} 미리보기`} onClick={(e) => e.stopPropagation()} className={`iv-pv${two ? " two" : ""}`}>
+      <div role="dialog" aria-modal="true" data-fit-pop aria-label={`${nameOf(r)} 미리보기`} onClick={(e) => e.stopPropagation()} className={`iv-pv${two ? " two" : ""}`}>
         {/* 머리 — 보상 칸 · (분류 칩 · 기간 꼬리표 / 이름) | 닫기. 말풍선 한 줄과 같은 표기 */}
         <div className="iv-pvh">
           <span className="iv-tic" style={{ "--rc": rarityOf(r.rarity).c }}><span className="iv-ico"><RewardIcon r={r} size={32} /></span></span>
@@ -819,7 +820,7 @@ export default function InviteModal({ open, onClose, pushToast, onClaimed, onCou
     const el = box.querySelector(".iv-card.ready");
     if (!el || box.scrollWidth <= box.clientWidth + 1) return;
     const b = box.getBoundingClientRect(), c = el.getBoundingClientRect();
-    if (c.left < b.left || c.right > b.right) box.scrollLeft = Math.max(0, box.scrollLeft + c.left - b.left - 8);
+    if (c.left < b.left || c.right > b.right) box.scrollLeft = Math.max(0, box.scrollLeft + (c.left - b.left) / fitScale(box) - 8);
   }, [open, narrow, data]);
 
   const copy = useCallback(async (code) => {
@@ -908,8 +909,8 @@ export default function InviteModal({ open, onClose, pushToast, onClaimed, onCou
     }
     const win = winRef.current;
     if (!win || !el) return;
-    const w = win.getBoundingClientRect(), a = el.getBoundingClientRect();
-    setTip({ tid, rect: { l: a.left - w.left, t: a.top - w.top, r: a.right - w.left, b: a.bottom - w.top } });
+    const w = win.getBoundingClientRect(), a = el.getBoundingClientRect(), k = fitScale(win); // 줄인 창(lib/windowFit)이면 창 안 px 로
+    setTip({ tid, rect: { l: (a.left - w.left) / k, t: (a.top - w.top) / k, r: (a.right - w.left) / k, b: (a.bottom - w.top) / k } });
     sfxTick();
   };
   const tipHandlers = (t) => ({

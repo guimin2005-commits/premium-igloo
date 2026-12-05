@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useSyncExternalStore } from "react";
+import { fitScale } from "@/lib/windowFit";
 import { useSession } from "next-auth/react";
 import ItemIcon from "../components/ItemIcon";
 import AvatarFrame from "../components/AvatarFrame";
@@ -710,7 +711,7 @@ function EpPreview({ r, onClose }) {
       style={{ background: "rgba(7,5,26,0.6)" }}
       onClick={(e) => { e.stopPropagation(); onClose(); }}
     >
-      <div role="dialog" aria-modal="true" aria-label={`${nameOf(r)} 미리보기`} onClick={(e) => e.stopPropagation()} className={`ep-pv${two ? " two" : ""}`}>
+      <div role="dialog" aria-modal="true" data-fit-pop aria-label={`${nameOf(r)} 미리보기`} onClick={(e) => e.stopPropagation()} className={`ep-pv${two ? " two" : ""}`}>
         <div className="ep-pvi">
           {/* 머리 — 보상 그림 · (분류 칩 · 기간 꼬리표 / 이름) | 닫기. 말풍선 한 줄과 같은 표기 */}
           <div className="ep-pvh">
@@ -924,8 +925,8 @@ export default function EventPassModal({ open, onClose, pushToast, onClaimed, on
     const win = winRef.current;
     if (!win || !el) return;
     clearTimeout(tipTimer.current);
-    const w = win.getBoundingClientRect(), a = el.getBoundingClientRect();
-    setTip({ tid, mode, rect: { l: a.left - w.left, t: a.top - w.top, r: a.right - w.left, b: a.bottom - w.top } });
+    const w = win.getBoundingClientRect(), a = el.getBoundingClientRect(), k = fitScale(win); // 줄인 창(lib/windowFit)이면 창 안 px 로
+    setTip({ tid, mode, rect: { l: (a.left - w.left) / k, t: (a.top - w.top) / k, r: (a.right - w.left) / k, b: (a.bottom - w.top) / k } });
   }, []);
   const leaveTip = useCallback(() => {
     clearTimeout(tipTimer.current);
@@ -1000,7 +1001,7 @@ export default function EventPassModal({ open, onClose, pushToast, onClaimed, on
       const row = list?.querySelector("[data-ep-focus]");
       if (!box || !row) return;
       const over = row.getBoundingClientRect().bottom + 74 - box.getBoundingClientRect().bottom;
-      if (over > 0) box.scrollTop += over;
+      if (over > 0) box.scrollTop += over / fitScale(box);
       return;
     }
     const box = trackRef.current;

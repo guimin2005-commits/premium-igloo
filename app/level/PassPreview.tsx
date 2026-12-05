@@ -97,6 +97,7 @@ export default function PassPreview({ r, user, me, onClose }: {
       <div
         role="dialog"
         aria-modal="true"
+        data-fit-pop
         aria-label={name}
         onClick={(e) => e.stopPropagation()}
         className={`relative w-full ${two ? "sm:max-w-[740px]" : "sm:max-w-[420px]"} max-h-[88dvh] sm:max-h-[92vh] overflow-hidden rounded-t-3xl sm:rounded-3xl flex flex-col`}
