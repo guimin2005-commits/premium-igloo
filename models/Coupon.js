@@ -18,6 +18,10 @@ const CouponSchema = new mongoose.Schema({
   rewardRoleId: { type: String, default: "" },      // 지급할 역할
   rewardRoleName: { type: String, default: "" },
   rewardXp: { type: Number, default: 0 },           // 지급할 XP
+  // 📌 2026-12-05 운영자 "쿠폰 기능에서 아이템 지급도" — 실사이트 Item 하나 · 기간(일, 0 = 영구). 관리자 수동 지급과 같은 Purchase(itemId "grant", 사유 「쿠폰 사용: 코드」)
+  rewardItemId: { type: String, default: "" },
+  rewardItemName: { type: String, default: "" },
+  rewardItemDays: { type: Number, default: 0 },
   requiredRoleId: { type: String, default: "" },    // 이 역할 보유자만 사용 가능
   requiredRoleName: { type: String, default: "" },
 

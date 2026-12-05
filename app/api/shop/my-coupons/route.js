@@ -11,6 +11,7 @@ import CodeGrant from "@/models/CodeGrant";
 import Payout from "@/models/Payout";
 import { denyIfMaintenance } from "@/lib/apiAuth";
 import { denyIfXpStopped } from "@/lib/xpStop";
+import { grantRewardAs } from "@/lib/rewardGrant";
 
 // 디스코드에서 역할 보유 여부 확인 (보상형 쿠폰의 사용 조건)
 async function hasRole(userId, roleId) {
@@ -137,6 +138,17 @@ export async function POST(request) {
 
       // 지급 예약에 실패하면 사용권을 되돌려 다시 입력할 수 있게 한다 (삼키면 사용 처리만 남고 보상은 사라진다)
       try {
+        // 📌 2026-12-05 아이템 보상 — 실패하기 쉬운 아이템부터(실사이트에 없음 · 결제 자물쇠) 주고 나서 역할 · XP 를 예약한다.
+        //    아이템이 실패하면 아무것도 주지 않은 채 사용권만 되돌린다(역할 · XP 를 먼저 주면 다시 입력할 때 두 번 받는다)
+        if (coupon.rewardItemId) {
+          await grantRewardAs(
+            { source: "code", itemId: "grant", note: `쿠폰 사용: ${coupon.code}` },
+            userId,
+            { kind: "item", itemId: coupon.rewardItemId, days: coupon.rewardItemDays || 0 },
+            `쿠폰 ${coupon.code}`,
+            session.user.name || ""
+          );
+        }
         if (coupon.rewardRoleId) {
           await CodeGrant.create({
             userId, userName: session.user.name || "",

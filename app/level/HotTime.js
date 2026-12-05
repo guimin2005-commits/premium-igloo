@@ -18,6 +18,7 @@ const HOT_CSS = `
 .hot-stripes { background-image: linear-gradient(45deg, rgba(255,255,255,0.08) 25%, transparent 25%, transparent 50%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.08) 75%, transparent 75%, transparent); background-size: 32px 32px; animation: hotStripes 1.4s linear infinite; }
 .hot-flame { transform-origin: 50% 92%; animation: hotFlame 1.1s ease-in-out infinite; }
 .hot-ember { animation: hotEmber 2.4s steps(10, end) infinite; opacity: 0; }
+.hot-still { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { .hot-stripes, .hot-flame { animation: none; } .hot-ember { animation: none; opacity: 1; } }
 `;
 
@@ -61,11 +62,28 @@ const Flame = ({ className = "", core = "#ffd43b" }) => (
 );
 
 // ── 카드 아래 핫타임 띠 — 기간 안일 때만(부르는 쪽이 hot.on 으로 거른다). 끝 시각이 지나면 다음 내 정보가 오기 전에도 스스로 빠진다
+// 📌 2026-12-05 예고 — 운영자 "기간이 예정되어 있거나 진행 중인 기간에는 그냥 배너 띄우도록". 띠는 live(지금 배수) · wait(기간 안 · 시간대 밖) · soon(기간 전)에 뜬다.
+//    wait · soon 은 빗금 · 불꽃이 멈추고, 오른쪽에 남은 시간 대신 다음 시작(「오늘 18:00 시작」 · 「12.07 월 18:00 시작」), 알약은 그 시간대 배수. 아래 줄은 일정 기간 진행
+export const hotShown = (h) => !!h && (h.on || h.state === "wait" || h.state === "soon");
+// 다음 시작 — 오늘 · 내일이면 그 말로, 그 뒤면 「12.07 월」. 요일은 좁은 칸(폰 · PC 1024~1279 카드 칸)에서 뺀다 — 띠 폭을 넘지 않게
+const hotStartParts = (next, now) => {
+  const k = new Date(next + 9 * 3600e3), hm = `${pad(k.getUTCHours())}:${pad(k.getUTCMinutes())}`;
+  const day = (t) => Math.floor((t + 9 * 3600e3) / 864e5), gap = day(next) - day(now);
+  return gap <= 0 ? { word: "오늘", wd: "", hm } : gap === 1 ? { word: "내일", wd: "", hm } : { word: `${k.getUTCMonth() + 1}.${pad(k.getUTCDate())}`, wd: WD_LABEL[k.getUTCDay()], hm };
+};
+const hotStartText = (next, now) => { const p = hotStartParts(next, now); return `${p.word}${p.wd ? ` ${p.wd}` : ""} ${p.hm} 시작`; };
+const HotStart = ({ next, now }) => {
+  const p = hotStartParts(next, now);
+  // 한 덩어리로 — 띠 오른쪽 칸이 flex 라 조각마다 앞 공백이 잘린다(「12.07월18:00」)
+  return <span>{p.word}{p.wd && <span className="hidden sm:inline lg:hidden xl:inline"> {p.wd}</span>} {p.hm} 시작</span>;
+};
 export function HotTimeStrip({ hot, onOpen, className = "" }) {
-  const now = useNow(!!hot?.on);
-  if (!hot?.on) return null;
+  const now = useNow(hotShown(hot));
+  if (!hotShown(hot)) return null;
+  const live = !!hot.on;
   const from = Number(hot.from) || 0;
   const until = Number(hot.until) || 0;
+  const next = Number(hot.next) || 0;
   if (until && now >= until) return null;
   const pct = from && until > from ? Math.min(100, Math.max(0, ((now - from) / (until - from)) * 100)) : 0;
   return (
@@ -75,18 +93,24 @@ export function HotTimeStrip({ hot, onOpen, className = "" }) {
       type="button"
       onClick={onOpen}
       aria-haspopup="dialog"
-      aria-label={`핫타임 ×${multText(hot.mult)} 진행도 보기`}
+      aria-label={live ? `핫타임 ×${multText(hot.mult)} 진행도 보기` : `핫타임 ${next ? hotStartText(next, now) : "예정"} 보기`}
       title={hot.name || "핫타임"}
       className={`group relative z-10 ${className} w-full items-center h-14 pl-4 pr-4 rounded-2xl bg-[#e91e3f] hover:bg-[#d81a3a] text-white overflow-hidden transition-[transform,background-color] hover:-translate-y-px outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40`}
     >
-      <span aria-hidden className="hot-stripes absolute inset-0 pointer-events-none"></span>
-      <Flame className="hot-flame relative shrink-0 w-[24px] h-[24px]" />
+      <span aria-hidden className={`hot-stripes${live ? "" : " hot-still"} absolute inset-0 pointer-events-none`}></span>
+      <Flame className={`hot-flame${live ? "" : " hot-still"} relative shrink-0 w-[24px] h-[24px]`} />
       <span className="relative ml-2.5 text-[15px] font-black tracking-[0.02em] whitespace-nowrap">HOT TIME</span>
       <span className="relative ml-2.5 shrink-0 inline-flex items-center h-[26px] px-2 rounded-lg bg-white text-[#e91e3f] text-[15px] font-black leading-[26px] tabular-nums">×{multText(hot.mult)}</span>
       <span className="relative ml-auto pl-3 flex items-baseline text-[13px] font-extrabold tabular-nums whitespace-nowrap">
-        {/* 「남은 시간」 글자 — 폭이 넉넉한 칸에서만(폰 · PC 1024~1279 좁은 카드 칸은 숫자만) */}
-        <span className="hidden sm:inline lg:hidden xl:inline mr-1.5 text-[11px] font-bold text-white/70">남은 시간</span>
-        {hotLeft(until - now)}
+        {live ? (
+          <>
+            {/* 「남은 시간」 글자 — 폭이 넉넉한 칸에서만(폰 · PC 1024~1279 좁은 카드 칸은 숫자만) */}
+            <span className="hidden sm:inline lg:hidden xl:inline mr-1.5 text-[11px] font-bold text-white/70">남은 시간</span>
+            {hotLeft(until - now)}
+          </>
+        ) : (
+          next ? <HotStart next={next} now={now} /> : ""
+        )}
       </span>
       <svg aria-hidden viewBox="0 0 24 24" className="relative ml-2 shrink-0 w-4 h-4 text-white/80 group-hover:text-white transition-colors" fill="none" stroke="currentColor" strokeWidth="2.4">
         <path d={ICON_PATHS.chevronRight} strokeLinecap="round" strokeLinejoin="round" />
@@ -135,7 +159,7 @@ export function HotTimeModal({ open, onClose, hot }) {
   // 📌 2026-11-14 닫힘 움직임 — 닫아도 0.22초 그대로 그려 두고(띠 값은 마지막 것을 쥔다) 판은 내려가며 흐려진다(폰 아래 시트는 아래로), 바탕막은 색 · 흐림만 걷힌 뒤 빠진다.
   //    Tab 은 창 안에서만, 닫으면 연 띠로 포커스가 돌아간다 — 가두기가 연 자리를 먼저 잡도록 닫기 단추 포커스보다 앞에 둔다
   const { shown, leaving } = usePresence(open, 220);
-  const heldHot = useHeld(hot?.on ? hot : null);
+  const heldHot = useHeld(hotShown(hot) ? hot : null);
   useFocusTrap(boxRef, open);
   // 열리면 닫기 단추에 포커스 · Esc 로 닫기
   useEffect(() => {
@@ -169,7 +193,12 @@ export function HotTimeModal({ open, onClose, hot }) {
   }, [open]);
   const now = useNow(open);
   if (!shown || !heldHot) return null;
-  const h = open && hot?.on ? hot : heldHot;
+  const h = open && hotShown(hot) ? hot : heldHot;
+  // 📌 2026-12-05 예고 — live 가 아니면(wait · soon) 남은 시간 대신 「시작까지」, 빗금 · 불꽃 멈춤, soon 이면 더 받은 XP 줄을 뺀다
+  const state = data?.state || (h.on ? "live" : h.state);
+  const live = state === "live";
+  const soon = state === "soon";
+  const next = Number(data?.next ?? h.next) || 0;
 
   const from = Number(data?.from ?? h.from) || 0;
   const until = Number(data?.until ?? h.until) || 0;
@@ -207,7 +236,7 @@ export function HotTimeModal({ open, onClose, hot }) {
 
         {/* ── 위 전체 = 핫타임 띠 판(바깥 띠의 결 — 빨강 · 흐르는 빗금 · 흰 알약). 큰 불꽃 · 큰 배수가 주인공 */}
         <div className="relative shrink-0 h-[222px] sm:h-[236px] px-[18px] sm:px-[22px] sm:pt-[18px] bg-[#e91e3f] text-white overflow-hidden">
-          <span aria-hidden className="hot-stripes absolute inset-0 pointer-events-none"></span>
+          <span aria-hidden className={`hot-stripes${live ? "" : " hot-still"} absolute inset-0 pointer-events-none`}></span>
           {/* 뒤 큰 불꽃 그림자 — 오른쪽 아래로 잘려 나간다 */}
           <span aria-hidden className="absolute -right-11 -bottom-11 sm:-right-[30px] sm:-bottom-[50px] opacity-10 pointer-events-none">
             <svg viewBox="0 0 24 24" className="w-[160px] h-[160px] sm:w-[210px] sm:h-[210px]"><path fill="#ffffff" d={FLAME_OUT} /></svg>
@@ -241,7 +270,7 @@ export function HotTimeModal({ open, onClose, hot }) {
           </div>
           {/* 큰 불꽃 · HOT TIME · ×배수 | 남은 시간 */}
           <div className="relative mt-[18px] sm:mt-[22px] flex items-center">
-            <Flame className="hot-flame shrink-0 w-[52px] h-[52px] sm:w-[68px] sm:h-[68px]" />
+            <Flame className={`hot-flame${live ? "" : " hot-still"} shrink-0 w-[52px] h-[52px] sm:w-[68px] sm:h-[68px]`} />
             <div className="ml-2.5 sm:ml-3.5">
               <p className="text-[11px] sm:text-[13px] font-black tracking-[0.22em] sm:tracking-[0.26em] leading-4 text-white/85">HOT TIME</p>
               <span className="mt-[5px] sm:mt-1.5 inline-block h-[46px] sm:h-[58px] px-[11px] sm:px-3.5 rounded-xl sm:rounded-[14px] bg-white text-[#e91e3f] text-[36px] sm:text-[46px] font-black leading-[46px] sm:leading-[58px] tracking-[-0.03em] tabular-nums">
@@ -249,14 +278,14 @@ export function HotTimeModal({ open, onClose, hot }) {
               </span>
             </div>
             <div className="ml-auto self-end pb-1 text-right">
-              <p className="text-[11px] font-bold leading-4 text-white/80">남은 시간</p>
-              <p className="mt-1 text-[18px] sm:text-[26px] font-black leading-[18px] sm:leading-[26px] tabular-nums whitespace-nowrap">{ended ? "종료" : hotLeft(until - now)}</p>
+              <p className="text-[11px] font-bold leading-4 text-white/80">{live || ended ? "남은 시간" : "시작까지"}</p>
+              <p className="mt-1 text-[18px] sm:text-[26px] font-black leading-[18px] sm:leading-[26px] tabular-nums whitespace-nowrap">{ended ? "종료" : hotLeft((live ? until : next || until) - now)}</p>
             </div>
           </div>
           {/* 기간 — 첫날 · 오늘이 며칠째 · 마지막 날, 아래 진행 막대(흰 바탕과 붙지 않게 띠 안쪽에) */}
           <div className="absolute left-[18px] right-[18px] sm:left-[22px] sm:right-[22px] bottom-7 flex justify-between text-[11px] font-extrabold leading-4 text-white/80 tabular-nums">
             <span>{from ? dayLabel(from) : ""}</span>
-            {days.length > 0 && <b className="font-black text-white">{dayNo} / {days.length}일</b>}
+            {days.length > 0 && dayNo > 0 && <b className="font-black text-white">{dayNo} / {days.length}일</b>}
             <span>{until ? dayLabel(until - 1) : ""}</span>
           </div>
           <span aria-hidden className="absolute left-[18px] right-[18px] sm:left-[22px] sm:right-[22px] bottom-3.5 h-1.5 rounded-full bg-black/20 overflow-hidden">
@@ -315,7 +344,8 @@ export function HotTimeModal({ open, onClose, hot }) {
                 })}
               </div>
 
-              {/* 내가 더 받은 XP — 큰 숫자 · 오늘 몫, 아래 채팅 | 음성 줄 */}
+              {/* 내가 더 받은 XP — 큰 숫자 · 오늘 몫, 아래 채팅 | 음성 줄(기간 전에는 셀 게 없어 뺀다) */}
+              {!soon && (<>
               <div className="mt-5 border-t border-[#ededed]"></div>
               <p className="pt-5 mb-3 text-[12px] font-black leading-[18px]">내가 더 받은 XP</p>
               <div className="flex items-baseline justify-between gap-3">
@@ -336,6 +366,7 @@ export function HotTimeModal({ open, onClose, hot }) {
                   </div>
                 ))}
               </div>
+              </>)}
             </>
           )}
         </div>

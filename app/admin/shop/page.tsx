@@ -9,6 +9,7 @@ import { POINT_RATE, pointToXp, xpToPoint } from "@/lib/pointRate";
 import Dropdown, { type DropdownOption } from "../../components/Dropdown";
 import ItemIcon, { ArtIcon } from "../../components/ItemIcon";
 import IconPicker from "../../components/IconPicker";
+import ItemPicker from "../ItemPicker";
 import { artOfSkin, artOfScene, artOfBar, artOfFrame, frameImageOf, cosmeticAutoOf, legacyFrameArtOf, cosmeticIconOf, cosmeticKeysOf } from "@/lib/cosmeticArt";
 import BackdropPicker from "../../components/BackdropPicker";
 import ProductCard from "../../arctic/ProductCard";
@@ -3010,9 +3011,9 @@ const BULK_COUNT_MAX = 500;
 type CouponBulk = { on: boolean; prefix: string; count: string; length: string };
 const EMPTY_BULK: CouponBulk = { on: false, prefix: "", count: "10", length: "8" };
 // 목록 줄 → 쿠폰 폼 (예전 '수정' 단추 안의 값 그대로 — 만료 일시는 KST 로 바꿔 넣는다. 서버도 KST 로 읽는다)
-const couponFormOf = (c: AnyRow) => ({ id: c._id, code: c.code, name: c.name || "", kind: c.kind || "discount", reward: c.reward || "", rewardRoleId: c.rewardRoleId || "", rewardRoleName: c.rewardRoleName || "", rewardXp: c.rewardXp ? String(c.rewardXp) : "", requiredRoleId: c.requiredRoleId || "", requiredRoleName: c.requiredRoleName || "", type: c.type, value: String(c.value), maxDiscount: c.maxDiscount ? String(c.maxDiscount) : "", payScope: c.payScope || "both", minTotal: c.minTotal ? String(c.minTotal) : "", maxUses: c.maxUses ? String(c.maxUses) : "", perUserLimit: String(c.perUserLimit ?? 1), active: c.active, expiresAt: toKstInput(c.expiresAt) });
+const couponFormOf = (c: AnyRow) => ({ id: c._id, code: c.code, name: c.name || "", kind: c.kind || "discount", reward: c.reward || "", rewardRoleId: c.rewardRoleId || "", rewardRoleName: c.rewardRoleName || "", rewardXp: c.rewardXp ? String(c.rewardXp) : "", rewardItemId: c.rewardItemId || "", rewardItemName: c.rewardItemName || "", rewardItemDays: c.rewardItemDays ? String(c.rewardItemDays) : "", requiredRoleId: c.requiredRoleId || "", requiredRoleName: c.requiredRoleName || "", type: c.type, value: String(c.value), maxDiscount: c.maxDiscount ? String(c.maxDiscount) : "", payScope: c.payScope || "both", minTotal: c.minTotal ? String(c.minTotal) : "", maxUses: c.maxUses ? String(c.maxUses) : "", perUserLimit: String(c.perUserLimit ?? 1), active: c.active, expiresAt: toKstInput(c.expiresAt) });
 // 새 쿠폰 폼(빈 값) — 「고친 채 넘어가나」 견줄 바탕이기도 하다
-const EMPTY_COUPON = { id: "", code: "", name: "", kind: "discount", reward: "", rewardRoleId: "", rewardRoleName: "", rewardXp: "", requiredRoleId: "", requiredRoleName: "", type: "percent", value: "", maxDiscount: "", payScope: "both", minTotal: "", maxUses: "", perUserLimit: "1", active: true, expiresAt: "" };
+const EMPTY_COUPON = { id: "", code: "", name: "", kind: "discount", reward: "", rewardRoleId: "", rewardRoleName: "", rewardXp: "", rewardItemId: "", rewardItemName: "", rewardItemDays: "", requiredRoleId: "", requiredRoleName: "", type: "percent", value: "", maxDiscount: "", payScope: "both", minTotal: "", maxUses: "", perUserLimit: "1", active: true, expiresAt: "" };
 
 // 📌 구매 내역 기간 — 오늘 · 7일 · 30일 · 전체 · 직접(날짜 두 칸). 시작 시각은 고를 때 정한다(화면을 그릴 때마다 지금 시각을 읽지 않게)
 const ORDER_PERIODS = [{ v: "today", l: "오늘" }, { v: "7d", l: "7일" }, { v: "30d", l: "30일" }, { v: "all", l: "전체" }, { v: "custom", l: "직접" }];
@@ -5746,7 +5747,7 @@ export default function AdminShopPage() {
       render: (c) => (
         <span className="font-bold">
           {c.kind === "reward"
-            ? [c.rewardRoleName && `역할 ${c.rewardRoleName}`, c.rewardXp > 0 && `${c.rewardXp.toLocaleString()} XP`].filter(Boolean).join(" · ") || "지급 없음"
+            ? [c.rewardRoleName && `역할 ${c.rewardRoleName}`, c.rewardXp > 0 && `${c.rewardXp.toLocaleString()} XP`, c.rewardItemId && `${c.rewardItemName || "아이템"} ${c.rewardItemDays > 0 ? `${c.rewardItemDays}일` : "영구"}`].filter(Boolean).join(" · ") || "지급 없음"
             : <>
                 {c.type === "percent" ? `${c.value}% 할인` : `${c.value.toLocaleString()} XP 할인`}
                 {c.type === "percent" && c.maxDiscount > 0 && ` (최대 ${c.maxDiscount.toLocaleString()})`}
@@ -5844,7 +5845,7 @@ export default function AdminShopPage() {
   // ── 쿠폰 종류 카드 — 설명을 함께 읽어야 고를 수 있어 알약 대신 카드로 둔다 ──
   const COUPON_KINDS = [
     { v: "discount", l: "할인형", d: "ARCTIC 결제 시 금액 할인" },
-    { v: "reward", l: "보상형", d: "입력 즉시 역할·XP 지급" },
+    { v: "reward", l: "보상형", d: "입력 즉시 역할, XP, 아이템 지급" },
   ];
 
   // disabled — 실사이트 읽기 전용(아이템 · 상품 · 배너)
@@ -7181,7 +7182,7 @@ export default function AdminShopPage() {
                 {couponForm.kind === "reward" ? (
                   /* ── 보상형 설정 ── */
                   <PaneSection title="보상" {...foldOf(!!couponForm.id, "shop:coupon:reward", true)}
-                    summary={[couponForm.rewardRoleId ? couponForm.rewardRoleName || guildRoles.find((r) => r.id === couponForm.rewardRoleId)?.name || "역할" : "", Number(couponForm.rewardXp) > 0 ? `${Number(couponForm.rewardXp).toLocaleString()} XP` : ""].filter(Boolean).join(" · ") || "없음"}>
+                    summary={[couponForm.rewardRoleId ? couponForm.rewardRoleName || guildRoles.find((r) => r.id === couponForm.rewardRoleId)?.name || "역할" : "", Number(couponForm.rewardXp) > 0 ? `${Number(couponForm.rewardXp).toLocaleString()} XP` : "", couponForm.rewardItemId ? `${couponForm.rewardItemName || "아이템"} ${Number(couponForm.rewardItemDays) > 0 ? `${Number(couponForm.rewardItemDays)}일` : "영구"}` : ""].filter(Boolean).join(" · ") || "없음"}>
                     <Field label="안내 문구" hint="유저가 쿠폰을 쓴 직후 보게 될 문구">
                       <input type="text" value={couponForm.reward || ""} onChange={(e) => setCouponForm({ ...couponForm, reward: e.target.value })}
                         placeholder="예: 시즌 참가 보상이 지급되었습니다" className={inputClass} />
@@ -7193,9 +7194,21 @@ export default function AdminShopPage() {
                           onChange={(v) => setCouponForm({ ...couponForm, rewardRoleId: v, rewardRoleName: guildRoles.find((r) => r.id === v)?.name || "" })}
                           options={[{ value: "", label: "지급 안 함" }, ...guildRoles.map((r) => ({ value: r.id, label: r.name, color: r.color }))]} />
                       </Field>
-                      <Field label="지급할 XP" hint="역할·XP 중 하나는 지정해야 합니다">
+                      <Field label="지급할 XP" hint="역할, XP, 아이템 중 하나는 지정해야 합니다">
                         <input type="number" min={0} value={couponForm.rewardXp || ""} onChange={(e) => setCouponForm({ ...couponForm, rewardXp: e.target.value })}
                           placeholder="0" className={inputClass} />
+                      </Field>
+                    </Two>
+                    {/* 📌 2026-12-05 아이템 보상 — 실사이트에 반영된 아이템만(초안 아이템은 지급할 수 없다). 기간 0 = 영구, 이미 가진 기간제는 끝에 이어 붙는다 */}
+                    {/*    아이템 칸은 한 줄 전체 — 반쪽 폭이면 이름 뒤 분류 글자가 잘린다 */}
+                    <Field label="지급할 아이템">
+                      <ItemPicker items={regItems.filter((x) => x._draft !== "new")} value={couponForm.rewardItemId || ""} emptyLabel="지급 안 함" placeholder="지급 안 함"
+                        onChange={(id, it) => setCouponForm({ ...couponForm, rewardItemId: id, rewardItemName: it?.name || "" })} />
+                    </Field>
+                    <Two>
+                      <Field label="아이템 기간(일)" hint="비우거나 0 이면 영구">
+                        <input type="number" min={0} max={3650} value={couponForm.rewardItemDays || ""} disabled={!couponForm.rewardItemId}
+                          onChange={(e) => setCouponForm({ ...couponForm, rewardItemDays: e.target.value })} placeholder="영구" className={inputClass} />
                       </Field>
                     </Two>
                     <Field label="사용 조건 역할" hint="지정하면 해당 역할 보유자만 사용할 수 있습니다">

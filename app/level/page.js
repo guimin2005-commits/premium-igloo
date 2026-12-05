@@ -48,7 +48,7 @@ import GoedamModal from "./GoedamModal";
 import InviteModal from "./InviteModal";
 import GoedamGroupModal from "./GoedamGroupModal";
 import EventHub from "./EventTabs";
-import { HotTimeStrip, HotTimeModal } from "./HotTime";
+import { HotTimeStrip, HotTimeModal, hotShown } from "./HotTime";
 import { ACHIEVEMENTS_ON } from "@/lib/achievements";
 import { EXPLORE_ON, PETS_ON } from "@/lib/wip";
 import { nickOf } from "@/lib/nick";
@@ -5222,7 +5222,7 @@ export default function LevelPage() {
       </EventHub>
 
       {/* 핫타임 진행도 — 카드 아래 핫타임 띠로 연다 */}
-      <HotTimeModal open={hotOpen && !!me?.hotTime?.on} onClose={closeHot} hot={me?.hotTime} />
+      <HotTimeModal open={hotOpen && hotShown(me?.hotTime)} onClose={closeHot} hot={me?.hotTime} />
 
       {promo && <PromoOverlay from={promo.from} to={promo.to} onClose={closePromo} />}
 
@@ -5557,7 +5557,7 @@ export default function LevelPage() {
                            진행 중인 이벤트가 없으면 빠진다. 빨간 숫자 = 이벤트마다 숫자의 합(글자 줄 높이 = 높이 22 — 반 픽셀 쏠림 없게)
                            📌 2026-10-25 PC 는 오른쪽 「현황」 탭 줄 아래로 옮겼다(eventBtn) — 여기는 폰만 */}
                     {/* 📌 2026-10-25 핫타임 띠 — 카드 바로 아래(PC 카드 폭 · 폰 전체 폭, 폰은 이벤트 단추 위). 기간 안일 때만, 누르면 진행도 창(./HotTime.js) */}
-                    {!guest && me?.hotTime?.on && <HotTimeStrip hot={me.hotTime} onOpen={openHot} className="mt-3 flex" />}
+                    {!guest && hotShown(me?.hotTime) && <HotTimeStrip hot={me.hotTime} onOpen={openHot} className="mt-3 flex" />}
                     {evItems.length > 0 && eventBtn("mt-3 flex lg:hidden")}
                     </div>
 

@@ -7,6 +7,8 @@ import { denyIfNotAdmin } from "@/lib/apiAuth";
 import { authOptions } from "@/lib/authOptions";
 import { couponDiscount, couponError } from "@/lib/shopPricing";
 import Coupon from "@/models/Coupon";
+import Item from "@/models/Item";
+import { MAX_REWARD_DAYS } from "@/lib/seasonPass";
 import mongoose from "mongoose";
 import { randomInt } from "crypto";
 
@@ -69,9 +71,19 @@ export async function POST(request) {
       if (b.type !== "flat" && value > 100) {
         return NextResponse.json({ success: false, message: "할인율은 100%를 넘을 수 없습니다." }, { status: 400 });
       }
-    } else if (!b.rewardRoleId?.trim() && rewardXp <= 0) {
-      return NextResponse.json({ success: false, message: "지급할 역할이나 XP 중 하나는 지정해야 합니다." }, { status: 400 });
+    } else if (!b.rewardRoleId?.trim() && rewardXp <= 0 && !String(b.rewardItemId || "").trim()) {
+      return NextResponse.json({ success: false, message: "지급할 역할 · XP · 아이템 중 하나는 지정해야 합니다." }, { status: 400 });
     }
+    // 📌 2026-12-05 아이템 보상 — 지급은 늘 실사이트 Item(lib/rewardGrant grantRewardAs)이라, 초안에만 있는 아이템은 저장부터 막는다
+    let rewardItem = null;
+    const rewardItemId = kind === "reward" ? String(b.rewardItemId || "").trim() : "";
+    if (rewardItemId) {
+      rewardItem = mongoose.isValidObjectId(rewardItemId) ? await Item.findById(rewardItemId, { name: 1, type: 1 }).lean() : null;
+      if (!rewardItem) {
+        return NextResponse.json({ success: false, message: "실사이트에 없는 아이템입니다. 반영된 아이템만 고를 수 있습니다." }, { status: 400 });
+      }
+    }
+    const rewardItemDays = rewardItem && rewardItem.type !== "physical" ? Math.min(MAX_REWARD_DAYS, Math.max(0, Math.floor(Number(b.rewardItemDays) || 0))) : 0;
 
     // 만료 일시 — 관리자 폼은 datetime-local 값(시간대 없는 KST 벽시계 "YYYY-MM-DDTHH:mm")을 보낸다.
     //    서버(UTC)가 그대로 읽으면 9시간 늦게 만료되므로 +09:00 으로 읽는다. 초가 없으면 그 1분이 끝날 때까지(59초 — 상품 할인 종료와 같다).
@@ -99,6 +111,9 @@ export async function POST(request) {
       rewardRoleId: kind === "reward" ? (b.rewardRoleId || "").trim() : "",
       rewardRoleName: kind === "reward" ? (b.rewardRoleName || "").trim() : "",
       rewardXp: kind === "reward" ? rewardXp : 0,
+      rewardItemId: rewardItem ? String(rewardItem._id) : "",
+      rewardItemName: rewardItem ? rewardItem.name || "" : "",
+      rewardItemDays,
       requiredRoleId: kind === "reward" ? (b.requiredRoleId || "").trim() : "",
       requiredRoleName: kind === "reward" ? (b.requiredRoleName || "").trim() : "",
 
