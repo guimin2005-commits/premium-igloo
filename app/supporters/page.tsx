@@ -12,6 +12,7 @@ import {
   type ActivityDetail, type EvalRow, type MeData, type ScheduleData, type SanctionItem,
 } from "./ActivityViews";
 import { openLogin } from "../components/LoginPrompt";
+import EvalReceipt from "./EvalReceipt";
 
 // 📌 서포터즈 전용 — 홈 · 활동 · 평가 · 공지 · 신고 · 제재 여섯 탭(2026-11-07 리뉴얼 — 상자 없이 글자 크기와 여백으로만 나눈다).
 //    입장은 세션 플래그(isSupporter)로 먼저 가르고, 서버(/api/supporters/*)가 다시 막는다.
@@ -533,62 +534,47 @@ export default function SupportersPage() {
           </Reveal>
         )}
 
-        {/* ══ 평가 — 최근 달은 크게, 이전 달은 줄로 ══ */}
+        {/* ══ 평가 — 📌 2026-12-05 영수증 결(EvalReceipt): 최근 달은 머리부터 전부, 지난 달은 한 줄씩 → 펼치면 그 달 영수증 ══ */}
         {tab === "evals" && (
           <Reveal>
             {!latest ? (
               <Empty />
             ) : (
               <>
-                <p className="text-[20px] font-black tracking-[-0.02em] text-[#131313]">{monthNum(latest.month)}월</p>
-                <div className={`sp-eval mt-3 ${latest.status === "paid" ? "" : "opacity-60"}`}>
-                  {[
-                    { l: "등급", v: latest.grade || "—", c: BLUE },
-                    { l: "XP", v: (latest.xp || 0) > 0 ? `+${(latest.xp || 0).toLocaleString()}` : "—" },
-                    { l: "빙옥", v: (latest.point || 0) > 0 ? `+${(latest.point || 0).toLocaleString()}` : "—" },
-                  ].map((c) => (
-                    <div key={c.l} className="min-w-0">
-                      <p className="text-[13px] md:text-[12px] font-extrabold text-[#8a8a8a]">{c.l}</p>
-                      <p className="mt-1.5 text-[26px] md:text-[44px] font-black tracking-[-0.03em] leading-none tabular-nums whitespace-nowrap" style={{ color: c.c || "#131313" }}>{c.v}</p>
-                    </div>
-                  ))}
-                </div>
-                {latest.note && <p className="mt-[18px] max-w-[760px] text-[15px] font-semibold text-[#5a5a5a] leading-[1.7] whitespace-pre-wrap break-keep [overflow-wrap:anywhere]">{latest.note}</p>}
-                <p className="mt-2 text-[13px] md:text-[12px] font-extrabold tabular-nums" style={{ color: latest.status === "paid" ? BLUE : "#8a8a8a" }}>
-                  {latest.status === "paid" ? `${shortDate(latest.paidAt)} 지급 완료` : "평가 중"}
-                </p>
+                <EvalReceipt e={latest} />
 
                 {older.length > 0 && (
-                  <div className="mt-10">
+                  <div className="mx-auto w-full mt-12 md:mt-14" style={{ maxWidth: 480 }}>
+                    <p className="mb-1 text-[12px] font-black text-[#a3a3a3]">지난 평가</p>
                     {older.map((e) => {
                       const open = openEval === e.month;
-                      const hasNote = !!e.note;
                       return (
                         <div key={e.month}>
                           <button
                             type="button"
-                            disabled={!hasNote}
-                            aria-expanded={hasNote ? open : undefined}
+                            aria-expanded={open}
                             onClick={() => toggleEval(e.month)}
-                            className="relative w-full flex flex-wrap md:flex-nowrap items-center gap-x-3 gap-y-0.5 py-3 pr-5 text-left tabular-nums outline-none disabled:cursor-default"
+                            className={`w-full flex items-baseline gap-2 py-[9px] text-left tabular-nums outline-none ${e.status === "paid" ? "" : "opacity-60"}`}
                           >
-                            <b className="w-11 shrink-0 text-[15px] font-black text-[#131313]">{monthNum(e.month)}월</b>
-                            <strong className="w-[22px] shrink-0 text-[15px] font-black" style={{ color: BLUE }}>{e.grade || "—"}</strong>
-                            {(e.xp || 0) > 0 && <span className="text-[14px] font-extrabold text-[#131313] whitespace-nowrap">+{(e.xp || 0).toLocaleString()} XP</span>}
-                            {(e.point || 0) > 0 && <span className="text-[14px] font-extrabold text-[#5a5a5a] whitespace-nowrap">+{(e.point || 0).toLocaleString()} 빙옥</span>}
-                            <em className="basis-full md:basis-auto ml-14 md:ml-auto not-italic text-[12px] font-extrabold text-[#a3a3a3]">{evalLine(e)}</em>
-                            {hasNote && (
-                              <ArrowRight className={`absolute right-0 top-3.5 w-4 h-4 text-[#a3a3a3] transition-transform ${open ? "rotate-90" : ""}`} />
-                            )}
+                            <b className="shrink-0 text-[15px] font-black text-[#131313]">{monthNum(e.month)}월</b>
+                            <b className="shrink-0 text-[15px] font-black" style={{ color: BLUE }}>{e.grade || "—"}</b>
+                            {/* 폰은 줄이 좁아 날짜를 빼고(펼친 영수증 도장에 있다) PC 만 */}
+                            <span className="hidden md:inline shrink-0 text-[13px] font-semibold text-[#8a8a8a]">{evalLine(e)}</span>
+                            <span aria-hidden className="flex-1" style={{ borderBottom: "1.5px dotted #cfcfcf", transform: "translateY(-4px)", minWidth: 12 }} />
+                            <span className="shrink-0 text-[15px] font-black text-[#131313] whitespace-nowrap">
+                              {(e.xp || 0) > 0 ? `+${(e.xp || 0).toLocaleString()} XP` : "0 XP"}
+                              <span className="ml-1.5 font-extrabold text-[#5a5a5a]">{(e.point || 0) > 0 ? `+${(e.point || 0).toLocaleString()}` : "0"} 빙옥</span>
+                            </span>
+                            <ArrowRight className={`shrink-0 self-center w-4 h-4 text-[#a3a3a3] transition-transform ${open ? "rotate-90" : ""}`} />
                           </button>
                           {/* 📌 2026-11-14 펼침은 높이가 늘며 열린다(sp-fold — grid-template-rows 0fr → 1fr, ActivityViews SP_CSS) */}
-                          {hasNote && (
-                            <div className={`sp-fold${open ? " on" : ""}`} aria-hidden={!open}>
-                              <div>
-                                <p className="pb-4 pl-14 max-w-[760px] text-[14px] font-semibold text-[#5a5a5a] leading-[1.7] whitespace-pre-wrap break-keep [overflow-wrap:anywhere]">{e.note}</p>
+                          <div className={`sp-fold${open ? " on" : ""}`} aria-hidden={!open}>
+                            <div>
+                              <div className="pt-1 pb-8">
+                                <EvalReceipt e={e} compact open={open} />
                               </div>
                             </div>
-                          )}
+                          </div>
                         </div>
                       );
                     })}

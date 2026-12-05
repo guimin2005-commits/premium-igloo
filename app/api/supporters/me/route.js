@@ -8,9 +8,11 @@ import { isSupporterViewer } from "@/lib/adminViewServer";
 import { monthKeyKST, prevMonthKey, shiftMonthKey, getActivity, getActivityDaily, getSupporterSettings } from "@/lib/supporters";
 import SupporterEval from "@/models/SupporterEval";
 import UserXp from "@/models/UserXp";
+import { sheetOf } from "@/lib/supporterScore";
 
 // ── [조회] 내 서포터즈 현황 — 이번 달·지난 달 활동, 시즌 누적 음성, 내 평가 내역 ──
-//    평가는 본인 것만 내려간다. draft 도 내려가되 화면은 "평가 중"으로만 보여 준다.
+//    평가는 본인 것만 내려간다. draft 도 내려가되 화면은 흐리게 「평가 중」 도장으로 보여 준다.
+//    📌 2026-12-05 운영자 "점수도 보여 줘" — 평가마다 점수 내역(sheet, lib/supporterScore.js sheetOf)을 함께 내려 영수증 꼴로 보인다
 export async function GET() {
   try {
     const session = await getServerSession(authOptions);
@@ -54,6 +56,7 @@ export async function GET() {
         note: e.note || "",
         status: e.status === "paid" ? "paid" : "draft",
         paidAt: e.paidAt || null,
+        sheet: sheetOf(e),
       })),
     });
   } catch (e) {

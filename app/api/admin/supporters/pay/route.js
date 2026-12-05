@@ -5,6 +5,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { denyIfNotAdmin } from "@/lib/apiAuth";
 import { isMonthKey } from "@/lib/supporters";
 import { addPoints } from "@/lib/points";
+import { sendSupporterEvalNotice } from "@/lib/adminNotice";
 import SupporterEval from "@/models/SupporterEval";
 import Payout from "@/models/Payout";
 
@@ -74,8 +75,14 @@ export async function POST(request) {
       return NextResponse.json({ success: false, error: "지급 중 오류가 발생했습니다. 다시 시도해 주세요." }, { status: 500 });
     }
 
+    // 📌 2026-12-05 본인에게 DM 한 통 + 알림함 한 줄(운영자 "갠디 알람 보내고"). 지급이 끝난 뒤라 실패해도 되돌리지 않는다
+    const { dmSent } = await sendSupporterEvalNotice({
+      userId, name: ev.userName || userId, month, grade: ev.grade, total: ev.scores?.total, xp, point,
+    });
+
     return NextResponse.json({
       success: true,
+      dmSent,
       eval: { userId, month, grade: ev.grade || "", xp, point, note: ev.note || "", status: "paid", paidAt: now },
     });
   } catch (e) {

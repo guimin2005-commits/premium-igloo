@@ -765,7 +765,7 @@ export default function AdminSupportersPage() {
       setPayTarget(null);
       // paidAt 은 서버가 찍는다 — 다시 받아서 잠금과 날짜를 맞춘다
       fetchRows(month, true);
-      notify(`${name} · ${month} 보상을 지급했습니다.`);
+      notify(d.dmSent ? `${name} · ${month} 보상을 지급했습니다. 본인에게 DM 을 보냈습니다.` : `${name} · ${month} 보상을 지급했습니다. DM 은 보내지 못해 알림함에만 남겼습니다.`);
     } else {
       notify(d?.message || d?.error || "지급에 실패했습니다.", true);
     }
@@ -2146,7 +2146,7 @@ export default function AdminSupportersPage() {
                   maxLength={ADJUST_NOTE_MAX}
                   disabled={sel.locked || sel.busy}
                   onChange={(ev) => setEdit(selRow.userId, { adjustNote: ev.target.value.replace(/\n/g, " ") })}
-                  placeholder="사유"
+                  placeholder="사유 (본인에게 보임)"
                   className={`${inputClass} !min-h-9 !py-1.5 mt-2 block w-full resize-none overflow-hidden leading-5 break-words`}
                 />
               </ScoreLine>
@@ -2336,7 +2336,7 @@ export default function AdminSupportersPage() {
                 <span className="text-[#3f9e93] font-black">{payEval.point.toLocaleString()}</span>
               </div>
               {/* 표 아래 따로 있던 봇 지급 안내는 지급하는 이 자리로 옮겼다 */}
-              <p className="pt-2 text-[12px] text-[#5a5a5a]">지급 후에는 수정할 수 없습니다. XP 는 봇이 1분 안에 지급합니다.</p>
+              <p className="pt-2 text-[12px] text-[#5a5a5a]">지급 후에는 수정할 수 없습니다. XP 는 봇이 1분 안에 지급합니다. 본인에게 디스코드 DM 과 알림함으로 알립니다.</p>
             </div>
           ) : null
         }
