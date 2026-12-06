@@ -320,6 +320,17 @@ html[data-voyage="on"]:has(.lv-space) header, html[data-voyage="on"] .lv-space :
 :is(body:has(.lv-space), html.lv-space-pre body) .hdr-pop .text-\[\#2f6fa3\] { color: #7db4df; }
 :is(body:has(.lv-space), html.lv-space-pre body) .hdr-pop .text-\[\#c2189b\] { color: #ff6fdc; }
 :is(body:has(.lv-space), html.lv-space-pre body) .hdr-pop .text-\[\#d01634\] { color: #ff5c77; }
+/* 📌 2026-12-06 카테고리 판(애플 상단 메뉴 결 · ClientLayout gnb-sheet)도 우주 톤(운영자 "항해 들어갔을 때 고려") —
+   판이 열리면 바와 판이 한 장의 짙은 남색으로 이어지고, 뒤 흐림은 밝은 안개 대신 어둡게. 글자는 어두운 화면 판과 같은 값 */
+:is(body:has(.lv-space), html.lv-space-pre body) header.gnb-hd-on,
+:is(body:has(.lv-space), html.lv-space-pre body) .gnb-sheet { background-color: #0c0a1c; border-color: transparent; }
+:is(body:has(.lv-space), html.lv-space-pre body) .gnb-dim { background-color: rgba(3, 2, 10, 0.55); }
+:is(body:has(.lv-space), html.lv-space-pre body) .gnb-sheet .text-\[\#8a8a8a\] { color: rgba(255, 255, 255, 0.45); }
+:is(body:has(.lv-space), html.lv-space-pre body) .gnb-sheet .text-\[\#2a2a2a\] { color: #e8e8ed; }
+:is(body:has(.lv-space), html.lv-space-pre body) .gnb-sheet .text-\[\#3a3a3a\] { color: rgba(255, 255, 255, 0.7); }
+:is(body:has(.lv-space), html.lv-space-pre body) .gnb-sheet :is(.text-\[\#2a2a2a\], .text-\[\#3a3a3a\]):is(:hover, :focus-visible) { color: #ffffff; }
+/* 항해에 들어가면(머리 줄이 위로 빠질 때) 판 · 흐림도 같이 걷는다 */
+html:is([data-voyage="go"], [data-voyage="on"]):has(.lv-space) :is(.gnb-sheet, .gnb-dim) { visibility: hidden; opacity: 0; pointer-events: none; }
 
 /* 📌 2026-11-14 관리 값 칸 바뀜 점(app/admin/ui.tsx HintLabel) — 톡 튀어나온다. 움직임 줄이기를 켠 사람은 그대로 */
 @keyframes adminPop { from { transform: scale(0); } }

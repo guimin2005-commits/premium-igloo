@@ -1061,7 +1061,7 @@ export default function ArcticShopBody({
                   바깥 칸이 overflow-hidden 으로 잘라 줄이 전역 바 뒤에 숨지 않게 한다(숨으면 전역 바 블러가 그 글자를 비춘다).
                 숨어 있을 땐 inert(누를 수도 · 탭으로 갈 수도 없다) ── */}
       {!embedded && (
-        <div inert={!docked} className={`fixed left-0 right-0 top-14 md:top-[60px] rail:top-0 rail:left-14 railr:left-0 railr:right-14 z-[35] overflow-hidden ${docked ? "" : "pointer-events-none"}`}>
+        <div inert={!docked} className={`fixed left-0 right-0 top-14 md:top-12 rail:top-0 rail:left-14 railr:left-0 railr:right-14 z-[35] overflow-hidden ${docked ? "" : "pointer-events-none"}`}>
         <div
           className="bg-white/95 backdrop-blur-md border-b border-[#ededed] motion-reduce:!transition-none"
           style={{

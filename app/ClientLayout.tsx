@@ -42,7 +42,13 @@ const CHROME_CSS = `
 .mm-out{animation:mmSlideOut .26s cubic-bezier(0.4,0,1,1) forwards}
 @keyframes railPop{from{opacity:0;transform:translateX(var(--rp-x,-8px))}}
 .rail-pop{animation:railPop .18s cubic-bezier(.2,.8,.2,1) both}
-@media (prefers-reduced-motion:reduce){.hdr-drop,.mm-bg-in,.mm-bg-out,.mm-in,.mm-out,.rail-pop{animation:none}}
+.gnb-sheet{clip-path:inset(0 0 100% 0);visibility:hidden;transition:clip-path .34s cubic-bezier(.4,0,.6,1),visibility 0s linear .34s}
+.gnb-sheet.on{clip-path:inset(0 0 -1px 0);visibility:visible;transition:clip-path .38s cubic-bezier(.4,0,.6,1),visibility 0s}
+@keyframes gnbIt{from{opacity:0;transform:translateY(-8px)}}
+.gnb-sheet.on .gnb-it{animation:gnbIt .32s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 22ms + 70ms)}
+.gnb-dim{opacity:0;visibility:hidden;transition:opacity .3s ease,visibility 0s linear .3s}
+.gnb-dim.on{opacity:1;visibility:visible;transition:opacity .3s ease,visibility 0s}
+@media (prefers-reduced-motion:reduce){.hdr-drop,.mm-bg-in,.mm-bg-out,.mm-in,.mm-out,.rail-pop,.gnb-sheet.on .gnb-it{animation:none}.gnb-sheet,.gnb-sheet.on,.gnb-dim,.gnb-dim.on{transition:none}}
 `;
 // 메뉴 줄 아이콘 — 모바일 서랍 · 펼친 폴더블 「전체 메뉴」 판이 같이 쓴다
 const NAV_ICON: Record<string, string> = {
@@ -309,16 +315,12 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  // 📌 내리면 상단 바가 한 줄로 접힌다.
-  //    접히는 지점과 펴지는 지점을 벌려 둔다 — 한 점으로 두면 경계에서 두 줄↔한 줄이 떨리며 깜빡인다.
-  const [scrolledRaw, setScrolled] = useState(false);
-  useEffect(() => {
-    const onScroll = () => setScrolled((was) => (was ? window.scrollY > 24 : window.scrollY > 96));
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
-  
+  // 📌 2026-12-06 운영자 "상단 바 좀 줄이자" · "애플처럼 가자" — 바는 늘 얇은 한 줄(폰 56 · 768 이상 48), 내려도 크기가 안 바뀐다(예전 72 → 60 접힘은 없앰).
+  //    카테고리에 마우스를 올리면 바 아래로 전체 폭 판이 내려오고(gnb-sheet) 뒤 화면은 흐려진다
+  const gnbTimer = useRef<number | null>(null);
+  const gnbHold = useCallback(() => { if (gnbTimer.current) { window.clearTimeout(gnbTimer.current); gnbTimer.current = null; } }, []);
+  const gnbLeave = useCallback(() => { gnbHold(); gnbTimer.current = window.setTimeout(() => setGnbOpen(false), 140); }, [gnbHold]);
+
   // 📌 쿠폰함은 페이지(/profile/coupons)다 — 예전 모달 · 여는 이벤트(igloo:open-coupons)는 없앴다
 
   const [guestContent, setGuestContent] = useState("");
@@ -463,8 +465,8 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
   const isAdminWhite = (pathname === "/admin" || (!!pathname?.startsWith("/admin/") && !pathname.startsWith("/admin/room"))) || pathname === "/write";
   // 📌 경매는 '방' 만 흰 바탕이다 — 목록(/auction)은 검은 초대장 티켓 그대로 둔다
   const isWhitePage = isShopPage || pathname === "/" || isAdminWhite || /^\/auction\/[^/]+$/.test(pathname || "") || WHITE_ROOTS.some((r) => pathname === r || !!pathname?.startsWith(r + "/"));
-  // 알약 변형은 없앴다 — 내리면 로고 줄과 카테고리 줄이 한 줄로 접힌다
-  const scrolled = scrolledRaw;
+  // 📌 2026-12-06 바는 늘 얇은 한 줄 — 예전 「내린 뒤」 크기(작은 로고 · 도구)를 늘 쓴다
+  const scrolled = true;
   // ARCTIC 에서 넘어온 내 정보(와 그 하위) — 스토어 독을 그대로 두므로 전역 독은 숨긴다
   //    (ARCTIC 들어온 곳 · "레벨에서 왔다" 표시를 적고 지우는 일은 경로와 쿼리를 같은 렌더에서 읽는 RouteBody 가 맡는다)
   const isArcticProfile = (pathname === "/profile" || !!pathname?.startsWith("/profile/")) && searchParams.get("from") === "arctic";
@@ -549,8 +551,8 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
     }),
   }));
 
-  // 로고 줄·도구 줄의 높이 — 내리면 한 줄로 접히므로 둘이 늘 같아야 한다
-  const barH = scrolled ? "h-14 md:h-[60px]" : "h-16 md:h-[72px]";
+  // 로고 줄·도구 줄의 높이 — 📌 2026-12-06 늘 같은 높이(폰 56 · 768 이상 48). 바 밑에 붙는 줄들(ARCTIC 접힌 줄 · LEVEL 폰 섹션 줄 · 글쓰기 도구 줄 · 관리 왼쪽 메뉴)도 이 값에 맞춘다
+  const barH = "h-14 md:h-12";
 
   // 📌 점검 모드 — 관리자 외에는 점검 화면 표시
   const [isMaintenance, setIsMaintenance] = useState(false);
@@ -1023,38 +1025,45 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
                 문서 높이가 76px 줄고, 그만큼 스크롤 위치가 당겨져 다시 펴지는 일이 반복돼 카테고리가 위아래로 튄다. */}
       {/* 📌 2026-12-05 펼친 폴더블 가로(fold) — 세로 바가 있는 화면은 상단 바를 통째로 뺀다(키 540 안팎에서 72px 가 아깝다).
              로고 줄은 없고, 알림 · 프로필 · 효과음은 세로 바 아래 칸으로(renderTools), 카테고리는 바의 「전체 메뉴」로 */}
-      {!isAuctionRoom && <div aria-hidden className={`h-16 md:h-[72px] flex-shrink-0 ${railOn ? "rail:hidden" : ""}`} />}
+      {!isAuctionRoom && <div aria-hidden className={`h-14 md:h-12 flex-shrink-0 ${railOn ? "rail:hidden" : ""}`} />}
+      {/* 📌 2026-12-06 카테고리 판이 열리면 뒤 화면을 흐리게 덮는다(애플 상단 메뉴처럼). 마우스가 여기로 오면 닫힌다 */}
+      {!isAuctionRoom && (
+        <div aria-hidden onMouseEnter={() => { gnbHold(); setGnbOpen(false); }}
+          className={`gnb-dim hidden md:block fixed inset-0 z-[39] backdrop-blur-[18px] ${isLightPage ? "bg-[#e8e8ed]/40" : "bg-black/45"} ${gnbOpen ? "on" : ""} ${railOn ? "rail:hidden" : ""}`} />
+      )}
       <div className={`fixed top-0 left-0 right-0 z-40 ${isAuctionRoom ? "hidden" : ""} ${railOn ? "rail:hidden" : ""}`}>
-      <header className={`w-full border-b backdrop-blur-md transition-colors duration-300 ${
-        isWhitePage ? "border-[#ededed] bg-white/95"
-          : isLightPage ? "border-black/[0.08] bg-[#f4f3f2]/95"
-          : "border-white/10 bg-[#090909]/90"
+      <header className={`w-full border-b transition-colors duration-300 ${gnbOpen ? "gnb-hd-on" : ""} ${
+        gnbOpen
+          ? (isWhitePage ? "border-transparent bg-white" : isLightPage ? "border-transparent bg-[#f4f3f2]" : "border-transparent bg-[#090909]")
+          : (isWhitePage ? "border-[#ededed] bg-white/95 backdrop-blur-md"
+            : isLightPage ? "border-black/[0.08] bg-[#f4f3f2]/95 backdrop-blur-md"
+            : "border-white/10 bg-[#090909]/90 backdrop-blur-md")
       }`}>
         {/* 관리자 화면은 본문이 화면 끝까지라 상단 바도 넓게 — 로고가 좌측 메뉴와 같은 줄에 선다 */}
-        <div className={`${isAdminSurface ? "max-w-none" : "max-w-7xl"} mx-auto px-5 md:px-6 flex items-center gap-4 md:gap-6 relative transition-[height] duration-200 ease-out ${barH}`}>
+        <div className={`${isAdminSurface ? "max-w-none" : "max-w-7xl"} mx-auto px-5 md:px-6 flex items-center gap-4 md:gap-6 relative ${barH}`}>
           {/* 📌 2026-12-05 펼친 폴더블 가로(fold) — 가운데 정렬로는 「고급 이글루 | SYSTEM : LEVEL」과 카테고리가 겹친다(816 폭).
                  왼쪽 묶음을 가장 긴 구역명 폭(320)으로 고정하고 카테고리를 바로 뒤에 — 페이지마다 카테고리 자리는 같다 */}
           <div className="flex items-center gap-3 md:gap-4 h-full z-10 min-w-0 flex-1 md:basis-0 fold:flex-none fold:w-[320px]">
             {isVerifyPage ? (
-              <span className={`shrink-0 font-black tracking-[0.04em] leading-none cursor-default select-none transition-[font-size] duration-200 ease-out ${scrolled ? "text-[18px] md:text-[20px]" : "text-[19px] md:text-[22px]"} ${isLightPage ? "text-[#131313]" : "text-white"}`}>고급 이글루</span>
+              <span className={`shrink-0 font-black tracking-[0.04em] leading-none cursor-default select-none text-[18px] md:text-[17px] ${isLightPage ? "text-[#131313]" : "text-white"}`}>고급 이글루</span>
             ) : (
               /* 📌 브랜드는 어느 화면에서나 "고급 이글루" 하나. 지금 있는 곳(SYSTEM : LEVEL · ARCTIC)은
                      아래 카테고리 줄이 알려 준다 — 화면마다 로고가 달라지면 같은 사이트로 안 읽힌다. */
               <>
                 {/* 📌 로고는 모든 화면에서 같은 크기 · 같은 굵기 — 경매 · 대회 · 명예의 전당(다크)만 작고 자간 넓은 옛 모양이라 달라 보였다. 색만 바탕을 따른다 */}
-                <Link href="/" className={`shrink-0 font-black tracking-[0.04em] leading-none transition-[color,font-size] duration-200 ease-out ${scrolled ? "text-[18px] md:text-[20px]" : "text-[19px] md:text-[22px]"} ${isLightPage ? "text-[#131313] hover:text-[#e91e3f]" : "text-white hover:text-[#ff5c77]"}`}>고급 이글루</Link>
+                <Link href="/" className={`shrink-0 font-black tracking-[0.04em] leading-none transition-colors text-[18px] md:text-[17px] ${isLightPage ? "text-[#131313] hover:text-[#e91e3f]" : "text-white hover:text-[#ff5c77]"}`}>고급 이글루</Link>
                 {section && (
                   <>
                     <span className={`hidden md:block shrink-0 w-px h-4 ${isLightPage ? "bg-[#d4d4d4]" : "bg-white/20"}`} />
                     {section.parent && (
                       <>
-                        <Link href={section.parent.href} className={`hidden lg:inline fold:hidden shrink-0 font-black tracking-[0.14em] leading-none whitespace-nowrap transition-colors ${scrolled ? "text-[14px] md:text-[15px]" : "text-[15px] md:text-[17px]"} ${isLightPage ? "text-[#a3a3a3] hover:text-[#131313]" : "text-white/40 hover:text-white"}`}>
+                        <Link href={section.parent.href} className={`hidden lg:inline fold:hidden shrink-0 font-black tracking-[0.14em] leading-none whitespace-nowrap transition-colors text-[13px] ${isLightPage ? "text-[#a3a3a3] hover:text-[#131313]" : "text-white/40 hover:text-white"}`}>
                           {section.parent.name}
                         </Link>
                         <span aria-hidden className={`hidden lg:inline fold:hidden shrink-0 font-black leading-none ${isLightPage ? "text-[#c4c4c4]" : "text-white/25"}`}>›</span>
                       </>
                     )}
-                    <Link href={section.href} className={`hidden md:inline shrink-0 font-black tracking-[0.14em] leading-none whitespace-nowrap transition-colors ${scrolled ? "text-[14px] md:text-[15px]" : "text-[15px] md:text-[17px]"} ${isLightPage ? "text-[#131313] hover:text-[#e91e3f]" : "text-white hover:text-[#ff5c77]"}`}>
+                    <Link href={section.href} className={`hidden md:inline shrink-0 font-black tracking-[0.14em] leading-none whitespace-nowrap transition-colors text-[13px] ${isLightPage ? "text-[#131313] hover:text-[#e91e3f]" : "text-white hover:text-[#ff5c77]"}`}>
                       {section.name}
                     </Link>
                   </>
@@ -1070,53 +1079,32 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
           {!isVerifyPage && (status !== "authenticated" || isVerified) && (
             /* 📌 2026-12-05 펼친 폴더블 가로(fold) — 세로 바가 있는 화면에서는 이 줄을 빼고 바의 「전체 메뉴」 판이 맡는다.
                    바가 없는 화면(경매 방 · ARCTIC · 인증)은 이 줄이 유일한 길이라 남긴다 */
-            <div data-gnb onMouseLeave={() => setGnbOpen(false)} className={`order-2 relative fold:static group/gnb hidden md:flex items-center shrink-0 h-full ${!isAuctionRoom && !isShopPage && !isArcticProfile ? "fold:hidden" : ""}`}>
-              {/* 큰 분류만 이 줄에 세우고, 세부는 아래 패널 한 장이 전부 맡는다.
+            <div data-gnb onMouseEnter={gnbHold} onMouseLeave={gnbLeave} className={`order-2 relative fold:static hidden md:flex items-center shrink-0 h-full ${!isAuctionRoom && !isShopPage && !isArcticProfile ? "fold:hidden" : ""}`}>
+              {/* 큰 분류만 이 줄에 세우고, 세부는 바 아래 전체 폭 판(gnb-sheet)이 맡는다.
                      모바일은 펼치지 않고 햄버거 메뉴가 같은 일을 한다. ── */}
-              <nav className="flex items-center gap-6 md:gap-10 h-full min-w-0 overflow-x-auto md:overflow-visible no-bar md:justify-center">
+              <nav className="flex items-center gap-6 md:gap-9 h-full min-w-0 overflow-x-auto md:overflow-visible no-bar md:justify-center">
                 {categoryGroups.map((group) => {
                   const on = group.items.some((it) => pathname === it.path || !!pathname?.startsWith(it.path + "/"));
+                  const open = gnbOpen && gnbGroup === group.name;
                   return (
-                    <div key={group.name} className="shrink-0 h-full" onMouseEnter={() => setGnbGroup(group.name)} onFocus={() => setGnbGroup(group.name)}>
-                      {/* 📌 큰 분류는 페이지로 가지 않는다 — 누르면(터치 포함) 포커스가 잡혀 아래 세부 패널만 열린다(group-focus-within) */}
-                      <button type="button" aria-haspopup="true" aria-expanded={gnbOpen && gnbGroup === group.name}
-                        onClick={() => { setGnbOpen((o) => !(o && gnbGroup === group.name)); setGnbGroup(group.name); }}
-                        className={`relative h-full flex items-center font-extrabold transition-colors outline-none ${scrolled ? "text-[14px]" : "text-[14px] md:text-[15px]"} ${
-                          on ? (isLightPage ? "text-[#131313]" : "text-white")
+                    <div key={group.name} className="shrink-0 h-full" onMouseEnter={() => { gnbHold(); setGnbGroup(group.name); setGnbOpen(true); }}>
+                      {/* 📌 큰 분류는 페이지로 가지 않는다 — 마우스는 올리면 열리고, 터치는 누르면 열고 닫는다 */}
+                      <button type="button" aria-haspopup="true" aria-expanded={open}
+                        onClick={() => {
+                          const hover = window.matchMedia?.("(hover: hover)").matches;
+                          setGnbOpen((o) => (hover ? true : !(o && gnbGroup === group.name)));
+                          setGnbGroup(group.name);
+                        }}
+                        className={`relative h-full flex items-center text-[13px] font-semibold tracking-[-0.01em] transition-colors outline-none focus-visible:underline ${
+                          on || open ? (isLightPage ? "text-[#131313]" : "text-white")
                              : (isLightPage ? "text-[#5a5a5a] hover:text-[#131313]" : "text-gray-400 hover:text-white")
                         }`}>
                         {group.name}
-                        {on && <span className="absolute left-0 right-0 -bottom-px h-[2px] bg-[#e91e3f]" />}
                       </button>
                     </div>
                   );
                 })}
               </nav>
-
-              {/* ── 세부 카테고리 패널 — 올린 큰 분류의 세부만 가로 한 줄로.
-                     패널 자리 · 폭은 분류와 상관없이 같다(바 아래에 매달린 한 장) — 분류마다 상자가 따로 튀어나오지 않게.
-                     위쪽 모서리는 각지고 아래만 둥글다. ── */}
-              {(() => {
-                const g = categoryGroups.find((x) => x.name === gnbGroup) || categoryGroups[0];
-                return (
-                  <div className="absolute left-1/2 -translate-x-1/2 top-full z-50 opacity-0 invisible group-hover/gnb:opacity-100 group-hover/gnb:visible group-focus-within/gnb:opacity-100 group-focus-within/gnb:visible transition-opacity duration-150"
-                       style={{ width: "min(92vw, 900px)", ...(gnbOpen ? { opacity: 1, visibility: "visible" as const } : {}) }}>
-                    <div className={`rounded-b-2xl border-x border-b backdrop-blur-2xl ${isLightPage ? "border-[#ededed] bg-white/97 shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" : "border-white/[0.08] bg-[#0c0c0c]/97 shadow-[0_28px_56px_-28px_rgba(0,0,0,0.7)]"}`}>
-                      <div className="flex items-center justify-center flex-wrap gap-x-10 gap-y-2 px-9 py-5">
-                        {g?.items.map((it) => {
-                          const cur = pathname === it.path || !!pathname?.startsWith(it.path + "/");
-                          return (
-                            <Link key={it.path} href={it.path}
-                              className={`py-1 text-[15px] font-semibold tracking-tight whitespace-nowrap transition-colors ${
-                                cur ? "text-[#e91e3f]" : isLightPage ? "text-[#5a5a5a] hover:text-[#131313]" : "text-gray-400 hover:text-white"
-                              }`}>{it.name}</Link>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
 
               {/* 📌 SYSTEM : LEVEL · ARCTIC 은 카테고리 줄에 세우지 않는다 —
                      홈 가운데(브랜드와 소식 사이)에서 크게 안내하고, 줄에서는 '콘텐츠' 묶음 안으로 간다. */}
@@ -1125,6 +1113,51 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
         </div>
 
       </header>
+
+      {/* ── 📌 2026-12-06 카테고리 판(애플 상단 메뉴 결) — 바와 같은 바탕으로 이어져 전체 폭으로 내려온다.
+             왼쪽 첫 칸 = 올린 분류의 세부를 크게, 오른쪽 칸들 = 다른 두 분류를 작게(한 판에서 다 갈 수 있게).
+             판 키는 분류와 상관없이 같다(가장 긴 「콘텐츠」 다섯 줄 기준) — 분류를 옮겨 다녀도 판이 들썩이지 않는다.
+             글자는 왼쪽 로고 선에 맞춘다. 지금 있는 곳만 빨강 ── */}
+      {!isVerifyPage && (status !== "authenticated" || isVerified) && (() => {
+        const g = categoryGroups.find((x) => x.name === gnbGroup) || categoryGroups[0];
+        const rest = categoryGroups.filter((x) => x.name !== g.name);
+        const curOf = (p: string) => pathname === p || !!pathname?.startsWith(p + "/");
+        let i = 0;
+        return (
+          <div data-gnb onMouseEnter={gnbHold} onMouseLeave={gnbLeave} inert={!gnbOpen}
+            className={`gnb-sheet ${gnbOpen ? "on" : ""} hidden md:block absolute left-0 right-0 top-full ${!isAuctionRoom && !isShopPage && !isArcticProfile ? "fold:hidden" : ""} ${
+              isWhitePage ? "bg-white" : isLightPage ? "bg-[#f4f3f2]" : "bg-[#090909]"}`}>
+            <div key={g.name} className={`${isAdminSurface ? "max-w-none" : "max-w-7xl"} mx-auto px-5 md:px-6 pt-9 pb-14 flex items-start gap-x-16 lg:gap-x-20`}>
+              <div className="min-w-[240px] min-h-[236px]">
+                <p className={`gnb-it text-[12px] font-semibold mb-3.5 ${isLightPage ? "text-[#8a8a8a]" : "text-white/45"}`} style={{ "--i": i++ } as CSSProperties}>{g.name}</p>
+                <ul className="flex flex-col gap-1.5">
+                  {g.items.map((it) => (
+                    <li key={it.path} className="gnb-it" style={{ "--i": i++ } as CSSProperties}>
+                      <Link href={it.path} onClick={() => setGnbOpen(false)}
+                        className={`inline-block text-[24px] leading-[34px] font-bold tracking-[-0.015em] whitespace-nowrap transition-colors outline-none focus-visible:underline ${
+                          curOf(it.path) ? "text-[#e91e3f]" : isLightPage ? "text-[#2a2a2a] hover:text-[#e91e3f]" : "text-[#e8e8ed] hover:text-white"}`}>{it.name}</Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              {rest.map((x) => (
+                <div key={x.name} className="min-w-[120px]">
+                  <p className={`gnb-it text-[12px] font-semibold mb-3.5 ${isLightPage ? "text-[#8a8a8a]" : "text-white/45"}`} style={{ "--i": i++ } as CSSProperties}>{x.name}</p>
+                  <ul className="flex flex-col gap-2">
+                    {x.items.map((it) => (
+                      <li key={it.path} className="gnb-it" style={{ "--i": i++ } as CSSProperties}>
+                        <Link href={it.path} onClick={() => setGnbOpen(false)}
+                          className={`inline-block text-[13px] leading-[20px] font-semibold whitespace-nowrap transition-colors outline-none focus-visible:underline ${
+                            curOf(it.path) ? "text-[#e91e3f]" : isLightPage ? "text-[#3a3a3a] hover:text-[#131313]" : "text-white/70 hover:text-white"}`}>{it.name}</Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
       </div>
 
       {/* pb-24 — 떠 있는 알약 독(12px 여백 + 약 58px 높이)에 콘텐츠 끝이 가리지 않게 */}

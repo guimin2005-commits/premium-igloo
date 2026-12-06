@@ -208,7 +208,7 @@ export default function RichEditor({
       {/* 📌 도구 줄 — 사이트 머리(접힌 높이 56 · 60px) 바로 아래에 붙는다. 펼침 줄(글자 크기 · 기호 · 링크)도 같이 붙어 내려온다 */}
       {/* 폰 — [작성 · 미리보기] 는 도구 줄 위 따로 한 줄(도구 줄 안에 두면 도구가 두세 개만 보인다). 이 줄은 따라 내려오지 않는다 */}
       {viewToggle && <div className="md:hidden flex justify-end px-3 pt-2.5 pb-1">{viewToggle}</div>}
-      <div className="sticky top-14 md:top-[60px] z-20 bg-white border-b border-[#ededed]">
+      <div className="sticky top-14 md:top-12 z-20 bg-white border-b border-[#ededed]">
         <div className="flex items-center px-2 py-1.5">
           {/* 폰은 옆으로 민다 — 오른쪽 끝을 흐리게 해서 더 있다는 걸 보인다 */}
           <div className="min-w-0 flex-1 flex items-center overflow-x-auto no-bar max-md:pr-6 max-md:[mask-image:linear-gradient(90deg,#000_86%,transparent)]">

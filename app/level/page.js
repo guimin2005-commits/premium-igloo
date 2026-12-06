@@ -5588,7 +5588,7 @@ export default function LevelPage() {
                 {/* 오른쪽 — 퀘스트는 위 한 줄 전체(내용이 잘리지 않게), 목록 둘은 아래에 반씩 */}
                 <div className="lv-main contents lg:grid lg:grid-cols-2 lg:gap-x-10 lg:gap-y-14 lg:col-span-8 lg:col-start-5 lg:items-start min-w-0">
                     {/* 모바일 — 아래로 길게 늘어놓지 않고 아이콘으로 골라 하나씩 본다(랭킹 · 안내는 넓은 판 — 카드가 빠지고 그 자리에) */}
-                    <nav ref={mNavRef} aria-label="대시보드 섹션" className={`lg:hidden sticky top-14 md:top-[60px] duofold:top-0 z-30 -mx-5 px-5 md:-mx-8 md:px-8 border-b border-[#ededed] transition-colors ${mNavStuck ? "bg-white" : "bg-transparent"}`}>
+                    <nav ref={mNavRef} aria-label="대시보드 섹션" className={`lg:hidden sticky top-14 md:top-12 duofold:top-0 z-30 -mx-5 px-5 md:-mx-8 md:px-8 border-b border-[#ededed] transition-colors ${mNavStuck ? "bg-white" : "bg-transparent"}`}>
                       <div className="grid grid-flow-col auto-cols-fr">
                         {mobSecs.map((x) => {
                           const on = x.main ? activeMainTab === x.k : activeMainTab === "my" && mSecOn === x.k;
@@ -6130,7 +6130,7 @@ export default function LevelPage() {
 
       {/* 토스트 — XP 획득/레벨업/동기화 피드백. 📌 2026-10-25 운영자 "위치 좀 옮겨 · 오른 구석이라 보이지도 않아" → 오른쪽 아래 구석에서 위 가운데(헤더 바로 아래)로.
              새 알림이 아래로 쌓이고 위에서 내려오며 나타난다. 업적 달성 알림은 토스트 바로 아래 가운데 */}
-      <div className="fixed left-1/2 -translate-x-1/2 top-[68px] md:top-[76px] z-[200] w-max max-w-[calc(100vw-32px)] flex flex-col items-center pointer-events-none">
+      <div className="fixed left-1/2 -translate-x-1/2 top-[68px] md:top-[64px] z-[200] w-max max-w-[calc(100vw-32px)] flex flex-col items-center pointer-events-none">
         {/* 📌 업적 달성 알림 — 토스트 줄 바로 위(absolute 라 토스트 폭을 넓히지 않는다). 누르면 업적 창. 업적 창이 열려 있으면 숨긴다(창 위에 겹쳐 목록을 가렸다) */}
         {ACHIEVEMENTS_ON && ach.notice && !achOpen && (
           <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2">

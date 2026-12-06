@@ -363,8 +363,8 @@ const HofStyles = () => (
     .hof-rail-fill { height:0; background:#d4af37; }
     .hof-yg { display:grid; grid-template-columns:150px minmax(0,1fr); column-gap:40px; }
     .hof-yg + .hof-yg { border-top:1px solid rgba(212,175,55,.2); }
-    /* 상단 바(내리면 60px)에 가리지 않게 그 아래에서 따라온다 */
-    .hof-ystick { position:sticky; top:84px; padding-top:40px; }
+    /* 상단 바(48px · 2026-12-06 얇아짐)에 가리지 않게 그 아래에서 따라온다 */
+    .hof-ystick { position:sticky; top:72px; padding-top:40px; }
     .hof-yr { position:relative; display:inline-block; font-size:56px; font-weight:900; letter-spacing:-.05em; line-height:1; font-variant-numeric:tabular-nums; }
     .hof-yr b { color:transparent; -webkit-text-stroke:1.2px rgba(212,175,55,.45); }
     .hof-yr i { position:absolute; left:0; top:0; font-style:normal; color:#d4af37; clip-path:inset(0 100% 0 0); transition:clip-path 1s cubic-bezier(.65,0,.35,1); }

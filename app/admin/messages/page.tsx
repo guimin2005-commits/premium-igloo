@@ -679,7 +679,7 @@ export default function AdminBotMessagesPage() {
                 </Panel>
 
                 {/* 변수 칩 — PC 는 편집 칸 위에 붙어 따라온다, 모바일은 한 줄 가로 스크롤 */}
-                <div className="mb-5 lg:sticky lg:top-[72px] z-10">
+                <div className="mb-5 lg:sticky lg:top-[60px] z-10">
                   <VarChips vars={vars} keyVarCount={keyVarCount} onInsert={insertVar} />
                 </div>
 

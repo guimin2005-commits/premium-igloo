@@ -105,7 +105,7 @@ export default function AdminNav() {
     <>
       {/* ── PC: 왼쪽에 붙은 칸 — 헤더 아래부터 화면 끝까지, 메뉴만 따로 스크롤 ── */}
       <aside className={`hidden lg:block w-[232px] shrink-0 border-r ${dark ? "border-white/10 bg-[#0e0e0e]" : "border-[#ededed] bg-white"}`}>
-        <div className="sticky top-16 md:top-[72px] max-h-[calc(100vh-72px)] overflow-y-auto no-bar">
+        <div className="sticky top-14 md:top-12 max-h-[calc(100vh-56px)] md:max-h-[calc(100vh-48px)] overflow-y-auto no-bar">
           <div className="px-3 pt-5">
             <SearchBox onOpen={openSearch} dark={dark} />
           </div>
