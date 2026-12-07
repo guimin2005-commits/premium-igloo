@@ -183,6 +183,7 @@ export default function AdminWritePage() {
   const [recruitStartDate, setRecruitStartDate] = useState("");
   const [recruitEndDate, setRecruitEndDate] = useState("");
   const [isRecruitAlways, setIsRecruitAlways] = useState(false);
+  const [recruitIntro, setRecruitIntro] = useState("");
   const [recruitQual, setRecruitQual] = useState("");
   const [recruitTasks, setRecruitTasks] = useState("");
   const [recruitExtra, setRecruitExtra] = useState("");
@@ -413,7 +414,7 @@ export default function AdminWritePage() {
     category, title, content, publishAt, hidden, noticeTag, isPinned, bannerUrl, bannerInBody,
     dcOn, dcMention, dcTemplate, dcButton,
     eventTag, eventStartDate, eventEndDate, isEventAlways,
-    recruitSubCategory, recruitRole, recruitStartDate, recruitEndDate, isRecruitAlways, recruitQual, recruitTasks, recruitExtra,
+    recruitSubCategory, recruitRole, recruitStartDate, recruitEndDate, isRecruitAlways, recruitIntro, recruitQual, recruitTasks, recruitExtra,
     tournamentGame, tournamentPrize, tournamentStatus: statusFromPhase(tournamentPhase), tournamentLink, tournamentBracket: serializeBracket(bracketRounds), tournamentBracketPublic: bracketPublic, tournamentWinner, tournamentWinnerId, tournamentStartDate, tournamentEndDate,
     tournamentType, tournamentPhase, tournamentTeamDay, tournamentEventDay, tournamentSchedule, survey,
     savedAt: new Date().toISOString(),
@@ -446,7 +447,7 @@ export default function AdminWritePage() {
       setDcTemplate(d.dcTemplate ? normTpl(d.dcTemplate) : null); setDcButton({ on: d.dcButton?.on !== false, label: String(d.dcButton?.label || "") });
       setEventTag(d.eventTag || "NONE"); setEventStartDate(d.eventStartDate || ""); setEventEndDate(d.eventEndDate || ""); setIsEventAlways(!!d.isEventAlways);
       setRecruitSubCategory(d.recruitSubCategory || "staff"); setRecruitRole(d.recruitRole || ""); setRecruitStartDate(d.recruitStartDate || ""); setRecruitEndDate(d.recruitEndDate || "");
-      setIsRecruitAlways(!!d.isRecruitAlways); setRecruitQual(d.recruitQual || ""); setRecruitTasks(d.recruitTasks || ""); setRecruitExtra(d.recruitExtra || "");
+      setIsRecruitAlways(!!d.isRecruitAlways); setRecruitIntro(d.recruitIntro || ""); setRecruitQual(d.recruitQual || ""); setRecruitTasks(d.recruitTasks || ""); setRecruitExtra(d.recruitExtra || "");
       setTournamentGame(d.tournamentGame || ""); setTournamentPrize(d.tournamentPrize || ""); setTournamentStatus(d.tournamentStatus || "예정됨"); setTournamentLink(d.tournamentLink || "");
       setTournamentBracket(d.tournamentBracket || ""); setBracketRounds(parseBracket(d.tournamentBracket || "")); setBracketPublic(!!d.tournamentBracketPublic); setTournamentWinner(d.tournamentWinner || ""); setTournamentWinnerId(d.tournamentWinnerId || "");
       setTournamentStartDate(d.tournamentStartDate || ""); setTournamentEndDate(d.tournamentEndDate || "");
@@ -487,14 +488,14 @@ export default function AdminWritePage() {
   //    등록 · 수정이 끝난 뒤의 이동은 묻지 않는다(done)
   const written = JSON.stringify([
     title, content, publishAt, hidden, noticeTag, isPinned, bannerUrl, bannerInBody, eventTag, eventStartDate, eventEndDate, isEventAlways,
-    recruitSubCategory, recruitRole, recruitStartDate, recruitEndDate, isRecruitAlways, recruitQual, recruitTasks, recruitExtra,
+    recruitSubCategory, recruitRole, recruitStartDate, recruitEndDate, isRecruitAlways, recruitIntro, recruitQual, recruitTasks, recruitExtra,
     tournamentGame, tournamentPrize, tournamentLink, serializeBracket(bracketRounds), bracketPublic, tournamentWinner, tournamentWinnerId,
     tournamentStartDate, tournamentEndDate, tournamentType, tournamentPhase, tournamentTeamDay, tournamentEventDay, tournamentSchedule, survey,
   ]);
   const keptWritten = useRef<string | null>(null); // 보류한 때(새 글) · 불러온 때(수정 글)의 written
   const [loadedTick, setLoadedTick] = useState(0); // 수정 글을 불러와 칸을 채운 횟수
   const isNewPost = !editId; // 수정 글은 불러오기 전(기준 없음)엔 묻지 않는다
-  const hasWriting = !!(title.trim() || content.trim() || recruitRole.trim() || recruitQual.trim() || recruitTasks.trim() || recruitExtra.trim()
+  const hasWriting = !!(title.trim() || content.trim() || recruitRole.trim() || recruitIntro.trim() || recruitQual.trim() || recruitTasks.trim() || recruitExtra.trim()
     || tournamentGame.trim() || tournamentPrize.trim() || survey.questions.length || tournamentSchedule.length);
   const leaveDirty = isNewPost ? hasWriting && written !== keptWritten.current : keptWritten.current !== null && written !== keptWritten.current;
   const [leaveAsk, setLeaveAsk] = useState<{ href: string | null } | null>(null); // href null = 「취소」(뒤로)
@@ -693,6 +694,7 @@ export default function AdminWritePage() {
       if (post.category === "구인") {
         setRecruitSubCategory(post.recruitSubCategory || "staff");
         setRecruitRole(post.recruitRole || "");
+        setRecruitIntro(post.recruitIntro || "");
         setRecruitQual(post.recruitQual || "");
         setRecruitTasks(post.recruitTasks || "");
         setRecruitExtra(post.recruitExtra || "");
@@ -942,7 +944,7 @@ export default function AdminWritePage() {
       // 서포터즈 글은 본문만 — 태그·배너 없이 /supporters 안에서 펼쳐 읽는다
       ...(category === "서포터즈" && { content }),
       ...(category === "구인" && {
-         recruitSubCategory, recruitRole, recruitPeriod: computedRecruitPeriod,
+         recruitSubCategory, recruitRole, recruitPeriod: computedRecruitPeriod, recruitIntro: recruitIntro.trim(),
          recruitTasks: formatBulletPoints(recruitTasks), recruitQual: formatBulletPoints(recruitQual), recruitExtra: formatBulletPoints(recruitExtra)
        }),
       ...(category === "대회" && {
@@ -1133,6 +1135,9 @@ export default function AdminWritePage() {
 
             {category === "구인" && (
               <>
+                <FieldRow top label={<>소개 {optTag}</>}>
+                  <textarea rows={4} placeholder="모집을 소개하는 글을 입력하세요." value={recruitIntro} onChange={(e) => setRecruitIntro(e.target.value)} className={areaClass} />
+                </FieldRow>
                 <FieldRow top label={<>지원 자격 {req}</>}>
                   <textarea rows={4} placeholder="지원에 필요한 자격 요건을 입력하세요." value={recruitQual} onChange={(e) => setRecruitQual(e.target.value)} className={areaClass} />
                 </FieldRow>

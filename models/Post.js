@@ -70,6 +70,7 @@ const PostSchema = new mongoose.Schema({
   tournamentWinnerId: { type: String, default: "" }, // 우승자 디스코드 사용자 ID (복사용)
 
   recruitRole: { type: String, default: "" },
+  recruitIntro: { type: String, default: "" }, // 📌 구인 소개(2026-12-07) — 상세 맨 위 「소개」, 줄 그대로(글머리 기호 안 붙임)
   recruitPeriod: { type: String, default: "" },
   recruitTasks: { type: String, default: "" },
   recruitQual: { type: String, default: "" },

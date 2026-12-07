@@ -117,6 +117,7 @@ export default function RecruitDetailPage() {
   const period = post.recruitPeriod || "미지정";
 
   const sections = [
+    { label: "소개", body: post.recruitIntro },
     { label: "지원 자격", body: post.recruitQual },
     { label: "주요 업무", body: post.recruitTasks },
     { label: "우대 사항", body: post.recruitExtra },

@@ -42,13 +42,15 @@ const CHROME_CSS = `
 .mm-out{animation:mmSlideOut .26s cubic-bezier(0.4,0,1,1) forwards}
 @keyframes railPop{from{opacity:0;transform:translateX(var(--rp-x,-8px))}}
 .rail-pop{animation:railPop .18s cubic-bezier(.2,.8,.2,1) both}
-.gnb-sheet{clip-path:inset(0 0 100% 0);visibility:hidden;transition:clip-path .34s cubic-bezier(.4,0,.6,1),visibility 0s linear .34s}
-.gnb-sheet.on{clip-path:inset(0 0 -1px 0);visibility:visible;transition:clip-path .38s cubic-bezier(.4,0,.6,1),visibility 0s}
+.gnb-sheet{visibility:hidden;transition:visibility 0s linear .34s}
+.gnb-sheet.on{visibility:visible;transition:visibility 0s}
+.gnb-pane{clip-path:inset(0 0 100% 0);transition:clip-path .34s cubic-bezier(.4,0,.6,1)}
+.gnb-sheet.on .gnb-pane{clip-path:inset(0 0 -1px 0);transition:clip-path .38s cubic-bezier(.4,0,.6,1)}
 @keyframes gnbIt{from{opacity:0;transform:translateY(-8px)}}
 .gnb-sheet.on .gnb-it{animation:gnbIt .32s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 22ms + 70ms)}
 .gnb-dim{opacity:0;visibility:hidden;transition:opacity .3s ease,visibility 0s linear .3s}
 .gnb-dim.on{opacity:1;visibility:visible;transition:opacity .3s ease,visibility 0s}
-@media (prefers-reduced-motion:reduce){.hdr-drop,.mm-bg-in,.mm-bg-out,.mm-in,.mm-out,.rail-pop,.gnb-sheet.on .gnb-it{animation:none}.gnb-sheet,.gnb-sheet.on,.gnb-dim,.gnb-dim.on{transition:none}}
+@media (prefers-reduced-motion:reduce){.hdr-drop,.mm-bg-in,.mm-bg-out,.mm-in,.mm-out,.rail-pop,.gnb-sheet.on .gnb-it{animation:none}.gnb-sheet,.gnb-sheet.on,.gnb-pane,.gnb-sheet.on .gnb-pane,.gnb-dim,.gnb-dim.on{transition:none}}
 `;
 // 메뉴 줄 아이콘 — 모바일 서랍 · 펼친 폴더블 「전체 메뉴」 판이 같이 쓴다
 const NAV_ICON: Record<string, string> = {
@@ -1117,7 +1119,9 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
       {/* ── 📌 2026-12-06 카테고리 판(애플 상단 메뉴 결) — 바와 같은 바탕으로 이어져 전체 폭으로 내려온다.
              왼쪽 첫 칸 = 올린 분류의 세부를 크게, 오른쪽 칸들 = 다른 두 분류를 작게(한 판에서 다 갈 수 있게).
              판 키는 분류와 상관없이 같다(가장 긴 「콘텐츠」 다섯 줄 기준) — 분류를 옮겨 다녀도 판이 들썩이지 않는다.
-             글자는 왼쪽 로고 선에 맞춘다. 지금 있는 곳만 빨강 ── */}
+             글자는 왼쪽 로고 선에 맞춘다. 지금 있는 곳만 빨강.
+             📌 2026-12-07 운영자 "마우스를 잠깐 올리고 바로 내리면 다시 올라가" — 펼쳐지는 0.38초 동안 아직 안 그려진 아래쪽(clip-path)은 마우스를 못 받아
+             뒤 흐림(gnb-dim)에 먼저 닿아 닫혔다. 그려지는 모양(clip-path)은 안쪽 판(gnb-pane)만 맡고, 마우스를 받는 바깥 칸은 열리는 순간부터 판 전체 크기 ── */}
       {!isVerifyPage && (status !== "authenticated" || isVerified) && (() => {
         const g = categoryGroups.find((x) => x.name === gnbGroup) || categoryGroups[0];
         const rest = categoryGroups.filter((x) => x.name !== g.name);
@@ -1125,8 +1129,8 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
         let i = 0;
         return (
           <div data-gnb onMouseEnter={gnbHold} onMouseLeave={gnbLeave} inert={!gnbOpen}
-            className={`gnb-sheet ${gnbOpen ? "on" : ""} hidden md:block absolute left-0 right-0 top-full ${!isAuctionRoom && !isShopPage && !isArcticProfile ? "fold:hidden" : ""} ${
-              isWhitePage ? "bg-white" : isLightPage ? "bg-[#f4f3f2]" : "bg-[#090909]"}`}>
+            className={`gnb-sheet ${gnbOpen ? "on" : ""} hidden md:block absolute left-0 right-0 top-full ${!isAuctionRoom && !isShopPage && !isArcticProfile ? "fold:hidden" : ""}`}>
+            <div className={`gnb-pane ${isWhitePage ? "bg-white" : isLightPage ? "bg-[#f4f3f2]" : "bg-[#090909]"}`}>
             <div key={g.name} className={`${isAdminSurface ? "max-w-none" : "max-w-7xl"} mx-auto px-5 md:px-6 pt-9 pb-14 flex items-start gap-x-16 lg:gap-x-20`}>
               <div className="min-w-[240px] min-h-[236px]">
                 <p className={`gnb-it text-[12px] font-semibold mb-3.5 ${isLightPage ? "text-[#8a8a8a]" : "text-white/45"}`} style={{ "--i": i++ } as CSSProperties}>{g.name}</p>
@@ -1154,6 +1158,7 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
                   </ul>
                 </div>
               ))}
+            </div>
             </div>
           </div>
         );
