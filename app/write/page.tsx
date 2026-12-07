@@ -187,6 +187,7 @@ export default function AdminWritePage() {
   const [recruitQual, setRecruitQual] = useState("");
   const [recruitTasks, setRecruitTasks] = useState("");
   const [recruitExtra, setRecruitExtra] = useState("");
+  const [recruitBenefits, setRecruitBenefits] = useState("");
 
   // 대회 전용 상태
   const [tournamentGame, setTournamentGame] = useState("");
@@ -414,7 +415,7 @@ export default function AdminWritePage() {
     category, title, content, publishAt, hidden, noticeTag, isPinned, bannerUrl, bannerInBody,
     dcOn, dcMention, dcTemplate, dcButton,
     eventTag, eventStartDate, eventEndDate, isEventAlways,
-    recruitSubCategory, recruitRole, recruitStartDate, recruitEndDate, isRecruitAlways, recruitIntro, recruitQual, recruitTasks, recruitExtra,
+    recruitSubCategory, recruitRole, recruitStartDate, recruitEndDate, isRecruitAlways, recruitIntro, recruitQual, recruitTasks, recruitExtra, recruitBenefits,
     tournamentGame, tournamentPrize, tournamentStatus: statusFromPhase(tournamentPhase), tournamentLink, tournamentBracket: serializeBracket(bracketRounds), tournamentBracketPublic: bracketPublic, tournamentWinner, tournamentWinnerId, tournamentStartDate, tournamentEndDate,
     tournamentType, tournamentPhase, tournamentTeamDay, tournamentEventDay, tournamentSchedule, survey,
     savedAt: new Date().toISOString(),
@@ -447,7 +448,7 @@ export default function AdminWritePage() {
       setDcTemplate(d.dcTemplate ? normTpl(d.dcTemplate) : null); setDcButton({ on: d.dcButton?.on !== false, label: String(d.dcButton?.label || "") });
       setEventTag(d.eventTag || "NONE"); setEventStartDate(d.eventStartDate || ""); setEventEndDate(d.eventEndDate || ""); setIsEventAlways(!!d.isEventAlways);
       setRecruitSubCategory(d.recruitSubCategory || "staff"); setRecruitRole(d.recruitRole || ""); setRecruitStartDate(d.recruitStartDate || ""); setRecruitEndDate(d.recruitEndDate || "");
-      setIsRecruitAlways(!!d.isRecruitAlways); setRecruitIntro(d.recruitIntro || ""); setRecruitQual(d.recruitQual || ""); setRecruitTasks(d.recruitTasks || ""); setRecruitExtra(d.recruitExtra || "");
+      setIsRecruitAlways(!!d.isRecruitAlways); setRecruitIntro(d.recruitIntro || ""); setRecruitQual(d.recruitQual || ""); setRecruitTasks(d.recruitTasks || ""); setRecruitExtra(d.recruitExtra || ""); setRecruitBenefits(d.recruitBenefits || "");
       setTournamentGame(d.tournamentGame || ""); setTournamentPrize(d.tournamentPrize || ""); setTournamentStatus(d.tournamentStatus || "예정됨"); setTournamentLink(d.tournamentLink || "");
       setTournamentBracket(d.tournamentBracket || ""); setBracketRounds(parseBracket(d.tournamentBracket || "")); setBracketPublic(!!d.tournamentBracketPublic); setTournamentWinner(d.tournamentWinner || ""); setTournamentWinnerId(d.tournamentWinnerId || "");
       setTournamentStartDate(d.tournamentStartDate || ""); setTournamentEndDate(d.tournamentEndDate || "");
@@ -488,14 +489,14 @@ export default function AdminWritePage() {
   //    등록 · 수정이 끝난 뒤의 이동은 묻지 않는다(done)
   const written = JSON.stringify([
     title, content, publishAt, hidden, noticeTag, isPinned, bannerUrl, bannerInBody, eventTag, eventStartDate, eventEndDate, isEventAlways,
-    recruitSubCategory, recruitRole, recruitStartDate, recruitEndDate, isRecruitAlways, recruitIntro, recruitQual, recruitTasks, recruitExtra,
+    recruitSubCategory, recruitRole, recruitStartDate, recruitEndDate, isRecruitAlways, recruitIntro, recruitQual, recruitTasks, recruitExtra, recruitBenefits,
     tournamentGame, tournamentPrize, tournamentLink, serializeBracket(bracketRounds), bracketPublic, tournamentWinner, tournamentWinnerId,
     tournamentStartDate, tournamentEndDate, tournamentType, tournamentPhase, tournamentTeamDay, tournamentEventDay, tournamentSchedule, survey,
   ]);
   const keptWritten = useRef<string | null>(null); // 보류한 때(새 글) · 불러온 때(수정 글)의 written
   const [loadedTick, setLoadedTick] = useState(0); // 수정 글을 불러와 칸을 채운 횟수
   const isNewPost = !editId; // 수정 글은 불러오기 전(기준 없음)엔 묻지 않는다
-  const hasWriting = !!(title.trim() || content.trim() || recruitRole.trim() || recruitIntro.trim() || recruitQual.trim() || recruitTasks.trim() || recruitExtra.trim()
+  const hasWriting = !!(title.trim() || content.trim() || recruitRole.trim() || recruitIntro.trim() || recruitQual.trim() || recruitTasks.trim() || recruitExtra.trim() || recruitBenefits.trim()
     || tournamentGame.trim() || tournamentPrize.trim() || survey.questions.length || tournamentSchedule.length);
   const leaveDirty = isNewPost ? hasWriting && written !== keptWritten.current : keptWritten.current !== null && written !== keptWritten.current;
   const [leaveAsk, setLeaveAsk] = useState<{ href: string | null } | null>(null); // href null = 「취소」(뒤로)
@@ -698,6 +699,7 @@ export default function AdminWritePage() {
         setRecruitQual(post.recruitQual || "");
         setRecruitTasks(post.recruitTasks || "");
         setRecruitExtra(post.recruitExtra || "");
+        setRecruitBenefits(post.recruitBenefits || "");
         if (post.recruitPeriod && post.recruitPeriod.includes("~")) {
           const [start, end] = post.recruitPeriod.split("~").map((s: string) => s.trim());
           setRecruitStartDate(start.replace(/\./g, "-"));
@@ -945,7 +947,7 @@ export default function AdminWritePage() {
       ...(category === "서포터즈" && { content }),
       ...(category === "구인" && {
          recruitSubCategory, recruitRole, recruitPeriod: computedRecruitPeriod, recruitIntro: recruitIntro.trim(),
-         recruitTasks: formatBulletPoints(recruitTasks), recruitQual: formatBulletPoints(recruitQual), recruitExtra: formatBulletPoints(recruitExtra)
+         recruitTasks: formatBulletPoints(recruitTasks), recruitQual: formatBulletPoints(recruitQual), recruitExtra: formatBulletPoints(recruitExtra), recruitBenefits: formatBulletPoints(recruitBenefits)
        }),
       ...(category === "대회" && {
          // 상태는 단계에서 파생 — 옛 값을 그대로 보내면 종료된 대회가 '진행중'으로 남는다
@@ -1145,7 +1147,10 @@ export default function AdminWritePage() {
                   <textarea rows={4} placeholder="담당하게 될 주요 업무를 입력하세요." value={recruitTasks} onChange={(e) => setRecruitTasks(e.target.value)} className={areaClass} />
                 </FieldRow>
                 <FieldRow top label={<>우대 사항 및 추가 안내 {optTag}</>}>
-                  <textarea rows={3} placeholder="우대 사항 또는 혜택 등을 자유롭게 입력하세요." value={recruitExtra} onChange={(e) => setRecruitExtra(e.target.value)} className={areaClass} />
+                  <textarea rows={3} placeholder="우대 사항 또는 추가 안내를 입력하세요." value={recruitExtra} onChange={(e) => setRecruitExtra(e.target.value)} className={areaClass} />
+                </FieldRow>
+                <FieldRow top label={<>활동 혜택 {optTag}</>}>
+                  <textarea rows={3} placeholder="활동하며 받는 혜택을 입력하세요." value={recruitBenefits} onChange={(e) => setRecruitBenefits(e.target.value)} className={areaClass} />
                 </FieldRow>
               </>
             )}

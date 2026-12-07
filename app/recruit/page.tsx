@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAdminView } from "../components/AdminView";
+import { parseBirth, manAge, birthText } from "@/lib/birth";
 
 // 📌 구인 목록 — 화이트 & 블랙. 제목 줄 · 밑줄 탭 · 헤어라인 줄 목록.
 //    지원하는 것도 페이지(이동 규칙 1): 줄을 누르면 /recruit/[id] 로 간다. 목록 안 펼침·지원 모달은 없다.
@@ -20,6 +21,8 @@ interface RecruitPost {
   recruitTasks: string;
   recruitQual: string;
   recruitExtra?: string;
+  hidden?: boolean;
+  publishAt?: string | null;
 }
 
 const TABS = [
@@ -83,7 +86,8 @@ export default function RecruitPage() {
 
   const fetchRecruitPosts = async () => {
     try {
-      const res = await fetch("/api/posts?category=구인");
+      // 📌 2026-12-07 관리자로 볼 때는 가린 글 · 예약 글도(?all=1) — 공지 · 이벤트 · 대회 목록과 같게. 빠져 있어 가린 「서포터즈 2기」가 운영자에게도 안 보였다
+      const res = await fetch(`/api/posts?category=구인${isAdmin ? "&all=1" : ""}`, { cache: "no-store" });
       if (res.ok) setPosts((await res.json()).data);
     } catch { console.error("데이터 로드 실패"); } finally { setIsLoading(false); }
   };
@@ -96,7 +100,7 @@ export default function RecruitPage() {
     } catch (e) { console.error("지원자 로드 실패"); } finally { setIsLoadingApplies(false); }
   };
 
-  useEffect(() => { fetchRecruitPosts(); }, []);
+  useEffect(() => { fetchRecruitPosts(); }, [isAdmin]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (viewMode === "admin" && isAdmin) fetchApplies(); }, [viewMode, isAdmin]);
   useEffect(() => {
     if (isAdmin && new URLSearchParams(window.location.search).get("admin") === "1") {
@@ -193,8 +197,18 @@ export default function RecruitPage() {
                       <span className="text-[14px] font-extrabold text-[#131313]">{app.discordTag}</span>
                     </div>
                     <div>
-                      <span className="block text-[11px] font-black text-[#8a8a8a] mb-1.5">나이</span>
-                      <span className="text-[14px] font-extrabold text-[#5a5a5a] tabular-nums">{app.age}세</span>
+                      {/* 📌 2026-12-07 생년월일로 받은 지원서는 생년월일 + 지금 만 나이, 옛 지원서는 적어 낸 나이 그대로 */}
+                      {parseBirth(app.birthDate) ? (
+                        <>
+                          <span className="block text-[11px] font-black text-[#8a8a8a] mb-1.5">생년월일</span>
+                          <span className="text-[14px] font-extrabold text-[#5a5a5a] tabular-nums">{birthText(app.birthDate)} <span className="font-bold text-[#8a8a8a] whitespace-nowrap">(만 {manAge(parseBirth(app.birthDate)!)}세)</span></span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="block text-[11px] font-black text-[#8a8a8a] mb-1.5">나이</span>
+                          <span className="text-[14px] font-extrabold text-[#5a5a5a] tabular-nums">{app.age}세</span>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -296,7 +310,11 @@ export default function RecruitPage() {
                       <span className={`text-[10.5px] font-bold tracking-[0.04em] ${isEnded ? "text-[#a3a3a3]" : "text-[#131313]"}`}>{role}</span>
                       <span className={`text-[10.5px] font-black ${isEnded ? "text-[#8a8a8a]" : "text-[#e91e3f]"}`}>{isEnded ? "마감" : "모집 중"}</span>
                     </span>
-                    <span className={`block text-[15px] font-extrabold leading-snug truncate transition-colors ${isEnded ? "text-[#5a5a5a]" : "group-hover:text-[#e91e3f]"}`}>{post.title}</span>
+                    <span className={`block text-[15px] font-extrabold leading-snug truncate transition-colors ${isEnded ? "text-[#5a5a5a]" : "group-hover:text-[#e91e3f]"}`}>
+                      {isAdmin && post.hidden && <span className="mr-2 text-[11px] font-black text-[#a3a3a3]">숨김</span>}
+                      {isAdmin && !post.hidden && !!post.publishAt && new Date(post.publishAt) > new Date() && <span className="mr-2 text-[11px] font-black text-[#a3a3a3]">예약</span>}
+                      {post.title}
+                    </span>
                     {tasks && <span className="hidden lg:block mt-1 text-[12px] text-[#8a8a8a] truncate">{tasks}</span>}
                     {/* 기간 · 관리 (모바일) */}
                     <span className="md:hidden flex items-center gap-2 mt-1">

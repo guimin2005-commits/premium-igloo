@@ -56,6 +56,8 @@ const PAGE_DEFS: PageDef[] = [
   { key: "supporters", group: "운영", label: "서포터즈", href: "/admin/supporters", count: "supportReports", icon: "shieldCheck", keywords: "서포터즈 평가 신고 피드백 월 정산 서포터즈 일정 서포터즈 제재 서포터즈 설정" },
   // 콘텐츠
   { key: "write", group: "콘텐츠", label: "글쓰기", href: "/write?category=공지사항", path: "/write", icon: "megaphone", keywords: "글 작성 공지 이벤트 구인 대회 서포터즈 공지 post notice" },
+  // 📌 2026-12-07 글 목록 — 쓴 글 전부(가린 글 · 예약 글 포함), 줄 누르면 수정 · ⋮ 보기 · 가리기 · 삭제(app/admin/posts)
+  { key: "posts", group: "콘텐츠", label: "글 목록", href: "/admin/posts", icon: "menu", keywords: "글 목록 쓴 글 전체 글 게시글 공지 이벤트 구인 대회 서포터즈 가린 글 숨김 예약 수정 삭제 posts list" },
   { key: "auction", group: "콘텐츠", label: "경매", href: "/admin/auction", icon: "flag", keywords: "경매 목록 경매 개최 경매장 낙찰 auction" },
   { key: "honors", group: "콘텐츠", label: "명예의 전당", href: "/admin/honors", icon: "trophy", keywords: "수동 기록 대회 우승 우승자 hall of fame" },
   { key: "room", group: "콘텐츠", label: "대회 룸", href: "/admin/room", icon: "users", keywords: "팀 로스터 스크림 매칭 대회 공지 룸 설정 Nudge DM 미제출자 경기 tournament" },

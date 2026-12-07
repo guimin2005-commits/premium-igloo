@@ -75,6 +75,7 @@ const PostSchema = new mongoose.Schema({
   recruitTasks: { type: String, default: "" },
   recruitQual: { type: String, default: "" },
   recruitExtra: { type: String, default: "" },
+  recruitBenefits: { type: String, default: "" }, // 📌 구인 활동 혜택(2026-12-07) — 상세 맨 끝 「활동 혜택」, 다른 칸처럼 글머리 기호
   publishAt: { type: Date, default: null }, // 📌 예약 발행 시각 (null이면 즉시 공개)
   // 📌 글 가리기 — 지우지 않고 목록·상세에서 감춘다. 관리자에게만 보인다.
   hidden: { type: Boolean, default: false },

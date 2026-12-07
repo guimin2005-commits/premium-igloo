@@ -8,6 +8,7 @@ import { Reveal } from "../../components/Lux";
 import { RenderFormattedText } from "../../components/FormattedText";
 import { useAdminView } from "../../components/AdminView";
 import { openLogin } from "../../components/LoginPrompt";
+import { MIN_AGE, MAX_AGE, kstToday, daysIn, birthKey, manAge } from "@/lib/birth";
 
 /* 📌 구인 한 건 = 한 페이지 (이동 규칙 1). 화이트 & 블랙.
    지원도 모달이 아니라 이 페이지 안 '지원서' 시트에서 받는다. */
@@ -38,6 +39,39 @@ const FIELD = "w-full h-11 bg-transparent border-b border-[#131313] text-[15px] 
 const FIELD_LOCK = "w-full h-11 bg-transparent border-b border-[#ededed] text-[15px] font-bold text-[#5a5a5a] outline-none cursor-not-allowed";
 const AREA = "w-full bg-transparent border-b border-[#131313] py-3 text-[14.5px] leading-[1.7] text-[#131313] outline-none focus:border-[#e91e3f] transition-colors resize-none placeholder:text-[#a3a3a3]";
 const LABEL = "block text-[11px] font-black text-[#8a8a8a] mb-1";
+// 📌 2026-12-07 생년월일 — 「나이」 숫자 칸이 애매해 년 · 월 · 일 고르기로(lib/birth.js). 밑줄 칸 결 그대로, 안 고른 칸은 옅은 글
+const SELECT = `${FIELD} appearance-none pr-6 cursor-pointer`;
+type Birth = { y: string; m: string; d: string };
+
+function BirthSelect({ value, onChange }: { value: Birth; onChange: (v: Birth) => void }) {
+  const t = kstToday();
+  const years = Array.from({ length: MAX_AGE - MIN_AGE + 1 }, (_, i) => t.y - MIN_AGE - i);
+  const months = Array.from({ length: 12 }, (_, i) => i + 1);
+  const days = Array.from({ length: daysIn(Number(value.y) || 2000, Number(value.m) || 1) }, (_, i) => i + 1);
+  // 년 · 월을 바꿔 그 달에 없는 날이 되면 일만 비운다(2월 30일 등)
+  const set = (k: keyof Birth, v: string) => {
+    const next = { ...value, [k]: v };
+    if (next.d && next.y && next.m && Number(next.d) > daysIn(Number(next.y), Number(next.m))) next.d = "";
+    onChange(next);
+  };
+  const cols: [keyof Birth, string, number[]][] = [["y", "년", years], ["m", "월", months], ["d", "일", days]];
+  return (
+    <div className="grid grid-cols-[1.4fr_1fr_1fr] gap-3">
+      {cols.map(([k, unit, list]) => (
+        <div key={k} className="relative">
+          <select name={`birth-${k}`} required value={value[k]} onChange={(e) => set(k, e.target.value)} aria-label={unit}
+            className={`${SELECT} ${value[k] ? "" : "!font-medium !text-[#a3a3a3]"}`}>
+            <option value="" disabled hidden>{unit}</option>
+            {list.map((n) => <option key={n} value={String(n)} className="text-[#131313] font-bold">{n}{unit}</option>)}
+          </select>
+          <svg aria-hidden viewBox="0 0 20 20" className="pointer-events-none absolute right-0.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#8a8a8a]" fill="none" stroke="currentColor" strokeWidth={2.2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M5 8l5 5 5-5" />
+          </svg>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function RecruitDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -49,7 +83,8 @@ export default function RecruitDetailPage() {
   const [post, setPost] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
-  const [formData, setFormData] = useState({ discordTag: "", age: "", intro: "", experience: "" });
+  const [formData, setFormData] = useState({ discordTag: "", intro: "", experience: "" });
+  const [birth, setBirth] = useState<Birth>({ y: "", m: "", d: "" });
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -75,6 +110,8 @@ export default function RecruitDetailPage() {
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg("");
+    if (!birth.y || !birth.m || !birth.d) { setErrorMsg("생년월일을 골라 주세요."); return; }
+    if (manAge({ y: +birth.y, m: +birth.m, d: +birth.d }) < MIN_AGE) { setErrorMsg(`만 ${MIN_AGE}세 이상만 지원할 수 있습니다.`); return; }
     setConfirmOpen(true);
   };
 
@@ -84,16 +121,17 @@ export default function RecruitDetailPage() {
       const res = await fetch("/api/recruit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...formData, position: post?.title || "" }),
+        body: JSON.stringify({ ...formData, birthDate: birthKey(+birth.y, +birth.m, +birth.d), position: post?.title || "" }),
       });
       const result = await res.json();
       if (result?.success) {
         setSubmitted(true);
-        setFormData({ discordTag: session?.user?.name || "", age: "", intro: "", experience: "" });
+        setFormData({ discordTag: session?.user?.name || "", intro: "", experience: "" });
+        setBirth({ y: "", m: "", d: "" });
         setToast("지원서를 접수했습니다");
         setTimeout(() => setToast(""), 1800);
       } else {
-        setErrorMsg("지원서를 접수하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+        setErrorMsg(result?.message || "지원서를 접수하지 못했습니다. 잠시 후 다시 시도해 주세요.");
       }
     } catch {
       setErrorMsg("지원서를 접수하지 못했습니다. 잠시 후 다시 시도해 주세요.");
@@ -121,6 +159,7 @@ export default function RecruitDetailPage() {
     { label: "지원 자격", body: post.recruitQual },
     { label: "주요 업무", body: post.recruitTasks },
     { label: "우대 사항", body: post.recruitExtra },
+    { label: "활동 혜택", body: post.recruitBenefits },
   ].filter((s) => s.body && String(s.body).trim() !== "");
 
   return (
@@ -183,9 +222,8 @@ export default function RecruitDetailPage() {
                       <input type="text" name="discordTag" required readOnly value={formData.discordTag} className={FIELD_LOCK} />
                     </div>
                     <div>
-                      <label className={LABEL}>나이<span className="ml-1.5 font-bold text-[#a3a3a3]">만 19세 이상</span></label>
-                      <input type="number" min="19" name="age" required value={formData.age} onChange={handleChange} placeholder="숫자만"
-                        className={`${FIELD} [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none`} />
+                      <label className={LABEL}>생년월일<span className="ml-1.5 font-bold text-[#a3a3a3]">만 {MIN_AGE}세 이상</span></label>
+                      <BirthSelect value={birth} onChange={setBirth} />
                     </div>
                   </div>
 
