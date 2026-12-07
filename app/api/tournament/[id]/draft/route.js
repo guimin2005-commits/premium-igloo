@@ -78,7 +78,8 @@ const discordName = async (id, fallback) => {
 
 const loadPost = async (id) => {
   if (!/^[0-9a-f]{24}$/i.test(String(id || ""))) return null;
-  return Post.findOne({ _id: id, category: "대회" });
+  // 배너 그림(data:)은 쓰지 않으므로 빼고 읽는다 — 무거운 배너 하나에 몇 초씩 걸렸다(2026-12-07 lib/postBanner.js)
+  return Post.findOne({ _id: id, category: "대회" }).select("-bannerUrl");
 };
 
 export async function GET(_request, { params }) {

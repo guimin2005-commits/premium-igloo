@@ -53,7 +53,8 @@ export async function POST(request) {
     const { postId, answers, privacyAgreed } = await request.json();
     if (!postId) return NextResponse.json({ success: false, message: "postId가 필요합니다." }, { status: 400 });
 
-    const post = await Post.findById(postId);
+    // 배너 그림(data:)은 쓰지 않으므로 빼고 읽는다 — 무거운 배너 하나에 몇 초씩 걸렸다(2026-12-07 lib/postBanner.js)
+    const post = await Post.findById(postId).select("-bannerUrl");
     // 가린 글·공개 시각 전 예약 글은 상세처럼 설문도 닫혀 있다 — 관리자로 볼 때만 통과
     const unpublished = !!post && (post.hidden || (!!post.publishAt && new Date(post.publishAt) > new Date()));
     if (!post || !post.survey?.enabled || (unpublished && !(await isAdminViewer(session)))) {

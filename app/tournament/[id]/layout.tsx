@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { connectToDatabase } from "@/lib/mongodb";
 import Post from "@/models/Post";
+import { bannerUrls } from "@/lib/postBanner";
 import { phaseOf, phaseMeta } from "@/lib/tournamentPhase";
 
 /* 📌 대회 상세 링크 프리뷰
@@ -12,7 +13,9 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   try {
     const { id } = await params;
     await connectToDatabase();
-    const p: any = await Post.findById(id).lean();
+    // 📌 2026-12-07 배너 그림(data:)은 빼고 읽는다 — 그림 주소로 바꿔 미리보기에 싣는다(lib/postBanner.js)
+    const p: any = await Post.findById(id).select("-bannerUrl").lean();
+    if (p) p.bannerUrl = (await bannerUrls([id])).get(String(p._id)) || "";
     // 공개 시각 전인 예약 글도 제목을 흘리지 않는다
     if (!p || p.hidden || (p.publishAt && new Date(p.publishAt) > new Date())) return fallback;
 

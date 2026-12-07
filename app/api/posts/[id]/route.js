@@ -8,6 +8,7 @@ import { isSupporterViewer } from "@/lib/adminViewServer";
 import { bracketVisible } from "@/lib/tournamentPhase";
 import Post from "@/models/Post";
 import { readDiscordInput, syncNotice, dropNotice, announceView } from "@/lib/noticeAnnounce";
+import { withBanners, resolveBannerRef } from "@/lib/postBanner";
 import SurveyResponse from "@/models/SurveyResponse";
 import SupporterComment from "@/models/SupporterComment";
 import SupporterAck from "@/models/SupporterAck";
@@ -21,7 +22,8 @@ export async function GET(request, { params }) {
     const resolvedParams = await params;
     const { id } = resolvedParams;
 
-    const post = await Post.findById(id);
+    // 📌 2026-12-07 배너 그림(data: 주소)은 빼고 읽어 그림 주소로 싣는다(lib/postBanner.js — 820KB 배너 글 하나에 8.6초)
+    const post = await Post.findById(id).select("-bannerUrl");
     if (!post) return NextResponse.json({ error: "존재하지 않는 글입니다." }, { status: 404 });
 
     // 세션은 필요한 요청에서만, 한 번만 읽는다
@@ -41,14 +43,13 @@ export async function GET(request, { params }) {
         return NextResponse.json({ error: "존재하지 않는 글입니다." }, { status: 404 });
       }
     }
+    const [o] = await withBanners([post]);
     // 📌 관리자가 아니면 — 비공개 대진표는 비우고(목록 API 와 같은 기준), 작성자(관리자 디스코드 이름)는 빼고 보낸다(2026-10-04)
     if (!(await isViewer())) {
-      const o = post.toObject();
       if (o.tournamentBracket && !bracketVisible(post)) o.tournamentBracket = "";
       delete o.author;
-      return NextResponse.json({ success: true, data: o }, { status: 200 });
     }
-    return NextResponse.json({ success: true, data: post }, { status: 200 });
+    return NextResponse.json({ success: true, data: o }, { status: 200 });
   } catch (error) {
     console.error("수정 데이터 로드 에러:", error);
     return NextResponse.json({ error: "데이터 로드 실패" }, { status: 500 });
@@ -73,7 +74,11 @@ export async function PUT(request, { params }) {
     const dc = readDiscordInput(body.discord);
     delete body.discord;
     if (dc.error) return NextResponse.json({ error: dc.error, message: dc.error }, { status: 400 });
-    const updatedPost = await Post.findByIdAndUpdate(id, body, { new: true });
+    // 📌 글쓰기 · 다른 화면은 응답의 배너 주소(/api/posts/<id>/banner)를 그대로 돌려보낸다 — 제 글 주소면 저장된 그림을 그대로 둔다
+    await resolveBannerRef(body, id);
+    // 고친 글도 배너 그림은 빼고 돌려받아 그림 주소로 싣는다(디스코드 변수 banner 는 http 주소만 쓰므로 data: 일 때와 같다)
+    const updatedDoc = await Post.findByIdAndUpdate(id, body, { new: true, projection: { bannerUrl: 0 } });
+    const [updatedPost] = updatedDoc ? await withBanners([updatedDoc]) : [null];
 
     // 대기열을 글에 맞춘다 — 다른 화면의 수정(고정 · 우승자 등)은 dc.input 이 없다(lib/noticeAnnounce.js syncNotice)
     let discord = null;

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { connectToDatabase } from "@/lib/mongodb";
 import Post from "@/models/Post";
+import { bannerUrls } from "@/lib/postBanner";
 
 /* 📌 공지 상세(/notice/[id]) 링크 프리뷰 — 페이지는 클라이언트라 제목·배너는 여기서 넣는다.
    ⚠️ 가린 글·서포터즈 글·공개 시각 전 예약 글은 제목도 흘리지 않는다 (/notice?id= 와 같은 기준). */
@@ -11,7 +12,9 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
     const { id } = await params;
     if (!/^[0-9a-fA-F]{24}$/.test(id)) return fallback;
     await connectToDatabase();
-    const post: any = await Post.findById(id).lean();
+    // 📌 2026-12-07 배너 그림(data:)은 빼고 읽는다 — 그림 주소로 바꿔 미리보기에 싣는다(lib/postBanner.js)
+    const post: any = await Post.findById(id).select("-bannerUrl").lean();
+    if (post) post.bannerUrl = (await bannerUrls([id])).get(String(post._id)) || "";
     if (!post || post.hidden || post.category === "서포터즈") return fallback;
     if (post.publishAt && new Date(post.publishAt) > new Date()) return fallback;
 

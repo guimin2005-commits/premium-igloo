@@ -8,6 +8,7 @@ import { isSupporterViewer } from "@/lib/adminViewServer";
 import { bracketVisible } from "@/lib/tournamentPhase";
 import Post from "@/models/Post";
 import { readDiscordInput, queueNotice, announceView } from "@/lib/noticeAnnounce";
+import { withBanners, resolveBannerRef } from "@/lib/postBanner";
 
 // 📌 1. 창고에서 글 불러오기 (진열대용)
 export async function GET(request) {
@@ -49,16 +50,15 @@ export async function GET(request) {
       query.hidden = { $ne: true }; // 가린 글은 목록에서 뺀다
     }
 
-    const posts = await Post.find(query).sort({ createdAt: -1 });
+    // 📌 2026-12-07 배너 그림(data: 주소)은 싣지 않는다 — 그림 주소(/api/posts/<id>/banner)로 바꿔 싣는다(lib/postBanner.js, 이벤트 목록 11초 → 그림 빼고 읽기)
+    const posts = await withBanners(await Post.find(query).select("-bannerUrl").sort({ createdAt: -1 }));
 
     // 📌 비공개 대진표는 API 에서도 뺀다 — 화면에서 안 그리는 것만으로는 막은 게 아니다. 관리자는 원문을 받는다.
     let data = posts;
     if (posts.some((p) => p.tournamentBracket && !bracketVisible(p)) && !(await isViewer())) {
       data = posts.map((p) => {
         if (!p.tournamentBracket || bracketVisible(p)) return p;
-        const o = p.toObject();
-        o.tournamentBracket = "";
-        return o;
+        return { ...p, tournamentBracket: "" };
       });
     }
 
@@ -95,6 +95,8 @@ export async function POST(request) {
     const dc = readDiscordInput(body.discord);
     delete body.discord;
     if (dc.error) return NextResponse.json({ error: dc.error, message: dc.error }, { status: 400 });
+    // 다른 글의 배너 주소(/api/posts/<id>/banner)면 그 그림을 옮겨 담는다
+    await resolveBannerRef(body, null);
 
     // 💡 화면에서 보낸 모든 데이터(eventPeriod, recruitSubCategory 포함)를
     // 하나도 누락 없이 통째로 몽고DB에 생성합니다!
