@@ -24,6 +24,7 @@ import { AdminViewProvider, useAdminView, useAdminToolList, AdminToolRow, UserVi
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import { VerifyIcon, VerifyBadge } from "./components/VerifyMark";
 import SfxVolume from "./components/SfxVolume";
+import SiteTracker from "./components/SiteTracker"; // 방문 · 글 조회 기록(2026-12-13, 관리 › 통계 › 방문)
 import { toast as siteToast, toastKindOf, Toaster, type ToastKind } from "./components/Toast";
 import { usePresence, useFocusTrap } from "./components/usePresence";
 
@@ -302,6 +303,7 @@ function RouteProgress({ pathname }: { pathname: string }) {
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
   return (
     <AdminViewProvider>
+      <SiteTracker />
       <SiteChrome>{children}</SiteChrome>
     </AdminViewProvider>
   );

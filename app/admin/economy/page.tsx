@@ -1,6 +1,6 @@
 "use client";
 
-// 📌 통계 — 탭 두 개: 재화 · 서버 활동(?tab=server). 읽기 전용
+// 📌 통계 — 탭 세 개: 재화 · 서버 활동(?tab=server) · 방문(?tab=visits — 2026-12-13 사이트 방문자 · 글 조회, ./VisitStats.tsx). 읽기 전용
 //    · 재화 — 기간 동안 XP · 빙옥이 어디서 생기고(발행) 어디로 빠졌는지(사용)
 //      (app/api/admin/economy · 출처 분류는 lib/adminEconomy.js — 원장 app/api/xp/ledger 와 같다)
 //      기간 한 줄 → 숫자 4칸(발행 · 사용 · 순증 · 빙옥 유통) → 일별(XP | 빙옥 막대 + 접는 표) → XP · 빙옥 출처 / 사용처 → 상품별 판매
@@ -31,6 +31,7 @@ import {
   type Column,
 } from "../ui";
 import ServerActivity from "./ServerActivity";
+import VisitStats from "./VisitStats";
 
 type Period = "7d" | "30d" | "60d";
 type Cur = "xp" | "point";
@@ -48,6 +49,7 @@ type Data = {
 const TABS = [
   { id: "money", short: "재화" },
   { id: "server", short: "서버 활동" },
+  { id: "visits", short: "방문" },
 ];
 
 const PERIODS: { v: Period; l: string }[] = [
@@ -218,7 +220,8 @@ export default function AdminEconomyPage() {
 
   // 📌 탭 · 기간 · 패널은 주소가 원본 — 새로고침 · 뒤로가기 · 기능 검색 바로가기가 같은 화면을 연다
   const sp = useSearchParams();
-  const tab = sp.get("tab") === "server" ? "server" : "money";
+  const tq = sp.get("tab");
+  const tab = tq === "server" || tq === "visits" ? tq : "money";
   const pq = sp.get("period");
   const period: Period = isPeriod(pq) ? pq : "7d";
   const sec = sp.get("sec");
@@ -233,6 +236,8 @@ export default function AdminEconomyPage() {
   // 📌 서버 활동은 처음 열 때 그린 뒤 탭을 떠나도 숨겨 둔다 — 다시 와도 목록을 또 받지 않게(렌더 중 조정)
   const [serverSeen, setServerSeen] = useState(tab === "server");
   if (tab === "server" && !serverSeen) setServerSeen(true);
+  const [visitsSeen, setVisitsSeen] = useState(tab === "visits");
+  if (tab === "visits" && !visitsSeen) setVisitsSeen(true);
 
   // 받은 결과는 어느 기간의 것인지와 함께 둔다 — 다른 기간을 읽는 동안에는 앞 결과를 흐리게 보여 준다
   const [shown, setShown] = useState<{ period: Period; data: Data } | null>(null);
@@ -268,7 +273,7 @@ export default function AdminEconomyPage() {
 
   // 📌 ?sec=<id> — 그 패널로 한 번 내려간다(재화 패널은 읽은 뒤에 생긴다). 같은 sec 로 다시 그려져도 다시 움직이지 않는다
   const secDone = useRef<string | null>(null);
-  const secReady = !gate && (tab === "server" || !!data);
+  const secReady = !gate && (tab !== "money" || !!data);
   useEffect(() => {
     if (!sec) { secDone.current = null; return; }
     if (!secReady || secDone.current === sec) return;
@@ -285,7 +290,7 @@ export default function AdminEconomyPage() {
   // 탭 주소 — 고른 기간은 두 탭을 오가도 그대로 싣는다(재화로 돌아오면 같은 기간)
   const pp = period === "7d" ? "" : `period=${period}`;
   const hrefTab = (id: string) =>
-    id === "server" ? `/admin/economy?tab=server${pp ? `&${pp}` : ""}` : `/admin/economy${pp ? `?${pp}` : ""}`;
+    id !== "money" ? `/admin/economy?tab=${id}${pp ? `&${pp}` : ""}` : `/admin/economy${pp ? `?${pp}` : ""}`;
 
   const t = data?.total;
   const c = data?.circulation;
@@ -431,6 +436,13 @@ export default function AdminEconomyPage() {
       {serverSeen && (
         <div hidden={tab !== "server"}>
           <ServerActivity />
+        </div>
+      )}
+
+      {/* 방문 — 서버 활동과 같이 처음 연 뒤로는 숨겨 둔다 */}
+      {visitsSeen && (
+        <div hidden={tab !== "visits"}>
+          <VisitStats />
         </div>
       )}
 
