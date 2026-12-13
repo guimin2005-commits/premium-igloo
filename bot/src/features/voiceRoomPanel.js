@@ -9,7 +9,7 @@ import {
 } from "discord.js";
 import { perksOf } from "../itemEffects.js";
 import { SITE_URL } from "../botMessages.js";
-import { PREFIX, NAME_MAX, RENAME_WINDOW_MS, roomName, cleanBody, parseLimit, renameWaitMs, roomState } from "../voiceRooms/logic.js";
+import { PREFIX, NAME_MAX, RENAME_WINDOW_MS, roomName, cleanBody, parseLimit, renameWaitMs, roomState, bodyOfName } from "../voiceRooms/logic.js";
 
 const ID = "vr:";
 const COLOR = 0xe91e3f;
@@ -22,7 +22,7 @@ const NEED = {
 };
 const NAME_ERR = { empty: "이름을 적어 주세요", long: "이름이 너무 길어요", number: "다른 채널 번호는 쓸 수 없어요", banned: "쓸 수 없는 말이 들어 있어요" };
 
-export const bodyOf = (name) => (String(name || "").startsWith(PREFIX) ? String(name).slice(PREFIX.length) : String(name || ""));
+export const bodyOf = (name) => bodyOfName(name); // 앞 아이콘(🎧┆ · 잠기면 🔒┆)을 뗀 본문
 const humans = (ch) => [...(ch?.members?.values?.() || [])].filter((m) => !m.user?.bot);
 
 // 📌 2026-12-05 운영자 "이모지 전부 없애기" · "권한이 없을 경우 잠금 처리로 보이기" — 버튼은 글자만.
@@ -121,6 +121,7 @@ export async function handlePanelInteraction(i, ctx) {
           const next = !room[field];
           await ctx.applyAccess({ ...room, [field]: next }, ch);
           await ctx.save(room, { [field]: next });
+          if (act === "lock") await ctx.syncLockName(room, ch); // 앞 아이콘 🎧┆ ↔ 🔒┆ — 이름 제한에 걸리면 다음 정리 때
           ctx.log(room, act === "lock" ? (next ? "lock" : "unlock") : next ? "hide" : "unhide", { by: "owner", userId: i.user.id, userName: i.member?.displayName || "" });
           ctx.refresh(chId, true);
           return act === "lock" ? (next ? "채널을 잠갔어요" : "잠금을 풀었어요") : next ? "채널을 숨겼어요" : "숨김을 풀었어요";
@@ -158,7 +159,7 @@ export async function handlePanelInteraction(i, ctx) {
           const wait2 = renameWaitMs(before, now);
           if (wait2 > 0) return `이름은 ${Math.ceil(wait2 / 60000)}분 뒤에 다시 바꿀 수 있어요`;
           const old = ch.name;
-          const name = roomName(room.num, r.body, naming.base);
+          const name = roomName(room.num, r.body, naming.base, !!room.locked);
           await ctx.save(room, { renames: [...before, now].map((t) => new Date(t)) });
           try {
             await ch.setName(name);

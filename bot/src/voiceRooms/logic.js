@@ -2,10 +2,13 @@
 //    📌 2026-11-15 TempVoice 대신 봇이 만드는 음성 방(features/voiceRooms.js · voiceRoomPanel.js)의 규칙을 한 곳에.
 //       시험: node scripts/test-voice-rooms.mjs · 설계 docs/superpowers/specs/2026-11-15-voice-rooms-design.md
 //    · 이름은 늘 「🎧┆」 + 본문(운영자 "방제 앞에는 무조건 🎧┆"). 기본 본문 「VOICE #번호」
+//      📌 2026-12-05 잠긴 채널은 앞 아이콘이 「🔒┆」(운영자 "채널 잠금 하면 🔒 이 이모지를 음성 채널 아이콘에 넣자" · "헤드셋을 빼고")
 //    · 번호 = 쓰는 번호를 뺀 가장 작은 자연수 · 자리 = 만들기 채널 바로 아래 번호 순
 //    · 이름 바꾸기는 디스코드 제한(방마다 10분에 2번)을 봇이 먼저 센다 — 넘겨 부르면 discord.js 가 몇 분씩 기다린다
 
 export const PREFIX = "🎧┆";
+export const LOCK_PREFIX = "🔒┆"; // 잠긴 채널의 앞 아이콘(헤드셋 대신)
+export const prefixOf = (locked) => (locked ? LOCK_PREFIX : PREFIX);
 export const NAME_MAX = 100; // 디스코드 채널 이름 한도(접두 포함, 글자 수)
 export const RENAME_WINDOW_MS = 10 * 60 * 1000;
 export const RENAME_MAX = 2;
@@ -42,12 +45,27 @@ export const BASE_NAME = "VOICE #{번호}";
 const baseOf = (base) => (typeof base === "string" && base.includes("{번호}") ? base : BASE_NAME);
 
 // 방 이름 — 본문이 없으면 기본 이름 틀(「VOICE #번호」)
-export const roomName = (num, body, base) => `${PREFIX}${body ? body : baseOf(base).replaceAll("{번호}", String(num))}`;
+export const roomName = (num, body, base, locked = false) => `${prefixOf(locked)}${body ? body : baseOf(base).replaceAll("{번호}", String(num))}`;
+
+// 앞 아이콘(「🎧┆」 · 「🔒┆」)을 뗀 본문
+export function bodyOfName(name) {
+  const s = String(name || "");
+  for (const p of [PREFIX, LOCK_PREFIX]) if (s.startsWith(p)) return s.slice(p.length);
+  return s;
+}
+
+// 잠금 상태에 맞춘 이름 — 앞 아이콘만 바꾼다. 이미 맞거나 봇 이름 꼴(두 아이콘 중 하나로 시작)이 아니면 null
+export function nameForLock(name, locked) {
+  const s = String(name || "");
+  if (!s.startsWith(PREFIX) && !s.startsWith(LOCK_PREFIX)) return null;
+  const want = prefixOf(locked) + bodyOfName(s);
+  return want === s ? null : want;
+}
 
 // 기본 이름(「🎧┆」 + 틀)일 때만 번호 — 켤 때 옛 TempVoice 방을 넘겨받는 데 쓴다
 export function parseRoomNumber(name, base) {
   const esc = baseOf(base).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("\\{번호\\}", "([1-9]\\d*)");
-  const m = new RegExp(`^${PREFIX}${esc}$`, "u").exec(String(name || ""));
+  const m = new RegExp(`^(?:${PREFIX}|${LOCK_PREFIX})${esc}$`, "u").exec(String(name || ""));
   return m ? Number(m[1]) : null;
 }
 
@@ -56,7 +74,7 @@ export function parseRoomNumber(name, base) {
 //    o.banned: 금칙어 — 대소문자 · 띄어쓰기를 무시하고 들어 있으면 거절
 export function cleanBody(input, num, o = {}) {
   // 앞에 붙은 접두 조각(🎧 · 변형 선택자 · ┆ · 공백)은 모두 걷는다 — 「🎧️┆」 · 「🎧 ┆」를 붙여 넣어도 한 번만 붙게
-  let s = String(input ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/^[\s\u{1F3A7}️┆]+/u, "");
+  let s = String(input ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/^[\s\u{1F3A7}\u{1F512}️┆]+/u, "");
   s = s.replace(/\s+/g, " ").trim();
   if (!s) return { error: "empty" };
   if (chars(PREFIX) + chars(s) > NAME_MAX) return { error: "long" };

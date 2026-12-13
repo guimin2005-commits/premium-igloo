@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import {
   PREFIX, pickNumber, roomName, parseRoomNumber, cleanBody, parseLimit, renameWaitMs, nextOwner, layout, accessOverwrites, VIEW, CONNECT, roomState,
-  hubsOf, layoutHubs, chatOff, SEND,
+  hubsOf, layoutHubs, chatOff, SEND, LOCK_PREFIX, bodyOfName, nameForLock,
 } from "../bot/src/voiceRooms/logic.js";
 
 let n = 0;
@@ -194,6 +194,29 @@ ok("들어온 값은 바꾸지 않는다", () => {
   const copy = base.map((o) => ({ ...o }));
   accessOverwrites(base, { ...opt, locked: true, hidden: true });
   assert.deepEqual(base, copy);
+});
+
+// 📌 2026-12-05 잠긴 채널 앞 아이콘 🔒┆(헤드셋 대신)
+ok("잠긴 채널 이름 = 🔒┆", () => {
+  assert.equal(LOCK_PREFIX, "🔒┆");
+  assert.equal(roomName(3, "", undefined, true), "🔒┆VOICE #3");
+  assert.equal(roomName(3, "롤 듀오", undefined, true), "🔒┆롤 듀오");
+  assert.equal(roomName(3, "롤 듀오", undefined, false), "🎧┆롤 듀오");
+});
+
+ok("잠금 아이콘 바꾸기 — 앞 아이콘만", () => {
+  assert.equal(nameForLock("🎧┆롤 듀오", true), "🔒┆롤 듀오");
+  assert.equal(nameForLock("🔒┆롤 듀오", false), "🎧┆롤 듀오");
+  assert.equal(nameForLock("🔒┆롤 듀오", true), null);
+  assert.equal(nameForLock("🎧┆VOICE #2", false), null);
+  assert.equal(nameForLock("일반 채널", true), null);
+});
+
+ok("잠긴 이름도 번호 · 본문 읽기", () => {
+  assert.equal(parseRoomNumber("🔒┆VOICE #7"), 7);
+  assert.equal(bodyOfName("🔒┆롤 듀오"), "롤 듀오");
+  assert.equal(bodyOfName("🎧┆롤 듀오"), "롤 듀오");
+  assert.deepEqual(cleanBody("🔒┆롤 듀오", 3), { body: "롤 듀오" });
 });
 
 console.log(`음성 방 계산 ${n}개 통과`);

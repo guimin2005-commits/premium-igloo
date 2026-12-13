@@ -23,7 +23,7 @@ import { config } from "../config.js";
 import { dmAndLog } from "../inbox.js";
 import { formatUntil } from "../botMessages.js";
 import {
-  BASE_NAME, pickNumber, roomName, parseRoomNumber, nextOwner, layoutHubs, accessOverwrites, renameWaitMs, RENAME_WINDOW_MS, hubsOf, parseLimit, chatOff,
+  BASE_NAME, pickNumber, roomName, parseRoomNumber, nextOwner, layoutHubs, accessOverwrites, renameWaitMs, RENAME_WINDOW_MS, hubsOf, parseLimit, chatOff, nameForLock,
 } from "../voiceRooms/logic.js";
 import { panelPayload, panelLocks, handlePanelInteraction } from "./voiceRoomPanel.js";
 
@@ -146,6 +146,26 @@ async function save(room, fields) {
   await VoiceRoom.updateOne({ channelId: room.channelId }, { $set: fields }).catch((e) => console.error("음성채널 저장 오류:", e?.message || e));
 }
 
+// 📌 2026-12-05 잠긴 채널은 앞 아이콘 「🔒┆」(운영자 "헤드셋을 빼고") — 이름 바꾸기와 같은 디스코드 제한(10분에 2번)을 쓴다.
+//    자리가 없으면 그대로 두고 1분 정리(reconcile) 때 다시 맞춘다. 바꿨으면 true
+async function syncLockName(room, ch) {
+  const want = nameForLock(ch?.name, !!room.locked);
+  if (!want) return false;
+  const now = Date.now();
+  const before = (room.renames || []).map((d) => new Date(d).getTime()).filter((t) => now - t < RENAME_WINDOW_MS);
+  if (renameWaitMs(before, now) > 0) return false;
+  await save(room, { renames: [...before, now].map((t) => new Date(t)) });
+  try {
+    await ch.setName(want);
+  } catch (e) {
+    console.error(`음성채널 잠금 아이콘 바꾸기 실패 (${ch.id}):`, e?.message || e);
+    await save(room, { renames: before.map((t) => new Date(t)) });
+    return false;
+  }
+  await save(room, { name: want });
+  return true;
+}
+
 // 📌 조작판 버튼 잠금(지금 방장 권한 · 조작판 금지) — 그린 값을 적어 두고, 1분 정리 때 달라졌으면(아이템 구매 · 만료 · 제재) 다시 그린다
 const panelOpts = (room) => ({ panelBlocked: !!vcSanctionOf(room.ownerId, "vcpanel") });
 const lastLocks = new Map();
@@ -182,8 +202,10 @@ const adminRoleIds = () => [...guildRef.roles.cache.values()].filter((r) => r.id
 const noChat = (list) => chatOff(list, { everyoneId: guildRef.id, adminRoleIds: adminRoleIds() });
 
 // 📌 2026-12-05 운영자 "어미 펭귄은 왜 채널 보기가 가능?" — 예전엔 「멤버 이동」 권한 역할을 모두 통과시켜 어미 펭귄도 숨긴 채널이 보였다.
-//    이제 잠금 · 숨김을 지나가는 역할은 관리자 권한 역할 + 이 넷만: 대장 펭귄 · 관리 펭귄 · 서포터즈 · 서버 부스터(초대 · 내보내기 · 차단이 이들 몫)
-const KEEP_ROLE_IDS = ["1066677214977986590", "1067502985057407056", "1417951357314273282", "1104242935664492666"];
+//    이제 잠금 · 숨김을 지나가는 역할은 관리자 권한 역할 + 대장 펭귄 · 관리 펭귄만.
+//    📌 2026-12-13 운영자 "서버 부스터, 서포터즈는 왜 방 가려도 볼 수 있어?" → "둘 다 막기" — 서포터즈 · 서버 부스터는 숨김 · 잠금 통과에서 뺌
+//    (서포터즈가 조작판 네 권한을 아이템 없이 쓰는 건 voiceRoomPanel.js STAFF_ROLE_IDS 로 따로, 그대로)
+const KEEP_ROLE_IDS = ["1066677214977986590", "1067502985057407056"];
 
 // 잠금 · 숨김 적용 — 위 역할 · 관리자 역할 · 지금 채널 사람 · 방장은 그대로 들어온다(채팅은 늘 막힘)
 async function applyAccess(room, ch) {
@@ -360,6 +382,7 @@ async function reconcile() {
     }
     const here = humanIds(ch.id);
     if (!here.length) { await onEmpty(ch.id); continue; }
+    if (await syncLockName(room, ch)) refreshPanel(ch.id, true); // 잠금과 앞 아이콘이 어긋나 있으면(이름 제한으로 미뤘던 것 · 운영진 풀기)
     const now = Date.now();
     const joined = Object.fromEntries(here.map((id) => [id, Number(room.joined?.[id]) || now]));
     const names = Object.fromEntries(here.map((id) => [id, nameOf(id, room)]));
@@ -439,11 +462,12 @@ async function runAction(a) {
       await save(room, { locked: false, hidden: false });
       if (was.locked) log(room, "unlock", { by: "admin", userName: a.by });
       if (was.hidden) log(room, "unhide", { by: "admin", userName: a.by });
+      if (was.locked) await syncLockName(room, ch);
       refreshPanel(ch.id, true);
       ok = true; message = "잠금과 숨김을 풀었습니다.";
     }
   } else if (a.action === "resetName") {
-    const target = roomName(room.num, "", baseOfRoom(room));
+    const target = roomName(room.num, "", baseOfRoom(room), !!room.locked);
     if (ch.name === target) { ok = true; message = "이미 기본 이름입니다."; }
     else {
       const now = Date.now();
@@ -578,7 +602,7 @@ export async function startVoiceRooms(client) {
     if (!(i.isButton?.() || i.isModalSubmit?.() || i.isStringSelectMenu?.())) return;
     if (!String(i.customId || "").startsWith("vr:")) return;
     handlePanelInteraction(i, {
-      getRoom: (id) => rooms.get(id), save, refresh: refreshPanel, applyAccess, serial, log,
+      getRoom: (id) => rooms.get(id), save, refresh: refreshPanel, applyAccess, serial, log, syncLockName,
       naming: (room) => ({ base: baseOfRoom(room), banned: bannedWords() }),
       sanctionOf: vcSanctionOf,
       onBannedName: (member) => serial("금칙어 시도", () => onBannedName(member)),
