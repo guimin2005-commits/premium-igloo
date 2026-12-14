@@ -45,7 +45,7 @@ export async function POST(request) {
         xpStopFrom: new Date(from),
         xpStopUntil: new Date(until),
         xpStopBy: auth.name || "admin",
-        xpStopReason: String(b?.reason || "").trim().slice(0, 100),
+        xpStopReason: String(b?.reason || "").trim().slice(0, 1000), // 2026-12-14 100 → 1000자(제재 창 위반 사유와 같은 값)
       };
     } else {
       set = { xpStopFrom: null, xpStopUntil: null, xpStopBy: "", xpStopReason: "" };

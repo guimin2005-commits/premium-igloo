@@ -483,6 +483,63 @@ const VC_PICKS = [{ v: "1", l: "1일" }, { v: "3", l: "3일" }, { v: "7", l: "7�
 // 실행 단추 — 가장 긴 「타임아웃 걸기」 폭을 늘 잡아 종류를 바꿔도 단추 줄이 그대로(폰은 취소와 반씩)
 const SAN_BTN = "flex-1 md:flex-none md:w-[132px]";
 const SAN_LAB = "block mb-2 text-[12px] font-bold text-[#8a8a8a]";
+// 📌 2026-12-14 운영자 "ui 좀 별로라서 수정" → 시안(.claude/mockups/sanction-window/mock.html) "이대로 만들어"
+//    사유 글자 수 · 미리보기 이름표 · 지금 상태 줄(회색 줄 하나 — 이름 · 알약)
+// 📌 2026-12-14 운영자 "위반 사유 200자는 좀 적은데" → 1000자(서버 app/api/admin/sanctions REASON_MAX · users/xp-stop 과 같은 값, 디스코드 감사 로그는 lib/discordModeration 이 512 바이트로 잘라 보낸다)
+const SAN_REASON_MAX = 1000;
+const SAN_COUNT = "mt-1.5 text-right text-[11px] font-bold text-[#a3a3a3] tabular-nums";
+const SAN_PV_CAP = "mb-2 flex items-center gap-1.5 text-[12px] font-extrabold text-[#5a5a5a]";
+function SanState({ k, bad = false, children }: { k: string; bad?: boolean; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3 h-10 px-3.5 rounded-[10px] bg-[#f6f6f6]">
+      <span className="text-[12px] font-bold text-[#8a8a8a]">{k}</span>
+      <span className={`inline-flex items-center h-6 px-2.5 rounded-full border bg-white text-[11px] font-extrabold leading-[22px] whitespace-nowrap tabular-nums ${bad ? "border-[#e91e3f]/30 text-[#d01634]" : "border-[#e0e0e0] text-[#5a5a5a]"}`}>{children}</span>
+    </div>
+  );
+}
+// 받는 사람의 디스코드 DM — 글은 lib/adminNotice.js sendDM 임베드와 같다(제목 · 설명 · 꼬리 · 단추). 그쪽 글을 고치면 여기도
+function DmPreview({ type, title, at }: { type: string; title: string; at: number }) {
+  const time = `오늘 ${new Date(at).toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" })}`;
+  return (
+    <div className="rounded-xl bg-[#313338] px-4 pt-4 pb-[18px] text-[13px] text-[#dbdee1]">
+      <div className="flex gap-3">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.png" alt="" className="w-9 h-9 shrink-0 rounded-full bg-white object-cover" />
+        <div className="min-w-0 flex-1">
+          <p className="flex flex-wrap items-center gap-x-1.5 text-[14px] font-bold text-[#f2f3f5]">
+            고급 이글루
+            <span className="h-4 px-1 rounded bg-[#5865f2] text-[10px] font-extrabold leading-4 text-white">앱</span>
+            <span className="text-[11px] font-medium text-[#949ba4]">{time}</span>
+          </p>
+          <div className="mt-1.5 rounded border-l-4 border-[#e91e3f] bg-[#2b2d31] py-3 pl-3 pr-3.5">
+            <p className="text-[14px] font-bold text-[#00a8fc] break-keep">📬 고급 이글루 · 새 알림이 도착했어요</p>
+            <p className="mt-2 leading-normal font-bold text-[#f2f3f5] break-keep">[{type}] {title || "—"}</p>
+            <p className="mt-3 leading-normal break-keep">자세한 내용은 아래 버튼(또는 사이트 프로필 → 알림함)에서 확인해 주세요.</p>
+            <p className="mt-2.5 text-[11px] text-[#949ba4]">고급 이글루 운영팀 • {time}</p>
+          </div>
+          <span className="mt-2 inline-flex items-center h-8 px-3.5 rounded bg-[#4e5058] text-[13px] font-semibold leading-8 text-white">사이트에서 확인하기 ↗</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+// 받는 사람의 사이트 알림함 상세 — app/profile/notice/[id]/page.tsx 와 같은 종류 글자 · 시각 · 제목 · 수신/발신 표 · 본문
+function SitePreview({ type, title, content, to, at }: { type: string; title: string; content: string; to: string; at: number }) {
+  return (
+    <div className="rounded-xl border border-[#ededed] bg-white p-[18px]">
+      <div className="flex items-center gap-2">
+        <span className={`text-[10px] font-black tracking-wider border px-2 py-1 rounded ${NOTICE_TYPE_STYLE[type]}`}>{type}</span>
+        <span className="ml-auto text-[11px] text-[#a3a3a3] tabular-nums">{new Date(at).toLocaleString("ko-KR")}</span>
+      </div>
+      <p className="mt-3 text-[18px] font-black leading-snug tracking-tight text-[#131313] break-keep">{title || "—"}</p>
+      <div className="mt-3.5 rounded-lg border border-[#ededed] divide-y divide-[#ededed]">
+        <div className="flex items-center justify-between gap-3 px-3 py-2 text-[11.5px] font-bold"><span className="text-[#8a8a8a]">수신</span><span className="text-[#5a5a5a] break-keep">{to || "—"}</span></div>
+        <div className="flex items-center justify-between gap-3 px-3 py-2 text-[11.5px] font-bold"><span className="text-[#8a8a8a]">발신</span><span className="text-[#5a5a5a]">고급 이글루 운영팀</span></div>
+      </div>
+      <div className="mt-3.5 text-[13px] leading-relaxed text-[#5a5a5a] break-keep"><RenderFormattedText text={content} /></div>
+    </div>
+  );
+}
 // 📌 창 본문 최소 높이 — PC 두 칸은 520(가장 긴 XP 획득 중단 설정 · 알림 미리보기 기준 추정), 폰 한 줄은 730(늘 판 끝까지 — 종류를 바꿔도 판 높이가 그대로, 넘치면 안에서 스크롤)
 // 알림 미리보기의 종류 글자 — 유저 알림함 상세(app/profile/notice/[id]/page.tsx NOTI_TYPE_STYLES)와 같은 색
 const NOTICE_TYPE_STYLE: Record<string, string> = {
@@ -1112,7 +1169,7 @@ export default function AdminUsersPage() {
   const { timeoutTil, banned, vcs } = liveModOf(detail, detailAt);
   const vcNow = (k: string) => vcs.find((m) => m.kind === k) || null;
   const inGuild = !ds || !!ds.unknown || ds.present;
-  // 사유(경고 · 타임아웃 · 추방 · 차단은 필수 1~200자 — 디스코드 감사 로그에도 같은 글, 음성 XP 정지는 알림 본문에만) · 타임아웃 기간 · 알림 칸 · 추방 · 차단 확인 창
+  // 사유(경고 · 타임아웃 · 추방 · 차단은 필수 1~1000자 — 디스코드 감사 로그에도 같은 글, 음성 XP 정지는 알림 본문에만) · 타임아웃 기간 · 알림 칸 · 추방 · 차단 확인 창
   const [sanReason, setSanReason] = useState("");
   const [toPick, setToPick] = useState("60");
   const [toNum, setToNum] = useState("");
@@ -2175,7 +2232,7 @@ export default function AdminUsersPage() {
 
       {/* 📌 제재 창 — 창 아래 단추가 곧 실행. XP 획득 중단은 걸린 기록(지금 · 예약 · 기간 끝남 · 해제 안 함)이 있으면 그 내용과 [해제], 없으면 새로 설정(시작 · 기간 · 사유 · 끝 미리보기).
              지정 시각 칸은 늘 두고 잠그기만 해서 칸이 밀리지 않는다. 시각은 KST.
-             📌 2026-11-14 새 네 가지 — 사유 필수(1~200자), 타임아웃은 기간 고르기 + 직접(분 · 시간 · 일, 최대 28일) · 끝 미리보기, 추방 · 차단은 확인 창을 한 번 더.
+             📌 2026-11-14 새 네 가지 — 사유 필수(1~1000자), 타임아웃은 기간 고르기 + 직접(분 · 시간 · 일, 최대 28일) · 끝 미리보기, 추방 · 차단은 확인 창을 한 번 더.
                서버에 없는 사람(디스코드 상태)은 타임아웃 · 추방 · 차단을 잠그고, 이미 차단된 사람의 차단 칸은 그 상태와 [해제]. XP 기록이 없으면 예전 두 가지 단추는 흐리게(누르면 알림)
              📌 2026-11-14 시안 — PC(768 이상)는 넓은 두 칸 창(960 — FormSheet flush): 왼쪽 종류 두 묶음(「레벨」 / 「디스코드」) · 지금 상태 · 기간 · 사유,
                오른쪽(옅은 회색 판) 알림 — 보내기 · 받을 곳, 「받는 사람에게 보이는 모습」 = 유저 알림함 상세와 같은 렌더(RenderFormattedText) 미리보기, 「고치기」로 제목 · 본문 칸(자동 채움은 고치면 멈춤).
@@ -2192,7 +2249,7 @@ export default function AdminUsersPage() {
         }
         busy={actBusy}
         onSubmit={submitSanction}
-        width={960}
+        width={1080}
         flush
         footer={
           <>
@@ -2224,13 +2281,14 @@ export default function AdminUsersPage() {
         }
       >
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
-          {/* md 최소 높이 — 가장 긴 종류(XP 획득 중단: 시작 · 기간 · 세 줄 사유)에 맞춰 종류를 바꿔도 창 높이가 그대로(2026-12-14 사유 칸 세 줄 → 520 에서 544) */}
-          <div className="flex flex-col md:flex-row min-h-[730px] md:min-h-[544px]">
-            {/* 왼쪽 — 종류 두 묶음 · 지금 상태 · 기간 · 사유 */}
-            <div className="shrink-0 md:w-1/2 min-w-0 px-5 md:px-6 pt-5 pb-6">
+          {/* md 최소 높이 — 가장 긴 종류(XP 획득 중단: 종류 세 줄 · 시작 · 기간 · 다섯 줄 사유 = 666)에 맞춰 종류를 바꿔도 창 높이가 그대로(2026-12-14 개편 — 544 에서 668, 실측) */}
+          <div className="flex flex-col md:flex-row min-h-[730px] md:min-h-[668px]">
+            {/* 왼쪽 — 종류(묶음마다 한 줄 · 둥근 단추) · 지금 상태 · 기간 · 사유 */}
+            <div className="shrink-0 md:w-[420px] min-w-0 px-5 md:px-6 pt-5 pb-6 flex flex-col">
+              <p className={SAN_LAB}>종류</p>
               {SAN_GROUPS.map((g, gi) => (
-                <div key={g.l} className={`md:flex md:items-start ${gi ? "mt-3" : ""}`}>
-                  <p className="shrink-0 md:w-14 md:mr-3.5 mb-1.5 md:mb-0 md:pt-[9px] text-[12px] font-bold text-[#8a8a8a]">{g.l}</p>
+                <div key={g.l} className={`md:flex md:items-center md:gap-3 py-2.5 ${gi < SAN_GROUPS.length - 1 ? "border-b border-[#f0f0f0]" : ""}`}>
+                  <p className="shrink-0 md:w-[52px] mb-2 md:mb-0 text-[12px] font-bold text-[#8a8a8a]">{g.l}</p>
                   <div className="min-w-0 flex flex-wrap gap-1.5">
                     {g.kinds.map((k) => {
                       const on = sanKind === k;
@@ -2243,10 +2301,10 @@ export default function AdminUsersPage() {
                           aria-pressed={on}
                           aria-disabled={off || undefined}
                           onClick={() => pickSan(k)}
-                          className={`shrink-0 h-9 text-[14px] font-extrabold leading-9 whitespace-nowrap transition-colors outline-none focus-visible:underline ${
-                            on ? (red ? "text-[#d01634] shadow-[inset_0_-2px_0_#e91e3f]" : "text-[#131313] shadow-[inset_0_-2px_0_#131313]")
-                              : off ? "text-[#8a8a8a] opacity-40 cursor-default"
-                              : "text-[#5a5a5a] hover:text-[#131313]"
+                          className={`shrink-0 h-8 px-3.5 rounded-full border text-[13px] font-bold leading-[30px] whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/30 ${
+                            on ? (red ? "bg-[#e91e3f] border-[#e91e3f] text-white" : "bg-[#131313] border-[#131313] text-white")
+                              : off ? "bg-white border-[#e0e0e0] text-[#8a8a8a] opacity-40 cursor-default"
+                              : "bg-white border-[#e0e0e0] text-[#5a5a5a] hover:border-[#131313] hover:text-[#131313]"
                           }`}
                         >
                           {SAN_LABEL[k]}
@@ -2256,33 +2314,39 @@ export default function AdminUsersPage() {
                   </div>
                 </div>
               ))}
-              <div className="mt-5">
+              {/* 📌 2026-12-14 운영자 "사유 칸 넘 작아" — 사유 칸이 왼쪽 판 남는 높이를 다 채운다(종류마다 높이가 달라도 창 높이는 그대로, 가장 좁을 때 다섯 줄) */}
+              <div className="mt-5 flex-1 flex flex-col">
                 {sanKind === "voice" ? (
                   <>
-                    <dl>
-                      <DefRow k="상태"><StatusChip tone={voiceOff ? "bad" : "neutral"}>{voiceOff ? "정지 중" : "정상"}</StatusChip></DefRow>
-                      {voiceOff && u?.voiceXpOffAt && <DefRow k="정지"><span className="tabular-nums">{fmt(u.voiceXpOffAt)}</span></DefRow>}
-                      {voiceOff && u?.voiceXpOffBy && <DefRow k="설정">{u.voiceXpOffBy}</DefRow>}
-                    </dl>
+                    <SanState k="음성 XP" bad={voiceOff}>{voiceOff ? "정지 중" : "정상"}</SanState>
+                    {voiceOff && (
+                      <dl className="mt-3">
+                        {u?.voiceXpOffAt && <DefRow k="정지"><span className="tabular-nums">{fmt(u.voiceXpOffAt)}</span></DefRow>}
+                        {u?.voiceXpOffBy && <DefRow k="설정">{u.voiceXpOffBy}</DefRow>}
+                      </dl>
+                    )}
                     {/* 정지할 때만 — 알림 본문의 위반 사유(음성 XP 정지 기록에는 남지 않는다) */}
                     {!voiceOff && (
-                      <div className="mt-4 min-w-0">
+                      <div className="mt-4 min-w-0 flex-1 flex flex-col">
                         <p className={SAN_LAB}>사유</p>
-                        <textarea rows={3} maxLength={200} value={sanReason} aria-label="사유"
+                        <textarea rows={5} maxLength={SAN_REASON_MAX} value={sanReason} aria-label="사유"
                           onChange={(e) => setSanReason(e.target.value)}
-                          className={`${inputClass} block resize-none leading-relaxed`} />
+                          className={`${inputClass} block flex-1 min-h-[136px] resize-none leading-relaxed`} />
+                        <p className={SAN_COUNT}>{sanReason.length} / {SAN_REASON_MAX}</p>
                       </div>
                     )}
                   </>
                 ) : sanKind === "xpstop" ? (
                   xpStopNow ? (
-                    <dl>
-                      <DefRow k="상태"><StatusChip tone={STOP_META[xpStopNow.status].tone}>{STOP_META[xpStopNow.status].state}</StatusChip></DefRow>
+                    <>
+                    <SanState k="XP 획득" bad={STOP_META[xpStopNow.status].tone === "bad"}>{STOP_META[xpStopNow.status].state}</SanState>
+                    <dl className="mt-3">
                       <DefRow k="시작"><span className="tabular-nums">{xpStopNow.from ? fmt(xpStopNow.from) : "—"}</span></DefRow>
                       <DefRow k="종료"><span className="tabular-nums">{xpStopNow.until ? fmt(xpStopNow.until) : "—"}</span></DefRow>
                       {xpStopNow.by && <DefRow k="설정">{xpStopNow.by}</DefRow>}
                       {xpStopNow.reason && <DefRow k="사유">{xpStopNow.reason}</DefRow>}
                     </dl>
+                    </>
                   ) : (
                     <>
                       <div className="min-w-0">
@@ -2303,27 +2367,24 @@ export default function AdminUsersPage() {
                         </Inline>
                         <p className="mt-2.5 text-[13px] font-bold text-[#8a8a8a] tabular-nums">끝<b className="ml-1.5 text-[#131313]">{Number.isFinite(stopEnd) ? fmtEnd(stopEnd) : "—"}</b></p>
                       </div>
-                      <div className="mt-4 min-w-0">
+                      <div className="mt-4 min-w-0 flex-1 flex flex-col">
                         <p className={SAN_LAB}>사유</p>
-                        <textarea rows={3} maxLength={100} value={stop.reason} aria-label="사유"
+                        <textarea rows={5} maxLength={SAN_REASON_MAX} value={stop.reason} aria-label="사유"
                           onChange={(e) => setStop((f) => ({ ...f, reason: e.target.value }))}
-                          className={`${inputClass} block resize-none leading-relaxed`} />
+                          className={`${inputClass} block flex-1 min-h-[136px] resize-none leading-relaxed`} />
+                        <p className={SAN_COUNT}>{stop.reason.length} / {SAN_REASON_MAX}</p>
                       </div>
                     </>
                   )
                 ) : (
                   <>
-                    {/* 디스코드 상태 — 걸 수 없거나 이미 걸린 때만 한 줄(차단됨 · 서버에 없음 · 지금 타임아웃) */}
-                    {sanKind !== "warn" && !isVcKind(sanKind) && (banned || !inGuild || (sanKind === "timeout" && !!timeoutTil)) && (
-                      <dl className="mb-4">
-                        {banned ? (
-                          <DefRow k="상태"><StatusChip tone="bad">차단됨</StatusChip></DefRow>
-                        ) : !inGuild ? (
-                          <DefRow k="상태"><StatusChip>서버에 없음</StatusChip></DefRow>
-                        ) : (
-                          <DefRow k="현재"><span className="tabular-nums">타임아웃 ~{timeoutTil ? fmt(timeoutTil) : "—"}</span></DefRow>
-                        )}
-                      </dl>
+                    {/* 디스코드 상태 — 타임아웃 · 추방 · 차단은 늘 한 줄(차단됨 · 서버에 없음 · 지금 타임아웃 · 서버에 있음, 못 읽었으면 확인 못 함) */}
+                    {(sanKind === "timeout" || sanKind === "kick" || sanKind === "ban") && (
+                      <div className="mb-4">
+                        <SanState k="디스코드" bad={banned || !!timeoutTil}>
+                          {banned ? "차단됨" : ds?.unknown ? "확인 못 함" : !inGuild ? "서버에 없음" : timeoutTil ? `타임아웃 ~${fmt(timeoutTil)}` : "서버에 있음"}
+                        </SanState>
+                      </div>
                     )}
                     {!(sanKind === "ban" && banned) && (
                       <>
@@ -2366,11 +2427,12 @@ export default function AdminUsersPage() {
                             <p className="mt-2.5 text-[13px] font-bold text-[#8a8a8a] tabular-nums">끝<b className="ml-1.5 text-[#131313]">{Number.isFinite(toEnd) ? fmtEnd(toEnd) : "—"}</b></p>
                           </div>
                         )}
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1 flex flex-col">
                           <p className={SAN_LAB}>사유</p>
-                          <textarea rows={3} maxLength={200} value={sanReason} aria-label="사유"
+                          <textarea rows={5} maxLength={SAN_REASON_MAX} value={sanReason} aria-label="사유"
                             onChange={(e) => setSanReason(e.target.value)}
-                            className={`${inputClass} block resize-none leading-relaxed`} />
+                            className={`${inputClass} block flex-1 min-h-[136px] resize-none leading-relaxed`} />
+                          <p className={SAN_COUNT}>{sanReason.length} / {SAN_REASON_MAX}</p>
                         </div>
                       </>
                     )}
@@ -2387,6 +2449,10 @@ export default function AdminUsersPage() {
                     <Switch on={notice.send} onChange={(v) => setNotice((n) => ({ ...n, send: v }))} label="알림 보내기" />
                     <Segmented options={NOTICE_TO} value={notice.dm ? "dm" : "inbox"} disabled={!notice.send}
                       onChange={(v) => setNotice((n) => ({ ...n, dm: v === "dm" }))} className="ml-auto" />
+                    <button type="button" disabled={!notice.send} onClick={() => setNoticeEdit((v) => !v)}
+                      className="shrink-0 ml-1 rounded text-[12px] font-bold text-[#131313] underline underline-offset-[3px] outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/30 disabled:opacity-40">
+                      {noticeEdit ? "미리보기" : "고치기"}
+                    </button>
                   </>
                 ) : (
                   <Switch on={false} onChange={() => {}} disabled label="알림 보내기" />
@@ -2394,14 +2460,7 @@ export default function AdminUsersPage() {
               </div>
               {noticeOn && (
                 <>
-                  <div className="mt-4 mb-2 flex items-center justify-between gap-3">
-                    <span className="text-[12px] font-bold text-[#8a8a8a]">받는 사람에게 보이는 모습</span>
-                    <button type="button" disabled={!notice.send} onClick={() => setNoticeEdit((v) => !v)}
-                      className="shrink-0 rounded text-[12px] font-bold text-[#131313] underline underline-offset-[3px] outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/30 disabled:opacity-40">
-                      {noticeEdit ? "미리보기" : "고치기"}
-                    </button>
-                  </div>
-                  <div className={notice.send ? "" : "opacity-40"}>
+                  <div className={`mt-4 ${notice.send ? "" : "opacity-40"}`}>
                     {noticeEdit ? (
                       <>
                         <div className="min-w-0">
@@ -2418,15 +2477,21 @@ export default function AdminUsersPage() {
                         </div>
                       </>
                     ) : (
-                      // 유저 알림함 상세(app/profile/notice/[id]/page.tsx)와 같은 종류 글자 · 발신 · 제목 · 본문 렌더
-                      <div className="rounded-[14px] border border-[#ededed] bg-white px-4 md:px-[18px] py-4">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`text-[10px] font-black tracking-wider border px-2 py-1 rounded ${NOTICE_TYPE_STYLE[noticeType]}`}>{noticeType}</span>
-                          <span className="text-[11px] font-bold text-[#8a8a8a]">고급 이글루 운영팀</span>
+                      // 📌 2026-12-14 운영자 "디코에서 받는 알림화면이랑 사이트와서 보는 제재 내용 둘 다" — 디스코드 DM | 사이트 알림함 상세를 나란히(폰 · 좁은 창은 위아래).
+                      //    「알림함만」이면 DM 은 흐리게 두고 「보내지 않음」(자리는 그대로 — 고를 때 판이 흔들리지 않게)
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div className="min-w-0">
+                          <p className={SAN_PV_CAP}>
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#5865f2]" aria-hidden />디스코드 DM
+                            {!notice.dm && <span className="ml-1 font-bold text-[#a3a3a3]">보내지 않음</span>}
+                          </p>
+                          <div className={notice.dm ? "" : "opacity-40"}>
+                            <DmPreview type={noticeType} title={noticeTitle.trim()} at={stopClock || Date.now()} />
+                          </div>
                         </div>
-                        <p className="mt-2.5 text-[15px] font-black text-[#131313] leading-snug break-keep">{noticeTitle.trim() || "—"}</p>
-                        <div className="mt-2.5 text-[13px] text-[#5a5a5a] leading-relaxed break-keep">
-                          <RenderFormattedText text={noticeContent} />
+                        <div className="min-w-0">
+                          <p className={SAN_PV_CAP}><span className="w-1.5 h-1.5 rounded-full bg-[#e91e3f]" aria-hidden />사이트 알림함</p>
+                          <SitePreview type={noticeType} title={noticeTitle.trim()} content={noticeContent} to={paneTitle} at={stopClock || Date.now()} />
                         </div>
                       </div>
                     )}

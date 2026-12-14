@@ -79,7 +79,7 @@ const MOD_ACTIONS = new Set(["warn", "timeout", "untimeout", "kick", "ban", "unb
 const NEEDS_REASON = new Set(["warn", "timeout", "kick", "ban", ...VC_KINDS]); // 사유 필수 · 알림 칸이 있는 「걸기」
 const vcLive = (userId, kind, now) => ({ userId, kind, liftedAt: null, $or: [{ until: null }, { until: { $gt: now } }] });
 const VCBAN_MAX_DAYS = 3650;
-const REASON_MAX = 200;
+const REASON_MAX = 1000; // 2026-12-14 운영자 "위반 사유 200자는 좀 적은데" — 200 → 1000(감사 로그는 auditReason 이 512 바이트로 자른다)
 const NOTICE_TITLE_MAX = 100;
 const NOTICE_CONTENT_MAX = 2000;
 const LIFT_REASON = "관리자 해제";

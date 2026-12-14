@@ -12,7 +12,7 @@ const SanctionSchema = new mongoose.Schema(
     kind: { type: String, required: true, enum: ["warn", "timeout", "kick", "ban", "vcban", "vcpanel", "vcjoin"] },
     from: { type: Date, required: true },
     until: { type: Date, default: null },                                             // 타임아웃(디스코드가 돌려준 끝 시각) · 음성채널 생성 금지(null = 기간 없음)
-    reason: { type: String, default: "" },                                            // 1~200자 — 디스코드 감사 로그 사유와 같은 글
+    reason: { type: String, default: "" },                                            // 1~1000자(2026-12-14 200 → 1000) — 디스코드 감사 로그에는 512 바이트까지 잘라 보낸다
     by: { type: String, default: "" },                                                // 건 관리자 계정 이름
     discord: {
       ok: { type: Boolean, default: false },
