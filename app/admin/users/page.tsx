@@ -2224,7 +2224,8 @@ export default function AdminUsersPage() {
         }
       >
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
-          <div className="flex flex-col md:flex-row min-h-[730px] md:min-h-[520px]">
+          {/* md 최소 높이 — 가장 긴 종류(XP 획득 중단: 시작 · 기간 · 세 줄 사유)에 맞춰 종류를 바꿔도 창 높이가 그대로(2026-12-14 사유 칸 세 줄 → 520 에서 544) */}
+          <div className="flex flex-col md:flex-row min-h-[730px] md:min-h-[544px]">
             {/* 왼쪽 — 종류 두 묶음 · 지금 상태 · 기간 · 사유 */}
             <div className="shrink-0 md:w-1/2 min-w-0 px-5 md:px-6 pt-5 pb-6">
               {SAN_GROUPS.map((g, gi) => (
@@ -2267,9 +2268,9 @@ export default function AdminUsersPage() {
                     {!voiceOff && (
                       <div className="mt-4 min-w-0">
                         <p className={SAN_LAB}>사유</p>
-                        <input type="text" maxLength={200} value={sanReason} aria-label="사유"
+                        <textarea rows={3} maxLength={200} value={sanReason} aria-label="사유"
                           onChange={(e) => setSanReason(e.target.value)}
-                          className={inputClass} />
+                          className={`${inputClass} block resize-none leading-relaxed`} />
                       </div>
                     )}
                   </>
@@ -2304,9 +2305,9 @@ export default function AdminUsersPage() {
                       </div>
                       <div className="mt-4 min-w-0">
                         <p className={SAN_LAB}>사유</p>
-                        <input type="text" maxLength={100} value={stop.reason} aria-label="사유"
+                        <textarea rows={3} maxLength={100} value={stop.reason} aria-label="사유"
                           onChange={(e) => setStop((f) => ({ ...f, reason: e.target.value }))}
-                          className={inputClass} />
+                          className={`${inputClass} block resize-none leading-relaxed`} />
                       </div>
                     </>
                   )
@@ -2367,9 +2368,9 @@ export default function AdminUsersPage() {
                         )}
                         <div className="min-w-0">
                           <p className={SAN_LAB}>사유</p>
-                          <input type="text" maxLength={200} value={sanReason} aria-label="사유"
+                          <textarea rows={3} maxLength={200} value={sanReason} aria-label="사유"
                             onChange={(e) => setSanReason(e.target.value)}
-                            className={inputClass} />
+                            className={`${inputClass} block resize-none leading-relaxed`} />
                         </div>
                       </>
                     )}
@@ -2448,7 +2449,7 @@ export default function AdminUsersPage() {
         body={sanConfirm ? (
           <>
             <p className="font-bold text-[#131313] break-keep">{paneTitle}</p>
-            <p className="mt-1 break-keep">{sanReason.trim()}</p>
+            <p className="mt-1 break-keep whitespace-pre-line">{sanReason.trim()}</p>
             <p className="mt-1">{notice.send ? (notice.dm ? "알림함 + DM" : "알림함만") : "알림 없음"}</p>
           </>
         ) : null}
