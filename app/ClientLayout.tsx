@@ -781,8 +781,11 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
       // 약관 페이지는 미인증이어도 열린다 — 인증 화면의 '전문 보기'가 여기로 오는데, 되돌려보내면 읽을 수가 없다
       // 📌 2026-12-14 운영자 "알림함 열어 줘" — 알림함(목록 · 상세)도 열린다. 차단 · 추방된 사람은 서버 멤버가 아니라 여기로 밀려
       //    DM 의 「사이트에서 확인하기」(/profile?tab=notice)를 눌러도 제재 사유를 읽을 수 없었다
+      //    같은 날 "문의도 열어 줘" — 1:1 문의(/support)와 답변을 읽는 내 문의 내역(/profile/inquiry)도. 운영정책 제4조 3항 이의 제기 창구
       // replace — push 로 쌓으면 뒤로가기가 원래 페이지로 돌아갔다가 다시 여기로 밀려 사이트를 떠날 수 없다
-      const openToAll = pathname === "/policy" || pathname === "/profile/notice" || !!pathname?.startsWith("/profile/notice/") || (pathname === "/profile" && searchParams.get("tab") === "notice");
+      const under = (p: string) => pathname === p || !!pathname?.startsWith(p + "/");
+      const openToAll = pathname === "/policy" || pathname === "/support" || under("/profile/notice") || under("/profile/inquiry")
+        || (pathname === "/profile" && ["notice", "inquiry"].includes(searchParams.get("tab") || ""));
       if (isVerified === false && !isVerifyPage && !openToAll) router.replace("/verify");
       else if (isVerified === true && hasScrimRole === true && isVerifyPage) router.replace("/");
     }
