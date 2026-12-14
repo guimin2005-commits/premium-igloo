@@ -779,11 +779,14 @@ function SiteChrome({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (status === "authenticated" && session?.user) {
       // 약관 페이지는 미인증이어도 열린다 — 인증 화면의 '전문 보기'가 여기로 오는데, 되돌려보내면 읽을 수가 없다
+      // 📌 2026-12-14 운영자 "알림함 열어 줘" — 알림함(목록 · 상세)도 열린다. 차단 · 추방된 사람은 서버 멤버가 아니라 여기로 밀려
+      //    DM 의 「사이트에서 확인하기」(/profile?tab=notice)를 눌러도 제재 사유를 읽을 수 없었다
       // replace — push 로 쌓으면 뒤로가기가 원래 페이지로 돌아갔다가 다시 여기로 밀려 사이트를 떠날 수 없다
-      if (isVerified === false && !isVerifyPage && pathname !== "/policy") router.replace("/verify");
+      const openToAll = pathname === "/policy" || pathname === "/profile/notice" || !!pathname?.startsWith("/profile/notice/") || (pathname === "/profile" && searchParams.get("tab") === "notice");
+      if (isVerified === false && !isVerifyPage && !openToAll) router.replace("/verify");
       else if (isVerified === true && hasScrimRole === true && isVerifyPage) router.replace("/");
     }
-  }, [status, session, pathname, router, isVerified, hasScrimRole, isVerifyPage]);
+  }, [status, session, pathname, searchParams, router, isVerified, hasScrimRole, isVerifyPage]);
 
   // 📌 2026-11-14 보내는 동안 다시 못 보낸다 — 단추를 연타하면 같은 문의가 두 번 접수됐다.
   //    guestSending 은 GuestInquirySheet 단추(「보내는 중」 · disabled)에 넘긴다
