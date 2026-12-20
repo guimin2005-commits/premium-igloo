@@ -53,6 +53,7 @@ import InviteModal from "./InviteModal";
 import GoedamGroupModal from "./GoedamGroupModal";
 import EventHub from "./EventTabs";
 import XmasCoinWindow, { loadCoinState } from "./XmasCoinWindow";
+import EventPopup from "./EventPopup";
 import { HotTimeStrip, HotTimeModal, hotShown } from "./HotTime";
 import { ACHIEVEMENTS_ON } from "@/lib/achievements";
 import { EXPLORE_ON, PETS_ON } from "@/lib/wip";
@@ -3049,6 +3050,15 @@ export default function LevelPage() {
     playTone(620, 0.04, "sine", 0.025);
     setEvTab(key);
   }, []);
+  // 📌 2026-12-20 이벤트 팝업(./EventPopup) 배너 → 그 탭으로 바로 연다(탭 순서는 openEvents 와 같은 셈)
+  const openEventKey = useCallback((key) => {
+    if (!evItems.some((e) => e.key === key)) return openEvents();
+    const endOf = (e) => (e.end > 0 ? e.end : Number.MAX_SAFE_INTEGER);
+    const sorted = [...evItems].sort((a, b) => Number(b.n > 0) - Number(a.n > 0) || endOf(a) - endOf(b)).map((e) => e.key);
+    playTone(660, 0.06, "sine", 0.03);
+    setEvOrder(sorted.includes("invite") ? ["invite", ...sorted.filter((k) => k !== "invite")] : sorted);
+    setEvTab(key);
+  }, [evItems, openEvents]);
   // 📌 「이벤트」 단추 한 벌 — 폰은 카드 바로 아래(전체 폭), PC 는 2026-10-25 운영자 "카드 아래 말고 현황 - 퀘스트 사이에 넣자 · 길게 해서 · 모바일은 그대로"로
   //    오른쪽 칸 맨 위 [이벤트 띠 | XP 테이블] 줄(탭 줄은 뺐다 — 아래 「PC 맨 위 한 줄」). 자리 class 만 다르게 두 번 그린다
   //    📌 PC 는 먹색 · 그림자 없음(운영자 같은 날 "그리고 검은색으로 바꿔" · "뒤에 그림자 빼면 어때?"). 폰은 검은 카드 바로 아래라 흰 반투명 그대로(먹이면 카드와 붙어 보인다 — 10/24 "검은색 좀 구린데")
@@ -3136,6 +3146,7 @@ export default function LevelPage() {
   //    탭은 그 이벤트 meta 를 받은 뒤(evItems 에 들어온 뒤)에 열고(안 보이는 이벤트면 열지 않는다), 주소의 event 는 바로 걷는다(replaceState — router.replace 는 위 setActiveMainTab 까닭으로 쓰지 않는다).
   //    탭 순서는 「이벤트」 단추(openEvents)와 같은 셈 · 그 뒤에 meta 가 온 이벤트 탭은 줄 끝에(위 ggFill)
   const evParam = searchParams.get("event") || "";
+  const [evPopSkip] = useState(() => !!evParam); // 이벤트 바로가기(?event=)로 들어온 접속은 이벤트 팝업을 띄우지 않는다
   const evLinkMeta = { invite: inviteMeta, pass: eventPassMeta, goedam: goedamMeta, group: groupMeta }; // key → 읽기 전이면 null(친구 초대는 첫 읽기 실패면 { visible: false })
   // 크리스마스 코인 탭 셋(?event=xq · xs · xb) — 코인 meta 하나로 연다
   evLinkMeta.xq = evLinkMeta.xs = evLinkMeta.xb = coinMeta;
@@ -5304,6 +5315,15 @@ export default function LevelPage() {
       <HotTimeModal open={hotOpen && hotShown(me?.hotTime)} onClose={closeHot} hot={me?.hotTime} />
 
       {promo && <PromoOverlay from={promo.from} to={promo.to} onClose={closePromo} />}
+
+      {/* 📌 2026-12-20 LEVEL 이벤트 팝업 — 승급 화면 · 이벤트 창이 닫혀 있을 때(./EventPopup 규칙) */}
+      <EventPopup
+        pops={coinOn ? [{ key: "holy-night", src: "/notices/xmas-coin-2026-12.gif", alt: "크리스마스 코인 이벤트", tab: "xq" }] : []}
+        ready={levelOpen && coinMeta != null && (!!me || guest) && !promo && !evTab}
+        skip={evPopSkip}
+        onGo={openEventKey}
+        tone={playTone}
+      />
 
       {/* 와이드 HUD(7xl). 📌 2026-11-02 어느 탭이든 위아래 여백이 같다 — 탭이 대시보드 제목 줄에 있어 여백이 다르면 탭 글자가 움직인다 */}
       {/* 📌 lv-space(PC 항해 바탕) — 회색 글자 · 선 · 흰 칸을 어두운 바탕용으로 바꾼다(globals.css). 카드 · 먹 판 · 창은 lv-keep / 제외 규칙으로 그대로 */}

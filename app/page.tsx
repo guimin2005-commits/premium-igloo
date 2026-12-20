@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { Reveal, CountUp } from "./components/Lux";
@@ -118,6 +118,62 @@ const moreCls = "shrink-0 text-[12px] font-bold text-[#8a8a8a] hover:text-[#1313
 // 목록 한 줄 — 위 회색 선 · 같은 높이
 const lineCls = "group flex items-center gap-3.5 min-h-[52px] py-3 border-t border-[#ededed]";
 
+// 📌 2026-12-20 이벤트 배너 띠(운영자 「B 낮은 띠로」 — 시안 .claude/mockups/home-banner/home-banner-sheet.png)
+//    바로가기 아래 · 랭킹 위. 진행 중 이벤트 글(isEventOngoing) 중 배너가 있는 것, 최신 글부터. 누르면 그 글
+//    PC 는 낮게(3.4:1, 배너 가운데 조금 위를 남겨 자름) · 폰은 16:7 그대로. 여럿이면 6초마다 넘김(올려 두면 멈춤) · 아래 점 · 폰은 밀어 넘김
+type HomeBanner = { id: string; title: string; src: string };
+const HomeBanners = ({ list }: { list: HomeBanner[] }) => {
+  const [at, setAt] = useState(0);
+  const [hold, setHold] = useState(false);
+  const touchX = useRef<number | null>(null);
+  const n = list.length;
+  const go = (k: number) => setAt(((k % n) + n) % n);
+  useEffect(() => {
+    if (n < 2 || hold) return;
+    const t = setTimeout(() => setAt((v) => (v + 1) % n), 6000);
+    return () => clearTimeout(t);
+  }, [at, n, hold]);
+  if (!n) return null;
+  return (
+    <section className="w-full border-b border-[#ededed]">
+      <div className={secIn}>
+        <style>{`.homeBanner{aspect-ratio:16/7}@media (min-width:768px){.homeBanner{aspect-ratio:3.4/1}}`}</style>
+        <div
+          className="homeBanner relative overflow-hidden rounded-[14px] border border-[#ededed] bg-[#f4f4f4]"
+          onMouseEnter={() => setHold(true)}
+          onMouseLeave={() => setHold(false)}
+          onTouchStart={(e) => { touchX.current = e.touches[0].clientX; setHold(true); }}
+          onTouchEnd={(e) => {
+            const x0 = touchX.current;
+            touchX.current = null;
+            setHold(false);
+            if (x0 == null || n < 2) return;
+            const dx = e.changedTouches[0].clientX - x0;
+            if (Math.abs(dx) > 40) go(at + (dx < 0 ? 1 : -1));
+          }}
+        >
+          <div className="flex h-full transition-transform duration-500 ease-[cubic-bezier(.22,.61,.36,1)] motion-reduce:transition-none" style={{ transform: `translateX(-${at * 100}%)` }}>
+            {list.map((b, k) => (
+              <Link key={b.id} href={`/event/${b.id}`} aria-label={b.title} tabIndex={k === at ? 0 : -1} aria-hidden={k !== at} className="block w-full h-full shrink-0">
+                <img src={b.src} alt={b.title} draggable={false} className="w-full h-full object-cover" style={{ objectPosition: "center 42%" }} />
+              </Link>
+            ))}
+          </div>
+        </div>
+        {n > 1 && (
+          <div className="flex justify-center gap-1.5 mt-3.5">
+            {list.map((b, k) => (
+              <button key={b.id} type="button" aria-label={`${k + 1}번째 배너`} aria-current={k === at} onClick={() => go(k)} className="py-2 -my-2">
+                <i className={`block h-1 rounded-sm transition-all duration-300 ${k === at ? "w-[18px] bg-[#131313]" : "w-1.5 bg-[#d4d4d4] hover:bg-[#a3a3a3]"}`} />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+};
+
 export default function Home() {
   const { status } = useSession();
   const signedIn = status === "authenticated";
@@ -128,6 +184,7 @@ export default function Home() {
   const [schedule, setSchedule] = useState<any[]>([]);
   const [scheduleLoaded, setScheduleLoaded] = useState(false);
   const [notices, setNotices] = useState<any[]>([]);
+  const [banners, setBanners] = useState<HomeBanner[]>([]);
 
   useEffect(() => {
     fetch("/api/stats")
@@ -152,6 +209,8 @@ export default function Home() {
         const live = statusOf(p) === "진행중";
         return { chip: "대회", live, title: p.title, status: live ? "진행 중" : "접수 중", path: `/tournament/${p._id}`, when: p.tournamentDate || p.tournamentPeriod || "" };
       });
+      setBanners((Array.isArray(ev?.data) ? ev.data : []).filter((p: any) => isEventOngoing(p) && p.bannerUrl).slice(0, 5)
+        .map((p: any) => ({ id: String(p._id), title: p.title || "", src: p.bannerUrl })));
       const events = (Array.isArray(ev?.data) ? ev.data : []).filter(isEventOngoing).slice(0, 2)
         .map((p: any) => ({ chip: "이벤트", live: false, title: p.title, status: "", path: `/event/${p._id}`, when: p.eventPeriod || "상시" }));
       const rows = [...liveAuctions, ...tournaments, ...events];
@@ -251,6 +310,9 @@ export default function Home() {
           </Link>
         </div>
       </section>
+
+      {/* ── 이벤트 배너 띠 — 진행 중 이벤트 배너가 없으면 구역째 없음 ── */}
+      <HomeBanners list={banners} />
 
       {/* ── 랭킹 — 현재 XP TOP 10(PC 두 칸 1~5 | 6~10, 폰은 5). 줄을 누르면 LEVEL. 읽는 동안은 같은 높이 뼈대, LEVEL 비공개 · 못 읽음이면 구역째 접는다 ── */}
       {(!info || info.top.length > 0) && (
