@@ -587,6 +587,8 @@ export default function ItemDetailPage() {
                   l: "지급",
                   v: bv
                     ? bundleInfos.some((c) => c.hasRole) ? "결제 후 30초 안에 자동" : "결제 후 인벤토리"
+                    : (item as unknown as { eventCoin?: unknown }).eventCoin
+                    ? "결제 후 이벤트 창"
                     : item.type === "physical"
                     ? "운영진 확인 후 발송"
                     : (item.type === "item" || item.type === "cosmetic") && !item.roleId
@@ -594,7 +596,7 @@ export default function ItemDetailPage() {
                     : "결제 후 30초 안에 자동",
                 },
                 // 📌 소모품(1회 소모권 · 보호막 — API consumable) — 쓴 뒤에는 취소 · 환불되지 않는다(2026-10-04 "주의 문구 써둬"). 세트는 구성 중 하나라도
-                ...((bv ? bundleInfos.some((c) => c.consumable) : item.consumable) ? [{ l: "환불", v: "사용 후 불가" }] : []),
+                ...((bv ? bundleInfos.some((c) => c.consumable) : item.consumable) ? [{ l: "환불", v: (item as unknown as { eventCoin?: unknown }).eventCoin ? "불가" : "사용 후 불가" }] : []),
                 // 📌 수량 · 합계(1개 단위만) — 조절 칸은 폭 고정(숫자 칸 w-9, 99까지 두 자리)이라 숫자가 바뀌어도 줄이 흔들리지 않는다.
                 //    합계는 따로 한 줄 — 조절 칸 옆에 두면 자릿수가 늘 때 조절 칸이 밀린다. 빙옥 전용은 1개 값(올림) × 수량(결제와 같은 계산)
                 ...(unit

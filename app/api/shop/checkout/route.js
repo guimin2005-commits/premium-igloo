@@ -26,6 +26,7 @@ import { isUnitSale, maxPerOrderOf } from "@/lib/unitSale";
 import mongoose from "mongoose";
 import { isDraftMode, draftBlockedProducts } from "@/lib/catalogDraft";
 import { saleEnded, SALE_ENDED_MSG } from "@/lib/saleWindow";
+import { buyCoinsArctic, isCoinProductId } from "@/lib/eventCoin";
 
 // 결제 화면이 만든 주문 id — crypto.randomUUID() 또는 그 대체값(영문 · 숫자 · - _ 8~64자)
 const ORDER_ID_RE = /^[\w-]{8,64}$/;
@@ -83,6 +84,20 @@ export async function POST(request) {
     if (dupEarly) return dupEarly;
     if (!Array.isArray(items) || items.length === 0) {
       return NextResponse.json({ success: false, message: "장바구니가 비어 있습니다." }, { status: 400 });
+    }
+
+    const coinRow = items.find((r) => isCoinProductId(r?.itemId));
+    if (coinRow && items.some((r) => String(r?.itemId) !== String(coinRow.itemId))) {
+      return NextResponse.json({ success: false, message: "코인은 다른 상품과 따로 결제해 주세요." }, { status: 400 });
+    }
+    if (coinRow && String(couponCode || "").trim()) {
+      return NextResponse.json({ success: false, message: "코인 결제에는 쿠폰을 쓸 수 없습니다." }, { status: 400 });
+    }
+    // 📌 2026-12-20 이벤트 코인(lib/eventCoin buyCoinsArctic) — ShopItem 없는 가상 상품. 다른 상품 · 쿠폰과 섞지 않고 따로 결제, 구매 기록(Purchase) 없이 코인 지갑에 넣는다
+    if (coinRow) {
+      const r = await buyCoinsArctic({ userId, userName: session.user.name || "", productId: coinRow.itemId, qty: items.reduce((t, r) => t + Math.max(1, Math.floor(Number(r.qty) || 1)), 0), pointUse: body?.payMethod === "point" ? "max" : body?.pointUse, expectedPrice: body?.expectedSubtotal ?? null, orderId: orderId, isAdmin: (await getShopAccess()).isAdmin });
+      if (!r.ok) return NextResponse.json({ success: false, ...(r.code ? { code: r.code } : {}), message: r.error }, { status: r.status || 400 });
+      return NextResponse.json({ success: true, ...(r.duplicate ? { duplicate: true } : {}), message: r.duplicate ? "이미 처리된 결제입니다." : `${r.coinName} ${r.qty}개를 샀습니다.`, data: { orderId: orderId || "", coin: { qty: r.qty, balance: r.balance ?? null }, remain: r.remain, remainXp: r.remain.xp, remainPoint: r.remain.point } });
     }
 
     // 요청한 상품을 한 번에 조회하고 수량을 정규화 (기간제는 고른 기간까지 함께 본다)

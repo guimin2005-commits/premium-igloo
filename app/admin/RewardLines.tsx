@@ -10,7 +10,8 @@ import ItemPicker, { itemIconOf, type PickItem } from "./ItemPicker";
 import { inputClass } from "./ui";
 
 // 📌 11/15 「fuel」 시즌 3 항해 연료 · 「tank」 연료 탱크 업그레이드(늘리는 칸). 시즌 패스 · 관리 › 항해만 kinds 로 연다(다른 화면 기본 목록에는 없음)
-export type RewardKind = "xp" | "point" | "fuel" | "tank" | "role" | "item";
+// 📌 12/17 「coin」 이벤트 코인(크리스마스 코인) — 이벤트 패스만 kinds 로 연다
+export type RewardKind = "xp" | "point" | "fuel" | "tank" | "coin" | "role" | "item";
 // 화면마다 고를 수 있는 종류가 다르다(시즌 패스만 연료 · 탱크) — K 로 그 화면의 종류를 받는다
 export type BaseRewardKind = "xp" | "point" | "role" | "item";
 export type DraftReward<K extends RewardKind = RewardKind> = { key: string; kind: K; amount: string; roleId: string; roleName: string; itemId: string; itemName: string; days: string };
@@ -18,9 +19,9 @@ export type RewardRole = { id: string; name: string; color?: string };
 // 저장된 보상(표에 보일 것)
 export type ShownReward = { kind: string; amount?: number; roleId?: string; roleName?: string; itemId?: string; itemName?: string; days?: number };
 
-const KIND_LABEL: Record<RewardKind, string> = { xp: "XP", point: "빙옥", fuel: "연료", tank: "탱크", role: "역할", item: "아이템" };
+const KIND_LABEL: Record<RewardKind, string> = { xp: "XP", point: "빙옥", fuel: "연료", tank: "탱크", coin: "코인", role: "역할", item: "아이템" };
 // 숫자 칸 종류 — 단위 · 예시
-const AMOUNT_KIND: Partial<Record<RewardKind, { unit: string; hint: string }>> = { xp: { unit: "XP", hint: "예: 1만" }, point: { unit: "빙옥", hint: "예: 5" }, fuel: { unit: "연료", hint: "예: 2" }, tank: { unit: "칸", hint: "예: 2" } };
+const AMOUNT_KIND: Partial<Record<RewardKind, { unit: string; hint: string }>> = { xp: { unit: "XP", hint: "예: 1만" }, point: { unit: "빙옥", hint: "예: 5" }, fuel: { unit: "연료", hint: "예: 2" }, tank: { unit: "칸", hint: "예: 2" }, coin: { unit: "코인", hint: "예: 10" } };
 // 종류 고르기 — 상자 없이 글자 + ▾(눌렀을 때만 목록)
 const KIND_BTN = "!border-transparent !bg-transparent hover:!border-[#ededed] !px-2 !py-2 min-h-10 !rounded-lg !text-[13px] !gap-1.5";
 const ROLE_BTN = "!px-3 !py-2 min-h-10 !border-[#a3a3a3] hover:!border-[#131313] focus-visible:!border-[#131313]";
@@ -340,10 +341,10 @@ export function RewardChips({
               <span className="text-[11px] font-extrabold text-[#8a8a8a]">칸</span>
             </span>
           );
-        if (r.kind === "xp" || r.kind === "point" || r.kind === "fuel")
+        if (r.kind === "xp" || r.kind === "point" || r.kind === "fuel" || r.kind === "coin")
           return (
             <span key={j} className="inline-flex items-baseline gap-1 whitespace-nowrap">
-              <b className={`text-[14px] font-black tabular-nums ${r.kind === "point" ? "text-[#2d7f75]" : r.kind === "fuel" ? "text-[#14708f]" : "text-[#131313]"}`}>{Number(r.amount || 0).toLocaleString()}</b>
+              <b className={`text-[14px] font-black tabular-nums ${r.kind === "point" ? "text-[#2d7f75]" : r.kind === "fuel" ? "text-[#14708f]" : r.kind === "coin" ? "text-[#b4232f]" : "text-[#131313]"}`}>{Number(r.amount || 0).toLocaleString()}</b>
               <span className="text-[11px] font-extrabold text-[#8a8a8a]">{AMOUNT_KIND[r.kind as RewardKind]?.unit}</span>
             </span>
           );

@@ -45,10 +45,12 @@ const BotSettingSchema = new mongoose.Schema({
   // 📌 2026-10-04 AFK 방지 시스템 — 음성 채널에 혼자인 사람에게 [확인] 버튼(그 음성 채널 채팅, 본인만 누름). 첫 확인은 혼자 afkCheckFirstMin 분,
   //    그 뒤는 afkCheckMinMin~afkCheckMaxMin 분 사이 무작위. afkCheckReplyMin 분 안에 안 누르면 서버 잠수 채널로 옮긴다(bot/src/features/afkCheck.js)
   afkCheckOn: { type: Boolean, default: true },
-  afkCheckFirstMin: { type: Number, default: 60 }, // 2026-10-04 "최소 시간 1시간"
+  //    📌 2026-12-07 운영자 「잠수의 기준」 — 혼자(마이크 켬 · 마이크만 끔) 15분 · 2인 이상에 마이크만 끔 30분(afkCheckMutedMin) · 헤드셋 끔과 2인 이상 마이크 켬은 확인 안 함 · 다음 확인 20~30분
+  afkCheckFirstMin: { type: Number, default: 15 }, // 혼자 — 2026-10-04 "최소 시간 1시간" → 12/7 15분
+  afkCheckMutedMin: { type: Number, default: 30 }, // 2인 이상 · 마이크만 끔
   afkCheckSanctionMin: { type: Number, default: 30 }, // 제재받은 사람(음성 XP 정지 · XP 획득 중단 기록)의 첫 확인 — "제재 먹은 인원은 최소 시간 30분"
   afkCheckMinMin: { type: Number, default: 20 },
-  afkCheckMaxMin: { type: Number, default: 60 },
+  afkCheckMaxMin: { type: Number, default: 30 },
   afkCheckReplyMin: { type: Number, default: 5 },
   // 📌 2026-11-15 음성 방(봇 bot/src/features/voiceRooms.js) — TempVoice 대신 봇이 방을 만든다. 끄면 새 방만 안 만들고, 이미 만든 방은 비면 지운다.
   //    voiceRoomHubId: 들어오면 방이 생기는 음성 채널(만들기 채널). 방은 그 채널의 카테고리에 「🎧┆VOICE #번호」로 생긴다

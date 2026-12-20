@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { currentSeason, seasonStartMs, seasonEndMs, getSeasonDday } from "@/lib/season";
+import { SEASON_BANNERS } from "@/lib/seasonBanners";
 import { isPointOnly, shownPrice, cardPrice } from "@/lib/shopPricing";
 import { productIconOf } from "@/lib/cosmeticArt";
 import { itemTypeColor } from "@/lib/items";
@@ -29,8 +30,8 @@ const BG_OUT = "lvBgOut .22s ease-in forwards";
 //    📌 2026-11-02 아래(기록 + 시즌 한정 두 단)는 운영자 "별로다" → 시안 A 「패스 길」 합격("A가 괜찮누")
 //    설명 문장은 두지 않는다(라벨 · 숫자만). 화면 글에 「 · 」로 말을 잇지 않는다
 
-// 시즌마다 간판 그림(없으면 글자 간판)
-const SEASON_BANNER = { 2: { pc: "/banners/season2-pass-pc.png", m: "/banners/season2-pass-mobile.png" } };
+// 시즌마다 간판 그림(없으면 글자 간판) — 표는 lib/seasonBanners.js 한 곳
+const SEASON_BANNER = SEASON_BANNERS;
 const DAY = 86400000;
 const KST = 9 * 60 * 60 * 1000;
 const md = (iso) => String(iso || "").slice(5, 10).replace("-", ".");

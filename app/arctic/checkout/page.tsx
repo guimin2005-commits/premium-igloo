@@ -822,7 +822,10 @@ export default function CheckoutPage() {
       <div aria-hidden className="lg:hidden fold:hidden h-[calc(104px+env(safe-area-inset-bottom))]" />
 
       {/* 결제 완료 — 상점으로 · 인벤토리 보기(그 자리 팝업) */}
-      {done && <DoneModal snap={done} onShop={() => router.push("/arctic")} onInventory={() => setInvOpen(true)} />}
+      {/* 📌 2026-12-20 이벤트 코인(가상 상품 eventCoin)만 산 결제는 둘째 단추가 이벤트 창 상점 탭으로 — 코인은 인벤토리에 안 들어간다 */}
+      {done && (done.rows.length > 0 && done.rows.every((r) => (r.item as { eventCoin?: unknown } | undefined)?.eventCoin)
+        ? <DoneModal snap={done} onShop={() => router.push("/arctic")} onInventory={() => router.push("/level?event=xs")} nextLabel="이벤트 창 열기" />
+        : <DoneModal snap={done} onShop={() => router.push("/arctic")} onInventory={() => setInvOpen(true)} />)}
       <InventoryPopup open={invOpen} onClose={() => setInvOpen(false)} />
     </div>
   );

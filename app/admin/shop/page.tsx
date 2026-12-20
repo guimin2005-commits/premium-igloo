@@ -24,6 +24,7 @@ import { ITEM_TYPE_OPTIONS, STORE_TYPE_OPTIONS, itemTypeLabel, itemTypeColor, no
 import { CATEGORY_OPTIONS, CATEGORY_MAX, normalizeCategory, resolveCategory, shortNameOf } from "@/lib/itemCategory";
 import { RARITIES, normalizeRarity, rarityOf, rarityRank } from "@/lib/rarity";
 import { PETS, petArtOf } from "@/lib/pets";
+import { ICON_PACKS, CARD_ICON_KINDS, cardIconArtOf } from "@/lib/cardIcons";
 import {
   TRIGGERS, TRIGGER_OF, EFFECT_KINDS, SKINS, SCENES, BARS, FRAMES, FIELD_RANGE, DAY_LABELS, MAX_EFFECTS, amountMaxOf,
   normalizeEffects, describeEffect, againXpOf, describeItemBasic, CANDY_TIERS, CANDY_TIER_MAX, CANDY_XP_MAX, normalizeCandyTiers, describeRoleBuff, cashbackRuleOf, hasConsumable, skinsOf, scenesOf, barsOf, framesOf,
@@ -278,6 +279,7 @@ const cosmeticKeysProp = (ri: { type?: string; effects?: { list?: unknown } } | 
 type EffectDraft = {
   id: string; on: string; mode: string; amount: string; minMinutes: string; everyN: string;
   chance: string; minMembers: string; seconds: string; skin: string; frame: string; scene: string; bar: string; pet: string;
+  icon: string; // 카드 단추 아이콘(cardIcon — 팩 "xmas1" 한 벌 · 낱개 "xmas1:bag", lib/cardIcons · 2026-12-17)
   again: string; // 다시 오른 레벨 몫(levelUp — "" = 크기의 절반 · lib/itemEffects againXpOf)
   candy: CandyRow[]; // 보상 구간 표(voiceCandy — 처음엔 기본 표 · 기본 표와 같으면 저장하지 않는다 · lib/itemEffects normalizeCandyTiers)
   maxPct: string; // 최대 %(voiceStay — 머물수록 증가의 끝)
@@ -303,7 +305,7 @@ const candyTiersError = (rows: CandyRow[]): string => {
 };
 const newEffectId = () => Math.random().toString(36).slice(2, 10);
 const newEffect = (): EffectDraft => ({
-  id: newEffectId(), on: "chat", mode: "add", amount: "", minMinutes: "", everyN: "", chance: "", minMembers: "", seconds: "", skin: "", frame: "", scene: "", bar: "", pet: "", again: "", maxPct: "",
+  id: newEffectId(), on: "chat", mode: "add", amount: "", minMinutes: "", everyN: "", chance: "", minMembers: "", seconds: "", skin: "", frame: "", scene: "", bar: "", pet: "", icon: "", again: "", maxPct: "",
   candy: candyRowsOf(CANDY_TIERS),
   days: [], hourFrom: "", hourTo: "", channelIds: [], chText: "", open: false,
 });
@@ -314,7 +316,7 @@ const effectOf = (d: EffectDraft) => ({
   id: d.id, on: d.on, mode: d.mode, amount: TRIGGER_OF[d.on]?.needs === "seconds" ? undefined : numOrNone(d.amount),
   minMinutes: numOrNone(d.minMinutes), everyN: numOrNone(d.everyN),
   chance: numOrNone(d.chance), minMembers: numOrNone(d.minMembers), seconds: numOrNone(d.seconds), skin: d.skin || undefined, frame: d.frame || undefined,
-  scene: d.scene || undefined, bar: d.bar || undefined, pet: d.pet || undefined,
+  scene: d.scene || undefined, bar: d.bar || undefined, pet: d.pet || undefined, icon: d.icon || undefined,
   // 📌 유물(2026-11-02) — 키는 하나(사건의 지평선)라 고르는 칸 없이 그 키로
   relic: TRIGGER_OF[d.on]?.needs === "relic" ? "horizon" : undefined,
   againAmount: TRIGGER_OF[d.on]?.again ? numOrNone(d.again) : undefined,
@@ -353,7 +355,7 @@ const draftOf = (e: any): EffectDraft => {
     amount: e?.amount ? String(e.amount) : "", minMinutes: e?.minMinutes ? String(e.minMinutes) : "", everyN: e?.everyN ? String(e.everyN) : "",
     chance: e?.chance ? String(e.chance) : "", minMembers: e?.minMembers ? String(e.minMembers) : "",
     seconds: e?.seconds ? String(e.seconds) : "", skin: typeof e?.skin === "string" ? e.skin : "",
-    frame: typeof e?.frame === "string" ? e.frame : "", scene: typeof e?.scene === "string" ? e.scene : "", bar: typeof e?.bar === "string" ? e.bar : "", pet: typeof e?.pet === "string" ? e.pet : "",
+    frame: typeof e?.frame === "string" ? e.frame : "", scene: typeof e?.scene === "string" ? e.scene : "", bar: typeof e?.bar === "string" ? e.bar : "", pet: typeof e?.pet === "string" ? e.pet : "", icon: typeof e?.icon === "string" ? e.icon : "",
     again: e?.againAmount != null ? String(e.againAmount) : "",
     maxPct: e?.maxPct ? String(e.maxPct) : "",
     candy: candyRowsOf(normalizeCandyTiers(e?.candyTiers) || CANDY_TIERS),
@@ -887,6 +889,7 @@ const SKIN_GROUPS: { l: string; has: (s: { v: string }) => boolean }[] = [
   { l: "친구 초대", has: (s) => INVITE_SKINS.includes(s.v) },
   { l: "서버 부스터", has: (s) => s.v.startsWith("bs_") },
   { l: "시즌 3", has: (s) => s.v.startsWith("ec_") },
+  { l: "크리스마스", has: (s) => s.v.startsWith("xm_") }, // 📌 2026-12-17 황금 종소리 · 한밤의 썰매
 ];
 const FRAME_GROUPS: { l: string; all?: boolean; has: (f: { v: string }) => boolean }[] = [
   { l: "등급", all: true, has: (f) => !f.v.includes("_") },
@@ -895,16 +898,19 @@ const FRAME_GROUPS: { l: string; all?: boolean; has: (f: { v: string }) => boole
   { l: "친구 초대", has: (f) => INVITE_FRAMES.includes(f.v) },
   { l: "서버 부스터", has: (f) => f.v.startsWith("bsf_") },
   { l: "시즌 3", has: (f) => f.v.startsWith("ecf_") },
+  { l: "크리스마스", has: (f) => f.v.startsWith("xmf_") }, // 📌 2026-12-17 황금 종소리 · 한밤의 썰매
 ];
 // 📌 카드 배경(2026-10-15) — 이벤트마다 늘어난다. 묶음에 없는 새 배경은 「기타」에(목록에서 빠지지 않게)
 const SCENE_HALLOWEEN = ["sc_ghost"];
 const SCENE_INVITE = ["sc_clover"]; // 친구 초대 「네잎클로버 덩굴」 한 벌(2026-10-25)
 const SCENE_EC = ["sc_eclipse", "sc_ecdawn", "sc_ecrogue", "sc_eccave"]; // 시즌 3 일식(2026-11-07)
+const SCENE_XMAS = ["sc_holynight"]; // 크리스마스 「홀리 나이트」(2026-12-17)
 const SCENE_GROUPS: { l: string; has: (s: { v: string }) => boolean }[] = [
   { l: "할로윈", has: (s) => SCENE_HALLOWEEN.includes(s.v) },
   { l: "친구 초대", has: (s) => SCENE_INVITE.includes(s.v) },
   { l: "시즌 3", has: (s) => SCENE_EC.includes(s.v) },
-  { l: "기타", has: (s) => !SCENE_HALLOWEEN.includes(s.v) && !SCENE_INVITE.includes(s.v) && !SCENE_EC.includes(s.v) },
+  { l: "크리스마스", has: (s) => SCENE_XMAS.includes(s.v) },
+  { l: "기타", has: (s) => !SCENE_HALLOWEEN.includes(s.v) && !SCENE_INVITE.includes(s.v) && !SCENE_EC.includes(s.v) && !SCENE_XMAS.includes(s.v) },
 ];
 const subLabel = "mb-1.5 text-[12px] font-bold text-[#5a5a5a]";
 
@@ -963,6 +969,41 @@ function CosmeticPicker({ kind, value, onChange }: { kind: "skin" | "scene" | "b
                     )}
                   </span>
                   <span className={`block w-full truncate text-center text-[11px] font-bold ${on ? "text-[#131313]" : "text-[#5a5a5a]"}`}>{o.l}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+// 📌 카드 단추 아이콘 고르기(2026-12-17 — lib/cardIcons) — 팩마다 한 줄: 「한 벌」(단추 넷 2×2) + 낱개 넷. 그림 칸 판은 CosmeticPicker 와 같은 모양
+function IconPackPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const cell = (on: boolean) => `min-w-0 block rounded-lg border px-1 pt-2 pb-1.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 ${on ? "border-[#131313] ring-2 ring-[#131313] bg-black/[0.04]" : "border-[#ededed] bg-white hover:border-[#a3a3a3]"}`;
+  const pix = { imageRendering: "pixelated" as const };
+  return (
+    <div role="group" aria-label="아이콘" className="relative mt-2 overflow-y-auto overscroll-contain rounded-lg border border-[#ededed] p-2" style={{ height: COSMETIC_BOX_H }}>
+      {ICON_PACKS.map((p) => (
+        <div key={p.v} className="mb-2.5 last:mb-0">
+          <p className="text-[10px] font-bold text-[#a3a3a3] mb-1.5">{p.l}</p>
+          <div className="grid gap-1.5" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(72px, 1fr))" }}>
+            <button type="button" aria-label={`${p.l} 한 벌`} aria-pressed={value === p.v} onClick={() => onChange(p.v)} className={cell(value === p.v)}>
+              <span className="mx-auto mb-1.5 grid grid-cols-2 gap-0.5 w-11 h-11">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {CARD_ICON_KINDS.map((k) => <img key={k.v} src={cardIconArtOf(p.v, k.v)} alt="" className="w-full h-full" style={pix} />)}
+              </span>
+              <span className={`block w-full text-center text-[11px] font-bold ${value === p.v ? "text-[#131313]" : "text-[#5a5a5a]"}`}>한 벌</span>
+            </button>
+            {CARD_ICON_KINDS.map((k) => {
+              const v = `${p.v}:${k.v}`, on = value === v;
+              return (
+                <button key={v} type="button" aria-label={`${p.l} ${k.l}`} aria-pressed={on} onClick={() => onChange(v)} className={cell(on)}>
+                  <span className="mx-auto mb-1.5 flex items-center justify-center w-11 h-11">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={cardIconArtOf(p.v, k.v)} alt="" className="w-8 h-8" style={pix} />
+                  </span>
+                  <span className={`block w-full text-center text-[11px] font-bold ${on ? "text-[#131313]" : "text-[#5a5a5a]"}`}>{k.l}</span>
                 </button>
               );
             })}
@@ -1039,6 +1080,7 @@ function EffectsEditor({
       ...(t.needs === "scene" && !d.scene && SCENES[0] ? { scene: SCENES[0].v } : {}),
       ...(t.needs === "bar" && !d.bar && BARS[0] ? { bar: BARS[0].v } : {}),
       ...(t.needs === "pet" && !d.pet && PETS[0] ? { pet: PETS[0].v } : {}),
+      ...(t.needs === "icon" && !d.icon && ICON_PACKS[0] ? { icon: ICON_PACKS[0].v } : {}),
       // 머물수록 증가 — 최대 % 는 비우면 저장되지 않으므로 20 으로 채워 둔다
       ...(t.maxPct && !d.maxPct ? { maxPct: "20" } : {}),
     });
@@ -1105,7 +1147,7 @@ function EffectsEditor({
             </div>
 
             {/* 값 줄 — 효과마다 필요한 칸만. 크기가 없는 효과(보호막 · 배지)는 줄이 없다. 카드 배경 · 카드 테두리 · 프로필 테두리는 아래 그림 칸 */}
-            {(!t.noAmount || (t.needs && t.needs !== "skin" && t.needs !== "frame" && t.needs !== "scene" && t.needs !== "bar" && t.needs !== "pet")) && (
+            {(!t.noAmount || (t.needs && t.needs !== "skin" && t.needs !== "frame" && t.needs !== "scene" && t.needs !== "bar" && t.needs !== "pet" && t.needs !== "icon")) && (
               <Inline className="mt-2">
                 {t.needs === "minMinutes" && (
                   <>
@@ -1219,6 +1261,7 @@ function EffectsEditor({
             {t.needs === "scene" && <CosmeticPicker key={`${d.id}:scene`} kind="scene" value={d.scene} onChange={(v) => setRow(i, { scene: v })} />}
             {t.needs === "bar" && <CosmeticPicker key={`${d.id}:bar`} kind="bar" value={d.bar} onChange={(v) => setRow(i, { bar: v })} />}
             {t.needs === "pet" && <CosmeticPicker key={`${d.id}:pet`} kind="pet" value={d.pet} onChange={(v) => setRow(i, { pet: v })} />}
+            {t.needs === "icon" && <IconPackPicker key={`${d.id}:icon`} value={d.icon} onChange={(v) => setRow(i, { icon: v })} />}
             {t.needs === "skin" && <CosmeticPicker key={`${d.id}:skin`} kind="skin" value={d.skin} onChange={(v) => setRow(i, { skin: v })} />}
             {t.needs === "frame" && <CosmeticPicker key={`${d.id}:frame`} kind="frame" value={d.frame} onChange={(v) => setRow(i, { frame: v })} />}
             {t.needs === "relic" && <p className="mt-2 text-[12px] font-bold text-[#5a5a5a]">사건의 지평선</p>}

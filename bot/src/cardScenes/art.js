@@ -16,8 +16,9 @@ import * as sc_eclipse from "./sc_eclipse.data.js";
 import * as sc_ecdawn from "./sc_ecdawn.data.js";
 import * as sc_ecrogue from "./sc_ecrogue.data.js";
 import * as sc_eccave from "./sc_eccave.data.js";
+import * as sc_holynight from "./sc_holynight.data.js";
 
-const DATA = { sc_ghost, sc_clover, sc_eclipse, sc_ecdawn, sc_ecrogue, sc_eccave };
+const DATA = { sc_ghost, sc_clover, sc_eclipse, sc_ecdawn, sc_ecrogue, sc_eccave, sc_holynight };
 
 const r2 = (n) => Math.round(n * 100) / 100;
 function fit(art, w, h, skip = 0) {

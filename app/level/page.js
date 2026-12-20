@@ -25,10 +25,11 @@ import SystemGuide from "./SystemGuide";
 import SeasonView from "./SeasonView";
 import ItemIcon from "../components/ItemIcon";
 import { ICON_PATHS } from "../components/Icons";
+import { cardIconArtOf } from "@/lib/cardIcons";
 import { ToastItems, toast as showToast, toastKindOf } from "../components/Toast";
 // 팝업 틀 · 인벤토리 팝업 · 효과음은 내 정보 · ARCTIC 도 같이 쓴다 (app/components/PopShell · Inventory, lib/sfx)
 import { PopShell, POP_THEME } from "../components/PopShell";
-import { BagOverlay, buildInvGroups, mergeMyItems, keepSavedSkin, keepSavedScene, keepSavedBar, keepSavedPet, keepSavedBadges, keepSavedFrame, applyTrial, invTierOf, invIconType, invAccentOf } from "../components/Inventory";
+import { BagOverlay, buildInvGroups, mergeMyItems, keepSavedSkin, keepSavedScene, keepSavedBar, keepSavedPet, keepSavedIcons, keepSavedBadges, keepSavedFrame, applyTrial, invTierOf, invIconType, invAccentOf } from "../components/Inventory";
 import PetPerch from "../components/PetPerch";
 import SkinFrame from "../components/SkinFrame";
 import dynamic from "next/dynamic";
@@ -43,6 +44,7 @@ import AvatarFrame, { frameRoom, frameSizeOf, FRAME_GRID, FRAME_REACH } from "..
 import { playTone, playRelicSfx } from "@/lib/sfx";
 import PassPreview, { passCosmeticOf, passKindOf, passShortName, passDays, PassClock } from "./PassPreview";
 import { CURRENCY_PIXEL } from "@/lib/currencyIcons";
+import { SEASON_BANNERS } from "@/lib/seasonBanners";
 import PromoOverlay from "./PromoOverlay";
 import AchievementsModal, { useAchievements, AchievementNotice } from "./AchievementsModal";
 import EventPassModal from "./EventPassModal";
@@ -50,6 +52,7 @@ import GoedamModal from "./GoedamModal";
 import InviteModal from "./InviteModal";
 import GoedamGroupModal from "./GoedamGroupModal";
 import EventHub from "./EventTabs";
+import XmasCoinWindow, { loadCoinState } from "./XmasCoinWindow";
 import { HotTimeStrip, HotTimeModal, hotShown } from "./HotTime";
 import { ACHIEVEMENTS_ON } from "@/lib/achievements";
 import { EXPLORE_ON, PETS_ON } from "@/lib/wip";
@@ -884,7 +887,7 @@ const ENH_CSS = `
 @keyframes enhVal { 0%, 35% { color: #ffffff; } 100% { color: var(--kc); } }
 @keyframes enhRow { 0% { background: var(--kf); } 100% { background: transparent; } }
 `;
-const EnhanceModal = ({ open, onClose, enh, balance, busy, onEnhance, voiceMin = 5, policy, onTone, discount = 0 }) => {
+const EnhanceModal = ({ open, onClose, enh, balance, busy, onEnhance, voiceMin = 5, policy, onTone, discount = 0, nextDiscount = discount }) => {
   const kinds = ["chat", "voice"].filter((k) => enh[k].max > 0);
   const [pick, setPick] = useState("chat");
   const kind = kinds.includes(pick) ? pick : kinds[0];
@@ -980,7 +983,7 @@ const EnhanceModal = ({ open, onClose, enh, balance, busy, onEnhance, voiceMin =
   const base = isChat ? policy.chatEnhanceBaseCost : policy.voiceEnhanceBaseCost;
   const growth = isChat ? policy.chatEnhanceCostGrowthPct : policy.voiceEnhanceCostGrowthPct;
   const steps = [];
-  for (let n = 1; n <= v.max; n++) steps.push({ n, g: gainAt((n - v.level) * stepXp), c: discountedCost(enhanceCost(base, growth, n), discount) });
+  for (let n = 1; n <= v.max; n++) steps.push({ n, g: gainAt((n - v.level) * stepXp), c: discountedCost(enhanceCost(base, growth, n), n === v.level + 1 ? nextDiscount : discount) });
   const COLS = { gridTemplateColumns: "56px minmax(0,1fr) 112px" };
 
   return (
@@ -1457,8 +1460,8 @@ const ConfirmDialog = ({ state: stateNow, onDone }) => {
 //    수령 · 해금 판정은 서버가 다시 한다 — 여기서는 서버가 준 상태만 그린다.
 const PASS_KIND_ICON = { xp: "bolt", point: "sparkles", role: "shieldCheck", item: "gift" };
 const CROWN = "M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5L3 8z";
-// 📌 시즌 패스 창 머리 그림 — 시즌 번호 → 배너(public/banners, 2400×600). 새 시즌 배너를 만들면 여기 한 줄. 없는 시즌은 예전 머리로
-const PASS_BANNER = { 2: "/banners/season2-pass-pc.png" };
+// 📌 시즌 패스 창 머리 그림 — 시즌 번호 → 배너 PC 판(2400×600). 표는 lib/seasonBanners.js 한 곳(시즌 화면 간판 · 관리 세션 「배너」와 같이). 없는 시즌은 예전 머리로
+const PASS_BANNER = Object.fromEntries(Object.entries(SEASON_BANNERS).map(([n, b]) => [n, b.pc]));
 // 📌 대표 보상 — 앞으로 받을(아직 못 넘은 티어) 보상 중 가장 좋은 것 하나: 꾸미기 → 아이템 → 역할 순, 같은 급이면 가까운 티어(같은 티어면 프리미엄 먼저).
 //    남은 게 XP · 빙옥뿐이면 null(칸을 숨긴다). 2026-10-11 운영자 — 최종 티어를 고정으로 띄우면 별것 없는 시즌엔 초라하다 · 여러 개면 하나만
 const passFeatureRank = (r) => (passCosmeticOf(r) ? 0 : r.kind === "item" ? 1 : r.kind === "role" ? 2 : -1);
@@ -2580,7 +2583,7 @@ const RankBadges = ({ badges }) =>
 
 // 조회 결과에 방금 저장한 카드 테두리 · 배지 · 프로필 테두리 · 카드 배경을 지킨다 — 저장보다 먼저 떠난 조회가 옛 값으로 되돌리지 않게(keepSavedSkin · keepSavedBadges · keepSavedFrame · keepSavedScene)
 // 📌 관리자 체험(테스트 사이트에서만 — Inventory applyTrial) 값이 있으면 그걸 얹는다 — trial = 관리자로 보는 중(유저 화면 · 다른 계정은 서버 값 그대로)
-const keepSaved = (data, t0, skin, badge, frame, scene, trial, bar = null, pet = null) => applyTrial(keepSavedPet(keepSavedBar(keepSavedScene(keepSavedFrame(keepSavedBadges(keepSavedSkin(data, t0, skin), t0, badge), t0, frame), t0, scene), t0, bar), t0, pet), trial);
+const keepSaved = (data, t0, skin, badge, frame, scene, trial, bar = null, pet = null, icon = null) => applyTrial(keepSavedIcons(keepSavedPet(keepSavedBar(keepSavedScene(keepSavedFrame(keepSavedBadges(keepSavedSkin(data, t0, skin), t0, badge), t0, frame), t0, scene), t0, bar), t0, pet), t0, icon), trial);
 
 // ══ 진행 중 이벤트 판 — 대시보드 맨 아래 전체 폭(2026-10-03 "따로 새로 디자인해서 내 대시보드 아래에다가") ══
 //    이벤트 글(/api/posts?category=이벤트)의 그림 · 제목 · 기간 · 남은 날. 본문 미리보기는 두지 않는다(/event 목록과 같다).
@@ -2883,7 +2886,7 @@ export default function LevelPage() {
         const start = Date.parse(j?.startsAt || ""), end = Date.parse(j?.endsAt || "");
         if (!alive || !j?.ok || !Number.isFinite(start) || !Number.isFinite(end)) return;
         const d = new Date(start + 9 * 60 * 60 * 1000);
-        setEventPassMeta({ enabled: !!j.enabled, start, end, day: `${d.getUTCMonth() + 1}. ${d.getUTCDate()}.`, at: Date.now(), title: String(j.title || "") });
+        setEventPassMeta({ enabled: !!j.enabled, start, end, day: `${d.getUTCMonth() + 1}. ${d.getUTCDate()}.`, at: Date.now(), title: String(j.title || ""), key: String(j.key || "") });
       })
       .catch(() => {});
     return () => { alive = false; };
@@ -2979,6 +2982,32 @@ export default function LevelPage() {
   }, [loadGroupMeta, me?.xp]);
   const groupOn = !!groupMeta?.visible;
 
+  // 📌 2026-12-17 크리스마스 코인(홀리 나이트) — 이벤트 창 탭 셋(./XmasCoinWindow.js — 퀘스트 · 상점 · 산타 주머니). 약속 .claude/mockups/xmas-event/SPEC.md
+  //    탭 노출 · 숫자는 GET /api/event-coin?meta=1 하나(on · phase · 받을 퀘스트 수 · 새로 쌓인 코인 added — 읽을 때 서버가 기록으로 적립을 맞춘다).
+  //    읽는 때: 처음 한 번 · XP 가 바뀌면(30초 폴링) 1분에 한 번까지. 새로 쌓였으면 「코인 +N」
+  const [coinMeta, setCoinMeta] = useState(null); // { on, phase, endsAt, spendUntil, coinName, claimable } — 읽기 전 · 실패는 null(탭 없음)
+  const [coinQuestCount, setCoinQuestCount] = useState(0);
+  const coinAt = useRef(0);
+  const loadCoinMeta = useCallback(() => {
+    coinAt.current = Date.now();
+    fetch("/api/event-coin?meta=1", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => {
+        if (!j?.ok) return;
+        setCoinMeta({ on: !!j.on, phase: String(j.phase || ""), endsAt: Date.parse(j.endsAt || "") || 0, spendUntil: Date.parse(j.spendUntil || "") || 0, coinName: String(j.coinName || "") });
+        setCoinQuestCount(Math.max(0, Math.floor(Number(j.claimable) || 0)));
+        if (Number(j.added) > 0) {
+          pushToast(`${j.coinName || "코인"} +${Number(j.added).toLocaleString("ko-KR")}`, true);
+          loadCoinState();
+        }
+      })
+      .catch(() => {});
+  }, [pushToast]);
+  useEffect(() => {
+    if (Date.now() - coinAt.current > 60_000) loadCoinMeta();
+  }, [loadCoinMeta, me?.xp]);
+  const coinOn = !!coinMeta?.on && coinMeta.phase !== "over";
+
   // 📌 2026-10-24 「이벤트」 단추 — 카드 아래 띠는 이벤트마다 쌓지 않고 「이벤트」 단추 하나(운영자 "그게 앞으로 이벤트 창 버튼인걸로" ·
   //    "할로윈 컨셉이 아니라 평소에도 사용 가능한 팝업 버튼"). 누르면 이벤트 창(./EventTabs.js EventHub) 하나가 열린다 —
   //    받을 것이 있는 이벤트(빨간 숫자)부터, 그다음 끝나는 날이 가까운 순으로 첫 이벤트를 보여 주고, 창 안 탭으로 다른 이벤트로 넘어간다.
@@ -2991,12 +3020,18 @@ export default function LevelPage() {
     // 친구 초대 — 상시라 끝 시각 없음(end 0 — 탭에 마감 줄 없음) · 탭 줄 맨 앞(아래 openEvents)
     if (inviteOn) list.push({ key: "invite", src: "/banners/invite-strip.png", label: "친구 초대", n: inviteCount, end: 0 });
     // 📌 2026-11-01 탭 이름은 설정 제목(관리 화면에서 바꾸면 탭도 같이 — 이벤트 재사용 1단계). 못 읽으면 예전 글자
-    if (eventPassOn) list.push({ key: "pass", src: "/banners/event-pass-strip.png", label: eventPassMeta?.title || "유령 펭귄의 초대", n: eventPassCount, end: eventPassMeta?.end || 0 });
+    if (eventPassOn) list.push({ key: "pass", src: eventPassMeta?.key === "holy-night" ? "/xmas-event/tab-pass.png" : "/banners/event-pass-strip.png", label: eventPassMeta?.title || "유령 펭귄의 초대", n: eventPassCount, end: eventPassMeta?.end || 0 });
+    // 크리스마스 코인 — 퀘스트는 적립 끝까지, 상점 · 주머니는 사용 끝까지(마감 줄)
+    if (coinOn) {
+      list.push({ key: "xq", src: "/xmas-event/tab-quest.png", label: "산타의 리스트", n: coinQuestCount, end: coinMeta.endsAt });
+      list.push({ key: "xs", src: "/xmas-event/tab-shop.png", label: "크리스마스 상점", n: 0, end: coinMeta.spendUntil });
+      list.push({ key: "xb", src: "/xmas-event/tab-pouch.png", label: "산타 주머니", n: 0, end: coinMeta.spendUntil });
+    }
     if (goedamOn) list.push({ key: "goedam", src: "/banners/goedam-strip.png", label: goedamMeta?.title || "방구석 심야 괴담회", n: goedamCount, end: goedamMeta?.end || 0 });
     // 게임 그룹 지원 — 괴담회 띠 그림 그대로
     if (groupOn) list.push({ key: "group", src: "/banners/goedam-strip.png", label: "게임 그룹 지원", n: groupCount, end: groupMeta?.end || 0 });
     return list;
-  }, [inviteOn, inviteCount, eventPassOn, eventPassCount, eventPassMeta?.end, eventPassMeta?.title, goedamOn, goedamCount, goedamMeta?.end, goedamMeta?.title, groupOn, groupCount, groupMeta?.end]);
+  }, [inviteOn, inviteCount, eventPassOn, eventPassCount, eventPassMeta?.end, eventPassMeta?.title, eventPassMeta?.key, coinOn, coinQuestCount, coinMeta?.endsAt, coinMeta?.spendUntil, goedamOn, goedamCount, goedamMeta?.end, goedamMeta?.title, groupOn, groupCount, groupMeta?.end]);
   const evTotal = evItems.reduce((a, e) => a + (e.n > 0 ? e.n : 0), 0);
   const [evTab, setEvTab] = useState(null); // 열린 이벤트 key — null 이면 닫힘
   const [evOrder, setEvOrder] = useState([]); // 연 순간의 탭 순서(key)
@@ -3102,6 +3137,8 @@ export default function LevelPage() {
   //    탭 순서는 「이벤트」 단추(openEvents)와 같은 셈 · 그 뒤에 meta 가 온 이벤트 탭은 줄 끝에(위 ggFill)
   const evParam = searchParams.get("event") || "";
   const evLinkMeta = { invite: inviteMeta, pass: eventPassMeta, goedam: goedamMeta, group: groupMeta }; // key → 읽기 전이면 null(친구 초대는 첫 읽기 실패면 { visible: false })
+  // 크리스마스 코인 탭 셋(?event=xq · xs · xb) — 코인 meta 하나로 연다
+  evLinkMeta.xq = evLinkMeta.xs = evLinkMeta.xb = coinMeta;
   const [evLinkSeen, setEvLinkSeen] = useState(""); // 마지막으로 본 event 값(렌더 중 맞춤)
   const [evLink, setEvLink] = useState(""); // 열 탭 key — 열었거나 안 보이는 이벤트면 비운다
   if (evParam !== evLinkSeen) {
@@ -3142,6 +3179,7 @@ export default function LevelPage() {
   const badgeSavedRef = useRef({ at: 0, v: [] });     // 마지막 배지 저장 — 같은 이유(keepSavedBadges)
   const frameSavedRef = useRef({ at: 0, v: "" });     // 마지막 아바타 테두리 저장 — 같은 이유(keepSavedFrame)
   const barSavedRef = useRef({ at: 0, v: null });    // 마지막 레벨 막대 저장 — 같은 이유(keepSavedBar · 2026-10-31)
+  const iconSavedRef = useRef({ at: 0, v: null });   // 마지막 카드 단추 아이콘 저장 — 같은 이유(keepSavedIcons · 2026-12-17)
   const petSavedRef = useRef({ at: 0, v: null });    // 마지막 펫 착용 — 같은 이유(keepSavedPet · 2026-11-07)
   const sceneSavedRef = useRef({ at: 0, v: "" });     // 마지막 카드 배경 저장 — 같은 이유(keepSavedScene)
   const questSavedRef = useRef(0);                    // 마지막 퀘스트 받기 · 바꾸기 응답을 그린 시각 — 그 전에 떠난 조회가 옛 목록 · 옛 바꾸기 횟수로 되돌리지 않게(applyQuests)
@@ -3184,7 +3222,7 @@ export default function LevelPage() {
   const lastFullRef = useRef(0);  // 마지막으로 전부 읽은 시각
   const meSigRef = useRef("");    // 마지막으로 그린 내 정보의 XP · 레벨 · 빙옥 · 출석 · 음성(meSigOf)
   const applyMe = useCallback((meRes, t0) => {
-    const d = keepSaved(meRes.data, t0, skinSavedRef.current, badgeSavedRef.current, frameSavedRef.current, sceneSavedRef.current, trialRef.current, barSavedRef.current, petSavedRef.current);
+    const d = keepSaved(meRes.data, t0, skinSavedRef.current, badgeSavedRef.current, frameSavedRef.current, sceneSavedRef.current, trialRef.current, barSavedRef.current, petSavedRef.current, iconSavedRef.current);
     const prev = prevXpRef.current;
     if (prev && d.xp > prev.xp) { pushToast(`+${(d.xp - prev.xp).toLocaleString()} XP 획득`); if (!d.relic) sfxXp(); else if (d.level === prev.level) { playRelicSfx("xp"); setRelicXpAt(Date.now()); } }
     if (prev && d.level > prev.level) { pushToast(`레벨 업! Lv.${prev.level} → Lv.${d.level}`, true); if (onDashRef.current) { if (d.relic) playRelicSfx("levelUp"); else sfxLevelUp(); } if (d.relic) setRelicLvAt(Date.now()); }
@@ -3224,7 +3262,7 @@ export default function LevelPage() {
       if (logRes?.success) setMyLogs(logRes.data);
       if (qRes?.success && t0 >= questSavedRef.current) setQuests(qRes.data);
       setQuestErr(!qRes?.success);
-      if (itemRes?.success) setMyItems((cur) => mergeMyItems(cur, keepSaved(itemRes.data, t0, skinSavedRef.current, badgeSavedRef.current, frameSavedRef.current, sceneSavedRef.current, trialRef.current, barSavedRef.current, petSavedRef.current)));
+      if (itemRes?.success) setMyItems((cur) => mergeMyItems(cur, keepSaved(itemRes.data, t0, skinSavedRef.current, badgeSavedRef.current, frameSavedRef.current, sceneSavedRef.current, trialRef.current, barSavedRef.current, petSavedRef.current, iconSavedRef.current)));
     } catch {
       setQuestErr(true);
     }
@@ -3262,7 +3300,7 @@ export default function LevelPage() {
     const t0 = Date.now();
     fetch("/api/shop/my-items", { cache: "no-store" })
       .then((r) => r.json())
-      .then((d) => { if (d?.success) setMyItems((cur) => mergeMyItems(cur, keepSaved(d.data, t0, skinSavedRef.current, badgeSavedRef.current, frameSavedRef.current, sceneSavedRef.current, trialRef.current, barSavedRef.current, petSavedRef.current))); })
+      .then((d) => { if (d?.success) setMyItems((cur) => mergeMyItems(cur, keepSaved(d.data, t0, skinSavedRef.current, badgeSavedRef.current, frameSavedRef.current, sceneSavedRef.current, trialRef.current, barSavedRef.current, petSavedRef.current, iconSavedRef.current))); })
       .catch(() => {});
   }, []);
 
@@ -3543,7 +3581,7 @@ export default function LevelPage() {
           voiceEnhance: res.view?.voice?.level ?? m.voiceEnhance,
         } : m));
         const lv = res.view?.[kind]?.level;
-        pushToast(Number.isFinite(lv) ? `${label} +${lv}` : `${label} 완료`, true);
+        pushToast(`${Number.isFinite(lv) ? `${label} +${lv}` : `${label} 완료`}${res.couponPct ? ", 강화 쿠폰 사용" : ""}`, true);
         sfxEnhance(kind);
       } else {
         pushToast(res?.message ? `${label} · ${res.message}` : `${label} 실패`);
@@ -3639,6 +3677,8 @@ export default function LevelPage() {
   relicSfxRef.current = relicOn;
   // 카드 단추 아이콘 — 유물을 입고 「아이콘」을 1~3 으로 골랐을 때만 바꾼다(0 기본 = 지금 선 아이콘)
   const relicIco = relicOn ? me.relic.icon || 0 : 0;
+  // 📌 카드 단추 아이콘(2026-12-17 운영자 C안 — lib/cardIcons) — 단추마다 고른 팩 그림. 유물을 입으면 유물이 그린다(고른 값은 가린다)
+  const cardIco = !guest && !relicOn && me?.cardIcons ? me.cardIcons : {};
   // 📌 프로필 사진 크기 — 테두리를 끼면 링이 빠지므로 사진이 링 자리를 채운다(2026-10-10 "아이템까지 적용시키면 너무 작아짐 · 비율이 안 맞음").
   //    링 칸(모바일 86 · PC 96)은 그대로, 사진은 모바일만 62 → 78(PC 68 그대로). 테두리는 사진 크기에 맞춰 함께 커진다
   const framedAvatar = !!me?.avatarFrame && !!session?.user;
@@ -4272,10 +4312,13 @@ export default function LevelPage() {
   const P_chatBase = chatRange(P, 0);
   // 📌 강화 비용 할인(아이템 효과) — 화면 비용을 서버(api/xp/enhance)가 실제로 빼는 값과 같게
   const enhDisc = Number(me?.enhanceDiscount) || 0;
+  // 📌 2026-12-20 강화 쿠폰(소모형) — 다음 1번에만 더한다(상시 할인과 합해 50% 까지, 서버 lib/enhanceCoupon 과 같은 식)
+  const enhCoupon = Number(me?.enhanceCoupon) || 0;
+  const enhNextDisc = Math.min(50, enhDisc + enhCoupon);
   const enh = (() => {
     const v = buildEnhanceView(P, me);
-    if (!enhDisc) return v;
-    const d = (x) => ({ ...x, nextCost: x.nextCost == null ? x.nextCost : discountedCost(x.nextCost, enhDisc) });
+    if (!enhNextDisc) return v;
+    const d = (x) => ({ ...x, nextCost: x.nextCost == null ? x.nextCost : discountedCost(x.nextCost, enhNextDisc) });
     return { ...v, chat: d(v.chat), voice: d(v.voice) };
   })();
   const enhOpen = enh.chat.max > 0 || enh.voice.max > 0;
@@ -5123,7 +5166,7 @@ export default function LevelPage() {
       `}} />
 
       <TierModal open={tierOpen} onClose={() => setTierOpen(false)} level={me?.level || 0} intervalMin={P_voiceMin} />
-      <EnhanceModal open={enhModal} onClose={closeEnh} enh={enh} discount={enhDisc} balance={me} busy={!!enhBusy} onEnhance={enhance} gain={gain} voiceMin={P_voiceMin} policy={P} onTone={(k) => playTone(ENH_KIND[k]?.tone || 620, 0.04, "sine", 0.025)} />
+      <EnhanceModal open={enhModal} onClose={closeEnh} enh={enh} discount={enhDisc} nextDiscount={enhNextDisc} balance={me} busy={!!enhBusy} onEnhance={enhance} gain={gain} voiceMin={P_voiceMin} policy={P} onTone={(k) => playTone(ENH_KIND[k]?.tone || 620, 0.04, "sine", 0.025)} />
       <PassModal
         open={passOpen}
         onClose={closePass}
@@ -5205,6 +5248,13 @@ export default function LevelPage() {
         relicSaved={myItems?.relicSaved || null}
         relicCloset={myItems?.relicCloset || null}
         // 📌 펫(2026-11-07) — 착용 · 해제 즉시 카드 위에도(다음 폴링을 기다리지 않게)
+        // 📌 카드 단추 아이콘(2026-12-17 C안) — 착용 · 해제 즉시 카드 단추에도(다음 폴링을 기다리지 않게)
+        cardIcons={myItems?.cardIcons || null}
+        onIconChange={(v) => {
+          iconSavedRef.current = { at: Date.now(), v };
+          setMyItems((cur) => (cur ? { ...cur, cardIcons: v } : cur));
+          setMe((cur) => (cur ? { ...cur, cardIcons: v } : cur));
+        }}
         pet={myItems?.pet?.key || ""}
         onPetChange={(v) => {
           petSavedRef.current = { at: Date.now(), v };
@@ -5234,13 +5284,20 @@ export default function LevelPage() {
       {/* 이벤트 창 — 카드 아래 「이벤트」 단추로 연다(evTab). 틀 · 탭은 EventHub, 안쪽은 이벤트마다 창(embedded) */}
       <EventHub open={!!evTab} tabs={evTabs} onClose={closeEvents}>
         {/* 이벤트 패스 — 받으면 잔액 · XP 를 다시 읽는다 */}
-        <EventPassModal embedded open={evTab === "pass"} onClose={closeEvents} pushToast={pushToast} onClaimed={loadMe} onCount={setEventPassCount} />
+        <EventPassModal embedded open={evTab === "pass"} onClose={closeEvents} pushToast={pushToast} onClaimed={loadMe} onCount={setEventPassCount} themeKey={eventPassMeta?.key || ""} />
         {/* 괴담회 추첨 — 뽑으면 잔액 · XP 를 다시 읽고, 남은 추첨권 수를 이벤트 숫자에 */}
         <GoedamModal embedded open={evTab === "goedam"} onClose={closeEvents} pushToast={pushToast} onDrawn={loadMe} onCount={setGoedamCount} onBusy={setEvLocked} />
         {/* 친구 초대 — 받거나 코드를 넣으면 잔액 · XP 를, 코드로 추첨권(괴담회 보너스)이 생기면 괴담회 숫자도 다시 읽는다 */}
         <InviteModal embedded open={evTab === "invite"} onClose={closeEvents} pushToast={pushToast} onClaimed={loadMe} onCount={setInviteCount} onTickets={loadGoedamMeta} />
         {/* 게임 그룹 지원 — 지원할 수 있으면 탭 숫자 1. 참여 링크(?gg)로 들어오면 그 코드를 넘긴다(그룹 미리보기) */}
         <GoedamGroupModal embedded open={evTab === "group"} onClose={closeEvents} pushToast={pushToast} onCount={setGroupCount} joinCode={ggCode} />
+        {coinOn && (
+          <>
+            <XmasCoinWindow view="quest" open={evTab === "xq"} onClose={closeEvents} pushToast={pushToast} onCount={setCoinQuestCount} onChanged={loadMe} />
+            <XmasCoinWindow view="shop" open={evTab === "xs"} onClose={closeEvents} pushToast={pushToast} onChanged={loadMe} />
+            <XmasCoinWindow view="pouch" open={evTab === "xb"} onClose={closeEvents} pushToast={pushToast} onChanged={loadMe} onBusy={setEvLocked} />
+          </>
+        )}
       </EventHub>
 
       {/* 핫타임 진행도 — 카드 아래 핫타임 띠로 연다 */}
@@ -5459,6 +5516,9 @@ export default function LevelPage() {
                                 <span aria-hidden className="relative">
                                   {relicIco ? (
                                     <RelicIcon kind="bag" style={relicIco} core={me.relic.core} i={0} />
+                                  ) : cardIco.bag ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img src={cardIconArtOf(cardIco.bag, "bag")} alt="" width={24} height={24} draggable={false} className="block w-6 h-6 transition-transform group-hover:scale-110" style={{ imageRendering: "pixelated" }} />
                                   ) : (
                                     <svg viewBox="0 0 24 24" className="w-6 h-6 text-white/55 group-hover:text-white transition-colors" fill="none" stroke="currentColor" strokeWidth="1.8">
                                       <path d={ICON_PATHS.bag} strokeLinecap="round" strokeLinejoin="round" />
@@ -5474,6 +5534,9 @@ export default function LevelPage() {
                                 <span aria-hidden className="relative">
                                   {relicIco ? (
                                     <RelicIcon kind="star" style={relicIco} core={me.relic.core} i={1} />
+                                  ) : cardIco.star ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img src={cardIconArtOf(cardIco.star, "star")} alt="" width={24} height={24} draggable={false} className="block w-6 h-6 transition-transform group-hover:scale-110" style={{ imageRendering: "pixelated" }} />
                                   ) : (
                                     <svg viewBox="0 0 24 24" className="w-6 h-6 text-white/55 group-hover:text-white transition-colors" fill="none" stroke="currentColor" strokeWidth="1.8">
                                       <path d={ICON_PATHS.star} strokeLinecap="round" strokeLinejoin="round" />
@@ -5500,6 +5563,9 @@ export default function LevelPage() {
                                 <span aria-hidden className="relative">
                                   {relicIco ? (
                                     <RelicIcon kind="bolt" style={relicIco} core={me.relic.core} i={2} />
+                                  ) : cardIco.bolt ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img src={cardIconArtOf(cardIco.bolt, "bolt")} alt="" width={24} height={24} draggable={false} className="block w-6 h-6 transition-transform group-hover:scale-110" style={{ imageRendering: "pixelated" }} />
                                   ) : (
                                     <svg viewBox="0 0 24 24" className="w-6 h-6 text-white/55 group-hover:text-white transition-colors" fill="none" stroke="currentColor" strokeWidth="1.8">
                                       <path d={ICON_PATHS.bolt} strokeLinecap="round" strokeLinejoin="round" />
@@ -5514,6 +5580,9 @@ export default function LevelPage() {
                                 <span aria-hidden className="relative">
                                   {relicIco ? (
                                     <RelicIcon kind="trophy" style={relicIco} core={me.relic.core} i={3} />
+                                  ) : cardIco.trophy ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img src={cardIconArtOf(cardIco.trophy, "trophy")} alt="" width={24} height={24} draggable={false} className="block w-6 h-6 transition-transform group-hover:scale-110" style={{ imageRendering: "pixelated" }} />
                                   ) : (
                                     <svg viewBox="0 0 24 24" className="w-6 h-6 text-white/55 group-hover:text-white transition-colors" fill="none" stroke="currentColor" strokeWidth="1.8">
                                       <path d={ICON_PATHS.trophy} strokeLinecap="round" strokeLinejoin="round" />

@@ -43,7 +43,7 @@ import {
 //        (지급은 실사이트 Item 만 — lib/eventPass.js). 어디에도 없는 아이템은 「찾을 수 없음」 칩 + 경고 한 줄. 상태 판정은 itemStateOf 한 곳
 //    입력칸 · 표 · 상세 칸 · 확인 창 · 권한 화면은 전부 ../ui 의 공용 부품이다.
 
-type RewardKind = "xp" | "point" | "role" | "item";
+type RewardKind = "xp" | "point" | "coin" | "role" | "item";
 // 📌 days — 아이템 보상의 기간(일). 0 = 무기한, 아이템이 아닌 보상은 늘 0 (lib/seasonPass.js normalizeReward 와 같은 모양)
 type Reward = { kind: RewardKind; amount: number; roleId: string; roleName: string; itemId: string; itemName: string; days: number };
 // 📌 tid — 서버가 발급하는 단계 고유 식별자("t3"). 수령 기록(EventPassClaim.ref)이 이 값으로 남으므로 편집 · 삽입 · 삭제 어느 경로에서도 잃으면 안 된다.
@@ -194,7 +194,8 @@ const enterKey = (e: ReactKeyboardEvent<HTMLInputElement>, fn: () => void) => {
 };
 
 // ── 보상 정리 · 표시 ─────────────────────────────
-const REWARD_KINDS: RewardKind[] = ["xp", "point", "role", "item"];
+// 📌 12/17 「coin」 — 이벤트 코인(이 세션의 코인 지갑에 바로 · lib/eventPass.js grantEventReward)
+const REWARD_KINDS: RewardKind[] = ["xp", "point", "coin", "role", "item"];
 const normReward = (r: Raw): Reward | null => {
   const kind = REWARD_KINDS.find((k) => k === r.kind);
   if (!kind) return null;
@@ -217,6 +218,7 @@ const normRewards = (v: unknown): Reward[] => {
 const rewardLabel = (r: Reward, roleNameOf: (id: string) => string, itemOf: (id: string) => RegItem | null) => {
   if (r.kind === "xp") return `XP ${r.amount.toLocaleString()}`;
   if (r.kind === "point") return `빙옥 ${r.amount.toLocaleString()}`;
+  if (r.kind === "coin") return `코인 ${r.amount.toLocaleString()}`;
   if (r.kind === "role") return `역할 ${roleNameOf(r.roleId) || r.roleName || "미지정"}`;
   if (r.kind === "item") {
     const it = itemOf(r.itemId);
@@ -860,7 +862,7 @@ export default function AdminEventPassPage() {
       if (d.kind === "role" && !d.roleId) return fail(`${at}의 역할을 선택해 주십시오.`, "pane");
       if (d.kind === "item" && !d.itemId) return fail(`${at}의 아이템을 선택해 주십시오.`, "pane");
       if (d.kind === "item" && toInt(d.days) > MAX_DAYS) return fail(`${at}의 기간은 ${MAX_DAYS.toLocaleString()}일 이하로 입력해 주십시오.`, "pane");
-      if (d.kind === "xp" || d.kind === "point") {
+      if (d.kind === "xp" || d.kind === "point" || d.kind === "coin") {
         const a = parseAmount(d.amount);
         if (!Number.isFinite(a) || a < 1) return fail(`${at}의 수량을 1 이상으로 입력해 주십시오.`, "pane");
         if (a > MAX_NUM) return fail(`${at}의 수량은 10억 이하로 입력해 주십시오.`, "pane");
@@ -868,7 +870,7 @@ export default function AdminEventPassPage() {
     }
     const fromDraft = (d: DraftReward): Reward => ({
       kind: d.kind,
-      amount: d.kind === "xp" || d.kind === "point" ? parseAmount(d.amount) : 0,
+      amount: d.kind === "xp" || d.kind === "point" || d.kind === "coin" ? parseAmount(d.amount) : 0,
       roleId: d.kind === "role" ? d.roleId : "",
       roleName: d.kind === "role" ? roleNameOf(d.roleId) || d.roleName : "",
       itemId: d.kind === "item" ? d.itemId : "",
@@ -1216,6 +1218,7 @@ export default function AdminEventPassPage() {
               roles={grantableRoles}
               items={regItems}
               lostOf={(r) => itemStateOf(r.itemId) === "missing"}
+              kinds={REWARD_KINDS}
               nextKey={nextRowKey}
               onChange={(v) => editTierDraft({ ...tierDraft, free: v })}
               onEnter={saveTierDraft}

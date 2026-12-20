@@ -71,6 +71,8 @@ const PAGE_DEFS: PageDef[] = [
   { key: "sessions", group: "SYSTEM : LEVEL", label: "세션", href: "/admin/sessions", icon: "flag", keywords: "세션 방 방 만들기 새 세션 이벤트 세션 시즌 세션 시즌 3 홀리 나이트 할로윈 session room" },
   { key: "pass", hidden: true, group: "SYSTEM : LEVEL", label: "시즌 패스", href: "/admin/pass", icon: "star", keywords: "시즌 패스 티어 보상 무료 트랙 프리미엄 트랙 season pass" },
   { key: "eventPass", hidden: true, group: "SYSTEM : LEVEL", label: "이벤트 패스", href: "/admin/event-pass", icon: "ticket", keywords: "이벤트 패스 유령 펭귄의 초대 단계 미션 기간 한정 event pass" },
+  // 📌 2026-12-17 이벤트 코인 — 세션 › 홀리 나이트 「코인」(app/admin/event-coin/page.tsx · lib/eventCoin.js)
+  { key: "eventCoin", hidden: true, group: "SYSTEM : LEVEL", label: "코인", href: "/admin/event-coin", icon: "gift", keywords: "코인 크리스마스 코인 이벤트 코인 적립 음성 채팅 출석 이벤트 퀘스트 코인 상점 교환 산타 주머니 뽑기 확률 홀리 나이트 coin" },
   // 📌 2026-11-07 업적 — 코드 표 + 관리 화면에서 고치거나 추가한 값(app/admin/achievements/page.tsx)
   { key: "achievements", group: "SYSTEM : LEVEL", label: "업적", href: "/admin/achievements", icon: "trophy", keywords: "업적 도전과제 업적 추가 조건 목표 보상 숨겨진 업적 achievement" },
   // 📌 2026-10-23 방구석 심야 괴담회 — 스테이지 채널 상영 · 완청 추첨권 · 즉석 추첨(app/admin/goedam/page.tsx)
@@ -79,6 +81,8 @@ const PAGE_DEFS: PageDef[] = [
   { key: "invite", hidden: true, group: "SYSTEM : LEVEL", label: "친구 초대", href: "/admin/invite", icon: "gift", keywords: "친구 초대 초대 코드 초대 이벤트 누적 보상 1명 3명 5명 10명 추첨권 보너스 기간 신규 멤버 invite referral" },
   // 📌 2026-11-07 시즌 3 항해 — 운영자가 사건을 직접 추가 · 연료 규칙 · 첫 도착 보상 · 도착 기록 보상(app/admin/explore/page.tsx)
   { key: "explore", hidden: true, group: "SYSTEM : LEVEL", label: "항해", href: "/admin/explore", icon: "sparkles", keywords: "항해 탐험 시즌 3 사건 사건 추가 행성 지도 연료 첫 도착 도착 기록 전용 보상 떠도는 행성 explore" },
+  // 📌 2026-12-05 시즌 배너 — 세션 › 시즌 방 「배너」(app/admin/season-banner/page.tsx, 표는 lib/seasonBanners.js)
+  { key: "seasonBanner", hidden: true, group: "SYSTEM : LEVEL", label: "배너", href: "/admin/season-banner", icon: "image", keywords: "배너 시즌 배너 시즌 3 간판 시즌 패스 머리 공지 대문 디코 디스코드 서버 배너 내려받기 banner" },
   { key: "season", hidden: true, group: "SYSTEM : LEVEL", label: "시즌 전환", href: "/admin/role-migration", icon: "arrowRight", keywords: "역할 이전 지난 시즌 역할 역할 떼기 RANKER 랭커 시즌 결산 시즌 역할" },
   { key: "messages", group: "SYSTEM : LEVEL", label: "봇 메시지", href: "/admin/messages", icon: "sparkles", keywords: "봇 메시지 임베드 문구 디자인 테스트 발송 기본값 변수 카드 이미지 알림 채널 보내는 곳" },
   // ARCTIC

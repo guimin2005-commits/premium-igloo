@@ -10,8 +10,10 @@ import { useAdminRoom, type CopySources } from "./useAdminRoom";
 export const PART_ICON: Record<string, IconName> = {
   eventPass: "ticket",
   goedam: "ticket",
+  coin: "gift",
   invite: "gift",
   seasonPass: "star",
+  banner: "image",
   voyage: "sparkles",
   shop: "bag",
   seasonSwitch: "arrowRight",

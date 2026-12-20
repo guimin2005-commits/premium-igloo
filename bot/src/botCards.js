@@ -116,6 +116,9 @@ export const CARD_SKINS = {
   ec_rogue: { label: "떠도는 행성", grid: "line", tint: "#ffffff", gridOp: 0.05 },
   ec_crystal: { label: "각성 결정", grid: "line", tint: "#ffffff", gridOp: 0.05 },
   ec_voyage: { label: "열두 항구", grid: "line", tint: "#ffffff", gridOp: 0.05 },
+  // 📌 2026-12-17 크리스마스 카드 테두리 둘 — 그림은 cardSkins/xm.js. 카드를 칠하지 않는 테라 무늬는 기본 카드 그대로
+  xm_bells: { label: "황금 종소리", grid: "line", tint: "#ffffff", gridOp: 0.05 },
+  xm_sleigh: { label: "한밤의 썰매", grid: "line", tint: "#ffffff", gridOp: 0.05 },
 };
 export const CARD_SKIN_KEYS = Object.keys(CARD_SKINS);
 export const SKIN_CARD_KINDS = ["levelUp", "roleGrant", "cmdLevel", "cmdRank", "cmdAttend", "autoAttend", "cmdQuest", "cmdInventory", "cmdPass"];
@@ -496,7 +499,8 @@ ${corners}<path d="${[[i, i], [w - i, i], [i, h - i], [w - i, h - i]].map(([x, y
   //   카드 종류(kind)를 넘긴다 — 오른쪽 위 달 · 빼꼼은 레벨업 · 역할 지급, 바닥 큰 무리(솥 · 큰 유령)는 역할 지급 카드에만(cardSkins/hwFloor.js botTopOpen · botFloorOpen)
   //   「유령 펭귄의 초대」(ev_ghost — 이벤트) 도 같은 규칙: 테 · 메달 · 안개는 모든 카드, 랜턴 든 유령 펭귄은 레벨업 · 역할 지급 카드에만
   //   「네잎클로버 덩굴」(ev_clover — 친구 초대) 도: 덩굴 · 싹 · 꽃은 모든 카드, 네잎 덤불은 역할 지급(아래 오른쪽 구석) · 레벨업(아래 막대 위)에만
-  ...Object.fromEntries(["hw_pumpkin", "hw_ghost", "hw_witch", "hw_candy", "hw_grave", "hw_blackcat", "ev_ghost", "ev_clover", "bs_feather", "ec_ring", "ec_multi", "ec_rogue", "ec_crystal", "ec_voyage"].map((k) => [k, (w, h, kind, o = {}) => STRING_SKINS[k].deco(w, h, SK, false, { kind, onScene: !!o.onScene })])),
+  //   크리스마스(xm_bells · xm_sleigh — 2026-12-17) 도: 테는 모든 카드, 위 오른쪽 가랜드 · 금종 · 썰매는 레벨업 · 역할 지급 카드에만(cardSkins/xm.js)
+  ...Object.fromEntries(["hw_pumpkin", "hw_ghost", "hw_witch", "hw_candy", "hw_grave", "hw_blackcat", "ev_ghost", "ev_clover", "bs_feather", "ec_ring", "ec_multi", "ec_rogue", "ec_crystal", "ec_voyage", "xm_bells", "xm_sleigh"].map((k) => [k, (w, h, kind, o = {}) => STRING_SKINS[k].deco(w, h, SK, false, { kind, onScene: !!o.onScene })])),
 };
 
 const checkSvg = (color, sw = 3.2) =>

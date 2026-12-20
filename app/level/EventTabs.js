@@ -15,6 +15,9 @@ import { usePresence, useFocusTrap } from "../components/usePresence";
 //      판만 바꾸니 "기존 배너 이미지랑 너무 동떨어져 보여" → 탭도 배너 띠 대신 글자 탭(.claude/mockups/event-hub/탭줄-글자탭-시안.png — "좀 낫네" · "ㄱ"):
 //      배너에서 캐릭터 칸만 56px(배경 그림 왼쪽 끝) · 이벤트 이름 · 마감(~ M. D. — end 는 끝 시각이라 1ms 앞 날짜) · 빨간 숫자. 고른 탭은 밝은 칸(#26262b + 옅은 테).
 //      (예전: 먹 도트 판(바깥 3px 테 · 각진 모서리 · 빛선) + 배너 띠 탭 · 흰 테. 그 전 할로윈 보라 → "왜 보라색인지", 반투명 흰 판 → "포토샵 도형 그리기 하면 바로 나오는 거" 로 반려. 안쪽 이벤트 창 색은 그 이벤트 몫)
+//    · 📌 2026-12-17 폰(~639) 탭 줄 = 위 같은 폭 칸(A안 — 운영자 "모바일은 상단에 저렇게 이벤트 뜨는 거부터 좀 해결" → 시안 .claude/mockups/xmas-event/크리스마스-이벤트창-폰탭줄-시안.png "A ㄱ").
+//      예전엔 244px 글자 탭이 가로로 넘겨져 한 칸만 보이고 양옆이 「스트」처럼 잘려 보였다. 이제 탭 수만큼 같은 폭 칸(아이콘 40 · 이름은 줄 바꿈 · 마감 없음 · 빨간 숫자는 아이콘 오른쪽 위)을
+//      한 줄에 다 보인다. 칸 폭은 64px 아래로 줄지 않고(그보다 많으면 줄만 옆으로 넘김), 글자 굵기는 고른 탭도 같아 탭을 옮겨도 줄이 안 움직인다. 640 이상은 그대로
 //    · 틀은 닫혀 있어도 그려 둔다(display none) — 안의 이벤트 창이 같은 자리에 있어야 다시 열 때 받아 둔 상태를 그대로 쓴다
 //    목록 · 순서 · 숫자는 부르는 쪽(app/level/page.js evItems)이 정한다 — 이 파일은 그리기만.
 //    tabs = { items: [{ key, src, n, label }], active, onPick(key), locked }  (locked — 뽑기 연출 중처럼 옮기면 안 될 때 다른 탭을 잠근다)
@@ -53,6 +56,20 @@ const EVH_CSS = `
 .evt-t.on .evt-tx b { color: #fff; }
 .evt-tx i { display: block; margin-top: 4px; font-style: normal; font-size: 12px; font-weight: 700; color: rgba(255,255,255,0.45); font-variant-numeric: tabular-nums; }
 .evt-n { flex: none; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: #e91e3f; color: #fff; font-size: 11px; font-weight: 900; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+@media (max-width: 639.98px) {
+  /* 📌 2026-12-20 운영자 "모바일은 모바일답게" — 폰은 화면 전체(86dvh 시트 위 빈 띠 없앰 · 손잡이 없음). 탭 줄은 맨 위, 닫기는 안쪽 창 머리 */
+  .evh { height: 100vh; height: 100dvh; }
+  .evh-top { border-radius: 0; padding-top: env(safe-area-inset-top); }
+  .evh-grab { display: none; }
+  .evh-top .evh-in { padding: 6px 8px 4px; }
+  .evh-sc { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(64px, 1fr); gap: 2px; padding: 0; }
+  .evh-sc .evt-t { width: auto; flex-direction: column; justify-content: flex-start; gap: 5px; padding: 7px 2px 6px; text-align: center; }
+  .evh-sc .evt-th { width: 40px; height: 40px; background-position: -4px 0; }
+  .evh-sc .evt-tx { flex: none; width: 100%; }
+  .evh-sc .evt-tx b { min-height: 28px; font-size: 11px; font-weight: 800; line-height: 14px; letter-spacing: -0.01em; white-space: normal; overflow: visible; text-overflow: clip; word-break: keep-all; overflow-wrap: anywhere; color: rgba(255,255,255,0.55); }
+  .evh-sc .evt-tx i { display: none; }
+  .evh-sc .evt-n { position: absolute; top: 3px; left: calc(50% + 12px); min-width: 18px; height: 18px; padding: 0 5px; font-size: 10.5px; line-height: 18px; }
+}
 @media (min-width: 640px) {
   .evh-ov { align-items: center; padding: 24px; }
   .evh { width: min(1100px, 100%); height: min(800px, 92vh); }
@@ -66,6 +83,22 @@ const EVH_CSS = `
   .evh.tabs .evh-top { display: none; }
   .evh.tabs .evh-rail { display: block; flex: 0 0 280px; background: #131313; border-radius: 16px; }
   .evh.tabs .evh-rail .evh-in { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px; overflow-y: auto; scrollbar-width: none; }
+}
+/* 📌 2026-12-20 운영자 "폴드 / 듀오 화면 개선" — 펼친 폴더블 가로(키 540 안팎 · lib/foldMedia FOLD_MQ 와 같은 조건)는 창이 화면을 다 쓰고,
+   탭은 위 가로 줄(키를 먹고 244 칸이 잘렸다) 대신 왼쪽 좁은 세로 줄(아이콘 + 이름 · 폰 탭 칸과 같은 꼴) */
+@media (min-width: 48rem) and (max-width: 63.99rem) and (min-height: 30rem) and (max-height: 47.99rem) and (orientation: landscape) {
+  .evh-ov { padding: 0; }
+  .evh, .evh.tabs { width: 100%; height: 100vh; height: 100dvh; }
+  .evh.tabs { flex-direction: row; gap: 0; }
+  .evh.tabs .evh-top { display: none; }
+  .evh.tabs .evh-rail { display: block; flex: 0 0 88px; background: #131313; }
+  .evh.tabs .evh-rail .evh-in { display: flex; flex-direction: column; gap: 4px; padding: 10px 6px; }
+  .evh-rail .evt-t { flex-direction: column; justify-content: flex-start; gap: 5px; padding: 8px 2px 7px; text-align: center; }
+  .evh-rail .evt-th { width: 44px; height: 44px; background-position: -5px 0; }
+  .evh-rail .evt-tx { flex: none; width: 100%; }
+  .evh-rail .evt-tx b { font-size: 11px; font-weight: 800; line-height: 14px; letter-spacing: -0.01em; white-space: normal; overflow: visible; text-overflow: clip; word-break: keep-all; overflow-wrap: anywhere; color: rgba(255,255,255,0.55); }
+  .evh-rail .evt-tx i { display: none; }
+  .evh-rail .evt-n { position: absolute; top: 4px; left: calc(50% + 12px); min-width: 18px; height: 18px; padding: 0 5px; font-size: 10.5px; line-height: 18px; }
 }
 /* 📌 2026-11-14 닫힘 — 판은 폰(~639) 아래 시트라 아래로, 그 위는 내려가며 흐려진다. 바탕막은 색 · 흐림만 걷힌 뒤 빠진다(판의 움직임과 따로) */
 @keyframes lvBgOut { to { background-color: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }

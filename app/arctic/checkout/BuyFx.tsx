@@ -1,5 +1,5 @@
 // (결제 화면 page.tsx — "use client" — 에서만 불러 쓴다. 함수 props 를 받으니 따로 "use client" 입구로 두지 않는다)
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { playTone } from "@/lib/sfx";
 import CardArt from "../CardArt";
 
@@ -159,11 +159,11 @@ export function FailBanner({ msg, onClose }: { msg: string; onClose: () => void 
   );
 }
 
-export type DoneRow = { id: string; item: any; name: string; price: string };
+export type DoneRow = { id: string; item: any; name: string; price: string; thumb?: ReactNode }; // thumb — 상품 그림 대신 넣을 그림(이벤트 코인 묶음 등)
 export type DoneSnap = { rows: DoneRow[]; xp: { from: number; to: number } | null; point: { from: number; to: number } | null; lv: { from: number; to: number } | null };
 
 // 결제 완료 창 — 닫는 길은 두 단추뿐(뒤 화면은 결제 직전 그대로 멈춰 있다)
-export function DoneModal({ snap, onShop, onInventory }: { snap: DoneSnap; onShop: () => void; onInventory: () => void }) {
+export function DoneModal({ snap, onShop, onInventory, nextLabel = "인벤토리 보기", shopLabel = "상점으로" }: { snap: DoneSnap; onShop: () => void; onInventory: () => void; nextLabel?: string; shopLabel?: string }) {
   const SHOW = snap.rows.length > 3 ? 3 : snap.rows.length;
   const rest = snap.rows.slice(SHOW);
   const vis = Math.min(snap.rows.length, 4);
@@ -175,7 +175,7 @@ export function DoneModal({ snap, onShop, onInventory }: { snap: DoneSnap; onSho
   }, [vis]);
   const row = (r: DoneRow, delay: number) => (
     <div key={r.id} className="co-item" style={{ animationDelay: `${delay}ms` }}>
-      <span className="co-th"><CardArt it={r.item} iconSize={22} /></span>
+      <span className="co-th">{r.thumb ?? <CardArt it={r.item} iconSize={22} />}</span>
       <p className="co-nm">{r.name}</p>
       <p className="co-pr">{r.price}</p>
     </div>
@@ -213,8 +213,8 @@ export function DoneModal({ snap, onShop, onInventory }: { snap: DoneSnap; onSho
           </div>
         )}
         <div className="co-btns" style={{ animationDelay: `${700 + vis * 90}ms` }}>
-          <button type="button" onClick={onShop} className="co-press bg-[#f2f2f2] text-[#131313] hover:bg-[#e0e0e0] transition-colors">상점으로</button>
-          <button type="button" onClick={onInventory} className="co-press bg-[#e91e3f] text-white hover:bg-[#d01634] transition-colors">인벤토리 보기</button>
+          <button type="button" onClick={onShop} className="co-press bg-[#f2f2f2] text-[#131313] hover:bg-[#e0e0e0] transition-colors">{shopLabel}</button>
+          <button type="button" onClick={onInventory} className="co-press bg-[#e91e3f] text-white hover:bg-[#d01634] transition-colors">{nextLabel}</button>
         </div>
       </div>
     </>

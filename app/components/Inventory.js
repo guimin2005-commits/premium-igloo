@@ -25,7 +25,8 @@ import { rarityOf, rarityRank, RARITIES } from "@/lib/rarity";
 import { nickOf } from "@/lib/nick";
 import { RELIC_KEY, RELIC_NAME, RELIC_COLOR, normPick, normCloset } from "@/lib/relic/meta";
 import { PETS, PET_OF, PET_NONE, petArtOf, petInfoOf } from "@/lib/pets";
-import { PETS_ON } from "@/lib/wip";
+import { PETS_ON, ACHIEVEMENTS_LIVE } from "@/lib/wip";
+import { CARD_ICON_KINDS, ICON_PACKS, ICON_PACK_OF, cardIconArtOf, sameCardIcons } from "@/lib/cardIcons";
 import PetRoom from "./PetRoom";
 const RARITY_TOP = RARITIES.length; // 등급 보상 — 모든 희귀도보다 앞
 import {
@@ -147,6 +148,18 @@ export const invIconType = (it) => (it.source === "level" ? "level" : it.type ||
 // 📌 등급 보상(아이언 · 브론즈 …) — 지급 레벨이 등급 시작 레벨과 같으면 그 등급의 엠블럼 · 색으로 그린다(메달 대신)
 export const invTierOf = (it) => (it?.source === "level" && it.rewardLevel != null ? VOICE_TIERS.find((t) => t.min === it.rewardLevel) || null : null);
 // 칸 · 상세의 아이콘 — 등급 보상은 엠블럼, 나머지는 공용 ItemIcon
+// 📌 카드 단추 아이콘(2026-12-17 운영자 C안 — lib/cardIcons) 그림 조각 — 기본 선 아이콘(대시보드 카드 단추와 같은 모양) · 도트 그림(또렷하게)
+function LineIcon({ kind, px, className = "text-white/60" }) {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" className={`block shrink-0 ${className}`} style={{ width: px, height: px }} fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d={ICON_PATHS[kind] || ICON_PATHS.bag} strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+function PixIcon({ pack, kind, px }) {
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={cardIconArtOf(pack, kind)} alt="" draggable={false} className="block shrink-0" style={{ width: px, height: px, imageRendering: "pixelated" }} />;
+}
 const InvIcon = ({ it, size, color, dim }) => {
   if (it?.relicKey && !it.icon) return <RelicThumb pick={null} w={Math.round(size * 0.62)} />; // 유물 — 아이콘이 없으면 작은 카드 한 장(아이콘은 art:relic-horizon — 움직이는 도트)
   const tier = invTierOf(it);
@@ -183,17 +196,18 @@ export const invShortName = (it) => (typeof it?.shortName === "string" && it.sho
 // 📌 「꾸미기」 안 고르기(위 탭은 지금 개수로 고정 — 2026-10-11 "고정 시키고 그 내부에서 고르는 게 나아") — 가진 종류만 칩으로.
 //    2026-10-15 「카드 스킨」은 묶음 이름 → 카드 배경(sceneKey) · 카드 테두리(skinKey — 예전 카드 스킨 전부) · 프로필 테두리(frameKey — 예전 아바타 테두리)
 export const COSMETIC_KINDS = [
+  { id: "relic", label: "유물" }, // 2026-12-17 꾸미기 창 정리 — 유물은 자기 종류에만(예전엔 카드 배경 · 테두리 · 레벨바 · 프로필 테두리 · 아이콘 목록마다 맨 앞에 끼었다)
   { id: "scene", label: "카드 배경" },
   { id: "skin", label: "카드 테두리" },
   { id: "bar", label: "레벨바" }, // 2026-10-31 카드 배경에서 떼어 따로 끼운다
   { id: "frame", label: "프로필 테두리" },
-  { id: "icon", label: "아이콘" }, // 2026-11-13 카드 단추 아이콘(지금은 유물만 · 아이콘 꾸미기 아이템은 iconKey 로 들어올 자리)
+  { id: "icon", label: "아이콘" }, // 2026-11-13 카드 단추 아이콘 — 2026-12-17 아이콘 팩(iconKey) 아이템
   { id: "badge", label: "배지" },
   { id: "etc", label: "기타" },
 ];
 // 한 아이템이 여러 종류일 수 있다(카드 배경 + 카드 테두리 한 아이템) — 칩 · 장착 칸은 어느 쪽으로 걸러도 그 아이템이 보이게 종류 목록으로 본다
 export const cosmeticKindsOf = (it) => {
-  if (it.relicKey) return ["scene", "skin", "bar", "frame", "icon", ...(it.badgeId ? ["badge"] : [])]; // 유물 — 한 묶음이라 네 종류 어디서 걸러도 보이고, 맨 앞(카드 배경 자리)에 선다. 배지로도 달리면(11/2) 배지 칩에도
+  if (it.relicKey) return ["relic", ...(it.badgeId ? ["badge"] : [])]; // 유물 — 한 묶음이라 「유물」 종류 하나(2026-12-17 정리 — 한 종류 = 한 목록). 배지로도 달리면(11/2) 배지 목록에도
   const out = [];
   if (it.sceneKey) out.push("scene");
   if (it.skinKey || it.skinKeys?.length) out.push("skin");
@@ -224,7 +238,7 @@ const SCOPE_KIND = { scene: "cardScene", skin: "cardSkin", bar: "cardBar", frame
 export const invScopeOf = (it) => {
   if (!it) return "";
   if (typeof it.isCosmetic === "boolean") return it.isCosmetic ? it.scopeLabel || "" : "";
-  return scopeLabelOfKeys(cosmeticKindsOf(it).flatMap((k) => AUTO_SCOPE[SCOPE_KIND[k]]?.keys || []));
+  return scopeLabelOfKeys((it.relicKey ? ["scene", "skin", "bar", "frame"] : cosmeticKindsOf(it)).flatMap((k) => AUTO_SCOPE[SCOPE_KIND[k]]?.keys || []));
 };
 // 보일 효과 줄 — 서버 줄 그대로. 옛 응답(isCosmetic 없음)만 예전 꾸미기 문장(「카드 테두리 · 골드」 …)을 뺀다(적용 범위 줄이 대신 — 같은 말이 두 번 보이지 않게).
 //    예전 문장은 lib/itemEffects describeEffect 와 같은 식(레벨 페이지 FX_COSMETIC_LINES 와 같은 표) — 처음 쓸 때 한 번 만든다
@@ -446,6 +460,36 @@ const WornMark = ({ accent, anim = false }) => {
 };
 // 📌 2026-12-05 칸 이름 맞춤(말줄임 금지 — 운영자 "아이템 이름 길면 다 이상해지고") — 정한 줄 수(lines)에 안 들면 글자를 10 → 9 → 8px 로 줄이고,
 //    그래도 넘치면 줄을 늘린다(잘리는 것보다 낫다). lift 를 주면(가방 칸) 늘어난 이름 · 상태 줄이 칸 바닥(아래 띠 위 7px)을 넘는 만큼 아이콘째 올린다(--lift)
+// 📌 한 줄 글자 맞춤(2026-12-17 꾸미기 창 정리 — 「…」 말줄임 대신) — 높이가 정해진 자리(장착 칸 이름 등)는 칸 폭에 맞춰 글자를 줄이고(최소 min px), 그래도 넘치면 줄을 바꾼다
+function FitLine({ text, className = "", min = 8 }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    let lastW = -1;
+    const fit = () => {
+      const w = el.clientWidth;
+      if (!w || w === lastW) return;
+      lastW = w;
+      el.style.fontSize = "";
+      el.style.whiteSpace = "nowrap";
+      let fs = parseFloat(getComputedStyle(el).fontSize) || 11;
+      while (el.scrollWidth > w + 0.5 && fs > min) { fs = Math.max(min, fs - 0.5); el.style.fontSize = `${fs}px`; }
+      if (el.scrollWidth > w + 0.5) el.style.whiteSpace = "normal";
+    };
+    fit();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [text, min]);
+  return <span ref={ref} className={`block w-full text-center whitespace-nowrap break-keep ${className}`}>{text}</span>;
+}
+// 창 칸 이름(배지 창 · 아이콘 설정 창) — 두 줄까지 줄 바꿈, 넘치면 글자를 줄인다(말줄임 없음)
+function BoxName({ text }) {
+  const ref = useRef(null);
+  useNameFit(ref, 2, text);
+  return <span ref={ref} className="w-full text-[10px] font-black leading-tight text-center text-white/85 break-keep [overflow-wrap:anywhere]">{text}</span>;
+}
 function useNameFit(ref, lines, key, lift = false) {
   useLayoutEffect(() => {
     const el = ref.current;
@@ -499,7 +543,7 @@ const InvSlot = ({ it, on, onClick, worn = false, fav = false, onWear }) => {
       {worn && !dead && <WornMark accent={accent} anim={born.current} />}
       {/* 수량 — 쌓이는 묶음(count 가 오면)만 칸 오른쪽 아래 */}
       {it.count != null && (
-        <span aria-label={`수량 ${it.count}`} className={`absolute right-1.5 bottom-2 text-[10px] font-black tabular-nums leading-none ${dead ? "text-white/35" : "text-white/85"}`}>×{it.count}</span>
+        <span aria-label={`수량 ${it.count}`} className={`absolute right-1.5 bottom-2 text-[10px] font-black tabular-nums leading-none ${dead ? "text-white/35" : "text-white/85"}`}>×{Number(it.count).toLocaleString()}</span>
       )}
       {/* 아이콘 자리는 늘 28px — 등급 문장(32)은 이 자리 가운데서 위아래로 2px 씩 넘친다(문장 그림에 여백이 있어 괜찮다).
           아이템 아이콘(28)과 칸마다 높이가 달라 아이콘이 오르내리지 않게 */}
@@ -548,7 +592,7 @@ const InvDetail = ({ it, compact = false, onGo, petOn = false, onPet, petBusy = 
   const scope = it.petKey ? "" : invScopeOf(it);
   const both =[it.sceneKey, it.barKey, it.skinKey || it.skinKeys?.length, it.badgeId, it.frameKey || it.frameKeys?.length].filter(Boolean).length > 1;
   // 단추가 하나라도 있을 때만 단추 칸(빈 칸이 여백만 차지하지 않게) — 아래 단추들의 조건과 같다
-  const hasActions = !compact && !!((it.expiresAt && it.renewId) || it.eventLink === "goedam" || it.petKey || it.sceneKey || it.barKey || it.skinKey || it.skinKeys?.length > 1 || it.badgeId || it.frameKey || it.frameKeys?.length > 1 || onLook);
+  const hasActions = !compact && !!((it.expiresAt && it.renewId) || it.eventLink === "goedam" || it.eventLink === "xmas" || it.petKey || it.sceneKey || it.barKey || it.skinKey || it.skinKeys?.length > 1 || it.badgeId || it.frameKey || it.frameKeys?.length > 1 || onLook);
   const wearBtn = (on) =>
     `mt-1 w-full h-9 rounded-full text-[11px] font-black flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-60 ${
       on ? "border border-white/20 hover:border-white/45 text-white/80 hover:text-white" : "bg-white text-[#131313] hover:bg-white/90"
@@ -594,7 +638,7 @@ const InvDetail = ({ it, compact = false, onGo, petOn = false, onPet, petBusy = 
           <span className="text-[11px] font-bold text-white/45">{it.count != null ? "수량" : "기간"}</span>
           <span className="text-[12px] font-black text-white/80 tabular-nums">
             {it.count != null
-              ? `×${it.count}${it.pendingCount > 0 ? ` 지급 대기 ${it.pendingCount}` : ""}`
+              ? `×${Number(it.count).toLocaleString()}${it.pendingCount > 0 ? ` 지급 대기 ${it.pendingCount}` : ""}`
               : it.expiresAt ? `${it.days > 0 ? `${it.days}일 · ` : ""}기간제` : it.source === "season" ? "다음 시즌까지" : it.source === "booster" ? "부스팅 중" : "영구"}
           </span>
         </div>
@@ -654,6 +698,12 @@ const InvDetail = ({ it, compact = false, onGo, petOn = false, onPet, petBusy = 
         {/* 📌 괴담회 추첨권 — 「사용」은 괴담회 이벤트 창으로(/level?event=goedam — 뽑기 · 추첨은 그 창에서). 가방은 닫는다(onGo) */}
         {it.eventLink === "goedam" && !compact && (
           <Link href="/level?event=goedam" onClick={onGo} className={wearBtn(false)}>
+            사용
+          </Link>
+        )}
+        {/* 📌 2026-12-20 크리스마스 코인 — 「사용」은 이벤트 상점(/level?event=xs) */}
+        {it.eventLink === "xmas" && !compact && (
+          <Link href="/level?event=xs" onClick={onGo} className={wearBtn(false)}>
             사용
           </Link>
         )}
@@ -796,6 +846,7 @@ const BadgeIn = ({ anim, children }) => {
   const a = useBornAnim(anim);
   return <span aria-hidden className={`pointer-events-none flex items-center justify-center${a ? " ux-pop" : ""}`}>{children}</span>;
 };
+const WIN_PER = 12; // 배지 창 · 아이콘 설정 창 한 쪽 칸 수(4 × 3)
 const BadgeWindow = ({ onClose, items, badges, busy = false, onSave, onTone, leaving = false }) => {
   const worn = Array.isArray(badges) ? badges : [];
   const wornIds = worn.map((b) => b.itemId);
@@ -881,7 +932,12 @@ const BadgeWindow = ({ onClose, items, badges, busy = false, onSave, onTone, lea
     commit(next, "take", firstEmptySlot(next));
   };
 
-  const cells = Math.max(8, Math.ceil(items.length / 4) * 4); // 4열 — 빈 자리는 빈 홈 칸으로 채운다
+  // 4열 — 빈 자리는 빈 홈 칸으로 채운다. 📌 2026-12-17 넘치면 쪽 넘기기(4 × 3칸 · 창 안 스크롤 없음)
+  const [page, setPage] = useState(0);
+  const pages = Math.max(1, Math.ceil(items.length / WIN_PER));
+  const pg = Math.min(page, pages - 1);
+  const part = items.slice(pg * WIN_PER, pg * WIN_PER + WIN_PER);
+  const cells = pages > 1 ? WIN_PER : Math.max(8, Math.ceil(items.length / 4) * 4);
   return (
     <div
       className={`fixed inset-0 z-[130] flex items-end sm:items-center justify-center p-0 sm:p-6${leaving ? " ux-out-bg" : ""}`}
@@ -912,7 +968,7 @@ const BadgeWindow = ({ onClose, items, badges, busy = false, onSave, onTone, lea
             <svg aria-hidden viewBox="0 0 24 24" className="w-[22px] h-[22px] shrink-0 text-white/55" fill="none" stroke="currentColor" strokeWidth="1.8">
               <path d={ICON_PATHS.shieldCheck} strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <h3 className="text-xl sm:text-2xl font-black text-white tracking-tight leading-none truncate">배지</h3>
+            <h3 className="text-xl sm:text-2xl font-black text-white tracking-tight leading-none">배지</h3>
             <span className="shrink-0 text-sm font-black text-white/40 tabular-nums">{badgeOrderOf(slots).length}/{MAX_BADGES}</span>
           </div>
           <button
@@ -927,7 +983,7 @@ const BadgeWindow = ({ onClose, items, badges, busy = false, onSave, onTone, lea
         </div>
 
         <div
-          className="pop-scroll relative z-10 min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5 sm:px-7 pt-6"
+          className="relative z-10 min-h-0 flex-1 px-5 sm:px-7 pt-6"
           style={{ paddingBottom: "max(24px, env(safe-area-inset-bottom))" }}
         >
           {/* 단 배지 칸 — 1 · 2 · 3번(이름 옆 순서). 고른 칸은 흰 2px, 끌어다 놓는 중인 칸은 흐린 흰 테. 배지가 든 칸은 아래 유형색 띠 */}
@@ -970,7 +1026,7 @@ const BadgeWindow = ({ onClose, items, badges, busy = false, onSave, onTone, lea
           >
             <div className="grid grid-cols-4 gap-2">
               {Array.from({ length: cells }, (_, n) => {
-                const it = items[n];
+                const it = part[n];
                 if (!it) return <div key={`empty-${n}`} aria-hidden className="aspect-square" style={{ background: SLOT_BG, boxShadow: slotShadow(false, true) }}></div>;
                 const accent = invAccentOf(it);
                 const at = slots.indexOf(it.badgeId);
@@ -992,7 +1048,7 @@ const BadgeWindow = ({ onClose, items, badges, busy = false, onSave, onTone, lea
                       <span aria-hidden className="mb-1.5 h-7 flex items-center justify-center">
                         <InvIcon it={it} size={28} color={accent} />
                       </span>
-                      <span className="w-full text-[10px] font-black leading-tight text-center line-clamp-1 text-white/85">{short(it.name)}</span>
+                      <BoxName text={short(it.name)} />
                     </span>
                     {at >= 0 && (
                       <span aria-hidden className="absolute top-1 right-1 w-[18px] h-[18px] rounded-full bg-white text-[#131313] text-[10px] font-black tabular-nums flex items-center justify-center pointer-events-none">
@@ -1003,6 +1059,7 @@ const BadgeWindow = ({ onClose, items, badges, busy = false, onSave, onTone, lea
                 );
               })}
             </div>
+            {pages > 1 && <InvPager page={pg} pages={pages} onPage={(p) => { setPage(p); onTone?.(); }} />}
           </div>
         </div>
       </div>
@@ -1021,8 +1078,161 @@ const CARD_W = 360, CARD_H = 556; // 미리보기 카드 판(봇 /레벨 카드 
 //    카드 배경은 맨 아래 겹(SceneBack — lib/cardScenes). 📌 bar — 레벨바 키(2026-10-31 따로 끼운다 · ""/없음 기본 막대 — 배경은 막대를 바꾸지 않는다)
 // 📌 info — 막대 진행(pct)만 쓴다. 카드에 글자는 넣지 않는다 — 프로필 · 레벨 바만(2026-10-17 운영자 "레벨도 빼 어수선하다 닉네임이랑"). bare — 막대 없이(목록 칸 그림)
 // 📌 icons(2026-11-13 장착 판 「아이콘」 칸) — 카드 단추 줄 자리에 아이콘 셋(글자 없이): 유물이면 그 모양, 아니면 기본 선 아이콘. 장착 판 무대 카드만 켠다
-const CARD_ICONS = [["bag", 78], ["star", 180], ["bolt", 282]], CARD_ICON_Y = 415;
-export function EquipCard({ w, skin, scene, bar, frame, relic = null, image, name, info = null, bare = false, icons = false }) {
+// 📌 2026-12-17 단추 줄은 대시보드와 같은 칸 수 — 업적이 열린 곳(ACHIEVEMENTS_LIVE)은 넷, 아니면 셋. 고른 단추 아이콘(cardIcons — 단추마다 팩 키)이 있으면 그 도트 그림
+export const ICON_KINDS_ON = ACHIEVEMENTS_LIVE ? CARD_ICON_KINDS : CARD_ICON_KINDS.filter((k) => k.v !== "trophy");
+const ICON_KIND_SET = new Set(ICON_KINDS_ON.map((k) => k.v));
+const ICON_KIND_LABEL = Object.fromEntries(CARD_ICON_KINDS.map((k) => [k.v, k.l]));
+const CARD_ICONS = ACHIEVEMENTS_LIVE ? [["bag", 66], ["star", 142], ["bolt", 218], ["trophy", 294]] : [["bag", 78], ["star", 180], ["bolt", 282]], CARD_ICON_Y = 415;
+// 장착 칸 「아이콘」 그림 — 단추 넷(셋) 2×2: 낀 단추는 도트 그림, 안 낀 단추는 흐린 선 아이콘
+function IconQuad({ icons, px }) {
+  return (
+    <span className="grid grid-cols-2 gap-[3px]">
+      {ICON_KINDS_ON.map((k) => (icons?.[k.v] ? <PixIcon key={k.v} pack={icons[k.v]} kind={k.v} px={px} /> : <LineIcon key={k.v} kind={k.v} px={px} className="text-white/25" />))}
+    </span>
+  );
+}
+// 📌 아이콘 설정 창(2026-12-17 운영자 「꾸미기 창 정리」 — 배지 창과 같은 판) — 위 단추 칸(인벤토리 · 시즌 패스 · 강화 · 업적)에서 단추를 고르고,
+//    아래에서 그 단추 그림을 고른다(「기본」 + 그 단추 그림을 가진 팩). 고르면 바로 저장(배지 창처럼) · 쓰는 칸은 흐리게 + 흰 체크. 넘치면 쪽 넘기기
+function IconWindow({ onClose, packs, icons, busy = false, onSave, onTone, leaving = false, start = "" }) {
+  const [kind, setKind] = useState(() => (ICON_KIND_SET.has(start) ? start : ICON_KINDS_ON[0].v));
+  const [page, setPage] = useState(0);
+  const closeRef = useRef(null);
+  const panelRef = useRef(null);
+  const ready = useMountedRef();
+  useFocusTrap(panelRef, !leaving);
+  useEffect(() => {
+    closeRef.current?.focus({ preventScroll: true });
+  }, []);
+  useEffect(() => {
+    if (leaving) return undefined;
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose, leaving]);
+  const label = ICON_KIND_LABEL[kind] || "";
+  const packOf = (p) => packs.find((x) => x.pack === p) || null;
+  const rows = [{ pack: "", name: "기본", accent: "" }, ...packs.filter((x) => x.kinds.includes(kind))];
+  const pages = Math.max(1, Math.ceil(rows.length / WIN_PER));
+  const pg = Math.min(page, pages - 1);
+  const part = rows.slice(pg * WIN_PER, pg * WIN_PER + WIN_PER);
+  const cells = pages > 1 ? WIN_PER : Math.max(8, Math.ceil(rows.length / 4) * 4);
+  const setN = ICON_KINDS_ON.filter((k) => icons?.[k.v]).length;
+  const glowAccent = packOf(icons?.[kind])?.accent || "";
+  const tapKind = (v) => {
+    if (v === kind) return;
+    setKind(v);
+    setPage(0);
+    onTone?.();
+  };
+  const tapPack = (p) => {
+    if (busy) return;
+    if ((icons?.[kind] || "") === p) { onTone?.(); return; }
+    const next = { ...(icons || {}) };
+    if (p) next[kind] = p;
+    else delete next[kind];
+    onSave(next, p ? `${packOf(p)?.name || p} ${label} 아이콘을 착용했습니다` : `${label} 아이콘을 기본으로 바꿨습니다`, !!p);
+  };
+  return (
+    <div
+      className={`fixed inset-0 z-[130] flex items-end sm:items-center justify-center p-0 sm:p-6${leaving ? " ux-out-bg" : ""}`}
+      style={{ background: "rgba(0,0,0,0.45)" }}
+      onClick={leaving ? undefined : onClose}
+    >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="아이콘"
+        aria-busy={busy || undefined}
+        onClick={(e) => e.stopPropagation()}
+        className={`pop-anim${leaving ? " pop-out" : ""} relative w-full sm:max-w-[440px] max-h-[86dvh] sm:max-h-[88vh] overflow-hidden rounded-t-2xl sm:rounded-2xl shadow-[0_40px_90px_-30px_rgba(0,0,0,0.8)] flex flex-col`}
+        style={{ background: "#131313" }}
+      >
+        <div aria-hidden className="absolute inset-0 lux-grid-bg-dark opacity-60 pointer-events-none"></div>
+        <div aria-hidden className="absolute -top-28 -right-16 w-72 h-72 blur-[100px] rounded-full pointer-events-none" style={{ background: glowAccent ? invGlowOf({ color: glowAccent }) : "rgba(0,0,0,0)", transition: "background-color .5s ease" }}></div>
+
+        <div aria-hidden className="sm:hidden relative z-10 flex justify-center pt-2.5"><span className="w-10 h-1 rounded-full bg-white/20"></span></div>
+
+        <div className="relative z-10 shrink-0 px-5 sm:px-7 pt-4 sm:pt-6 flex items-center justify-between gap-4">
+          <div className="min-w-0 flex items-center gap-3">
+            <LineIcon kind="bag" px={22} className="text-white/55" />
+            <h3 className="text-xl sm:text-2xl font-black text-white tracking-tight leading-none">아이콘</h3>
+            <span className="shrink-0 text-sm font-black text-white/40 tabular-nums">{setN}/{ICON_KINDS_ON.length}</span>
+          </div>
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={onClose}
+            aria-label="닫기"
+            className="shrink-0 w-9 h-9 rounded-full border border-white/15 text-white/55 hover:text-white hover:border-white/35 transition-colors flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+          >
+            <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.2"><path d={ICON_PATHS.close} strokeLinecap="round" /></svg>
+          </button>
+        </div>
+
+        <div className="relative z-10 min-h-0 flex-1 px-5 sm:px-7 pt-6" style={{ paddingBottom: "max(24px, env(safe-area-inset-bottom))" }}>
+          {/* 단추 칸 — 고른 칸은 흰 2px, 팩을 쓰는 칸은 그 팩 색 띠 · 도트 그림, 기본은 흐린 선 아이콘 */}
+          <div role="tablist" aria-label="단추" className="flex justify-center gap-3 sm:gap-4">
+            {ICON_KINDS_ON.map((k) => {
+              const p = icons?.[k.v] || "";
+              const on = kind === k.v;
+              return (
+                <button key={k.v} type="button" role="tab" aria-selected={on} aria-label={`${k.l} 아이콘 ${p ? packOf(p)?.name || "" : "기본"}`} onClick={() => tapKind(k.v)} className={`shrink-0 flex flex-col items-center ${SLOT_FOCUS}`}>
+                  <span className="relative w-[72px] h-[72px] sm:w-[84px] sm:h-[84px] flex items-center justify-center transition-[box-shadow] duration-150" style={{ background: SLOT_BG, boxShadow: slotShadow(on, !p) }}>
+                    {p && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] pointer-events-none" style={{ background: packOf(p)?.accent || "#d4d4d4" }}></span>}
+                    {p ? <BadgeIn key={p} anim={ready.current}><PixIcon pack={p} kind={k.v} px={48} /></BadgeIn> : <LineIcon kind={k.v} px={30} className="text-white/30" />}
+                  </span>
+                  <span className={`mt-2 text-[11px] font-black leading-none whitespace-nowrap ${on ? "text-white" : "text-white/45"}`}>{k.l}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 고를 그림 — 「기본」 + 이 단추 그림을 가진 팩. 지금 쓰는 칸은 흐리게 + 흰 체크(배지 창의 단 배지 표식과 같은 자리) */}
+          <div className="mt-6">
+            <div className="grid grid-cols-4 gap-2">
+              {Array.from({ length: cells }, (_, n) => {
+                const r = part[n];
+                if (!r) return <div key={`empty-${n}`} aria-hidden className="aspect-square" style={{ background: SLOT_BG, boxShadow: slotShadow(false, true) }}></div>;
+                const using = (icons?.[kind] || "") === r.pack;
+                return (
+                  <button
+                    key={r.pack || "default"}
+                    type="button"
+                    aria-pressed={using}
+                    aria-label={r.name}
+                    onClick={() => tapPack(r.pack)}
+                    className={`relative aspect-square min-w-0 flex flex-col items-center justify-center px-1 transition-[filter] hover:brightness-125 ${SLOT_FOCUS}`}
+                    style={{ background: SLOT_BG, boxShadow: slotShadow(false) }}
+                  >
+                    {r.pack && <span aria-hidden className={`absolute inset-x-0 bottom-0 h-[3px] pointer-events-none ${using ? "opacity-40" : ""}`} style={{ background: r.accent }}></span>}
+                    <span className={`w-full flex flex-col items-center pointer-events-none ${using ? "opacity-40" : ""}`}>
+                      <span aria-hidden className="mb-1.5 h-8 flex items-center justify-center">
+                        {r.pack ? <PixIcon pack={r.pack} kind={kind} px={32} /> : <LineIcon kind={kind} px={22} />}
+                      </span>
+                      <BoxName text={r.name} />
+                    </span>
+                    {using && (
+                      <span aria-hidden className="absolute top-1 right-1 w-[18px] h-[18px] rounded-full bg-white text-[#131313] flex items-center justify-center pointer-events-none">
+                        <svg viewBox="0 0 20 20" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="3"><path d="M4 10.5l4 4 8-9" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            {pages > 1 && <InvPager page={pg} pages={pages} onPage={(p) => { setPage(p); onTone?.(); }} />}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+export function EquipCard({ w, skin, scene, bar, frame, relic = null, cardIcons = null, image, name, info = null, bare = false, icons = false }) {
   const k = w / CARD_W;
   const sceneBar = barStyleOfKey(bar || "");
   const pct = info ? Math.max(0, Math.min(100, Number(info.pct) || 0)) : 42;
@@ -1044,7 +1254,7 @@ export function EquipCard({ w, skin, scene, bar, frame, relic = null, image, nam
         </div>
         {icons && CARD_ICONS.map(([kind, x], i) => (
           <span key={kind} aria-hidden className="absolute" style={{ left: x - 12, top: CARD_ICON_Y - 12, zIndex: 5 }}>
-            {relic?.icon ? <RelicIcon kind={kind} style={relic.icon} core={relic.core} i={i} /> : (
+            {relic?.icon ? <RelicIcon kind={kind} style={relic.icon} core={relic.core} i={i} /> : !relic && cardIcons?.[kind] ? <PixIcon pack={cardIcons[kind]} kind={kind} px={24} /> : (
               <svg viewBox="0 0 24 24" className="block w-6 h-6 text-white/45" fill="none" stroke="currentColor" strokeWidth="1.8"><path d={ICON_PATHS[kind]} strokeLinecap="round" strokeLinejoin="round" /></svg>
             )}
           </span>
@@ -1074,6 +1284,19 @@ export function EquipCard({ w, skin, scene, bar, frame, relic = null, image, nam
 
 // 실제 모습 칸 그림 — 카드 배경 · 카드 테두리는 작은 카드, 프로필 테두리는 사진 둘레, 그 밖(배지 등)은 아이콘
 function LookArt({ it, size, image, name }) {
+  // 📌 아이콘 팩(2026-12-17) — 가진 단추 그림(둘 이상이면 2×2 · 48 = 24칸 × 2배라 또렷하게). 목록 칸 · 상세 줄이 같은 그림
+  if (it.iconPack) {
+    const px = size >= 72 ? 48 : 24;
+    const ks = (it.iconKinds || []).filter((k) => ICON_KIND_SET.has(k));
+    if (ks.length > 1) {
+      return (
+        <span className="grid grid-cols-2 gap-1" style={{ width: px + 4, height: px + 4 }}>
+          {ks.map((k) => <PixIcon key={k} pack={it.iconPack} kind={k} px={px / 2} />)}
+        </span>
+      );
+    }
+    return <PixIcon pack={it.iconPack} kind={ks[0] || it.iconKinds?.[0] || "bag"} px={px} />;
+  }
   if (it.relicKey) return <RelicThumb pick={null} w={Math.round(size * 0.6)} />;
   if (it.sceneKey) return <EquipCard w={Math.round(size * 0.6)} scene={it.sceneKey} image={image} name={name} bare />;
   // 레벨바(2026-10-31) — 실제 막대 그대로(작은 카드에 넣으면 막대가 안 보였다 · 운영자 "본 디자인이랑 너무 다르자나"). 칸이 크면 2배(2px 도트 그대로 또렷하게)
@@ -1135,25 +1358,26 @@ function SlotA({ slot, sel, onClick, S, labelW, lines = 2 }) {
     <div className="flex flex-col items-center" style={{ width: labelW }}>
       <button type="button" aria-pressed={sel} aria-label={`${kind} · ${empty ? "비어 있음" : name}`} title={empty ? kind : name} onClick={onClick}
         className={`relative shrink-0 flex items-center justify-center transition-[filter] ${SLOT_FOCUS} ${sel ? "" : "hover:brightness-125"}`}
-        style={{ width: S, height: S, background: SLOT_BG, ...(empty && !sel ? { border: "1.5px dashed rgba(255,255,255,0.2)" } : { boxShadow: slotShadow(sel, empty) }) }}>
+        style={{ width: S, height: S, background: SLOT_BG, boxShadow: slotShadow(sel, empty) }}>
         {!empty && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] pointer-events-none" style={{ background: accent }}></span>}
         {!empty && <span aria-hidden className="absolute inset-0 pointer-events-none" style={{ background: `radial-gradient(closest-side, ${accent}2e, transparent)` }}></span>}
         {empty ? <span aria-hidden className="text-[20px] font-black leading-none text-white/30">+</span> : <span aria-hidden className="relative pointer-events-none flex items-center justify-center">{art(S)}</span>}
       </button>
-      {lines > 0 && <span className="block mt-1.5 max-w-full truncate text-[11px] font-bold leading-none text-white/45">{kind}</span>}
-      {lines > 1 && <span className={`block mt-1 max-w-full truncate text-[12px] font-black leading-tight ${empty ? "text-white/30" : "text-white/92"}`}>{empty ? "—" : name}</span>}
+      {lines > 0 && <FitLine text={kind} className="mt-1.5 text-[11px] font-bold leading-none text-white/45" />}
+      {lines > 1 && <FitLine text={empty ? "" : name} className={`mt-1 text-[12px] font-black leading-tight ${empty ? "text-white/30" : "text-white/92"}`} />}
     </div>
   );
 }
 // 고른 아이템 상세(A · 가로 한 줄) — 무대 아래에서 착용 단추까지 한눈에(2026-10-16 — 긴 상세는 단추가 창 아래로 밀렸다).
 //    글씨 · 색 · 단추는 다른 탭 상세(InvDetail)와 같다: 아이콘 홈 칸 · 종류(아이템 색) · 이름 · 상태(보유 중 초록) · 기간 · 흰 알약 단추
 //    📌 2026-10-17 종류 글자(회색) · 아이콘 칸 띠 · 빛은 희귀도 색 · 착용 단추 옆 즐겨찾기 별(fav — null 이면 없음). 2026-10-18 등급 알약은 뺐다(아래)
-function DetailRow({ it, worn, busy, onWear, onBadge, onRelic, fav = null, onFav }) {
+// 📌 2026-12-17 꾸미기 창 정리 — 그림은 목록 칸과 같은 실제 모습(LookArt · look: 내 사진 · 이름). 단추 자리 고정: 맨 오른쪽 「착용 / 착용 해제」, 그 왼쪽 테 단추 하나(setBtn — 배지 설정 · 커스텀 · 아이콘 설정)
+function DetailRow({ it, worn, busy, onWear, setBtn = null, fav = null, onFav, kindText = "", look = null }) {
   const accent = invAccentOf(it);
   const rar = rarOf(it);
   const dday = ddayOf(it);
   // 종류 글자 — 서버가 정한 분류(categoryLabel), 없는 칸(옛 응답)만 꾸미기 키 → 유형 이름
-  const kind = it.categoryLabel || (it.sceneKey ? "카드 배경" : it.skinKey ? "카드 테두리" : it.barKey ? "레벨바" : it.frameKey ? "프로필 테두리" : it.badgeId ? "프로필 배지" : itemTypeLabel(it.type || it.kind));
+  const kind = kindText || it.categoryLabel || (it.sceneKey ? "카드 배경" : it.skinKey ? "카드 테두리" : it.barKey ? "레벨바" : it.frameKey ? "프로필 테두리" : it.badgeId ? "프로필 배지" : itemTypeLabel(it.type || it.kind));
   const from = { shop: "상점", pass: "시즌 패스", event: "이벤트 패스", invite: "친구 초대", explore: "항해", grant: "지급", season: "시즌 보상", trial: "체험" }[it.source] || "";
   // 서버 부스터 혜택(부스팅 중인 동안 가진 것 — lib/inventory.js (C))은 기간 대신 출처 한 마디
   const sub = it.source === "booster" ? "서버 부스터" : [from, it.expiresAt ? (dday !== null ? `D-${dday}` : "기간제") : "영구"].filter(Boolean).join(" · ");
@@ -1161,7 +1385,7 @@ function DetailRow({ it, worn, busy, onWear, onBadge, onRelic, fav = null, onFav
   const scope = invScopeOf(it);
   const fx = scope ? "" : invEffectLinesOf(it)[0] || "";
   const line = fx ? `효과  ${fx}` : "";
-  const btn = (on) => `shrink-0 h-10 px-7 rounded-full text-[12px] font-black transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-60 ${on ? "border border-white/25 hover:border-white/45 text-white/85 hover:text-white" : "bg-white text-[#131313] hover:bg-white/90"}`;
+  const btn = (on, pad = "px-7") => `shrink-0 h-10 ${pad} rounded-full text-[12px] font-black transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-60 ${on ? "border border-white/25 hover:border-white/45 text-white/85 hover:text-white" : "bg-white text-[#131313] hover:bg-white/90"}`;
   return (
     // 📌 2026-10-18 운영자 "카드 디자인 하지 말라고 · 기껏 없앴는데 왜 자꾸 만드냐고" — 상세 줄은 상자(테 · 바탕 · 둥근 모서리) 없이 창 바탕 위에 바로. 다시 감싸지 말 것
     // 📌 2026-10-18 운영자 "카드 상자를 뺐으면 그만큼 넓어졌지? 그에 맞는 UI로" — 상자 안쪽 여백(좌우 16)만큼 넓어진 줄을 가로 칸으로 나눠 쓴다:
@@ -1171,33 +1395,26 @@ function DetailRow({ it, worn, busy, onWear, onBadge, onRelic, fav = null, onFav
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
         <span className="relative shrink-0 w-20 h-20 flex items-center justify-center" style={{ background: rarityTileStyle(rar, false).background, boxShadow: slotShadow(false) }}>
           <span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px]" style={{ background: stripeOf(rar, accent) }}></span>
-          <InvIcon it={it} size={42} color={accent} />
+          <LookArt it={it} size={80} image={look?.image || ""} name={look?.name || ""} />
         </span>
         {/* 📌 2026-10-18 운영자 "알약 디자인 집어 치우라고" — 꾸미기 상세 줄은 알약 없이 종류 글자(회색)만. 희귀도는 아이콘 칸 아래 띠 · 빛(폰 상세 줄 DetailMini 와 같다) */}
         <div className="min-w-[120px] flex-1">
-          <p className="text-[11px] font-bold leading-none text-white/45 truncate">{kind}</p>
-          <p className="mt-2 text-[18px] font-black text-white leading-tight truncate">{invShortName(it)}</p>
+          <p className="text-[11px] font-bold leading-tight text-white/45 break-keep">{kind}</p>
+          <p className="mt-1.5 text-[18px] font-black text-white leading-tight break-keep [overflow-wrap:anywhere]">{invShortName(it)}</p>
           <p className="mt-2 text-[11px] font-bold leading-none text-white/45">{sub}</p>
         </div>
         {(scope || fx) && (
-          <div className="min-w-[150px] max-w-[260px] shrink">
+          <div className="min-w-[96px] max-w-[260px] shrink">
             <p className="text-[11px] font-bold leading-none text-white/45">{scope ? "적용 범위" : "효과"}</p>
             <p className="mt-2 text-[13px] font-bold leading-snug text-white/80 break-keep">{scope || fx}</p>
           </div>
         )}
         <div className="ml-auto shrink-0 flex items-center gap-2">
           {fav != null && <FavButton on={fav} onToggle={onFav} size="w-10 h-10" />}
-          {it.badgeId && !it.relicKey ? (
-            <button type="button" onClick={onBadge} className={btn(false)}>배지 설정</button>
-          ) : (
-            <>
-              {/* 유물 — 코어 색 · 조각 고르기 창(「커스텀」 — 11/2 운영자 「꾸미기 > 커스텀」) + 착용 */}
-              {it.relicKey && <button type="button" onClick={onRelic} className={btn(true)}>커스텀</button>}
-              {/* 유물을 배지로도 달 수 있으면(효과 「프로필 배지」 겸함 — 11/2 운영자 "배지로도 달 수 있게") 배지 창 단추 */}
-              {it.relicKey && it.badgeId && <button type="button" onClick={onBadge} className={btn(true)}>배지 설정</button>}
-              <button type="button" disabled={busy} onClick={onWear} className={btn(worn)}>{worn ? "착용 해제" : "착용"}</button>
-            </>
-          )}
+          {/* 테 단추는 여백을 좁혀(px-5) 1440 PC 줄에 착용 단추까지 한 줄로 — 「아이콘 설정」이 길어 단추가 다음 줄로 접히며 무대가 작아졌다(12/17 실측) */}
+          {setBtn && <button type="button" onClick={setBtn.onClick} className={btn(true, "px-5")}>{setBtn.label}</button>}
+          {/* 착용 단추는 폭 고정(96) — 「착용」 ↔ 「착용 해제」로 바뀌어도 옆 단추 · 줄이 밀리지 않게 */}
+          <button type="button" disabled={busy} onClick={onWear} className={`${btn(worn, "px-0")} w-24`}>{worn ? "착용 해제" : "착용"}</button>
         </div>
       </div>
     </div>
@@ -1211,7 +1428,7 @@ function BadgeStrip({ slot, sel, onClick, info, image, name, S = 48, phone = fal
     <div className="flex items-center">
       <button type="button" aria-pressed={sel} aria-label={`${slot.kind} · ${slot.empty ? "비어 있음" : slot.name}`} title={slot.empty ? slot.kind : slot.name} onClick={onClick}
         className={`relative shrink-0 flex items-center justify-center transition-[filter] ${SLOT_FOCUS} ${sel ? "" : "hover:brightness-125"}`}
-        style={{ width: S, height: S, background: SLOT_BG, ...(slot.empty && !sel ? { border: "1.5px dashed rgba(255,255,255,0.2)" } : { boxShadow: slotShadow(sel, slot.empty) }) }}>
+        style={{ width: S, height: S, background: SLOT_BG, boxShadow: slotShadow(sel, slot.empty) }}>
         {!slot.empty && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] pointer-events-none" style={{ background: slot.accent }}></span>}
         {slot.empty ? <span aria-hidden className="text-[18px] font-black leading-none text-white/30">+</span> : <span aria-hidden className="relative pointer-events-none flex items-center justify-center">{slot.art(S)}</span>}
       </button>
@@ -1222,7 +1439,7 @@ function BadgeStrip({ slot, sel, onClick, info, image, name, S = 48, phone = fal
         </span>
       )}
       <span aria-hidden className={`relative flex-1 ${phone ? "min-w-[14px] max-w-[28px] ml-2" : "min-w-[20px] max-w-[64px]"} h-px border-t border-dashed border-white/35`}><span className="absolute -right-[3px] -top-[3px] w-[5px] h-[5px] rounded-full bg-white/70"></span></span>
-      <div className={`min-w-0 flex-1 flex items-center ${phone ? "h-11 px-3" : "h-11 px-3.5"} rounded-xl bg-white/[0.04] shadow-[0_0_0_1px_rgba(255,255,255,0.06)]`}>
+      <div className={`min-w-0 flex-1 flex items-center ${phone ? "min-h-11 py-1 px-3" : "min-h-11 py-1 px-3.5"} rounded-xl bg-white/[0.04] shadow-[0_0_0_1px_rgba(255,255,255,0.06)]`}>
         {info?.rank ? <span className="shrink-0 w-6 mr-1.5 text-center text-[12px] font-black text-white/45 tabular-nums">{info.rank}</span> : null}
         {image ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -1230,7 +1447,7 @@ function BadgeStrip({ slot, sel, onClick, info, image, name, S = 48, phone = fal
         ) : (
           <span className="shrink-0 w-[26px] h-[26px] rounded-full bg-white/10 flex items-center justify-center text-[11px] font-black text-white/60">{(name || "?").slice(0, 1)}</span>
         )}
-        <span className="min-w-0 ml-2.5 text-[13px] font-black text-white truncate">{name || "—"}</span>
+        <span className="min-w-0 ml-2.5 text-[13px] font-black leading-tight text-white break-all">{name || "—"}</span>
         <span className={`shrink-0 ml-2 inline-flex items-center gap-0.5 rounded-[5px] p-[3px] outline-dashed outline-1 outline-white/40 ${list.length ? "" : "w-[42px] h-[22px]"}`}>
           {list.slice(0, MAX_BADGES).map((b, i) => (
             <span key={b.itemId || b.uid || i} className="inline-flex w-4 h-4"><ItemIcon icon={b.icon} imageUrl={b.imageUrl} type={b.type} size={16} color={invAccentOf(b)} /></span>
@@ -1243,7 +1460,7 @@ function BadgeStrip({ slot, sel, onClick, info, image, name, S = 48, phone = fal
 }
 // 📌 2026-11-14 무대 카드 — 꾸밈(카드 배경 · 테두리 · 레벨바 · 프로필 테두리 · 유물)이 바뀌면(칸 고르기 · 착용 · 모두 해제) 0.18s 겹쳐 넘긴다:
 //    새 카드는 아래에 바로 그리고, 옛 카드를 위에 잠깐 남겨 흐리게 걷는다. press — 값이 오르면(착용 순간) 카드가 한 번 살짝 눌렸다 돌아온다. 움직임 줄이기면 둘 다 없음
-const cardSigOf = (c) => JSON.stringify([c.skin || "", c.scene || "", c.bar || "", c.frame || "", c.relic || null]);
+const cardSigOf = (c) => JSON.stringify([c.skin || "", c.scene || "", c.bar || "", c.frame || "", c.relic || null, c.cardIcons || null]);
 function StageCard({ w, card, press = 0, ...rest }) {
   const sig = cardSigOf(card);
   const [cur, setCur] = useState({ sig, card });
@@ -1302,11 +1519,11 @@ function StageMini({ slots, slotOn, onSlot, card, info, glow, image, name, onCle
           const sel = slotOn === id;
           return (
             <button key={id} type="button" aria-pressed={sel} aria-label={`${sl.kind} · ${sl.empty ? "비어 있음" : sl.name}`} onClick={() => onSlot(id)} className={`min-w-0 flex flex-col items-center ${SLOT_FOCUS}`}>
-              <span className="relative w-[52px] h-[52px] flex items-center justify-center" style={{ background: SLOT_BG, ...(sl.empty && !sel ? { border: "1.5px dashed rgba(255,255,255,0.2)" } : { boxShadow: slotShadow(sel, sl.empty) }) }}>
+              <span className="relative w-[52px] h-[52px] flex items-center justify-center" style={{ background: SLOT_BG, boxShadow: slotShadow(sel, sl.empty) }}>
                 {!sl.empty && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px]" style={{ background: sl.accent }}></span>}
                 {sl.empty ? <span aria-hidden className="text-[18px] font-black leading-none text-white/30">+</span> : <span aria-hidden className="pointer-events-none flex items-center justify-center">{sl.art(52)}</span>}
               </span>
-              <span className={`block mt-1.5 max-w-full truncate text-[10px] font-bold leading-none ${sel ? "text-white" : "text-white/45"}`}>{short[id]}</span>
+              <FitLine text={short[id]} className={`mt-1.5 text-[10px] font-bold leading-none ${sel ? "text-white" : "text-white/45"}`} />
             </button>
           );
         })}
@@ -1319,21 +1536,23 @@ function StageMini({ slots, slotOn, onSlot, card, info, glow, image, name, onCle
 }
 // 폰 상세(A) — 아래에 붙는 얇은 줄: 아이콘 · 이름 · 단추만
 //    📌 2026-10-17 알약 없이(최소) — 아이콘 칸 띠만 희귀도 색, 단추 앞에 작은 즐겨찾기 별(fav — null 이면 없음)
-function DetailMini({ it, worn, busy, onWear, onBadge, onRelic, fav = null, onFav }) {
+function DetailMini({ it, worn, busy, onWear, setBtn = null, fav = null, onFav, look = null }) {
   const accent = invAccentOf(it);
   const rar = rarOf(it);
-  const btn = (on) => `shrink-0 h-9 px-5 rounded-full text-[12px] font-black transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-60 ${on ? "border border-white/25 text-white/85" : "bg-white text-[#131313]"}`;
+  // 단추가 둘(설정 · 착용)이면 단추 여백 · 사이를 좁혀 이름 자리를 남긴다(이름이 「크리스 / 마스」로 꺾이던 것 · 12/17 실측)
+  const tight = !!setBtn;
+  const btn = (on) => `shrink-0 h-9 ${tight ? "px-3.5" : "px-5"} rounded-full text-[12px] font-black transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-60 ${on ? "border border-white/25 text-white/85" : "bg-white text-[#131313]"}`;
   return (
-    <div className="flex items-center gap-3">
+    <div className={`flex items-center ${tight ? "gap-2" : "gap-3"}`}>
       <span className="relative shrink-0 w-11 h-11 flex items-center justify-center" style={{ background: SLOT_BG, boxShadow: slotShadow(false) }}>
         <span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px]" style={{ background: stripeOf(rar, accent) }}></span>
-        <InvIcon it={it} size={24} color={accent} />
+        <LookArt it={it} size={44} image={look?.image || ""} name={look?.name || ""} />
       </span>
-      <p className="min-w-0 flex-1 text-[14px] font-black text-white truncate">{invShortName(it)}</p>
+      {/* 이름은 자르지 않고 줄을 바꾼다(운영자 「글자 잘림 금지」 — 단추가 둘이면 자리가 좁다) */}
+      <p className="min-w-0 flex-1 text-[14px] font-black leading-tight text-white break-keep [overflow-wrap:anywhere]">{invShortName(it)}</p>
       {fav != null && <FavButton on={fav} onToggle={onFav} />}
-      {it.relicKey && <button type="button" onClick={onRelic} className={btn(true)}>커스텀</button>}
-      {/* 유물이 배지를 겸해도 폰 줄엔 배지 단추 없음 — 바로 위 장착 칸 「배지」가 같은 창을 연다(이름 칸이 「사…」로 잘려서 · 11/2) */}
-      {it.badgeId && !it.relicKey ? <button type="button" onClick={onBadge} className={btn(false)}>배지 설정</button> : <button type="button" disabled={busy} onClick={onWear} className={btn(worn)}>{worn ? "착용 해제" : "착용"}</button>}
+      {setBtn && <button type="button" onClick={setBtn.onClick} className={btn(true)}>{setBtn.label}</button>}
+      <button type="button" disabled={busy} onClick={onWear} className={btn(worn)}>{worn ? "착용 해제" : "착용"}</button>
     </div>
   );
 }
@@ -1464,8 +1683,8 @@ export const applyTrial = (data, on) => {
   const t = readTrial();
   // 📌 펫 — 테스트 사이트 관리자는 아직 낀 펫이 없으면 처음부터 아기 펭귄이 카드 위에(2026-11-07 운영자 "카드 위로 나오게 해"). 해제하면 PET_NONE 으로 남겨 다시 안 나온다
   const trialPet = !PETS_ON ? "" : t.pet && t.pet !== PET_NONE ? t.pet : !t.pet && !data.pet && isTestHost() ? "penguin" : "";
-  if (!t.skin && !t.scene && !t.bar && !t.frame && !t.relic && !trialPet && t.pet !== PET_NONE) return data;
-  return { ...data, ...(trialPet ? { pet: petInfoOf(null, trialPet) } : t.pet === PET_NONE ? { pet: null } : {}), ...(t.skin ? { cardSkin: t.skin } : {}), ...(t.scene ? { cardScene: t.scene } : {}), ...(t.bar ? { cardBarPick: t.bar, cardBar: t.bar } : {}), ...(t.frame ? { avatarFrame: t.frame } : {}), ...(t.relic && typeof t.relic === "object" ? { relic: normPick(t.relic) } : {}) };
+  if (!t.skin && !t.scene && !t.bar && !t.frame && !t.relic && !t.icons && !trialPet && t.pet !== PET_NONE) return data;
+  return { ...data, ...(trialPet ? { pet: petInfoOf(null, trialPet) } : t.pet === PET_NONE ? { pet: null } : {}), ...(t.skin ? { cardSkin: t.skin } : {}), ...(t.scene ? { cardScene: t.scene } : {}), ...(t.bar ? { cardBarPick: t.bar, cardBar: t.bar } : {}), ...(t.frame ? { avatarFrame: t.frame } : {}), ...(t.relic && typeof t.relic === "object" ? { relic: normPick(t.relic) } : {}), ...(t.icons && typeof t.icons === "object" ? { cardIcons: t.icons } : {}) };
 };
 // 📌 펫 체험 칸(2026-11-07) — 안 가진 펫을 「펫」 탭에 아이템 모양으로(꾸미기 체험과 같다 — 이 브라우저에만, 서버 저장 없음). 자란 값은 0
 function trialPetsOf(owned) {
@@ -1486,7 +1705,7 @@ function withTrialPets(groups, extra) {
 }
 // 체험 칸 — 가진 것은 빼고 모든 키를 아이템 모양으로(가방 칸 · 상세가 그대로 그린다)
 function trialItemsOf(owned) {
-  const has = { skin: new Set(), scene: new Set(), bar: new Set(), frame: new Set() };
+  const has = { skin: new Set(), scene: new Set(), bar: new Set(), frame: new Set(), icon: new Set() };
   for (const it of owned) {
     if (it.skinKey) has.skin.add(it.skinKey);
     (it.skinKeys || []).forEach((k) => has.skin.add(k));
@@ -1494,6 +1713,7 @@ function trialItemsOf(owned) {
     if (it.barKey) has.bar.add(it.barKey);
     if (it.frameKey) has.frame.add(it.frameKey);
     (it.frameKeys || []).forEach((k) => has.frame.add(k));
+    if (it.iconPack && (it.iconKinds || []).length > 1) has.icon.add(it.iconPack);
   }
   const mk = (kind, key, head, label, art, color) => ({
     uid: `trial:${kind}:${key}`, kind: "cosmetic", type: "cosmetic", name: `${head} · ${label}`, categoryLabel: head, shortName: label, description: "", icon: `art:${art}`, imageUrl: "", color,
@@ -1515,6 +1735,11 @@ function trialItemsOf(owned) {
     ...Object.keys(SKIN_OF).filter((k) => k !== SKIN_RANK_ALL && !has.skin.has(k)).map((k) => mk("skin", k, "카드 테두리", SKIN_OF[k].l, artOfSkin(k), "#8a6bff")),
     ...Object.keys(BAR_OF).filter((k) => !has.bar.has(k)).map((k) => mk("bar", k, "레벨바", BAR_OF[k].l, artOfBar(k), "#2fbf71")),
     ...Object.keys(FRAME_OF).filter((k) => k !== FRAME_ALL && !has.frame.has(k)).map((k) => mk("frame", k, "프로필 테두리", FRAME_OF[k].l, artOfFrame(k), "#ff8a24")),
+    // 📌 아이콘 팩(2026-12-17) — 한 벌로(단추마다 고르기는 「아이콘」 보기에서)
+    ...ICON_PACKS.filter((p) => !has.icon.has(p.v)).map((p) => ({
+      ...mk("icon", p.v, "아이콘", p.l, "", "#e91e3f"), icon: "", imageUrl: cardIconArtOf(p.v, "bag"), frameKey: undefined,
+      scopeLabel: scopeLabelOfKind("cardIcon"), iconKey: p.v, iconPack: p.v, iconKinds: CARD_ICON_KINDS.map((k) => k.v),
+    })),
   ];
 }
 
@@ -1624,14 +1849,14 @@ const fillOf = (n, m, p, fit) => {
   const rm = Math.max(1, Math.ceil(n / m)) * m, rp = Math.max(1, Math.ceil(n / p)) * p;
   return { total: Math.max(rm, rp), cls: (i) => `${i < rm ? "block" : "hidden"} ${i < rp ? "sm:block" : "sm:hidden"}` };
 };
-export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, tab, onTab, synced, onTone, loading = false, error = "", cardSkin = "", onSkinChange, cardScene = "", onSceneChange, cardBar = "", cardBarPick = "", onBarChange, badges, onBadgesChange, avatarFrame = "", onFrameChange, relic = null, onRelicChange, relicSaved = null, relicCloset = null, pet = "", onPetChange }) => {
+export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, tab, onTab, synced, onTone, loading = false, error = "", cardSkin = "", onSkinChange, cardScene = "", onSceneChange, cardBar = "", cardBarPick = "", onBarChange, badges, onBadgesChange, avatarFrame = "", onFrameChange, relic = null, onRelicChange, relicSaved = null, relicCloset = null, pet = "", onPetChange, cardIcons = null, onIconChange }) => {
   const { data: trialSession } = useSession();
   const { admin } = useAdminView();
   const trialOn = isTestHost() && admin;
   // 📌 2026-11-14 닫힘 움직임 — 닫혀도 0.22s(PopShell 과 같은 값) 그대로 그려 두고, 그동안 고른 칸 · 즐겨찾기 거르기 같은 상태도 지우지 않는다(다 닫힌 뒤 비운다)
   const { shown: bagShown } = usePresence(open, 220);
   const ownedKeys = useMemo(() => {
-    const o = { skin: new Set(), scene: new Set(), bar: new Set(), frame: new Set(), relic: new Set(), pet: new Set() };
+    const o = { skin: new Set(), scene: new Set(), bar: new Set(), frame: new Set(), relic: new Set(), pet: new Set(), icon: new Set() };
     for (const it of groupsIn[0]?.items || []) {
       if (it.petKey) o.pet.add(it.petKey);
       if (it.relicKey) o.relic.add(it.relicKey);
@@ -1641,6 +1866,7 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
       if (it.barKey) o.bar.add(it.barKey);
       if (it.frameKey) o.frame.add(it.frameKey);
       (it.frameKeys || []).forEach((k) => o.frame.add(k));
+      if (it.iconPack) for (const k of it.iconKinds || []) o.icon.add(`${it.iconPack}:${k}`); // 아이콘 「팩:단추」(2026-12-17)
     }
     return o;
   }, [groupsIn]);
@@ -1717,6 +1943,16 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
   const [petBase, setPetBase] = useState(pet);
   if (petBase !== pet) { setPetBase(pet); setPetNow(null); }
   const curPet = petNow ?? pet;
+  // 📌 카드 단추 아이콘(2026-12-17 C안) — 단추마다 팩 키 { bag: "xmas1", … }. 방금 저장한 값은 서버 값이 오기 전까지 그대로
+  const [iconNow, setIconNow] = useState(null);
+  const [iconBusy, setIconBusy] = useState(false);
+  const iconSig = JSON.stringify(cardIcons || {});
+  const [iconBase, setIconBase] = useState(iconSig);
+  if (iconBase !== iconSig) { setIconBase(iconSig); setIconNow(null); }
+  const curIcons = iconNow ?? (cardIcons || {});
+  // 아이콘 설정 창(배지 창과 같은 판) — 열려 있으면 처음 고를 단추 키, 닫혀 있으면 ""
+  const [iconWin, setIconWin] = useState("");
+  if (!open && iconWin) setIconWin("");
   useEffect(() => { setFrameNow(null); }, [avatarFrame]);
   const curFrame = frameNow ?? avatarFrame;
   // 📌 유물(2026-11-02) — 입은 값({ core, frame, border, bg, bar } · 없으면 null). 방금 저장한 값(undefined = 없음)이 부모 값보다 먼저
@@ -1796,6 +2032,19 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
     const next = res.data?.avatarFrame || "";
     setFrameNow(next);
     onFrameChange?.(next);
+    return { ok: true };
+  };
+  // 📌 아이콘 — 단추 넷의 새 모습 한 벌(next)을 저장. 안 가진 팩이 끼면(관리자 체험) 이 브라우저에만
+  const postIcons = async (next) => {
+    const clean = Object.fromEntries(Object.entries(next || {}).filter(([, p]) => !!p));
+    const owned = Object.entries(clean).every(([k, p]) => ownedKeys.icon.has(`${p}:${k}`));
+    if (trialOn && !owned) { writeTrial({ icons: clean }); setIconNow(clean); onIconChange?.(clean); return { ok: true }; }
+    if (trialOn) writeTrial({ icons: "" });
+    const res = await postJson("/api/xp/card-icon", { set: clean });
+    if (!res?.success) return { ok: false, error: res?.error };
+    const v = res.data?.cardIcons || {};
+    setIconNow(v);
+    onIconChange?.(v);
     return { ok: true };
   };
   // base: 보고 있던 단 순서 — 서버 목록이 그새 바뀌었으면(다른 탭 · 역할 확인 실패로 빠져 보이던 배지) 409 + 지금 목록이 오고, 그 목록으로 다시 맞춘다
@@ -1882,6 +2131,21 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
       setFrameBusy(false);
     }
   };
+  // 📌 아이콘 저장 — msg: 알림 글, wearing: 끼우는 쪽이면 높은 소리 · 무대 카드 눌림. 유물을 입은 채면 유물은 벗는다(다른 카드 꾸미기와 같다)
+  const saveIcons = async (next, msg, wearing) => {
+    if (iconBusy || clearBusy) return;
+    setIconBusy(true);
+    try {
+      if (curRelic) saveRelic(null, `${RELIC_NAME}을 벗고 바꿔 입었습니다`);
+      const r = await postIcons(next);
+      if (!r.ok) return failSay(r.error);
+      playTone(wearing ? 784 : 523, 0.07, "sine", 0.03);
+      if (wearing) bump();
+      say(msg, "ok");
+    } finally {
+      setIconBusy(false);
+    }
+  };
   // 📌 배지 창 저장 — 단 배지 전체를 이 순서로(order). kind: "put" 달기 · "swap" 자리 바꿈 · "take" 떼기. 성공하면 true(실패면 창이 되돌린다)
   //    base: 창이 보고 있던 순서(postBadges)
   const saveBadgeOrder = async (order, kind, base) => {
@@ -1900,7 +2164,7 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
   // 📌 장착 판 「모두 해제」 — 낀 것(카드 배경 · 카드 테두리 · 프로필 테두리 · 단 배지)을 한 번에 뺀다. 확인 없이 한 번에(알림 · 소리는 한 번).
   //    배지는 배지 창과 같은 저장(POST /api/xp/badge { order: [] , base: 지금 단 순서}) — 하나라도 못 빼면 그 문구
   const clearAll = async () => {
-    if (clearBusy || skinBusy || sceneBusy || barBusy || frameBusy || badgeBusy) return;
+    if (clearBusy || skinBusy || sceneBusy || barBusy || frameBusy || badgeBusy || iconBusy) return;
     const jobs = [];
     if (curScene) jobs.push(postScene(SKIN_NONE));
     // 레벨바는 직접 고른 것만 기본으로(안 고른 "" 은 이미 기본 막대)
@@ -1908,6 +2172,7 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
     if (curSkin) jobs.push(postSkin(SKIN_NONE));
     if (curFrame) jobs.push(postFrame(SKIN_NONE));
     if (wornIds.length) jobs.push(postBadges([], wornIds));
+    if (Object.keys(curIcons).length) jobs.push(postIcons({}));
     // 유물도 함께 벗는다(가진 것은 서버 · 체험은 이 브라우저)
     if (curRelic) jobs.push(postRelic(null).then((r) => { if (r.ok) { setRelicNow(null); onRelicChange?.(null); } return r; }));
     if (!jobs.length) return;
@@ -2000,6 +2265,8 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
   const closeRelic = useCallback(() => { setRelicOpen(false); playTone(523, 0.06, "sine", 0.025); }, []);
   const openBadges = () => { setBadgeOpen(true); playTone(660, 0.06, "sine", 0.03); };
   const closeBadges = useCallback(() => { setBadgeOpen(false); playTone(523, 0.06, "sine", 0.025); }, []);
+  const openIcons = (it) => { setIconWin((it?.iconKinds || []).find((k) => ICON_KIND_SET.has(k)) || ICON_KINDS_ON[0].v); playTone(660, 0.06, "sine", 0.03); };
+  const closeIcons = useCallback(() => { setIconWin(""); playTone(523, 0.06, "sine", 0.025); }, []);
   // 정렬 — 보는 사람 브라우저에 기억(편의용). 못 읽으면 기본
   const [sort, setSort] = useState("default");
   useEffect(() => {
@@ -2046,15 +2313,16 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
     const sorted = sortInvRows(list, sort);
     return sort === "default" && (active?.id === "cosmetic" || active?.id === "trial") ? sortCosmeticByKind(sorted) : sorted;
   }, [active, sort, subOn, favOnlyOn, favs, favKeep]);
+  const firstRow = rows[0];
   // 📌 고른 칸이 목록에서 빠지면(꾸미기 칩으로 거름 · 폴링으로 사라짐) 그리는 자리에서 바로 첫 칸으로 — 상세 · 번짐이 빈 채로 남지 않게.
   //    첫 칸이 그대로면 아래 효과가 다시 돌지 않아 빈 상세가 남았다. 일부러 비운 것(고른 칸을 다시 누름 · null)은 그대로
-  if (open && sel != null && !rows.some((r) => r.uid === sel)) setSel(rows[0]?.uid ?? null);
+  if (open && sel != null && !rows.some((r) => r.uid === sel)) setSel(firstRow?.uid ?? null);
   // 열 때 · 탭을 바꿀 때 첫 아이템을 골라 둔다 — 왼쪽 칸이 비지 않게
   //    📌 닫는 동안(닫힘 움직임)은 고른 칸을 그대로 두고, 다 닫힌 뒤 비운다 — 상세 · 번짐이 닫히다 말고 빈 판으로 바뀌지 않게
   useEffect(() => {
     if (!open) { if (!bagShown) setSel(null); return; }
-    setSel((cur) => (cur && rows.some((r) => r.uid === cur) ? cur : rows[0]?.uid ?? null));
-  }, [open, bagShown, tab, rows[0]?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
+    setSel((cur) => (cur && rows.some((r) => r.uid === cur) ? cur : firstRow?.uid ?? null));
+  }, [open, bagShown, tab, firstRow?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 📌 폰 상세 칸 높이 고정(2026-10-11 운영자 "탭마다 상세 높이 그런 건 수정해야") — 폰은 상세가 칸 격자 위에 쌓여, 고른 아이템마다 상세 높이가 달라
   //    탭 · 칸을 바꿀 때 격자가 오르내렸다. 가방 아이템 전부의 상세를 보이지 않게 한 번 그려(아래 재는 칸) 가장 긴 높이를 재고, 폰에서는 상세 칸을 그 높이로 잡는다.
@@ -2140,6 +2408,7 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
   // 📌 겹쳐 뜨는 창(유물 꾸미기 · 배지)도 닫힐 때 0.22s 그려 둔다(가방과 같은 닫힘)
   const relicP = usePresence(relicOpen, 220);
   const badgeP = usePresence(badgeOpen, 220);
+  const iconP = usePresence(!!iconWin, 220);
 
   if (!bagShown) return null;
 
@@ -2201,14 +2470,38 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
     // 📌 아이콘(2026-11-13 운영자 "아이콘 꾸미기도 나올 예정이니 추가") — 카드 단추 아이콘. 지금은 유물만 채운다(아래) · 비어 있으면 기본 선 아이콘
     icon: { kind: "아이콘", empty: true, name: "", accent: "", glow: "", art: () => null },
   };
+  // 📌 아이콘(2026-12-17 C안) — 낀 단추 그림 2×2(안 낀 단추는 흐린 선 아이콘), 이름은 낀 팩(둘 이상이면 「… 외 N」)
+  const iconPackItemOf = (p) => bagAll.find((x) => x.iconPack === p && (x.iconKinds || []).length > 1) || bagAll.find((x) => x.iconPack === p) || null;
+  const wornIconPacks = [...new Set(ICON_KINDS_ON.map((k) => curIcons[k.v]).filter(Boolean))];
+  // 아이콘 설정 창의 팩 — 이 탭에서 가진 팩(같은 팩은 한 줄 · 가진 단추를 합친다). 이름 · 색은 그 팩의 한 벌 아이템이 먼저
+  const iconPackRows = [];
+  for (const x of active?.items || []) {
+    if (!x.iconPack) continue;
+    const ks = (x.iconKinds || []).filter((k) => ICON_KIND_SET.has(k));
+    const row = iconPackRows.find((r) => r.pack === x.iconPack);
+    if (row) { row.kinds = [...new Set([...row.kinds, ...ks])]; continue; }
+    const named = iconPackItemOf(x.iconPack) || x;
+    iconPackRows.push({ pack: x.iconPack, kinds: ks, name: invShortName(named), accent: invAccentOf(named) });
+  }
+  if (wornIconPacks.length) {
+    const item0 = iconPackItemOf(wornIconPacks[0]);
+    const packName = (p) => { const x = iconPackItemOf(p); return x ? invShortName(x) : ICON_PACK_OF[p]?.l || p; };
+    equipSlots.icon = {
+      kind: "아이콘", empty: false, name: `${packName(wornIconPacks[0])}${wornIconPacks.length > 1 ? ` 외 ${wornIconPacks.length - 1}` : ""}`,
+      accent: item0 ? invAccentOf(item0) : "#d4d4d4", glow: invGlowOf(item0 || { color: "#d4d4d4" }),
+      art: (size) => <IconQuad icons={curIcons} px={Math.max(14, Math.round(size * 0.3))} />,
+    };
+  }
   // 📌 유물을 입으면 카드 꾸미기 칸 넷이 모두 유물(이름 = 유물 이름 · 그림 = 입은 모습 작은 카드)
   if (curRelic) {
     const rs = (kind) => ({ kind, empty: false, name: RELIC_NAME, accent: RELIC_COLOR, glow: invGlowOf({ color: RELIC_COLOR }), art: (size) => <RelicThumb pick={curRelic} w={Math.round(size * 0.5)} /> });
     Object.assign(equipSlots, { scene: rs("카드 배경"), skin: rs("카드 테두리"), bar: rs("레벨바"), frame: rs("프로필 테두리") });
     equipSlots.icon = { ...rs("아이콘"), art: (size) => <span className="relative block" style={{ transform: `scale(${(size / 52).toFixed(2)})` }}><RelicIcon kind="bag" style={curRelic.icon || 1} core={curRelic.core} /></span> };
   }
-  const wornRelicItem = curRelic ? (active?.items || []).find((x) => x.relicKey) || null : null;
-  const wornItemOf = { scene: wornScene, skin: wornSkin, bar: wornBar, frame: wornFrame, badge: wornBadgeItem, icon: wornRelicItem };
+  const wornItemOf = {
+    scene: wornScene, skin: wornSkin, bar: wornBar, frame: wornFrame, badge: wornBadgeItem,
+    icon: wornIconPacks.length ? (active?.items || []).find((x) => x.iconPack && wornIconPacks.includes(x.iconPack)) || null : null,
+  };
   // 칸을 누르면 아래 목록이 그 종류로(같은 칸을 다시 누르면 전체로) — 낀 것이 있으면 그 아이템을 골라 상세(해제 단추)를 보인다
   const tapEquip = (id) => {
     onTone();
@@ -2216,9 +2509,9 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
     if (subKinds.some((k) => k.id === id)) setSub(id);
     // 낀 것이 이 탭 목록에 있을 때만 고른다(다른 유형으로 등록된 배지 등 — 없는 uid 를 고르면 첫 칸 상세로 바뀌었다)
     const worn = wornItemOf[id];
-    if (worn?.uid && active?.items.some((x) => x.uid === worn.uid) && (!favOnlyOn || favs.has(favKeyOf(worn)) || favKeep.has(favKeyOf(worn)))) setSel(worn.uid);
+    if (worn?.uid && cosmeticKindsOf(worn).includes(id) && active?.items.some((x) => x.uid === worn.uid) && (!favOnlyOn || favs.has(favKeyOf(worn)) || favKeep.has(favKeyOf(worn)))) setSel(worn.uid);
   };
-  const anyWorn = !!(curRelic || curScene || (curBarPick && curBarPick !== SKIN_NONE) || curSkin || curFrame || wornIds.length);
+  const anyWorn = !!(curRelic || curScene || (curBarPick && curBarPick !== SKIN_NONE) || curSkin || curFrame || wornIds.length || Object.keys(curIcons).length);
 
   // uid 로 되짚는다 — 30초 폴링이 배열을 갈아끼워도 엉뚱한 것을 가리키지 않는다
   const selItem = sel ? rows.find((r) => r.uid === sel) || null : null;
@@ -2352,7 +2645,11 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
   // ── 꾸미기 A(「꾸미기」 · 관리자 「체험」 탭) — 왼쪽 무대 + 상세, 오른쪽 칩 + 실제 모습 칸 ──
   const wardA = active?.id === "cosmetic" || active?.id === "trial";
   // 유물을 입으면 카드 꾸미기 넷은 가려져 「착용」이 아니다(배지는 따로)
-  const wornOf = (it) => it.relicKey ? !!curRelic : (!curRelic && ((!!it.sceneKey && it.sceneKey === curScene) || (!!it.barKey && !it.sceneKey && it.barKey === curBar) || (!!it.skinKey && it.skinKey === curSkin) || (!!it.skinKeys && it.skinKeys.includes(curSkin)) || (!!it.frameKey && it.frameKey === curFrame) || (!!it.frameKeys && it.frameKeys.includes(curFrame)))) || (!!it.badgeId && wornIds.includes(it.badgeId));
+  // 아이콘 팩 — 가진 단추가 다 그 팩일 때 착용(유물을 입으면 가려져 착용 아님). 배지 — 배지 목록에서 본 유물(배지 겸함)도 배지로(badgeMode)
+  const iconKindsOf = (it) => (it.iconKinds || []).filter((k) => ICON_KIND_SET.has(k));
+  const iconWornOf = (it) => !curRelic && iconKindsOf(it).length > 0 && iconKindsOf(it).every((k) => curIcons[k] === it.iconPack);
+  const badgeMode = (it) => !!it?.badgeId && (!it.relicKey || subOn === "badge");
+  const wornOf = (it) => (badgeMode(it) ? wornIds.includes(it.badgeId) : it.iconKey ? iconWornOf(it) : it.relicKey ? !!curRelic : (!curRelic && ((!!it.sceneKey && it.sceneKey === curScene) || (!!it.barKey && !it.sceneKey && it.barKey === curBar) || (!!it.skinKey && it.skinKey === curSkin) || (!!it.skinKeys && it.skinKeys.includes(curSkin)) || (!!it.frameKey && it.frameKey === curFrame) || (!!it.frameKeys && it.frameKeys.includes(curFrame)))) || (!!it.badgeId && wornIds.includes(it.badgeId)));
   const glowA = invGlowOf(selItem || wornScene || wornSkin || wornFrame || null).replace("0.24)", "0.3)");
   // 📌 2026-11-01 카드 그림 · 머리글자 이름은 서버 별명(lib/nick) — 장착 칸 그림(LookArt)도 같은 값
   const meImgA = trialSession?.user?.image || "", meNameA = nickOf(trialSession?.user);
@@ -2363,10 +2660,17 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
   const tryOn = selItem ? { scene: selItem.sceneKey || "", bar: selItem.barKey || "", skin: tryKey(selItem.skinKey, selItem.skinKeys, curSkin), frame: tryKey(selItem.frameKey, selItem.frameKeys, curFrame) } : {};
   // 레벨바 — 레벨바 아이템이면 그 막대, 아니면 지금 낀 막대(배경을 입혀 봐도 막대는 그대로 — 2026-10-31 분리)
   const cardA = { skin: tryOn.skin || curSkin, scene: tryOn.scene || curScene, frame: tryOn.frame || curFrame, bar: tryOn.bar || curBar };
+  // 아이콘 — 팩을 고르면 가진 단추 전부에 입혀 본다
+  cardA.cardIcons = curIcons;
+  if (selItem && selItem.iconKey) {
+    const n = { ...curIcons };
+    for (const k of iconKindsOf(selItem)) n[k] = selItem.iconPack;
+    cardA.cardIcons = n;
+  }
   // 유물 — 유물을 고르면 입혀 보고(안 입었으면 기본 모습), 다른 카드 꾸미기를 고르면 유물 없이(입으면 유물을 벗으니까)
-  const otherLook = !!selItem && !selItem.relicKey && !!(selItem.sceneKey || selItem.barKey || selItem.skinKey || selItem.frameKey);
+  const otherLook = !!selItem && !selItem.relicKey && !!(selItem.sceneKey || selItem.barKey || selItem.skinKey || selItem.frameKey || selItem.iconKey);
   cardA.relic = selItem?.relicKey ? relicLook : otherLook ? null : curRelic || null;
-  const tryingA = cardA.skin !== curSkin || cardA.scene !== curScene || cardA.frame !== curFrame || cardA.bar !== curBar || !!cardA.relic !== !!curRelic;
+  const tryingA = cardA.skin !== curSkin || cardA.scene !== curScene || cardA.frame !== curFrame || cardA.bar !== curBar || !!cardA.relic !== !!curRelic || !sameCardIcons(cardA.cardIcons, curIcons);
   const stageLabelA = tryingA ? "미리 보기" : "장착 중";
   // 📌 꾸미기에서 보기(2026-10-18 운영자 "전체에서 꾸미기 아이템 클릭하면 꾸미기 탭으로 가기") — 꾸미기 탭 밖에서 고른 꾸미기만.
   //    꾸미기 탭으로 넘어가 그 칸을 고른다(무대 카드에 입혀 보임 · 종류 칩은 전체로 — 그 칸이 걸러지지 않게). 「즐겨찾기」 거르기는 켠 그대로(그 칸은 이미 목록에 있다)
@@ -2379,10 +2683,38 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
     setSub("all");
     onTone();
   };
-  // 칸을 두 번 누름 — 그 칸을 고르고 바로 착용 · 해제(배지는 배지 창). 꾸미기 · 체험 탭 그림 칸이 같이 쓴다
-  const wearNow = (it) => { setSel(it.uid); if (it.badgeId && !it.relicKey) openBadges(); else if (simpleA(it) && !(sceneBusy || barBusy || skinBusy || frameBusy || clearBusy)) wearA(it); };
-  const simpleA = (it) => !!it && !(it.skinKeys?.length > 1 || it.frameKeys?.length > 1 || (it.expiresAt && it.renewId)) && (!!it.relicKey || [it.sceneKey, !it.sceneKey && it.barKey, it.skinKey, it.frameKey, it.badgeId].filter(Boolean).length === 1); // 유물은 배지를 겸해도(11/2) 한 줄 상세
+  // 칸을 두 번 누름 — 그 칸을 고르고 바로 착용 · 해제(배지도 착용 단추처럼 빈 칸에 달기 · 떼기 — 2026-12-17 정리). 꾸미기 · 체험 탭 그림 칸이 같이 쓴다
+  const wearNow = (it) => { setSel(it.uid); if (simpleA(it) && !(sceneBusy || barBusy || skinBusy || frameBusy || iconBusy || badgeBusy || clearBusy)) wearA(it); };
+  const simpleA = (it) => !!it && !(it.skinKeys?.length > 1 || it.frameKeys?.length > 1 || (it.expiresAt && it.renewId)) && (!!it.relicKey || [it.sceneKey, !it.sceneKey && it.barKey, it.skinKey, it.frameKey, it.badgeId, it.iconKey].filter(Boolean).length === 1); // 유물은 배지를 겸해도(11/2) 한 줄 상세
+  // 📌 아이콘 착용 · 해제(2026-12-17 꾸미기 창 정리 — 배지처럼) — 「착용」은 그 아이템이 가진 단추 전부를 그 팩으로, 「착용 해제」는 그 단추들을 기본으로. 단추마다 바꾸기는 「아이콘 설정」 창
+  const iconNameOf = (it) => invShortName(iconPackItemOf(it.iconPack) || it);
+  const wearIcon = (it) => {
+    const ks = iconKindsOf(it);
+    if (!ks.length) return;
+    const n = { ...curIcons };
+    if (iconWornOf(it)) {
+      for (const k of ks) delete n[k];
+      return saveIcons(n, `${iconNameOf(it)} 아이콘을 해제했습니다`, false);
+    }
+    for (const k of ks) n[k] = it.iconPack;
+    return saveIcons(n, `${iconNameOf(it)} 아이콘을 착용했습니다`, true);
+  };
+  // 📌 배지 착용 · 해제(2026-12-17 정리) — 「착용」은 첫 빈 칸에 달고, 「착용 해제」는 그 칸에서 뗀다. 칸이 다 찼으면 배지 창을 연다(뺄 배지를 고르게)
+  const wearBadge = (it) => {
+    if (badgeBusy || clearBusy) return;
+    const slots = badgeSlotsOf(wornIds);
+    const at = slots.indexOf(it.badgeId);
+    if (at >= 0) return saveBadgeOrder(badgeOrderOf(takeBadgeAt(slots, at)), "take", badgeOrderOf(slots));
+    const free = slots.indexOf(null);
+    if (free < 0) { say("배지 칸이 다 찼습니다", "err"); openBadges(); return; }
+    return saveBadgeOrder(badgeOrderOf(putBadgeAt(slots, free, it.badgeId).slots), "put", badgeOrderOf(slots));
+  };
+  // 상세 줄 테 단추 — 따로 여는 창이 있는 것만(배지 설정 · 커스텀 · 아이콘 설정). 자리는 늘 착용 단추 바로 왼쪽
+  const setBtnOf = (it) => (!it ? null : badgeMode(it) ? { label: "배지 설정", onClick: openBadges } : it.relicKey ? { label: "커스텀", onClick: openRelic } : it.iconKey ? { label: "아이콘 설정", onClick: () => openIcons(it) } : null);
+  const lookA = { image: meImgA, name: meNameA };
   const wearA = (it) => {
+    if (badgeMode(it)) return wearBadge(it);
+    if (it.iconKey) return wearIcon(it);
     // 유물 — 한 묶음. 입으면 마지막 설정(처음이면 기본 보이드 · 1 1 1 1 · 궤도 — 11/13 벗어도 남음), 다시 누르면 벗는다
     if (it.relicKey) return saveRelic(curRelic ? null : relicLook);
     // 유물을 입은 채 다른 카드 꾸미기를 입으면 유물은 벗는다(섞어 입기 없음 — 운영자 "다른 거 못 끼게")
@@ -2446,7 +2778,7 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
   const noteOf = () => (loading ? "불러오는 중…" : favOnlyOn ? "즐겨찾기한 아이템이 없습니다" : error || "아직 보유한 아이템이 없습니다");
 
   const detailA =selItem && simpleA(selItem) ? (
-    <DetailRow it={selItem} worn={wornOf(selItem)} busy={sceneBusy || barBusy || skinBusy || frameBusy || clearBusy} onWear={() => wearA(selItem)} onBadge={openBadges} onRelic={openRelic} fav={favOf(selItem)} onFav={() => toggleFav(selItem)} />
+    <DetailRow it={selItem} worn={wornOf(selItem)} busy={sceneBusy || barBusy || skinBusy || frameBusy || iconBusy || badgeBusy || clearBusy} onWear={() => wearA(selItem)} setBtn={setBtnOf(selItem)} fav={favOf(selItem)} onFav={() => toggleFav(selItem)} look={lookA} />
   ) : selItem ? (
     <InvDetail it={selItem} onGo={onClose} fav={favOf(selItem)} onFav={() => toggleFav(selItem)}
       sceneOn={!!selItem.sceneKey && selItem.sceneKey === curScene} onScene={saveScene} sceneBusy={sceneBusy || clearBusy} barOn={!!selItem.barKey && selItem.barKey === curBar} onBar={saveBar} barBusy={barBusy || clearBusy}
@@ -2459,11 +2791,11 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
       <div ref={stageColRef} className="min-w-0 sm:flex-1 sm:overflow-y-auto no-bar px-4 sm:px-6 pt-4 sm:py-6 flex flex-col gap-4">
         <div className="sm:hidden">
           <StageMini slots={equipSlots} slotOn={slotOn} onSlot={tapEquip} card={cardA} label={stageLabelA} info={cardInfo} glow={glowA} press={pressN}
-            image={meImgA} name={meNameA} onClearAll={clearAll} clearOff={!anyWorn || clearBusy || skinBusy || sceneBusy || barBusy || frameBusy || badgeBusy} />
+            image={meImgA} name={meNameA} onClearAll={clearAll} clearOff={!anyWorn || clearBusy || skinBusy || sceneBusy || barBusy || frameBusy || badgeBusy || iconBusy} />
         </div>
         <div className="hidden sm:block">
           <StageA fitH={stageFitH} slots={equipSlots} slotOn={slotOn} onSlot={tapEquip} card={cardA} label={stageLabelA} info={cardInfo} glow={glowA} press={pressN}
-            image={meImgA} name={meNameA} onClearAll={clearAll} clearOff={!anyWorn || clearBusy || skinBusy || sceneBusy || barBusy || frameBusy || badgeBusy} />
+            image={meImgA} name={meNameA} onClearAll={clearAll} clearOff={!anyWorn || clearBusy || skinBusy || sceneBusy || barBusy || frameBusy || badgeBusy || iconBusy} />
         </div>
         {/* 상세 — PC 는 무대 아래. 폰은 목록 아래에 붙는 얇은 줄(DetailMini) */}
         {detailA && <div ref={stageDetailRef} className="hidden sm:block pt-1">{detailA}</div>}
@@ -2475,7 +2807,7 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
         {selItem && (
           simpleA(selItem) ? (
             <div className="sm:hidden sticky bottom-0 -mx-4 mt-4 px-4 py-3 bg-[#141414]/95 backdrop-blur border-t border-white/10">
-              <DetailMini it={selItem} worn={wornOf(selItem)} busy={sceneBusy || barBusy || skinBusy || frameBusy || clearBusy} onWear={() => wearA(selItem)} onBadge={openBadges} onRelic={openRelic} fav={favOf(selItem)} onFav={() => toggleFav(selItem)} />
+              <DetailMini it={selItem} worn={wornOf(selItem)} busy={sceneBusy || barBusy || skinBusy || frameBusy || iconBusy || badgeBusy || clearBusy} onWear={() => wearA(selItem)} setBtn={setBtnOf(selItem)} fav={favOf(selItem)} onFav={() => toggleFav(selItem)} look={lookA} />
             </div>
           ) : (
             <div className="sm:hidden mt-5">{detailA}</div>
@@ -2580,6 +2912,9 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
     {relicP.shown && (
       <RelicWindow leaving={relicP.leaving} cur={relicLook} closet={curCloset} onCloset={saveCloset} onSay={say} busy={relicBusy} onClose={closeRelic} onSave={(p) => saveRelic(p, `${RELIC_NAME} 꾸미기를 적용했습니다`)} image={trialSession?.user?.image || ""} name={nickOf(trialSession?.user)} />
     )}
+    {iconP.shown && (
+      <IconWindow leaving={iconP.leaving} onClose={closeIcons} packs={iconPackRows} icons={curIcons} busy={iconBusy || clearBusy} onSave={saveIcons} onTone={onTone} start={iconWin} />
+    )}
     {badgeP.shown && (
       <BadgeWindow leaving={badgeP.leaving} onClose={closeBadges} items={badgeItems} badges={badges} busy={badgeBusy} onSave={saveBadgeOrder} onTone={onTone} />
     )}
@@ -2624,6 +2959,10 @@ export function keepSavedScene(data, t0, saved) {
 export function keepSavedBar(data, t0, saved) {
   return data && saved && saved.v && t0 < saved.at ? { ...data, cardBarPick: saved.v.cardBarPick, cardBar: saved.v.cardBar } : data;
 }
+// 📌 카드 단추 아이콘도 같은 규칙(2026-12-17) — saved: { at: 저장 시각, v: 저장한 { bag, star, … } }
+export function keepSavedIcons(data, t0, saved) {
+  return data && saved && saved.v && t0 < saved.at ? { ...data, cardIcons: saved.v } : data;
+}
 // 📌 펫도 같은 규칙(2026-11-07) — saved: { at: 저장 시각, v: 낀 펫 정보(해제면 null) }
 export function keepSavedPet(data, t0, saved) {
   return data && saved && t0 < saved.at ? { ...data, pet: saved.v } : data;
@@ -2639,6 +2978,7 @@ export function InventoryPopup({ open, onClose }) {
   const frameSaved = useRef({ at: 0, v: "" }); // 마지막 테두리 저장(keepSavedFrame)
   const sceneSaved = useRef({ at: 0, v: "" }); // 마지막 카드 배경 저장(keepSavedScene)
   const barSaved = useRef({ at: 0, v: null }); // 마지막 레벨 막대 저장(keepSavedBar)
+  const iconSaved = useRef({ at: 0, v: null }); // 마지막 아이콘 저장(keepSavedIcons)
   useEffect(() => {
     if (!open) return;
     playTone(392, 0.06, "sine", 0.03);
@@ -2650,7 +2990,7 @@ export function InventoryPopup({ open, onClose }) {
       .then((d) => {
         if (!alive) return;
         // 실패는 빈 가방과 구분한다 — 받아 둔 목록(과 지금 스킨 · 연동 여부)이 있으면 그대로 두고 문구만 바꾼다
-        if (d?.success) setData((cur) => mergeMyItems(cur, keepSavedBar(keepSavedScene(keepSavedFrame(keepSavedBadges(keepSavedSkin(d.data, t0, skinSaved.current), t0, badgeSaved.current), t0, frameSaved.current), t0, sceneSaved.current), t0, barSaved.current)));
+        if (d?.success) setData((cur) => mergeMyItems(cur, keepSavedIcons(keepSavedBar(keepSavedScene(keepSavedFrame(keepSavedBadges(keepSavedSkin(d.data, t0, skinSaved.current), t0, badgeSaved.current), t0, frameSaved.current), t0, sceneSaved.current), t0, barSaved.current), t0, iconSaved.current)));
         else setData((cur) => ({ ...(cur || {}), items: cur?.items || [], error: d?.error || "불러오지 못했습니다" }));
       })
       .catch(() => { if (alive) setData((cur) => ({ ...(cur || {}), items: cur?.items || [], error: "불러오지 못했습니다" })); });
@@ -2698,6 +3038,11 @@ export function InventoryPopup({ open, onClose }) {
       onFrameChange={(k) => {
         frameSaved.current = { at: Date.now(), v: k };
         setData((cur) => (cur ? { ...cur, avatarFrame: k } : cur));
+      }}
+      cardIcons={data?.cardIcons || null}
+      onIconChange={(v) => {
+        iconSaved.current = { at: Date.now(), v };
+        setData((cur) => (cur ? { ...cur, cardIcons: v } : cur));
       }}
     />
   );

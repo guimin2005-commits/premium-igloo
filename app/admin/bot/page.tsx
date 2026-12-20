@@ -396,7 +396,8 @@ const SETTING_LABEL: Record<string, string> = {
   muteReducePct: "감소 비율",
   muteTarget: "적용 기준",
   afkCheckOn: "AFK 방지 시스템",
-  afkCheckFirstMin: "AFK 방지 첫 확인",
+  afkCheckFirstMin: "AFK 방지 첫 확인(혼자)",
+  afkCheckMutedMin: "AFK 방지 첫 확인(마이크 끔)",
   afkCheckSanctionMin: "AFK 방지 첫 확인(제재 이력)",
   afkCheckMinMin: "AFK 방지 다음 확인 최소",
   afkCheckMaxMin: "AFK 방지 다음 확인 최대",
@@ -1765,7 +1766,7 @@ export default function AdminBotPage() {
   //    범위가 뒤집힌 칸은 빨간 밑줄 + 한 줄(서버는 최대를 최소로 맞춰 저장한다 — 저장은 막지 않는다). 규칙 · 단계 오류는 저장 때도 막는다(saveSettings)
   const numOr = (v: unknown, d: number) => (v === "" || v == null || !Number.isFinite(Number(v)) ? d : Number(v));
   const chatRangeErr = !!settings && numOr(settings.chatXpMax, 500) < numOr(settings.chatXpMin, 50);
-  const afkRangeErr = !!settings && numOr(settings.afkCheckMaxMin, 60) < numOr(settings.afkCheckMinMin, 20);
+  const afkRangeErr = !!settings && numOr(settings.afkCheckMaxMin, 30) < numOr(settings.afkCheckMinMin, 20);
   const afkOff = settings?.afkCheckOn === false;
   const mutePct = Math.max(0, Math.min(100, Math.round(numOr(settings?.muteReducePct, 0))));
   const streakErr = streakRuleError(settings?.attendStreakRules);
@@ -2369,22 +2370,26 @@ export default function AdminBotPage() {
                 </SetRow>
               </Panel>
 
-              {/* 📌 2026-10-04 AFK 방지 시스템(운영자 명칭) — 음성 채널에 혼자인 사람에게 그 채널 채팅으로 [확인] 버튼(본인만 누름). 관리자 · 서포터즈는 빠진다(bot/src/features/afkCheck.js) */}
+              {/* 📌 2026-10-04 AFK 방지 시스템(운영자 명칭) — 음성 채널에 혼자인 사람에게 그 채널 채팅으로 [확인] 버튼(본인만 누름). 관리자 · 서포터즈는 빠진다(bot/src/features/afkCheck.js)
+                     2026-12-07 「잠수의 기준」 — 혼자(마이크 켬 · 끔) · 2인 이상에 마이크만 끔 두 경우, 헤드셋 끔과 2인 이상 마이크 켬은 확인 안 함 */}
               <Panel id="sec-afk" className="scroll-mt-24" title="AFK 방지 시스템" plainHead flush>
-                <SetRow label="사용" hint="음성 채널에 혼자인 사람만, 관리자와 서포터즈 제외" changed={chg("afkCheckOn")}>
+                <SetRow label="사용" hint="헤드셋을 끈 사람, 여럿이 있을 때 마이크를 켠 사람, 관리자와 서포터즈 제외" changed={chg("afkCheckOn")}>
                   <Toggle on={settings.afkCheckOn !== false} onClick={() => setSettings({ ...settings, afkCheckOn: settings.afkCheckOn === false })} onLabel="사용 중" offLabel="사용 안 함" />
                 </SetRow>
                 <StatGrid cols={2} className="border-t border-[#ededed]">
-                  <StatCell label="첫 확인" hint="혼자가 된 뒤" changed={chg("afkCheckFirstMin")}>
-                    <BigNum label="첫 확인" value={settings.afkCheckFirstMin ?? 60} min={1} unit="분" disabled={afkOff} onChange={(v) => setSettings({ ...settings, afkCheckFirstMin: v })} />
+                  <StatCell label="첫 확인(혼자)" hint="혼자가 된 뒤, 마이크를 켜도 꺼도 같음" changed={chg("afkCheckFirstMin")}>
+                    <BigNum label="첫 확인(혼자)" value={settings.afkCheckFirstMin ?? 15} min={1} unit="분" disabled={afkOff} onChange={(v) => setSettings({ ...settings, afkCheckFirstMin: v })} />
                   </StatCell>
-                  <StatCell label="제재 이력" hint="음성 XP 정지나 XP 획득 중단 이력이 있는 사람의 첫 확인" changed={chg("afkCheckSanctionMin")}>
+                  <StatCell label="첫 확인(마이크 끔)" hint="다른 사람과 같이 있는데 마이크만 끈 뒤" changed={chg("afkCheckMutedMin")}>
+                    <BigNum label="첫 확인(마이크 끔)" value={settings.afkCheckMutedMin ?? 30} min={1} unit="분" disabled={afkOff} onChange={(v) => setSettings({ ...settings, afkCheckMutedMin: v })} />
+                  </StatCell>
+                  <StatCell label="제재 이력" hint="음성 XP 정지나 XP 획득 중단 이력이 있는 사람의 첫 확인 최대, 잠수 이동마다 5분씩 줄어 10분까지" changed={chg("afkCheckSanctionMin")}>
                     <BigNum label="첫 확인(제재 이력)" value={settings.afkCheckSanctionMin ?? 30} min={1} unit="분" disabled={afkOff} onChange={(v) => setSettings({ ...settings, afkCheckSanctionMin: v })} />
                   </StatCell>
-                  <StatCell label="다음 확인" hint="확인 뒤에도 혼자면 이 사이 무작위" changed={chg("afkCheckMinMin") || chg("afkCheckMaxMin")} error={afkRangeErr ? "최대가 최소보다 작습니다." : undefined}>
+                  <StatCell label="다음 확인" hint="확인 뒤에도 대상이면 이 사이 무작위" changed={chg("afkCheckMinMin") || chg("afkCheckMaxMin")} error={afkRangeErr ? "최대가 최소보다 작습니다." : undefined}>
                     <BigNum label="다음 확인 최소" value={settings.afkCheckMinMin ?? 20} min={1} disabled={afkOff} error={afkRangeErr} onChange={(v) => setSettings({ ...settings, afkCheckMinMin: v })} />
                     <span className="text-[13px] font-bold text-[#a3a3a3]">~</span>
-                    <BigNum label="다음 확인 최대" value={settings.afkCheckMaxMin ?? 60} min={1} unit="분" disabled={afkOff} error={afkRangeErr} onChange={(v) => setSettings({ ...settings, afkCheckMaxMin: v })} />
+                    <BigNum label="다음 확인 최대" value={settings.afkCheckMaxMin ?? 30} min={1} unit="분" disabled={afkOff} error={afkRangeErr} onChange={(v) => setSettings({ ...settings, afkCheckMaxMin: v })} />
                   </StatCell>
                   <StatCell label="응답 시간" hint="안 누르면 서버 잠수 채널로 이동" changed={chg("afkCheckReplyMin")}>
                     <BigNum label="응답 시간" value={settings.afkCheckReplyMin ?? 5} min={1} max={60} unit="분" disabled={afkOff} onChange={(v) => setSettings({ ...settings, afkCheckReplyMin: v })} />

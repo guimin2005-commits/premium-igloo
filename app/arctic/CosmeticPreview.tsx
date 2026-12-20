@@ -14,6 +14,8 @@ import { itemTypeColor } from "@/lib/items";
 import { COSMETIC_SAMPLE } from "@/lib/cosmeticSample";
 import { MAX_BADGES } from "@/lib/itemEffects";
 import { nickOf } from "@/lib/nick";
+import { ICON_PATHS } from "../components/Icons";
+import { ACHIEVEMENTS_ON } from "@/lib/achievements";
 
 // 📌 꾸미기 상품의 '적용 모습' 부품 — 상품 상세 '적용 미리보기'(AppliedPreview, 효과 아래)가 쓴다.
 //    레벨 페이지 프로필 카드 · 프로필 헤더 · 랭킹 줄과 같은 모양을 가볍게 다시 그린 것(그 화면들을 통째로 옮기지 않는다 — 고칠 때 모양만 맞춘다).
@@ -24,6 +26,8 @@ export type Badge = { itemId: string; name: string; icon: string; imageUrl: stri
 export type Who = {
   name: string; image: string; level: number; rank: number; total: number; xp: number;
   cur: number; req: number; need: number; attendCount: number; voiceSeconds: number; badges: Badge[];
+  // 최고 레벨 · 연속 출석 — 카드 아래 세 칸(2026-12-20 지금 카드 모양으로). 모르면 레벨 · 0
+  maxLevel?: number; attendStreak?: number;
   // 오늘 획득 XP — 로그인했으면 내 기록(/api/xp/my-logs today.total — 부르는 쪽이 넘긴다), 아니면 예시 값. 모르면 null(「—」)
   today: number | null;
 };
@@ -31,7 +35,7 @@ export type Who = {
 // /api/xp/me 의 data 중 미리보기가 쓰는 칸
 type MeData = {
   displayName?: string;
-  level?: number; rank?: number; total?: number; xp?: number; attendCount?: number; voiceSeconds?: number;
+  level?: number; rank?: number; total?: number; xp?: number; attendCount?: number; voiceSeconds?: number; maxLevel?: number; attendStreak?: number;
   levelProgress?: { current?: number; required?: number; needToNext?: number }; badges?: Badge[];
 };
 export type ShopItemLike = { _id?: unknown; itemId?: string; name?: string; icon?: string; itemImageUrl?: string; color?: string; type?: string };
@@ -62,6 +66,7 @@ export function whoOf(user: { name?: string | null; image?: string | null } | nu
       level: Math.max(0, Math.floor(Number(me.level) || 0)), rank: Number(me.rank) || 0, total: Number(me.total) || 0, xp: Number(me.xp) || 0,
       cur: Number(lp.current) || 0, req: Math.max(1, Number(lp.required) || 1), need: Number(lp.needToNext) || 0,
       attendCount: Number(me.attendCount) || 0, voiceSeconds: Number(me.voiceSeconds) || 0,
+      maxLevel: Number(me.maxLevel) || 0, attendStreak: Number(me.attendStreak) || 0,
       badges: Array.isArray(me.badges) ? me.badges : [],
       today,
     };
@@ -74,6 +79,7 @@ export function whoOf(user: { name?: string | null; image?: string | null } | nu
     // 📌 사진은 사람 모양 기본 프로필(public/avatar-default.png) — 2026-10-31 운영자 "미리보기 펭귄 좀 없애 · 사람 모양 프로필"(예전엔 로고 펭귄)
     name: s.name, image: "/avatar-default.png", level: s.level, rank: s.rank, total: s.total, xp: base + cur,
     cur, req, need: req - cur, attendCount: s.attendCount, voiceSeconds: s.voiceSeconds, badges: [], today: s.today,
+    maxLevel: s.level, attendStreak: s.attendStreak,
   };
 }
 
@@ -160,19 +166,19 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame }: { who:
   const barStyle = barStyleOfKey(bar || ""); // 배경은 막대를 바꾸지 않는다(2026-10-31 레벨바 분리)
   const tIdx = getTierIndex(who.level);
   const tier = VOICE_TIERS[tIdx];
-  const next = VOICE_TIERS[tIdx + 1] || null;
   const pct = Math.min(100, Math.floor((who.cur / Math.max(1, who.req)) * 100));
   const sceneOn = !!sceneMetaOf(scene);
   const glow = `radial-gradient(420px 320px at 86% 30%, ${hexA(tier.c, 0.26)} 0%, ${hexA(tier.c, 0)} 72%)`;
   const topPct = who.total ? Math.max(1, Math.ceil((who.rank / who.total) * 100)) : null;
   const max = who.level >= 1000;
-  // 📌 레벨 페이지 프로필 카드와 같은 네 칸 · 같은 차례(2026-10-11 운영자 "적용 미리보기에서 시즌으로 표기되는 것" — 실제 카드엔 「시즌」 칸이 없고 「오늘 획득」이 있다)
-  const stats = [
-    { l: "현재 XP", v: who.xp.toLocaleString() },
-    { l: "오늘 획득", v: who.today == null ? "—" : `+${who.today.toLocaleString()}`, hot: (who.today || 0) > 0 },
-    { l: "누적 출석", v: `${who.attendCount.toLocaleString()}일` },
-    { l: "누적 음성 시간", v: fmtVoiceTime(who.voiceSeconds) },
+  // 📌 2026-12-20 운영자 "카드 디자인 왜 옛날 버전이냐" — 레벨 페이지 카드(app/level/page.js)의 11/2 모양 그대로: 등급 줄 ⓘ(다음 등급 줄 없음) · 아이콘 줄 · 현재 XP 크게 + 최고 레벨 · 연속 출석 · 누적 음성 세 칸
+  const vh = Math.floor((who.voiceSeconds || 0) / 3600);
+  const stats: { l: string; v: string; u?: string }[] = [
+    { l: "최고 레벨", v: `Lv ${Math.max(who.level, who.maxLevel || 0).toLocaleString()}` },
+    { l: "연속 출석", v: (who.attendStreak || 0).toLocaleString(), u: "일" },
+    vh > 0 ? { l: "누적 음성", v: vh.toLocaleString(), u: "시간" } : { l: "누적 음성", v: fmtVoiceTime(who.voiceSeconds) },
   ];
+  const icons: [string, string][] = [["bag", "인벤토리"], ["star", "시즌 패스"], ["bolt", "강화"], ...(ACHIEVEMENTS_ON ? [["trophy", "업적"] as [string, string]] : [])];
   return (
     <div
       className="relative rounded-3xl overflow-hidden shadow-[0_30px_70px_-30px_rgba(0,0,0,0.5)] text-left"
@@ -214,18 +220,16 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame }: { who:
           <p className="text-6xl font-black text-white tabular-nums tracking-[-0.04em] leading-[0.85]">{who.level}</p>
           <div data-skin-goal className="mt-4 flex items-center gap-3">
             <span className="shrink-0"><TierEmblem tier={tier} size={32} /></span>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex items-center gap-1">
               <p
                 className="text-[18px] font-black tracking-tight leading-none truncate"
                 style={{ backgroundImage: `linear-gradient(180deg, ${hexLift(tier.c, 0.45)} 0%, ${tier.c} 100%)`, WebkitBackgroundClip: "text", backgroundClip: "text", WebkitTextFillColor: "transparent", color: tier.c }}
               >
                 {tier.name}
               </p>
-              {next && (
-                <p className="text-[11px] font-bold text-white/50 mt-1.5 truncate tabular-nums">
-                  <span style={{ color: hexLift(next.c, 0.15) }}>{next.name}</span>까지 {Math.max(0, next.min - who.level)}레벨
-                </p>
-              )}
+              <svg aria-hidden viewBox="0 0 24 24" className="shrink-0 w-[15px] h-[15px] ml-0.5 text-white/45" fill="none" stroke="currentColor" strokeWidth="2.1">
+                <path d={ICON_PATHS.info} strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
             </div>
           </div>
         </div>
@@ -251,15 +255,36 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame }: { who:
           </div>
         </div>
 
-        {/* 스탯 — 두 줄 두 칸 */}
-        {/* data-skin-line — 카드 스킨(항해도 · 새로운 세계)이 배 · 섬을 이 선 위에 얹는다(SkinFrame) */}
-        <div data-skin-line className="grid grid-cols-2 mt-4 pt-2 border-t border-white/10">
-          {stats.map((st, i) => (
-            <div key={st.l} className={`min-w-0 py-3 ${i % 2 === 0 ? "pr-4 border-r border-white/10" : "pl-4"}`}>
-              <p className="text-[11px] font-bold text-white/45 mb-2 truncate">{st.l}</p>
-              <p className={`text-lg font-black tabular-nums tracking-tight leading-none truncate ${st.hot ? "text-[#ff5c77]" : "text-white"}`}>{st.v}</p>
-            </div>
+        {/* 아이콘 줄 — 레벨 페이지 카드와 같은 자리 · 크기(미리보기라 눌리지 않는다) */}
+        <div className="grid grid-flow-col auto-cols-fr mt-6">
+          {icons.map(([k, l]) => (
+            <span key={k} className="min-w-0 flex flex-col items-center justify-center gap-2 py-3">
+              <svg aria-hidden viewBox="0 0 24 24" className="w-6 h-6 text-white/55" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path d={ICON_PATHS[k as keyof typeof ICON_PATHS]} strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <span className="max-w-full text-[12px] font-bold text-white/80 whitespace-nowrap">{l}</span>
+            </span>
           ))}
+        </div>
+
+        {/* 현재 XP 크게 + 아래 세 칸 — 선은 맨 위 한 줄(스킨이 얹히는 선 data-skin-line) */}
+        <div data-skin-line className="mt-4 border-t border-white/10">
+          <div className="pt-3.5 pb-3">
+            <p className="text-[11px] font-bold text-white/45 mb-2">현재 XP</p>
+            <p className="text-[30px] font-black tabular-nums tracking-[-0.03em] leading-none text-white">
+              {who.xp.toLocaleString()}<span className="ml-0.5 text-[11px] font-bold text-white/45 tracking-normal">XP</span>
+            </p>
+          </div>
+          <div className="grid grid-cols-3 gap-x-4">
+            {stats.map((st) => (
+              <div key={st.l} className="min-w-0 pt-1 pb-3">
+                <p className="text-[11px] font-bold text-white/45 mb-[7px] whitespace-nowrap">{st.l}</p>
+                <p className="text-base font-black tabular-nums tracking-tight leading-none text-white whitespace-nowrap">
+                  {st.v}{st.u && <span className="ml-0.5 text-[11px] font-bold text-white/45 tracking-normal">{st.u}</span>}
+                </p>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </div>

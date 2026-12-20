@@ -7,7 +7,7 @@ import mongoose from "mongoose";
 //    수령 기록은 이 문서가 아니라 models/EventPassClaim(유저 · 이벤트 키 · 종류 · 대상 유니크)에 남는다
 const RewardSchema = new mongoose.Schema(
   {
-    kind: { type: String, default: "none", enum: ["none", "xp", "point", "role", "item"] },
+    kind: { type: String, default: "none", enum: ["none", "xp", "point", "coin", "role", "item"] },
     amount: { type: Number, default: 0 },    // xp · point 일 때 지급량
     roleId: { type: String, default: "" },   // role 일 때 지급할 역할
     roleName: { type: String, default: "" }, // 표시용 스냅샷

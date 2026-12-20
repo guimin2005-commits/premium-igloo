@@ -16,6 +16,7 @@ import { catalogFindById } from "@/lib/catalogDraft";
 import { saleEnded } from "@/lib/saleWindow";
 import { normalizeRarity } from "@/lib/rarity";
 import { categoryFieldsOf } from "@/lib/itemCategory";
+import { coinProductFor, isCoinProductId } from "@/lib/eventCoin";
 
 // 📌 2026-10-17 희귀도(lib/rarity.js) — 상품 상세에서만 보인다(운영자 "걍 템 클릭하면 그 안에서만 희귀도 보이면 되잖아" — 상점 카드는 없음).
 //    연결된 등록 아이템(Item.rarity)의 키 — 안 고른 것("")은 "common". 아이템 문서가 없으면 null(화면은 알약 없이 예전 모습)
@@ -43,6 +44,12 @@ export async function GET(request, { params }) {
     }
 
     const { id } = await params;
+    // 📌 2026-12-20 이벤트 코인 가상 상품(lib/eventCoin) — 효과 · 희귀도 없음, 소모품(환불 불가)
+    if (isCoinProductId(id)) {
+      const coin = await coinProductFor({ isAdmin });
+      if (!coin || coin._id !== id) return NextResponse.json({ success: false, error: "상품을 찾을 수 없습니다." }, { status: 404 });
+      return NextResponse.json({ success: true, data: { ...coin, effects: [], effectLines: [], effectCustom: false, isCosmetic: false, scope: [], scopeLabel: "", cosmetic: null, rarity: null } });
+    }
     // 📌 표시용 읽기 — 초안 모드(localhost)는 초안을 덧씌운 상품 · 연결 아이템(lib/catalogDraft). 실사이트 모드는 지금과 같은 findById
     const item = await catalogFindById(ShopItem, id);
     if (!item || (!item.active && !isAdmin)) {

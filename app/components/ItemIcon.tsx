@@ -171,6 +171,13 @@ export default function ItemIcon({
   const legacyFrame = legacyFrameArtOf(imageUrl);
   if (legacyFrame && isGenericCosmeticIcon(icon)) return <ArtIcon k={legacyFrame} size={size} className={`shrink-0 ${className}`} style={{ opacity, ...style }} />;
 
+  // 📌 카드 단추 아이콘 그림(2026-12-17 lib/cardIcons — public/card-icons/<팩>/<단추>.png 도트) — 둥근 모서리 · 흐린 확대 없이 또렷하게
+  if (imageUrl && imageUrl.startsWith("/card-icons/")) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img src={imageUrl} alt="" width={size} height={size} draggable={false} className={`shrink-0 object-contain ${className}`} style={{ width: size, height: size, imageRendering: "pixelated", opacity, ...style }} />
+    );
+  }
   if (imageUrl && !legacyFrame) {
     return (
       // eslint-disable-next-line @next/next/no-img-element

@@ -1477,7 +1477,7 @@ export default function AdminUsersPage() {
         return {
           name: paneTitle, image: profile.avatarUrl || "", level: lv, rank: Number(profile.rank) || 0, total: Number(profile.total) || 0, xp,
           cur: Math.max(0, xp - base), req: Math.max(1, nextCum - base), need: Math.max(0, nextCum - xp),
-          attendCount: u?.attendCount || 0, voiceSeconds: u?.voiceSeconds || 0, badges: Array.isArray(profile.badges) ? profile.badges : [], today: null,
+          attendCount: u?.attendCount || 0, voiceSeconds: u?.voiceSeconds || 0, attendStreak: u?.attendStreak || 0, badges: Array.isArray(profile.badges) ? profile.badges : [], today: null,
         };
       })()
     : null;

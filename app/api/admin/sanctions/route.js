@@ -6,7 +6,7 @@ import { requireAdmin } from "@/lib/apiAuth";
 import UserXp from "@/models/UserXp";
 import AfkLog from "@/models/AfkLog";
 import BotSetting from "@/models/BotSetting";
-import { afkSanctionWaitMin, SANCTIONED_QUERY, SANCTION_STEP_MIN, SANCTION_FLOOR_MIN } from "@/lib/afkCheck";
+import { afkFirstMin, SANCTIONED_QUERY, SANCTION_STEP_MIN, SANCTION_FLOOR_MIN } from "@/lib/afkCheck";
 import { xpStopRecord } from "@/lib/xpStop";
 import Sanction from "@/models/Sanction";
 import { fetchGuildMember } from "@/lib/discordMember";
@@ -43,11 +43,19 @@ const num = (v) => Math.max(0, Number(v) || 0);
 // SANCTIONED_QUERY 와 같은 조건(문서 하나)
 const isSanctioned = (u) => u?.voiceXpOff === true || u?.xpStopUntil != null;
 
+// 📌 2026-12-07 첫 확인은 경우마다(혼자 · 2인 이상 마이크 끔, lib/afkCheck afkFirstMin) — 제재 중 시작 값도 경우마다 다르다(그 경우 값과 30분 중 짧은 쪽)
 async function ruleOf() {
-  const s = await BotSetting.findOne({ key: "main" }, { afkCheckSanctionMin: 1, afkCheckOn: 1 }).lean();
+  const s = await BotSetting.findOne({ key: "main" }, { afkCheckSanctionMin: 1, afkCheckFirstMin: 1, afkCheckMutedMin: 1, afkCheckOn: 1 }).lean();
+  const cfg = { afkCheckSanctionMin: s?.afkCheckSanctionMin, afkCheckFirstMin: s?.afkCheckFirstMin, afkCheckMutedMin: s?.afkCheckMutedMin };
   const baseMin = Math.max(1, Number(s?.afkCheckSanctionMin) || 30);
-  return { on: s?.afkCheckOn !== false, baseMin, stepMin: SANCTION_STEP_MIN, floorMin: Math.min(baseMin, SANCTION_FLOOR_MIN) };
+  return {
+    on: s?.afkCheckOn !== false, baseMin, stepMin: SANCTION_STEP_MIN, floorMin: Math.min(baseMin, SANCTION_FLOOR_MIN),
+    aloneMin: afkFirstMin(cfg, "alone", 0), mutedMin: afkFirstMin(cfg, "muted", 0), // 제재 중 이동 0회일 때 첫 확인
+    cfg,
+  };
 }
+
+const publicRule = ({ cfg, ...r }) => r; // 화면에는 계산 결과만
 
 const userRow = (u) => ({
   userId: u.userId,
@@ -58,13 +66,14 @@ const userRow = (u) => ({
   afkMovedAt: iso(u.afkMovedAt),
   sanctioned: isSanctioned(u),
 });
-const sanctionRow = (u, baseMin, now) => {
+const sanctionRow = (u, cfg, now) => {
   const stop = xpStopRecord(u, now);
   return {
     ...userRow(u),
     voiceOff: u.voiceXpOff === true ? { at: iso(u.voiceXpOffAt), by: String(u.voiceXpOffBy || "") } : null,
     xpStop: stop ? { from: iso(stop.from), until: iso(stop.until), by: stop.by, reason: stop.reason, status: stop.status } : null,
-    nextWaitMin: afkSanctionWaitMin(baseMin, u.afkSanctionMoves),
+    nextWaitMin: afkFirstMin(cfg, "alone", num(u.afkSanctionMoves)), // 혼자
+    nextWaitMutedMin: afkFirstMin(cfg, "muted", num(u.afkSanctionMoves)), // 2인 이상 · 마이크 끔
   };
 };
 
@@ -128,8 +137,8 @@ export async function GET(request) {
       return NextResponse.json({
         success: true,
         data: {
-          rule,
-          user: u ? sanctionRow(u, rule.baseMin, now) : null,
+          rule: publicRule(rule),
+          user: u ? sanctionRow(u, rule.cfg, now) : null,
           logs: logs.map((l) => ({
             id: String(l._id),
             channelName: String(l.channelName || ""),
@@ -152,11 +161,11 @@ export async function GET(request) {
       Sanction.find(activeModQuery(now)).sort({ createdAt: -1 }).lean(), // 📌 2026-11-14 살아 있는 타임아웃 · 차단
     ]);
     const sanctioned = sanctionedDocs
-      .map((u) => sanctionRow(u, rule.baseMin, now))
+      .map((u) => sanctionRow(u, rule.cfg, now))
       .sort((a, b) => b.afkSanctionMoves - a.afkSanctionMoves || String(b.afkMovedAt || "").localeCompare(String(a.afkMovedAt || "")) || a.displayName.localeCompare(b.displayName, "ko"));
     return NextResponse.json({
       success: true,
-      data: { rule, sanctioned, moved: movedDocs.map(userRow), mod: modDocs.map((s) => modRow(s, now)) },
+      data: { rule: publicRule(rule), sanctioned, moved: movedDocs.map(userRow), mod: modDocs.map((s) => modRow(s, now)) },
     });
   } catch (e) {
     console.error("제재 · 잠수 기록 조회 오류:", e);

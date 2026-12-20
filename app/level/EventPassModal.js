@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useSyncExternalStore } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useSyncExternalStore, createContext, useContext } from "react";
 import { fitScale } from "@/lib/windowFit";
 import { useSession } from "next-auth/react";
 import ItemIcon from "../components/ItemIcon";
@@ -64,6 +64,38 @@ const LT = { w: 7, h: 11 };
 // 📌 제목 그림 — 88px 송명으로 찍은 글자(테 포함) 영역 601 × 86 · 둘레 여백 32(빛 · 그림자 자리). 그림을 다시 찍으면 스크립트가 찍어 준 값으로.
 //    크기는 CSS 변수 --k(= 글자 크기 / 88)로 — PC 0.7068(그림 폭 470 · 좁은 창 0.55) · 폰 0.4 / 0.36 / 0.3(좁을수록 작게, 유령 펭귄 자리를 비운다)
 const TITLE_ART = { src: `${ART}/title.png`, w: 601, h: 86, pad: 32, size: 88, text: "유령 펭귄의 초대" };
+
+// 📌 2026-12-17 크리스마스 판(「홀리 나이트」 — 이벤트 키 holy-night). 같은 창 · 같은 자리 · 같은 치수, 그림과 색만 바꾼다.
+//    그림 public/event-pass/holy-night(scripts/gen-xmas-pass-art.mjs): 머리 남색 밤 · 오로라 / 오른쪽 금별 + 소원 쪽지(hero) / 길 위 작은 금별(me) /
+//    랜턴 자리 전구 넷(빨강 · 초록 · 금 · 파랑 차례) / 아래 눈 마을. 제목은 그림 없이 글자(관리자가 정한 패스 제목).
+//    색은 유령 펭귄 판 색을 아래 표로 바꿔 끼운다(남보라 → 남색 · 꼬리 하늘색 → 금 · 주황 D-day → 빨강) — 창 바탕은 그림 PANEL(#0c1329)과 같게.
+//    받음 배지만 초록(금 길 · 금 받기와 갈리게). 이벤트 키가 표에 없으면 유령 펭귄 판 그대로
+const XMAS_COLORS = {
+  "#07051a": "#060c19", "#0f0b24": "#0c1329", "#f1ecff": "#ecf2ff", "#8f88c8": "#8a9cc6", "#6f68a0": "#69799f", "#0f0b28": "#0c1427",
+  "#241d58": "#1e2f57", "#2c2468": "#263966", "#0b0822": "#091021", "#17123a": "#131e39", "#0d0a26": "#0b1325", "#3a3186": "#334b84",
+  "#221a52": "#1b2b51", "#120e30": "#0f192f", "#f3efff": "#eff4ff", "#0b0618": "#060c18", "#201a4c": "#1b294b", "#16112f": "#121a2e",
+  "#241d4f": "#1e2c4e", "#130f2c": "#10182b", "#1e1844": "#192643", "#d8d2f5": "#d3ddf4", "#5d5790": "#58698f", "#2a2458": "#253457",
+  "#17133a": "#141f39", "#4a3fa0": "#415d9e", "#120e2e": "#0f182d", "#3a3170": "#33456e",
+  "#eafcff": "#fff1b8", "#b4ecf9": "#ffe08a", "#72c3e6": "#f2c14e", "#3f86c4": "#c48a22", "#2a5f9e": "#8a5a12", "#9ff8ff": "#ffe08a", "#173a6a": "#5a3a12",
+  "#ff8a3d": "#e23d4b", "#ffc08a": "#ff8a8f", "#b4521b": "#9c1f2c", "#2a1006": "#ffffff",
+};
+const THEMES = {
+  ghost: { key: "ghost", art: ART, hero: "spectre.png", me: "spectre.png", bulbs: 0, titleArt: true, map: null, check: null },
+  "holy-night": {
+    key: "holy-night", art: `${ART}/holy-night`, hero: "hero.png", me: "me.png", bulbs: 4, titleArt: false, map: XMAS_COLORS,
+    check: { o: "#060c19", H: "#8af0b0", C: "#2fb36a", S: "#1d6b3c", W: "#ffffff" },
+  },
+};
+const themeOf = (key) => THEMES[key] || THEMES.ghost;
+const ThemeCtx = createContext(THEMES.ghost);
+const recolor = (str, map) => (map ? str.replace(/#[0-9a-fA-F]{6}\b/g, (h) => map[h.toLowerCase()] || h) : str);
+const cssCache = new Map();
+// 판별 CSS — 색을 바꿔 끼우고 아래 장면 그림 경로를 그 판 폴더로(한 번 만든 글은 기억)
+const cssOf = (t) => {
+  if (!t.map) return EP_CSS;
+  if (!cssCache.has(t.key)) cssCache.set(t.key, recolor(EP_CSS, t.map).replaceAll(`url(${ART}/`, `url(${t.art}/`));
+  return cssCache.get(t.key);
+};
 
 // 랜턴 길(PC) — 시안 gen-mock3.mjs 값 그대로. 칸 가운데 사이 150 · 첫 칸 가운데 102 · 앞뒤 길 72 · 물결 ±24(3px 격자)
 const COLW = 150;
@@ -138,7 +170,7 @@ const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const daysOf = (r) => (r?.kind === "item" ? Math.max(0, Math.floor(Number(r.days) || 0)) : 0);
 const nameOf = (r) => {
   if (!r) return "";
-  if (r.kind === "xp" || r.kind === "point") return r.label || r.short || "";
+  if (r.kind === "xp" || r.kind === "point" || r.kind === "coin") return r.label || r.short || "";
   if (r.kind === "role") return r.shortName || r.roleName || itemTypeLabel("role");
   return r.shortName || shortNameOf(r.itemName || "") || itemTypeLabel(r.itemType || "item");
 };
@@ -499,7 +531,9 @@ const EP_CSS = `
 `;
 
 // 도트 그림(rows · pal) — 같은 색 가로 줄을 rect 하나로(crispEdges · 정수 배율 u). 시즌 패스 칸의 빙옥 구슬과 같은 그리기
-const Sprite = ({ rows, pal, u = 3, size }) => {
+const Sprite = ({ rows, pal: pal0, u = 3, size, raw = false }) => {
+  const th = useContext(ThemeCtx);
+  const pal = raw || !th.map ? pal0 : Object.fromEntries(Object.entries(pal0).map(([k, v]) => [k, th.map[String(v).toLowerCase()] || v]));
   const W = rows[0].length, H = rows.length;
   const rects = [];
   rows.forEach((row, y) => {
@@ -522,6 +556,11 @@ const CHECK = {
   rows: ["..ooooo..", ".oHHHCCo.", "oHHCCCWCo", "oHCCCWWSo", "oCWCWWCSo", "oCWWWCCSo", "oCCWCCSSo", ".oCSSSSo.", "..ooooo.."],
   pal: { o: "#07051a", H: "#b4ecf9", C: "#72c3e6", S: "#3f86c4", W: "#ffffff" },
 };
+// 받음 배지 — 판마다 색(크리스마스 판은 초록)
+const CheckMark = ({ u }) => {
+  const th = useContext(ThemeCtx);
+  return <Sprite rows={CHECK.rows} pal={th.check || CHECK.pal} u={u} raw={!!th.check} />;
+};
 // 기간 꼬리표 시계 — 금빛 테 · 흰 바늘(칸 1 = 2px)
 const CLOCK = { rows: [".ggg.", "g.w.g", "g.wwg", "g...g", ".ggg."], pal: { g: "#ffd27a", w: "#ffffff" } };
 // 첫 안내 화살표 — 옆으로 넘기라는 도트 ◀ ▶(칸 1 = 2px)
@@ -536,7 +575,9 @@ const XMARK = { rows: ["xx....xx", "xxx..xxx", ".xxxxxx.", "..xxxx..", "..xxxx..
 const RewardIcon = ({ r, size }) => {
   if (!r) return null;
   if (r.kind === "xp") return <ItemIcon icon="art:xp-bolt" size={size} />;
-  if (r.kind === "point") return <Sprite rows={CURRENCY_PIXEL.point.rows} pal={CURRENCY_PIXEL.point.pal} size={size} />;
+  if (r.kind === "point") return <Sprite rows={CURRENCY_PIXEL.point.rows} pal={CURRENCY_PIXEL.point.pal} size={size} raw />;
+  // 2026-12-17 크리스마스 코인(이벤트 전용 재화 — lib/eventCoin.js) — 재화 그림은 판 색을 바꿔 끼우지 않는다(raw)
+  if (r.kind === "coin") return <Sprite rows={CURRENCY_PIXEL.xmasCoin.rows} pal={CURRENCY_PIXEL.xmasCoin.pal} size={size} raw />;
   if (r.kind === "item") return <ItemIcon icon={r.icon} imageUrl={r.imageUrl} type={r.itemType} size={size} color={r.color || (r.itemType ? itemTypeColor(r.itemType) : undefined)} />;
   return (
     <svg aria-hidden viewBox="0 0 24 24" width={Math.round(size * 0.85)} height={Math.round(size * 0.85)} className="shrink-0" fill="none" stroke="currentColor" strokeWidth="1.7">
@@ -582,10 +623,10 @@ const Cluster = ({ t, st, narrow, label, open, handlers }) => {
           <div key={j} className={`ep-ms${g.s >= 90 ? " lg" : big ? "" : " sm"}${got ? " got" : ""}`} style={{ left: x, top: y, width: g.s, height: g.s }}>
             <div className="ep-slot ep-pp">{r && <span className="ep-ico"><RewardIcon r={r} size={g.icon} /></span>}</div>
             {d > 0 && <DurTag days={d} />}
-            {got && <i className="ep-ck"><Sprite {...CHECK} u={2} /></i>}
+            {got && <i className="ep-ck"><CheckMark u={2} /></i>}
             {st === "ready" && j === 0 && <i className="ep-sp a"><Sprite {...SPARK} u={g.s >= 48 ? 3 : 2} /></i>}
             {st === "ready" && !narrow && j === last && <i className="ep-sp b"><Sprite {...SPARK} /></i>}
-            {st === "done" && n > 0 && j === tr && <i className="ep-ck"><Sprite {...CHECK} u={big ? 3 : 2} /></i>}
+            {st === "done" && n > 0 && j === tr && <i className="ep-ck"><CheckMark u={big ? 3 : 2} /></i>}
             {st === "lock" && j === last && <i className="ep-lk"><Sprite {...LOCK} u={big ? 3 : 2} /></i>}
           </div>
         );
@@ -636,7 +677,7 @@ const Tip = ({ tip, tier, narrow, onEnter, onLeave, onPreview }) => {
           <div key={j} className="ep-tr">
             <span className={`ep-tic${got || tier.state === "done" ? " got" : ""}`}>
               <span className="ep-slot ep-pp"><span className="ep-ico"><RewardIcon r={r} size={32} /></span></span>
-              {(got || tier.state === "done") && <i className="ep-ck"><Sprite {...CHECK} u={2} /></i>}
+              {(got || tier.state === "done") && <i className="ep-ck"><CheckMark u={2} /></i>}
             </span>
             <div className="ep-tx">
               {(k || d > 0) && (
@@ -790,23 +831,29 @@ function EpPreview({ r, onClose }) {
 
 // 랜턴 — 켜짐은 불 칸 깜빡임 겹을 위에(띄엄띄엄 · 랜턴마다 시작을 어긋나게)
 const Lantern = ({ on, scale, className = "", i = 0 }) => {
+  const th = useContext(ThemeCtx);
   const w = LT.w * scale, h = LT.h * scale;
+  // 크리스마스 판 — 랜턴 대신 전구(켜진 색은 단계 차례로 돌아간다)
+  const src = th.bulbs ? (on ? `bulb-on-${i % th.bulbs}` : "bulb-off") : `lantern-${on ? "on" : "off"}`;
+  const flame = th.bulbs ? "bulb-flame" : "lantern-flame";
   return (
     <span aria-hidden className={className} style={{ display: "block", position: "relative", width: w, height: h }}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={`${ART}/lantern-${on ? "on" : "off"}.png`} alt="" width={w} height={h} draggable={false} className="ep-px" style={{ display: "block", width: w, height: h }} />
+      <img src={`${th.art}/${src}.png`} alt="" width={w} height={h} draggable={false} className="ep-px" style={{ display: "block", width: w, height: h }} />
       {on && (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={`${ART}/lantern-flame.png`} alt="" width={w} height={h} draggable={false} className="ep-px ep-flick" style={{ position: "absolute", left: 0, top: 0, width: w, height: h, animationDelay: `${-((i * 0.37) % 2.8).toFixed(2)}s` }} />
+        <img src={`${th.art}/${flame}.png`} alt="" width={w} height={h} draggable={false} className="ep-px ep-flick" style={{ position: "absolute", left: 0, top: 0, width: w, height: h, animationDelay: `${-((i * 0.37) % 2.8).toFixed(2)}s` }} />
       )}
     </span>
   );
 };
 // 유령 펭귄(투명 도트) — 위아래로 천천히 뜬다
-const Spectre = ({ scale, className = "", style, delay = 0 }) => (
+const Spectre = ({ scale, className = "", style, delay = 0, me = false }) => {
+  const th = useContext(ThemeCtx);
+  return (
   // eslint-disable-next-line @next/next/no-img-element
   <img
-    src={`${ART}/spectre.png`}
+    src={`${th.art}/${me ? th.me : th.hero}`}
     alt=""
     aria-hidden
     width={Math.round(SPEC.w * scale)}
@@ -815,10 +862,12 @@ const Spectre = ({ scale, className = "", style, delay = 0 }) => (
     className={`ep-px ep-float ${className}`}
     style={{ display: "block", width: Math.round(SPEC.w * scale), height: Math.round(SPEC.h * scale), animationDelay: delay ? `${delay}s` : undefined, ...style }}
   />
-);
+  );
+};
 // 제목 — 배너와 같은 송명 그림(title.png · 크기는 --k). 관리자가 제목을 바꿨으면 그 글자를 그대로(그림이 없으니 굵은 글자 + 딱딱한 그림자)
 const Title = ({ title }) => {
-  if (title && title !== TITLE_ART.text) return <h2 className="ep-h2 txt">{title}</h2>;
+  const th = useContext(ThemeCtx);
+  if (!th.titleArt || (title && title !== TITLE_ART.text)) return <h2 className="ep-h2 txt">{title}</h2>;
   return (
     <h2 className="ep-h2">
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -873,7 +922,8 @@ const fetchState = async () => {
 // pushToast(msg, accent) — 레벨 페이지 토스트. onClaimed — 받은 뒤 페이지 잔액 · XP 를 다시 읽는다(loadMe)
 // 📌 embedded — 이벤트 창(./EventTabs.js EventHub) 안에 넣을 때. 바깥 어둠 · 틀 크기 · 열림 움직임 · 이벤트 탭은 이벤트 창 몫이고, 이 창은 그 칸을 꽉 채운다
 /** @param {{ open: boolean; onClose: () => void; pushToast?: any; onClaimed?: () => void; onCount?: (n: number) => void; embedded?: boolean }} props */
-export default function EventPassModal({ open, onClose, pushToast, onClaimed, onCount, embedded = false }) {
+// themeKey — 상태를 읽기 전에도 그 판 그림으로(페이지가 아는 이벤트 키 — 크리스마스 판이 유령 펭귄 그림으로 잠깐 뜨지 않게)
+export default function EventPassModal({ open, onClose, pushToast, onClaimed, onCount, embedded = false, themeKey = "" }) {
   const narrow = useNarrow();
   const [data, setData] = useState(null); // 마지막으로 받은 상태 — 다시 열면 바로 그리고 뒤에서 새로 읽는다
   const [status, setStatus] = useState("idle"); // idle · loading · ok · error
@@ -1084,7 +1134,9 @@ export default function EventPassModal({ open, onClose, pushToast, onClaimed, on
   const ended = Number.isFinite(endMs) && Number.isFinite(nowMs) && nowMs >= endMs;
   const dday = Number.isFinite(endMs) && Number.isFinite(nowMs) ? (ended ? "종료" : `D-${Math.max(0, Math.ceil((endMs - nowMs) / DAY))}`) : "";
   const span = data?.startsAt && data?.endsAt ? `${kstDay(data.startsAt)} ~ ${kstDay(data.endsAt, true)}` : "";
-  const title = data?.title || TITLE_ART.text;
+  const theme = themeOf(data?.key || themeKey);
+  const title = data?.title || (theme.titleArt ? TITLE_ART.text : "");
+  const tc = (h) => (theme.map && theme.map[h]) || h;
   // 📌 지금 단계 셈 — 아래 판 숫자 · 게이지(위 stepProg)
   const prog = stepProg(tiers, passXp, data?.next || null);
   // 📌 받을 수 = 받을 단계 수 — 열려 있을 때만(서버 claimable 과 같은 셈 · 미션 없음)
@@ -1211,12 +1263,12 @@ export default function EventPassModal({ open, onClose, pushToast, onClaimed, on
     <div ref={trackRef} className="ep-track" onScroll={onTrackScroll}>
       <div className="ep-lane" style={{ width: geom.width }}>
         <svg className="ep-rope" width={geom.width} height={LANE_H} shapeRendering="crispEdges" aria-hidden>
-          {geom.dots.map((d) => <rect key={`d${d.x}`} x={d.x} y={d.y} width="3" height="3" fill="#3a3170" />)}
+          {geom.dots.map((d) => <rect key={`d${d.x}`} x={d.x} y={d.y} width="3" height="3" fill={tc("#3a3170")} />)}
           {geom.lit.map((r) => (
             <g key={`l${r.x}`}>
-              <rect x={r.x} y={r.y - 3} width={r.w} height="3" fill="#eafcff" />
-              <rect x={r.x} y={r.y} width={r.w} height="3" fill="#72c3e6" />
-              <rect x={r.x} y={r.y + 3} width={r.w} height="3" fill="#2a5f9e" />
+              <rect x={r.x} y={r.y - 3} width={r.w} height="3" fill={tc("#eafcff")} />
+              <rect x={r.x} y={r.y} width={r.w} height="3" fill={tc("#72c3e6")} />
+              <rect x={r.x} y={r.y + 3} width={r.w} height="3" fill={tc("#2a5f9e")} />
             </g>
           ))}
         </svg>
@@ -1232,7 +1284,7 @@ export default function EventPassModal({ open, onClose, pushToast, onClaimed, on
             </div>
           );
         })}
-        <Spectre scale={ME.w / SPEC.w} delay={-1.4} className="ep-me" style={{ position: "absolute", left: Math.max(0, geom.me.l), top: geom.me.t }} />
+        <Spectre me scale={ME.w / SPEC.w} delay={-1.4} className="ep-me" style={{ position: "absolute", left: Math.max(0, geom.me.l), top: geom.me.t }} />
       </div>
     </div>
   );
@@ -1272,7 +1324,7 @@ export default function EventPassModal({ open, onClose, pushToast, onClaimed, on
           {closeBtn}
 
           <div ref={bodyRef} className={`ep-scroll${narrow ? " ep-scroll-m" : ""}`} onScroll={onScrollAny}>
-            <div aria-hidden className="ep-art" style={{ backgroundImage: `url(${ART}/header-${narrow ? "m" : "pc"}.png)` }}></div>
+            <div aria-hidden className="ep-art" style={{ backgroundImage: `url(${theme.art}/header-${narrow ? "m" : "pc"}.png)` }}></div>
 
             {narrow ? (
               <>
@@ -1319,16 +1371,18 @@ export default function EventPassModal({ open, onClose, pushToast, onClaimed, on
   );
   const pv = preview && <EpPreview key={`${preview.itemId || ""}`} r={preview} onClose={() => setPreview(null)} />;
   // 이벤트 창 안 — 틀(어둠 · 크기 · 탭)은 이벤트 창이 그린다
-  if (embedded) return <><style>{EP_CSS}</style>{win}{pv}</>;
+  if (embedded) return <ThemeCtx.Provider value={theme}><style>{cssOf(theme)}</style>{win}{pv}</ThemeCtx.Provider>;
   return (
     <div
       className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-6"
       style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}
       onClick={closeAll}
     >
-      <style>{EP_CSS}</style>
-      {win}
-      {pv}
+      <ThemeCtx.Provider value={theme}>
+        <style>{cssOf(theme)}</style>
+        {win}
+        {pv}
+      </ThemeCtx.Provider>
     </div>
   );
 }

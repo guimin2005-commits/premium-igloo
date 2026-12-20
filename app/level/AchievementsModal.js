@@ -5,7 +5,7 @@ import { ICON_PATHS } from "../components/Icons";
 import { ArtIcon } from "../components/ItemIcon";
 import { isArtKey } from "@/lib/itemArt";
 import { playTone } from "@/lib/sfx";
-import { ACHIEVEMENTS_ON } from "@/lib/achievements";
+import { ACHIEVEMENTS_ON, ACH_DIFF_LABEL } from "@/lib/achievements";
 import { usePresence, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
 
 // 📌 업적 — 레벨 대시보드 프로필 카드의 「업적」 칸으로 여는 창 + 달성 알림 + 데이터 훅.
@@ -255,27 +255,30 @@ export function useAchievements({ userId, enabled: enabledIn, hold = false, push
   return { data, status, busy, claimable, notice, dismiss, claim, claimAll, reload: load };
 }
 
-// ── 그림 칸 — 도트 아이콘(들어간 면 · 각짐). 잠긴 것은 흑백 · 흐리게, 숨겨진 것은 자물쇠. dot = 받을 보상 빨간 점 ──
+// ── 그림 칸 — 메달 도트 아이콘(24칸 · 판 = 난이도). 잠긴 것은 흑백 · 흐리게, 숨겨진 것은 자물쇠 메달. dot = 받을 보상 빨간 점 ──
+//    📌 2026-12-20 업적 전용 아이콘(ach-*)은 24칸 — 48px(2배) · 96px(4배)로 그려 칸이 고르게. 회색 네모 바탕은 뺐다(메달 모양이 그대로 보이게)
 const LineIcon = ({ name, className = "w-6 h-6" }) => (
   <svg aria-hidden viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" stroke="currentColor" strokeWidth="1.8">
     <path d={ICON_PATHS[name]} strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
-const AchArt = ({ it, size = 48, box = 52, dot = false }) => {
+const LOCKED = { filter: "grayscale(1)", opacity: 0.38 };
+const AchArt = ({ it, size = 48, dot = false }) => {
   const masked = it.hidden && !it.unlocked;
   const art = masked ? "" : artOf(it.icon);
+  const inner = Math.round(size * 0.76);
   return (
-    <span aria-hidden className="relative block shrink-0" style={{ width: box, height: box }}>
-      <span className="absolute inset-0 bg-[#f2f2f2] flex items-center justify-center overflow-hidden">
-        {masked ? (
-          <span className="text-[#a3a3a3]"><LineIcon name="lock" className="w-5 h-5" /></span>
-        ) : art ? (
-          <ArtIcon k={art} size={size} style={it.unlocked ? undefined : { filter: "grayscale(1)", opacity: 0.32 }} />
-        ) : (
-          <span className={it.unlocked ? "text-[#131313]" : "text-[#a3a3a3]"}><LineIcon name="trophy" className="w-6 h-6" /></span>
-        )}
-      </span>
-      {dot && <span className="absolute -right-[3px] -top-[3px] w-[9px] h-[9px] rounded-full bg-[#e91e3f]" style={{ boxShadow: "0 0 0 2px #ffffff" }}></span>}
+    <span aria-hidden className="relative inline-flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
+      {masked ? (
+        <span className="rounded-full border-2 border-[#d0d0d0] bg-[#f2f2f2] text-[#a3a3a3] flex items-center justify-center" style={{ width: inner, height: inner }}>
+          <LineIcon name="lock" className={size >= 72 ? "w-8 h-8" : "w-4 h-4"} />
+        </span>
+      ) : art ? (
+        <ArtIcon k={art} size={size} style={it.unlocked ? undefined : LOCKED} />
+      ) : (
+        <span className={it.unlocked ? "text-[#131313]" : "text-[#a3a3a3]"}><LineIcon name="trophy" className={size >= 72 ? "w-10 h-10" : "w-6 h-6"} /></span>
+      )}
+      {dot && <span className="absolute right-0 top-0 w-[9px] h-[9px] rounded-full bg-[#e91e3f]" style={{ boxShadow: "0 0 0 2px #ffffff" }}></span>}
     </span>
   );
 };
@@ -291,148 +294,180 @@ const Bar = ({ it, className = "" }) => (
     <span className="block h-full bg-[#131313]" style={{ width: `${Math.round(pctOf(it) * 1000) / 10}%` }}></span>
   </span>
 );
+// 난이도 알약 — 판 색(lib/achievements ACH_DIFF_LABEL · 아이콘 판과 같은 값)
+const DIFF_C = ["", "#a0582a", "#5f6982", "#a8620f", "#2a66c4", "#b01e34", "#7450cc"];
+const DiffPill = ({ d }) =>
+  d > 0 ? (
+    <span className="inline-flex h-[22px] px-2.5 rounded-full border text-[11px] font-black leading-[20px] whitespace-nowrap" style={{ borderColor: DIFF_C[d], color: DIFF_C[d] }}>
+      {ACH_DIFF_LABEL[d]}
+    </span>
+  ) : null;
 
-// 오른쪽 메타(lg 이상) — 깬 것: 날짜 / x% 달성 · 진행 중: 막대 + 6,240 / 10,000분 / x% 달성
-const MetaWide = ({ it }) => {
-  const date = it.unlocked ? dateOf(it.unlockedAt) : "";
-  const num = isNumeric(it);
-  return (
-    <div className="hidden lg:block w-[150px] shrink-0 text-right">
-      {date && <p className="text-[11.5px] font-extrabold text-[#8a8a8a] tabular-nums leading-[15px]">{date}</p>}
-      {num && (
-        <div className="flex items-center justify-end gap-2">
-          <Bar it={it} className="flex-1 min-w-[24px] max-w-[70px]" />
-          <span className="shrink-0 text-[11px] font-extrabold text-[#5a5a5a] tabular-nums whitespace-nowrap leading-[15px]">{progText(it, " / ")}</span>
-        </div>
-      )}
-      <p className={`${date || num ? "mt-[3px] " : ""}text-[11px] font-extrabold tabular-nums leading-[15px] ${isRare(it) ? "text-[#b7791f]" : "text-[#8a8a8a]"}`}>
-        {it.rarity == null ? "—" : `${rarityText(it.rarity)} 달성`}
-      </p>
-    </div>
-  );
+// ── 진열장 줄 — 분야마다 메달을 쉬움 → 극악 차례로(코드 표 차례). 출석 · 채팅 · 강화는 사다리가 둘이라 줄을 나눈다 ──
+const ROWS = [
+  ["level", "레벨"], ["voice", "음성"], ["attend", "출석"], ["streak", "연속 출석"], ["chat", "채팅"], ["reacted", "반응"],
+  ["quest", "퀘스트"], ["chatEnh", "채팅 강화"], ["voiceEnh", "음성 강화"], ["shop", "ARCTIC"], ["season", "시즌"], ["hidden", "히든"],
+];
+const rowIdOf = (it) => {
+  const k = String(it.key || "");
+  if (it.group === "attend") return k.startsWith("streak_") ? "streak" : "attend";
+  if (it.group === "chat") return k.startsWith("reacted_") ? "reacted" : "chat";
+  if (it.group === "enhance") return k.startsWith("voice_enh") ? "voiceEnh" : "chatEnh";
+  return it.group;
 };
-// 설명 아래 한 줄(lg 미만) — 깬 것: 날짜 · x% · 진행 중: 막대 + 6,240/10,000분
-const MetaLine = ({ it }) => {
-  const date = it.unlocked ? dateOf(it.unlockedAt) : "";
-  const r = <span className={`tabular-nums${isRare(it) ? " text-[#b7791f]" : ""}`}>{rarityText(it.rarity)}</span>;
-  return (
-    <div className="lg:hidden mt-1.5 h-[15px] flex items-center gap-2 min-w-0 overflow-hidden text-[11px] font-extrabold text-[#8a8a8a] leading-[15px] whitespace-nowrap">
-      {it.unlocked ? (
-        <>
-          {date && <span className="tabular-nums">{date}</span>}
-          {date && <span aria-hidden>·</span>}
-          {r}
-        </>
-      ) : isNumeric(it) ? (
-        <>
-          <Bar it={it} className="flex-1 min-w-[32px] max-w-[120px]" />
-          <span className="shrink-0 tabular-nums">{progText(it, "/")}</span>
-        </>
-      ) : r}
-    </div>
-  );
+const rowsOf = (items) => ROWS.map(([id, label]) => ({ id, label, items: items.filter((i) => rowIdOf(i) === id) })).filter((r) => r.items.length);
+// 분야 대표 메달(폰 첫 화면) — 딴 것 중 가장 높은 단계(코드 표 차례의 마지막). 하나도 없으면 첫 단계를 흐리게
+const bestOf = (r) => [...r.items].reverse().find((i) => i.unlocked) || r.items[0];
+// 처음 고를 메달 — 받을 것 → 가장 많이 진행된 잠긴 것 → 첫 줄 첫 메달
+const firstPick = (items) => items.find(isClaimable) || [...items].filter((i) => !i.unlocked && !i.hidden).sort((a, b) => pctOf(b) - pctOf(a))[0] || items[0];
+
+// ── 받기 단추 · 받음 표시(상세 칸 · 폰 줄 공용) — 테스트 사이트도 눌린다(훅이 "받을 수 없음" 토스트로 답한다) ──
+const ClaimBtn = ({ it, claimLocked, busy, onClaim, wide = false }) => {
+  if (isClaimable(it)) {
+    const going = busy === it.key || busy === "all";
+    return (
+      <button
+        type="button"
+        onClick={() => onClaim?.(it.key)}
+        disabled={going}
+        aria-label={claimLocked ? `${it.title} 테스트 사이트` : `${it.title} 보상 받기`}
+        className={`${wide ? "w-full h-10 text-[13px]" : "h-7 px-3 text-[11.5px]"} rounded-full inline-flex items-center justify-center font-black whitespace-nowrap transition-colors ${RING} focus-visible:ring-offset-2 ${
+          claimLocked ? "border border-[#a3a3a3] text-[#a3a3a3]" : "bg-[#131313] text-white enabled:hover:bg-[#2a2a2a]"
+        }`}
+      >
+        {going ? "…" : claimLocked ? (wide ? "테스트 사이트" : "테스트") : wide ? "보상 받기" : "받기"}
+      </button>
+    );
+  }
+  if (it.claimed) {
+    return (
+      <span className={`${wide ? "h-10 text-[13px]" : "h-7 text-[11px]"} inline-flex items-center justify-center gap-1 font-black text-[#a3a3a3] whitespace-nowrap`}>
+        <svg aria-hidden viewBox="0 0 24 24" className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="3"><path d={ICON_PATHS.check} strokeLinecap="round" strokeLinejoin="round" /></svg>
+        받음
+      </span>
+    );
+  }
+  return null;
 };
 
-// ── 한 줄 — 그림 · 제목 / 설명 · (lg) 메타 칸 · 보상 / 받기. lg 이상은 72px 고정 · 가운데 맞춤, 그 아래는 메타를 설명 밑에.
-//    보상 칸 폭 고정(84 · lg 96) · 받기와 받음은 같은 높이 — 받아도, 자릿수가 달라도 줄 높이 · 가운데 글자가 안 움직인다
-const AchRow = ({ it, claimLocked, onClaim }) => {
+// ── PC 상세 칸 — 큰 메달(96 · 4배) · 난이도 · 이름 · 조건 · 진행 또는 달성일 · 달성률 · 보상 · 받기 ──
+const Detail = ({ it, claimLocked, busy, onClaim }) => {
+  if (!it) return null;
   const masked = it.hidden && !it.unlocked;
   const r = rewardOf(it);
-  const can = isClaimable(it);
+  const date = it.unlocked ? dateOf(it.unlockedAt) : "";
   return (
-    <div className="flex items-start lg:items-center gap-[14px] min-h-[72px] lg:h-[72px] py-2.5 lg:py-0 border-t border-[#ededed] first:border-t-0">
-      <AchArt it={it} dot={can} />
-      <div className="min-w-0 flex-1">
-        <p className={`truncate text-[14px] font-black tracking-tight leading-[18px] ${it.unlocked ? "text-[#131313]" : "text-[#5a5a5a]"}`}>{it.title}</p>
-        {masked ? (
-          <p aria-hidden className="mt-[3px] h-4"></p>
-        ) : (
-          <p className="mt-[3px] truncate text-[12px] font-bold text-[#5a5a5a] leading-4">{it.desc}</p>
-        )}
-        <MetaLine it={it} />
-      </div>
-      <MetaWide it={it} />
-      <div className="shrink-0 w-[84px] lg:w-[96px] flex flex-col items-end text-right">
-        {r.xp > 0 && <span className={`text-[12px] font-black tabular-nums whitespace-nowrap leading-[15px] ${it.claimed ? "text-[#a3a3a3]" : "text-[#131313]"}`}>+{fmt(r.xp)} XP</span>}
-        {r.point > 0 && <span className={`mt-0.5 text-[11px] font-black tabular-nums whitespace-nowrap leading-[15px] ${it.claimed ? "text-[#a3a3a3]" : "text-[#2b8c80]"}`}>+{fmt(r.point)} 빙옥</span>}
-        {can ? (
-          // 테스트 사이트도 눌린다 — 훅이 "받을 수 없음" 토스트로 답한다(눌러도 아무 반응 없는 단추를 두지 않게). 모양만 꺼진 단추
-          <button
-            type="button"
-            onClick={() => onClaim?.(it.key)}
-            aria-label={claimLocked ? `${it.title} · 테스트 사이트` : `${it.title} 보상 받기`}
-            className={`mt-1 h-7 px-[14px] rounded-full border inline-flex items-center justify-center text-[11.5px] font-black whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313] focus-visible:ring-offset-2 ${
-              claimLocked ? "border-[#a3a3a3] text-[#a3a3a3]" : "border-[#131313] text-[#131313] hover:bg-[#f2f2f2]"
-            }`}
-          >
-            {claimLocked ? "테스트" : "받기"}
-          </button>
-        ) : it.claimed ? (
-          <span className="mt-1 h-7 inline-flex items-center gap-[3px] text-[11px] font-black text-[#a3a3a3] whitespace-nowrap">
-            <svg aria-hidden viewBox="0 0 24 24" className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="3"><path d={ICON_PATHS.check} strokeLinecap="round" strokeLinejoin="round" /></svg>
-            받음
-          </span>
+    <div key={it.key} className="ach-detail flex flex-col items-center text-center">
+      <AchArt it={it} size={96} />
+      <div className="mt-3 h-[22px]">{masked ? null : <DiffPill d={Number(it.diff) || 0} />}</div>
+      <p className="mt-2.5 text-[19px] font-black tracking-tight leading-[24px] text-[#131313] break-keep">{it.title}</p>
+      <p className="mt-1 min-h-[18px] text-[13px] font-bold text-[#5a5a5a] leading-[18px] break-keep">{masked ? "조건은 깨면 드러납니다" : it.desc}</p>
+      <div className="mt-5 w-full">
+        {isNumeric(it) ? (
+          <>
+            <Bar it={it} className="w-full !h-1.5" />
+            <p className="mt-2 text-[12px] font-extrabold text-[#5a5a5a] tabular-nums">{progText(it, " / ")}</p>
+          </>
+        ) : it.unlocked ? (
+          <p className="text-[12px] font-extrabold text-[#5a5a5a] tabular-nums">{date ? `${date} 달성` : "달성"}</p>
         ) : null}
+        <p className={`mt-1 text-[12px] font-extrabold tabular-nums ${isRare(it) ? "text-[#b7791f]" : "text-[#8a8a8a]"}`}>
+          {it.rarity == null ? "달성률 —" : `달성률 ${rarityText(it.rarity)}`}
+        </p>
+      </div>
+      {!masked && (r.xp > 0 || r.point > 0) && (
+        <div className="mt-5 w-full border-t border-[#ededed] pt-4 flex items-center justify-center gap-3">
+          {r.xp > 0 && <span className={`text-[15px] font-black tabular-nums ${it.claimed ? "text-[#a3a3a3]" : "text-[#131313]"}`}>+{fmt(r.xp)} XP</span>}
+          {r.point > 0 && <span className={`text-[15px] font-black tabular-nums ${it.claimed ? "text-[#a3a3a3]" : "text-[#2b8c80]"}`}>+{fmt(r.point)} 빙옥</span>}
+        </div>
+      )}
+      <div className="mt-4 w-full h-10 flex items-center justify-center">
+        <ClaimBtn it={it} claimLocked={claimLocked} busy={busy} onClaim={onClaim} wide />
       </div>
     </div>
   );
 };
 
-// 줄 순서 — 받을 것 → 달성(최근 순) → 잠김(진행 많은 순, 숨겨진 것은 맨 뒤). 같으면 서버 순서
-const sortKeys = (items) => {
-  const idx = new Map(items.map((it, i) => [it.key, i]));
-  const band = (it) => (isClaimable(it) ? 0 : it.unlocked ? 1 : 2);
-  const at = (it) => Date.parse(it.unlockedAt || "") || 0;
-  const prog = (it) => (it.hidden && !it.unlocked ? -1 : pctOf(it));
-  return [...items]
-    .sort((a, b) => band(a) - band(b) || (band(a) < 2 ? at(b) - at(a) : prog(b) - prog(a)) || idx.get(a.key) - idx.get(b.key))
-    .map((it) => it.key);
+// ── 폰 한 줄 — 메달 · 이름 / 진행(잠김) 또는 조건 · 보상 + 받기 ──
+const PhoneRow = ({ it, claimLocked, busy, onClaim, rowH = 64, medal = 48 }) => {
+  const masked = it.hidden && !it.unlocked;
+  const dense = rowH < 60;
+  const r = rewardOf(it);
+  return (
+    <div className="flex items-center gap-3 border-t border-[#ededed] first:border-t-0" style={{ height: rowH }}>
+      <span className="shrink-0 w-12 flex justify-center"><AchArt it={it} size={medal} dot={isClaimable(it)} /></span>
+      <div className="min-w-0 flex-1">
+        {/* 📌 12/20 운영자 "모바일에서는 안 깬 것들에 대해서 깨는 방법을 확인하지 못하는 문제" — 잠긴 것도 조건 줄(desc)을 늘 보이고, 진행 막대는 그 아래 한 줄 더.
+            줄 높이가 낮으면(60 미만) 글자 · 줄 간격을 한 단 줄여 세 줄이 들어가게 */}
+        <p className={`${dense ? "text-[13px] leading-[16px]" : "text-[13.5px] leading-[17px]"} font-black tracking-tight break-keep ${it.unlocked ? "text-[#131313]" : "text-[#5a5a5a]"}`}>{it.title}</p>
+        <p className={`${dense ? "text-[11px] leading-[14px]" : "mt-0.5 text-[11.5px] leading-[15px]"} font-bold text-[#8a8a8a] break-keep`}>{masked ? "조건은 깨면 드러납니다" : it.desc}</p>
+        {isNumeric(it) && (
+          <div className={`${dense ? "mt-[3px]" : "mt-1.5"} flex items-center gap-2`}>
+            <Bar it={it} className="flex-1 max-w-[110px]" />
+            <span className={`shrink-0 ${dense ? "text-[10.5px] leading-[13px]" : "text-[11px] leading-[14px]"} font-extrabold text-[#8a8a8a] tabular-nums`}>{progText(it, "/")}</span>
+          </div>
+        )}
+      </div>
+      <div className="shrink-0 flex flex-col items-end">
+        {!masked && r.xp > 0 && <span className={`text-[11.5px] font-black tabular-nums leading-[15px] ${it.claimed ? "text-[#a3a3a3]" : "text-[#131313]"}`}>+{fmt(r.xp)} XP</span>}
+        {!masked && r.point > 0 && <span className={`text-[11px] font-black tabular-nums leading-[14px] ${it.claimed ? "text-[#a3a3a3]" : "text-[#2b8c80]"}`}>+{fmt(r.point)} 빙옥</span>}
+      </div>
+      {(isClaimable(it) || it.claimed) && <span className="shrink-0 w-[52px] flex justify-end"><ClaimBtn it={it} claimLocked={claimLocked} busy={busy} onClaim={onClaim} /></span>}
+    </div>
+  );
 };
-// 창을 열 때 한 번 — 줄 순서 + 그때 받을 것 · 잠긴 것. 열린 동안 받기를 눌러도(또는 새로 깨도) 거른 목록에서 줄이 빠지지 않게
-const snapOf = (items) => ({
-  order: sortKeys(items),
-  claim: new Set(items.filter(isClaimable).map((i) => i.key)),
-  locked: new Set(items.filter((i) => !i.unlocked).map((i) => i.key)),
-});
 
-const TABS = [
-  { k: "all", label: "전체" },
-  { k: "claim", label: "받을 보상" },
-  { k: "done", label: "달성" },
-  { k: "prog", label: "진행 중" },
-];
 const RING = "outline-none focus-visible:ring-2 focus-visible:ring-[#131313]";
 const Skel = ({ className = "" }) => <span aria-hidden className={`block bg-[#f2f2f2] animate-pulse ${className}`}></span>;
+// 화면 크기 — 진열장 줄 높이 · 메달 크기를 정한다(창 안 스크롤 없이 12줄이 다 들어가게)
+const useView = () => {
+  const [v, setV] = useState({ w: 1440, h: 900 });
+  useEffect(() => {
+    const on = () => setV({ w: window.innerWidth, h: window.innerHeight });
+    on();
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return v;
+};
+// 📌 12/20 운영자 "간격이 너무 좁다" — 줄 높이 = (창 최대 높이 − 머리 − 위아래 여백) ÷ 줄 수(40~64).
+//    메달 = 48 · 40 · 32 중 줄 위아래 틈 8 이상 · 창 폭(라벨 96 + 메달 칸 + 틈 10 + 상세 290)에 맞는 가장 큰 것
+const SHOW_GAP = 10, SHOW_LABEL = 96, SHOW_ASIDE = 290;
+const showcaseSize = (view, nRows, maxN) => {
+  const compact = view.h < 760;
+  const winH = Math.min(view.h - 24, view.h * 0.96);
+  const rowH = Math.max(40, Math.min(64, Math.floor((winH - (compact ? 51 : 69) - (compact ? 12 : 28)) / Math.max(1, nRows))));
+  const winW = Math.min(view.w - 48, 1040);
+  const fitsW = (m) => SHOW_LABEL + maxN * (m + 8) + (maxN - 1) * SHOW_GAP + 52 + SHOW_ASIDE <= winW;
+  const medal = [48, 40, 32].find((m) => rowH - m >= 8 && fitsW(m)) || 32;
+  return { compact, rowH, medal };
+};
 
-// 📌 업적 창 — 흰 판(시안 「라이트 A」). 폰은 아래에서 올라오는 시트(88dvh), sm 이상은 가운데 뜬 판(최대 980 · min(720, 90dvh)).
-//    머리: 업적 · N / M · 닫기 → 탭(전체 · 받을 보상 N · 달성 · 진행 중) → 본문.
-//    md 이상: 왼쪽 236px 요약(달성률 · 20칸 막대 · 희귀 업적 · 분류), md 미만: 분류 칩 한 줄(옆으로 밀어 보기).
-//    lg 이상은 줄 오른쪽에 메타 칸, 그 아래는 메타를 설명 밑에. 창 크기 고정 — 탭 · 분류를 바꿔도 출렁이지 않는다
+// 📌 업적 창 — 2026-12-20 운영자 "겸사겸사 업적 UI도 바꾸자" → 「진열장으로 가」. 흰 판, 창 안 스크롤 없음.
+//    PC(lg 이상): 머리(업적 · N / M · 모두 받기 · 닫기) → 왼쪽 진열장(분야 줄마다 메달 48px, 쉬움 → 극악) + 오른쪽 상세 칸(누른 메달).
+//    폰 · 태블릿(lg 미만, sm 이상은 가운데 560 판): 아래 시트 — 머리 → 첫 화면(분야 12칸, 칸마다 내가 딴 가장 높은 단계 메달 · 하나도 없으면 첫 단계 흐리게)
+//    → 칸을 누르면 그 분야 단계 목록(‹ 뒤로 · 오른쪽으로 밀면 뒤로). 두 화면 높이는 같다(시트가 안 들썩이게). 낮은 화면은 줄을 줄인다
+//    📌 12/20 운영자 "가장 얻기 힘든 메달 모아져 있는 화면에서 누르면 세부 화면으로" → 분야 쪽 넘기기(‹ 레벨 5/9 › · 점 줄)에서 바꿈
+//    줄 차례 · 메달 차례는 서버 목록(코드 표) 그대로 — 받기를 눌러도 자리가 안 움직인다
 export default function AchievementsModal({ open, onClose, data, status = "idle", busy = "", onClaim, onClaimAll, onRetry, onTone }) {
   const items = useMemo(() => (Array.isArray(data?.items) ? data.items : []), [data]);
-  const groups = useMemo(() => (Array.isArray(data?.groups) ? data.groups : []), [data]);
-  const [grp, setGrp] = useState("all");
-  const [tab, setTab] = useState("all");
-  const [snap, setSnap] = useState(null);
+  const rows = useMemo(() => rowsOf(items), [items]);
+  const [sel, setSel] = useState("");
+  const [cat, setCat] = useState(""); // 폰: "" = 첫 화면(분야 12칸) · 분야 id = 그 분야 단계 목록
   const [wasOpen, setWasOpen] = useState(open);
-  // 열 때마다 전체 · 새 순서로 — 열려 있는 동안은 순서를 고정한다(받기를 눌러도 줄이 자리를 지킨다)
+  const view = useView();
+  const { compact, rowH, medal } = showcaseSize(view, rows.length || 12, Math.max(7, ...rows.map((r) => r.items.length)));
+  // 열 때마다 — PC 는 처음 볼 메달(받을 것 → 가장 많이 진행된 것), 폰은 첫 화면
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) {
-      setGrp("all");
-      setTab("all");
-      setSnap(items.length ? snapOf(items) : null);
-    }
+    if (open) setCat("");
+    if (open && items.length) setSel(firstPick(items)?.key || "");
   }
-  if (open && !snap && items.length) setSnap(snapOf(items));
-  // 목록이 비면(다른 계정으로 바뀜) 순서도 버린다 — 새 목록이 오면 그 계정 기준으로 다시 정한다
-  if (snap && !items.length) setSnap(null);
+  if (open && !sel && items.length) setSel(firstPick(items)?.key || "");
 
   const closeRef = useRef(null);
-  const listRef = useRef(null);
-  // 📌 2026-11-14 닫힘 움직임 — 닫아도 0.22초 그대로 그려 두고 판은 내려가며 흐려진다(폰 아래 시트는 아래로), 바탕막은 색 · 흐림만 걷힌 뒤 빠진다.
-  //    Tab 은 창 안에서만, 닫으면 연 칸(카드 「업적」)으로 포커스가 돌아간다 — 가두기가 연 자리를 먼저 잡도록 닫기 단추 포커스보다 앞에 둔다
   const panelRef = useRef(null);
+  const touch = useRef(null);
   const { shown, leaving } = usePresence(open, 220);
   useFocusTrap(panelRef, open);
   useEffect(() => { if (open) closeRef.current?.focus({ preventScroll: true }); }, [open]);
@@ -443,69 +478,30 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  const byKey = useMemo(() => new Map(items.map((i) => [i.key, i])), [items]);
-  const ordered = useMemo(() => {
-    const keys = snap?.order || [];
-    const seen = new Set(keys);
-    return [...keys.map((k) => byKey.get(k)).filter(Boolean), ...items.filter((i) => !seen.has(i.key))];
-  }, [snap, byKey, items]);
-  // 거르기 = 탭 × 분류. 받을 보상 · 진행 중은 연 때 기준도 함께(받아도 · 새로 깨도 그 줄이 빠지지 않게)
-  const rows = useMemo(() => ordered.filter((i) => {
-    if (grp !== "all" && i.group !== grp) return false;
-    if (tab === "claim") return isClaimable(i) || !!snap?.claim.has(i.key);
-    if (tab === "done") return !!i.unlocked;
-    if (tab === "prog") return !i.unlocked || !!snap?.locked.has(i.key);
-    return true;
-  }), [ordered, grp, tab, snap]);
-  const counts = useMemo(() => {
-    const m = new Map();
-    items.forEach((i) => {
-      const c = m.get(i.group) || { u: 0, t: 0 };
-      c.t += 1;
-      if (i.unlocked) c.u += 1;
-      m.set(i.group, c);
-    });
-    return m;
-  }, [items]);
-  // 희귀 업적 — 깬 것 중 희귀도 낮은 셋(희귀도 모르는 것은 뺀다)
-  const rare = useMemo(() => {
-    const idx = new Map(items.map((it, i) => [it.key, i]));
-    return items
-      .filter((i) => i.unlocked && i.rarity != null)
-      .sort((a, b) => Number(a.rarity) - Number(b.rarity) || idx.get(a.key) - idx.get(b.key))
-      .slice(0, 3);
-  }, [items]);
-
   if (!shown || !ACHIEVEMENTS_ON) return null;
 
   const total = Number(data?.total) || items.length;
   const unlocked = Number(data?.unlocked) || items.filter((i) => i.unlocked).length;
   const claimLocked = !!data?.claimLocked;
   const claimableN = items.filter(isClaimable).length;
-  // 달성률 · 20칸 — 하나라도 깼으면 1 이상, 다 깨기 전에는 100 · 20칸을 채우지 않는다
-  const part = (n) => (total > 0 ? (unlocked >= total ? n : Math.min(n - 1, Math.max(unlocked > 0 ? 1 : 0, Math.round((unlocked / total) * n)))) : 0);
-  const pctN = part(100);
-  const segN = part(20);
-  // 목록 머리 「받을 보상 N」 — 거른 목록에 받을(받던) 것이 있을 때. 모두 받기는 훅이 전부를 받으므로 거른 목록이 전부를 담을 때만
-  const subOn = !!data && rows.some((i) => isClaimable(i) || snap?.claim.has(i.key));
-  const subN = rows.filter(isClaimable).length;
-  const allOn = !claimLocked && !!onClaimAll && (busy === "all" || (subN >= 2 && subN === claimableN));
-
-  const scrollTop = () => listRef.current?.scrollTo({ top: 0 });
-  const pick = (g) => {
-    if (g === grp) return;
-    setGrp(g);
-    onTone?.();
-    scrollTop();
-  };
-  const pickTab = (k) => {
-    if (k === tab) return;
-    setTab(k);
-    onTone?.();
-    scrollTop();
-  };
-  const shownGroups = groups.filter((g) => (counts.get(g.g)?.t || 0) > 0);
+  const allOn = !claimLocked && !!onClaimAll && (busy === "all" || claimableN >= 2);
   const failed = !data && status === "fail";
+  const cur = items.find((i) => i.key === sel) || null;
+  const row = rows.find((r) => r.id === cat) || null;
+  const pick = (k) => { if (k === sel) return; setSel(k); onTone?.(); };
+  const enter = (id) => { setCat(id); onTone?.(); };
+  const back = () => { setCat(""); onTone?.(); };
+  // 폰 본문 높이 — 첫 화면 · 분야 목록이 같은 높이(시트가 들썩이지 않게): 뒤로 줄 48 + 가장 긴 분야 줄 수 × 줄 높이 + 아래 12
+  // 📌 12/20 운영자 "간격 늘려라"(폰 단계 목록) — 줄 높이 = 시트가 쓸 수 있는 높이 ÷ 가장 긴 분야 줄 수(48~68), 메달은 위아래 틈 12 이상 남는 48 · 40 · 32
+  const isSm = view.w >= 640;
+  const winMax = isSm ? Math.min(view.h * 0.96, view.h - 24) : view.h * 0.92;
+  const headH = isSm ? (compact ? 51 : 69) : 73;
+  const pMaxN = Math.max(6, ...rows.map((r) => r.items.length));
+  const pRowH = Math.max(48, Math.min(68, Math.floor((winMax - headH - 8 - 48 - 12) / pMaxN)));
+  const pMedal = [48, 40, 32].find((m) => pRowH - m >= 12) || 32;
+  const bodyH = 48 + pMaxN * pRowH + 12;
+  const tileMedal = (bodyH - 24) / 4 >= 118 ? 72 : 48;
+  const cntOf = (r) => `${r.items.filter((i) => i.unlocked).length}/${r.items.length}`;
 
   return (
     <div
@@ -519,7 +515,7 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
         aria-modal="true"
         aria-label="업적"
         onClick={(e) => e.stopPropagation()}
-        className="ach-pop relative w-full sm:max-w-[980px] h-[88dvh] sm:h-[min(720px,90dvh)] overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white text-[#131313] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] flex flex-col"
+        className="ach-pop relative w-full sm:w-[560px] lg:w-auto sm:max-w-[1040px] max-h-[92dvh] sm:max-h-[min(96dvh,calc(100dvh-24px))] overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white text-[#131313] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] flex flex-col"
         style={{ animation: leaving ? (typeof window !== "undefined" && window.matchMedia?.("(max-width: 639.98px)").matches ? OUT_DOWN : OUT_ANIM) : "achIn .32s cubic-bezier(0.16,1,0.3,1)" }}
       >
         <style>{ACH_CSS}</style>
@@ -527,69 +523,35 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
         {/* 모바일 바텀시트 손잡이 */}
         <div aria-hidden className="sm:hidden shrink-0 flex justify-center pt-2.5"><span className="w-10 h-1 rounded-full bg-[#d0d0d0]"></span></div>
 
-        {/* 머리 — 탭 · 분류를 바꿔도 그대로 */}
-        <div className="shrink-0 flex items-center gap-2.5 px-[18px] sm:px-[22px] pt-3.5 sm:pt-[18px] pb-2 sm:pb-2.5">
+        {/* 머리 — 업적 · N / M · 모두 받기 · 닫기 */}
+        <div className={`shrink-0 flex items-center gap-2.5 px-[18px] sm:px-[22px] pt-3 pb-3 border-b border-[#131313] ${compact ? "sm:pt-2 sm:pb-2" : "sm:pt-[18px] sm:pb-4"}`}>
           <h3 className="text-[18px] font-black tracking-tight leading-none">업적</h3>
           <span className="text-[14px] font-extrabold text-[#a3a3a3] tabular-nums whitespace-nowrap">{data ? `${fmt(unlocked)} / ${fmt(total)}` : "— / —"}</span>
+          <span className="ml-auto"></span>
+          {allOn && (
+            <button
+              type="button"
+              onClick={onClaimAll}
+              disabled={!!busy}
+              className="relative h-8 px-3.5 rounded-full bg-[#e91e3f] enabled:hover:bg-[#d01634] text-white text-[12px] font-black whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f] focus-visible:ring-offset-2 disabled:opacity-60"
+            >
+              <span className={busy === "all" ? "invisible" : undefined}>모두 받기 <b className="tabular-nums">{claimableN}</b></span>
+              {busy === "all" && <span className="absolute inset-0 flex items-center justify-center">…</span>}
+            </button>
+          )}
           <button
             ref={closeRef}
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className={`ml-auto shrink-0 w-[34px] h-[34px] rounded-full border border-[#a3a3a3] text-[#131313] hover:bg-[#f2f2f2] transition-colors flex items-center justify-center ${RING}`}
+            className={`shrink-0 w-[34px] h-[34px] rounded-full border border-[#a3a3a3] text-[#131313] hover:bg-[#f2f2f2] transition-colors flex items-center justify-center ${RING}`}
           >
             <svg aria-hidden viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.2"><path d={ICON_PATHS.close} strokeLinecap="round" /></svg>
           </button>
         </div>
 
-        {/* 탭 — 고른 것만 잉크 칠(굵기 · 패딩 같음). 받을 보상 탭은 폭 고정(숫자가 줄거나 사라져도 옆 탭이 안 밀린다) */}
-        {/*  위 4px(pt-1)는 초점 테 자리 — 옆으로 넘치면 밀어 보는 줄이라 위아래가 잘린다. 머리 아래 여백을 그만큼 줄였다 */}
-        <div aria-label="업적 보기" className="shrink-0 flex items-center gap-1.5 px-[18px] sm:px-[22px] pt-1 pb-3 sm:pb-3.5 border-b border-[#131313] overflow-x-auto no-bar">
-          {TABS.map((t) => {
-            const on = tab === t.k;
-            return (
-              <button
-                key={t.k}
-                type="button"
-                aria-pressed={on}
-                onClick={() => pickTab(t.k)}
-                className={`shrink-0 h-8 px-3.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[12.5px] font-extrabold whitespace-nowrap transition-colors ${RING} focus-visible:ring-offset-2 ${
-                  t.k === "claim" ? "min-w-[104px]" : ""
-                } ${on ? "bg-[#131313] text-white" : "bg-[#f2f2f2] text-[#5a5a5a] hover:text-[#131313]"}`}
-              >
-                {t.label}
-                {t.k === "claim" && claimableN > 0 && <b className="font-black text-[#e91e3f] tabular-nums">{claimableN}</b>}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* 분류 칩(md 미만) — 한 줄, 넘치면 옆으로. 고른 칩은 테두리 · 글자색만 바뀐다 */}
-        {!failed && (
-          <div aria-label="업적 분류" className="md:hidden shrink-0 flex items-center gap-1.5 px-[18px] sm:px-[22px] pt-3 pb-0.5 overflow-x-auto no-bar whitespace-nowrap">
-            {[{ g: "all", label: "전체" }, ...shownGroups].map((g) => {
-              const on = grp === g.g;
-              const c = counts.get(g.g);
-              return (
-                <button
-                  key={g.g}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => pick(g.g)}
-                  className={`shrink-0 h-7 px-[11px] rounded-full border inline-flex items-center gap-1 text-[12px] font-extrabold whitespace-nowrap transition-colors ${RING} ${
-                    on ? "border-[#131313] text-[#131313]" : "border-[#a3a3a3] text-[#5a5a5a] hover:text-[#131313]"
-                  }`}
-                >
-                  {g.label}
-                  {g.g !== "all" && c && <span className="text-[11px] text-[#a3a3a3] tabular-nums">{c.u}/{c.t}</span>}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
         {failed ? (
-          <div className="flex-1 min-h-0 flex flex-col items-center justify-center pb-10">
+          <div className="h-[360px] flex flex-col items-center justify-center">
             <p className="text-[13px] font-bold text-[#5a5a5a]">불러오지 못했습니다</p>
             <button
               type="button"
@@ -600,104 +562,110 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
             </button>
           </div>
         ) : (
-          <div className="flex-1 min-h-0 flex">
-            {/* 왼쪽 요약(md 이상) — 넘치면 이 판만 스크롤. 막대는 숨김 — 윈도우 막대(10px)가 생기면 희귀 업적 세 칸(190)이 안쪽 폭을 넘는다 */}
-            <aside className="ach-side hidden md:block w-[236px] shrink-0 border-r border-[#ededed] overflow-y-auto overflow-x-hidden px-[22px] py-5">
-              {!data ? (
-                <div aria-hidden>
-                  <Skel className="h-10 w-28" />
-                  <div className="mt-3 flex" style={{ gap: 2 }}>{Array.from({ length: 20 }, (_, i) => <span key={i} className="flex-1 h-2 bg-[#ededed]"></span>)}</div>
-                  <Skel className="mt-[22px] h-3 w-12" />
-                  {Array.from({ length: 6 }, (_, i) => <Skel key={i} className="mt-4 h-3.5 w-full" />)}
-                </div>
-              ) : (
-                <>
-                  <p className="flex items-baseline whitespace-nowrap leading-none">
-                    <span className="text-[40px] font-black tracking-tight tabular-nums">{pctN}%</span>
-                    <span className="ml-1 text-[15px] font-extrabold text-[#a3a3a3] tabular-nums">{unlocked}/{total}</span>
-                  </p>
-                  <div aria-hidden className="mt-3 flex" style={{ gap: 2 }}>
-                    {Array.from({ length: 20 }, (_, i) => <span key={i} className={`flex-1 h-2 ${i < segN ? "bg-[#131313]" : "bg-[#ededed]"}`}></span>)}
-                  </div>
-                  {rare.length > 0 && (
-                    <>
-                      <p className="mt-[22px] mb-2.5 text-[11px] font-extrabold text-[#8a8a8a]">희귀 업적</p>
-                      <div className="flex gap-2">
-                        {rare.map((it) => (
-                          <div key={it.key} title={it.title} className="w-[58px] shrink-0 text-center">
-                            <AchArt it={it} size={40} box={58} />
-                            <span className="block mt-[5px] text-[11px] font-black text-[#b7791f] tabular-nums leading-[14px]">{rarityText(it.rarity)}</span>
-                          </div>
-                        ))}
+          <>
+            {/* ═══ PC — 진열장 + 상세 칸 ═══ */}
+            <div className="hidden lg:flex">
+              <div className={`px-[26px] ${compact ? "py-1.5" : "py-3.5"}`}>
+                {!data
+                  ? Array.from({ length: 12 }, (_, r) => (
+                      <div key={r} className="flex items-center" style={{ height: rowH }}>
+                        <Skel className="w-14 h-3.5 mr-8" />
+                        <div className="flex" style={{ gap: SHOW_GAP }}>{Array.from({ length: 7 }, (_, i) => <span key={i} className="rounded-full bg-[#f2f2f2]" style={{ width: medal, height: medal, margin: 4 }}></span>)}</div>
                       </div>
-                    </>
-                  )}
-                  <p className="mt-[22px] mb-2.5 text-[11px] font-extrabold text-[#8a8a8a]">분류</p>
-                  <div className="-mx-2.5">
-                    {[{ g: "all", label: "전체" }, ...shownGroups].map((g) => {
-                      const on = grp === g.g;
-                      const c = g.g === "all" ? { u: unlocked, t: total } : counts.get(g.g) || { u: 0, t: 0 };
-                      return (
-                        <button
-                          key={g.g}
-                          type="button"
-                          aria-pressed={on}
-                          onClick={() => pick(g.g)}
-                          className={`w-full h-[34px] px-2.5 flex items-center text-left text-[13px] font-extrabold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#131313] ${
-                            on ? "bg-[#f2f2f2] text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"
-                          }`}
-                        >
-                          <span className="min-w-0 truncate">{g.label}</span>
-                          <span className={`ml-auto pl-2 shrink-0 text-[12px] tabular-nums ${on ? "text-[#5a5a5a]" : "text-[#a3a3a3]"}`}>{c.u}/{c.t}</span>
-                        </button>
-                      );
-                    })}
+                    ))
+                  : rows.map((r) => (
+                      <div key={r.id} className="flex items-center" style={{ height: rowH }}>
+                        <div className="shrink-0 flex items-baseline gap-1.5 whitespace-nowrap" style={{ width: SHOW_LABEL }}>
+                          <span className="text-[13px] font-black text-[#131313]">{r.label}</span>
+                          <span className="text-[11px] font-extrabold text-[#a3a3a3] tabular-nums">{cntOf(r)}</span>
+                        </div>
+                        <div className="flex items-center" style={{ gap: SHOW_GAP }}>
+                          {r.items.map((it) => {
+                            const on = it.key === sel;
+                            return (
+                              <button
+                                key={it.key}
+                                type="button"
+                                aria-pressed={on}
+                                aria-label={it.title}
+                                onClick={() => pick(it.key)}
+                                className={`ach-slot rounded-lg flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#131313] ${on ? "bg-[#ececec]" : "hover:bg-[#f5f5f5]"}`}
+                                style={{ width: medal + 8, height: Math.min(medal + 8, rowH) }}
+                              >
+                                <AchArt it={it} size={medal} dot={isClaimable(it)} />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+              </div>
+              <aside className={`shrink-0 border-l border-[#ededed] px-[26px] ${compact ? "pt-5 pb-4" : "pt-8 pb-6"}`} style={{ width: SHOW_ASIDE }}>
+                {data ? <Detail it={cur} claimLocked={claimLocked} busy={busy} onClaim={onClaim} /> : (
+                  <div aria-hidden className="flex flex-col items-center">
+                    <span className="w-[76px] h-[76px] rounded-full bg-[#f2f2f2] animate-pulse"></span>
+                    <Skel className="mt-6 h-5 w-32" />
+                    <Skel className="mt-3 h-3.5 w-40" />
                   </div>
-                </>
-              )}
-            </aside>
+                )}
+              </aside>
+            </div>
 
-            {/* 목록 — 스크롤은 여기만 */}
-            <div ref={listRef} className="ach-scroll flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-[18px] sm:px-[22px] pt-0.5 md:pt-1.5" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
-              {!data ? (
-                <div aria-hidden>
-                  {Array.from({ length: 6 }, (_, i) => (
-                    <div key={i} className="flex items-center gap-[14px] h-[72px] border-t border-[#ededed] first:border-t-0">
-                      <Skel className="w-[52px] h-[52px] shrink-0" />
-                      <div className="min-w-0 flex-1">
-                        <Skel className="h-3.5 w-2/5" />
-                        <Skel className="mt-2 h-3 w-3/5" />
-                      </div>
-                    </div>
-                  ))}
+            {/* ═══ 폰 · 태블릿 — 첫 화면(분야 12칸 · 내 최고 메달) → 누르면 그 분야 단계 목록 ═══ */}
+            <div
+              className="lg:hidden"
+              style={{ height: bodyH, paddingBottom: "env(safe-area-inset-bottom)", boxSizing: "content-box" }}
+              onTouchStart={(e) => { const t = e.touches[0]; touch.current = { x: t.clientX, y: t.clientY }; }}
+              onTouchEnd={(e) => {
+                const st = touch.current; touch.current = null;
+                if (!st || !row) return;
+                const t = e.changedTouches[0], dx = t.clientX - st.x, dy = t.clientY - st.y;
+                if (dx > 56 && dx > Math.abs(dy) * 1.4) back();
+              }}
+            >
+              {!row ? (
+                <div key="home" className="ach-home h-full grid grid-cols-3 grid-rows-4 px-[12px] py-3">
+                  {!data
+                    ? Array.from({ length: 12 }, (_, i) => (
+                        <div key={i} aria-hidden className="flex flex-col items-center justify-center">
+                          <span className="rounded-full bg-[#f2f2f2] animate-pulse" style={{ width: tileMedal - 12, height: tileMedal - 12 }}></span>
+                          <Skel className="mt-3 h-3 w-12" />
+                        </div>
+                      ))
+                    : rows.map((r) => {
+                        const b = bestOf(r);
+                        const has = r.items.some((i) => i.unlocked);
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => enter(r.id)}
+                            aria-label={`${r.label} ${cntOf(r)}`}
+                            className={`rounded-2xl flex flex-col items-center justify-center active:bg-[#f5f5f5] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#131313]`}
+                          >
+                            <AchArt it={b} size={tileMedal} dot={r.items.some(isClaimable)} />
+                            <span className={`mt-2 text-[13px] font-black leading-[17px] whitespace-nowrap ${has ? "text-[#131313]" : "text-[#a3a3a3]"}`}>{r.label}</span>
+                            <span className="mt-0.5 text-[11px] font-extrabold leading-[14px] text-[#a3a3a3] tabular-nums">{cntOf(r)}</span>
+                          </button>
+                        );
+                      })}
                 </div>
-              ) : rows.length ? (
-                <>
-                  {subOn && (
-                    <div className="h-11 flex items-center text-[12px] font-black text-[#5a5a5a]">
-                      <span className="tabular-nums whitespace-nowrap">받을 보상{subN > 0 ? ` ${subN}` : ""}</span>
-                      {allOn && (
-                        <button
-                          type="button"
-                          onClick={onClaimAll}
-                          disabled={!!busy}
-                          className="relative ml-auto h-7 px-3 rounded-full bg-[#e91e3f] enabled:hover:bg-[#d01634] text-white text-[11.5px] font-black whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f] focus-visible:ring-offset-2 disabled:opacity-60"
-                        >
-                          <span className={busy === "all" ? "invisible" : undefined}>모두 받기</span>
-                          {busy === "all" && <span className="absolute inset-0 flex items-center justify-center">…</span>}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  {rows.map((it) => <AchRow key={it.key} it={it} claimLocked={claimLocked} onClaim={onClaim} />)}
-                </>
               ) : (
-                <div className="h-full flex items-center justify-center pb-10">
-                  <p className="text-[13px] font-bold text-[#5a5a5a]">없습니다</p>
+                <div key={row.id} className="ach-page h-full flex flex-col">
+                  <div className="shrink-0 h-12 flex items-center gap-1 px-[8px]">
+                    <button type="button" aria-label="뒤로" onClick={back} className={`w-10 h-10 rounded-full flex items-center justify-center text-[#131313] active:bg-[#f2f2f2] ${RING}`}>
+                      <svg aria-hidden viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M15 5l-7 7 7 7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                    </button>
+                    <span className="text-[15px] font-black text-[#131313] whitespace-nowrap">{row.label}</span>
+                    <span className="text-[12px] font-extrabold text-[#a3a3a3] tabular-nums">{cntOf(row)}</span>
+                  </div>
+                  <div className="px-[18px]">
+                    {row.items.map((it) => <PhoneRow key={it.key} it={it} claimLocked={claimLocked} busy={busy} onClaim={onClaim} rowH={pRowH} medal={pMedal} />)}
+                  </div>
                 </div>
               )}
             </div>
-          </div>
+          </>
         )}
       </div>
     </div>
@@ -719,7 +687,7 @@ export function AchievementNotice({ notice, onOpen }) {
       className={`pointer-events-auto w-[300px] max-w-[calc(100vw-32px)] flex items-center gap-3 p-3 pr-4 rounded-2xl bg-white border border-[#ededed] text-left text-[#131313] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] hover:border-[#a3a3a3] transition-colors ${RING}`}
       style={{ animation: "achNoteIn .45s cubic-bezier(0.16,1,0.3,1)" }}
     >
-      <AchArt it={it} size={32} box={44} />
+      <AchArt it={it} size={48} />
       <span className="min-w-0 flex-1">
         <span className="block text-[10px] font-black tracking-[0.06em] text-[#e91e3f]">업적 달성</span>
         <span className="mt-1 flex items-baseline gap-1.5 min-w-0">
@@ -735,10 +703,13 @@ export function AchievementNotice({ notice, onOpen }) {
 const ACH_CSS = `
 @keyframes achIn { from { opacity: 0; transform: translateY(16px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @keyframes lvBgOut { to { background-color: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }
-.ach-scroll { scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: #d0d0d0 transparent; }
-.ach-side { scrollbar-width: none; }
-.ach-side::-webkit-scrollbar { display: none; }
-@media (prefers-reduced-motion: reduce) { .ach-pop { animation: none !important; } }
+@keyframes achFade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes achSlide { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes achBack { from { opacity: 0; transform: translateX(-20px); } to { opacity: 1; transform: none; } }
+.ach-detail { animation: achFade .22s cubic-bezier(0.16,1,0.3,1); }
+.ach-page { animation: achSlide .26s cubic-bezier(0.16,1,0.3,1); }
+.ach-home { animation: achBack .24s cubic-bezier(0.16,1,0.3,1); }
+@media (prefers-reduced-motion: reduce) { .ach-pop, .ach-detail, .ach-page, .ach-home { animation: none !important; } }
 `;
 const NOTE_CSS = `
 @keyframes achNoteIn { 0% { opacity: 0; transform: translateY(-14px) scale(0.96); } 60% { opacity: 1; } 100% { opacity: 1; transform: translateY(0) scale(1); } }

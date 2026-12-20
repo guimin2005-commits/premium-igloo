@@ -521,7 +521,7 @@ export const MESSAGE_DEFS = {
   afkCheck: {
     group: "channel",
     label: "AFK 방지 시스템",
-    desc: "음성 채널에 혼자 오래 있으면 그 음성 채널 채팅에 접속 확인 버튼과 함께 보냅니다.",
+    desc: "음성 채널에 혼자 있거나 여럿 속에서 마이크를 끄고 오래 있으면 그 음성 채널 채팅에 접속 확인 버튼과 함께 보냅니다.",
     vars: [
       { name: "minutes", label: "응답 시간(분)", sample: 5 },
       { name: "channel", label: "음성 채널", sample: "🎧┆VOICE #2" },

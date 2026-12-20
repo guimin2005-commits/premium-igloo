@@ -25,10 +25,11 @@ const DEFAULTS = {
   muteMode: "reduce",
   // 잠수 확인(features/afkCheck.js) — 사이트 models/BotSetting.js 와 같은 기본값
   afkCheckOn: true,
-  afkCheckFirstMin: 60,
+  afkCheckFirstMin: 15, // 2026-12-07 혼자(마이크 켬 · 끔)
+  afkCheckMutedMin: 30, // 2026-12-07 2인 이상 · 마이크만 끔
   afkCheckSanctionMin: 30,
   afkCheckMinMin: 20,
-  afkCheckMaxMin: 60,
+  afkCheckMaxMin: 30,
   afkCheckReplyMin: 5,
   // 음성 방(features/voiceRooms.js — 사이트 models/BotSetting.js 와 같은 기본값)
   voiceRoomOn: false,

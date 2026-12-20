@@ -84,7 +84,8 @@ export default function AdminAchievementsPage() {
   const [overA, setOverA] = useState<string | null>(null);
   const [form, setForm] = useState<Form | null>(null);
   const [saving, setSaving] = useState(false);
-  const [confirmDel, setConfirmDel] = useState(false);
+  // 📌 2026-12-20 운영자 "삭제버튼도 좀 만들어주고" — 「삭제」(코드 표 업적도) · 「기본값으로」(고친 코드 표 업적) 두 가지
+  const [confirmDel, setConfirmDel] = useState<"" | "reset" | "remove">("");
   const [confirmPublish, setConfirmPublish] = useState(false);
   // 저장 안 한 입력 보호 — 연 순간의 값과 비교해, 다른 줄 · 업적 추가 · 닫기를 누르면 한 번 묻는다(상점 관리 leaveAsk 와 같다)
   const [formBase, setFormBase] = useState("");
@@ -276,11 +277,12 @@ export default function AdminAchievementsPage() {
     if (!form || saving) return;
     setSaving(true);
     try {
-      const r = await fetch(`${API}?key=${encodeURIComponent(form.key)}`, { method: "DELETE" });
+      const remove = confirmDel === "remove";
+      const r = await fetch(`${API}?key=${encodeURIComponent(form.key)}${remove && form.builtin ? "&mode=remove" : ""}`, { method: "DELETE" });
       const j = await r.json().catch(() => null);
       if (j?.ok) {
         setView(j);
-        const reset = form.builtin;
+        const reset = !remove;
         setForm(null);
         notify(reset ? "기본값으로 되돌렸습니다." : "업적을 삭제했습니다.");
       } else {
@@ -289,7 +291,7 @@ export default function AdminAchievementsPage() {
     } catch {
       notify("서버 통신 오류가 발생했습니다.", true);
     }
-    setConfirmDel(false);
+    setConfirmDel("");
     setSaving(false);
   };
 
@@ -315,7 +317,8 @@ export default function AdminAchievementsPage() {
   if (gate) return gate;
 
   const curStat = form ? statOf(form.stat) : undefined;
-  const canDelete = !!form?.key && (!form.builtin || form.edited);
+  const canRemove = !!form?.key;
+  const canReset = !!form?.key && !!form.builtin && !!form.edited;
 
   return (
     <AdminPage
@@ -409,9 +412,14 @@ export default function AdminAchievementsPage() {
         footer={
           form && (
             <>
-              {canDelete && (
-                <Btn variant="ghost" className="!text-[#d01634]" onClick={() => setConfirmDel(true)} disabled={saving}>
-                  {form.builtin ? "기본값으로" : "삭제"}
+              {canRemove && (
+                <Btn variant="ghost" className="!text-[#d01634]" onClick={() => setConfirmDel("remove")} disabled={saving}>
+                  삭제
+                </Btn>
+              )}
+              {canReset && (
+                <Btn variant="ghost" onClick={() => setConfirmDel("reset")} disabled={saving}>
+                  기본값으로
                 </Btn>
               )}
               <div className="ml-auto flex items-center gap-2">
@@ -516,13 +524,13 @@ export default function AdminAchievementsPage() {
       </DetailPane>
 
       <ConfirmDialog
-        open={confirmDel}
-        title={form?.builtin ? "기본값으로 되돌릴까요?" : "이 업적을 삭제할까요?"}
-        confirmLabel={form?.builtin ? "되돌리기" : "삭제"}
+        open={!!confirmDel}
+        title={confirmDel === "reset" ? "기본값으로 되돌릴까요?" : "이 업적을 삭제할까요?"}
+        confirmLabel={confirmDel === "reset" ? "되돌리기" : "삭제"}
         danger
         busy={saving}
         onConfirm={removeOrReset}
-        onCancel={() => setConfirmDel(false)}
+        onCancel={() => setConfirmDel("")}
       />
       <ConfirmDialog
         open={!!leaveAsk}

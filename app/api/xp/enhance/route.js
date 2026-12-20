@@ -12,30 +12,34 @@ import { denyIfMaintenance } from "@/lib/apiAuth";
 import { logWallet } from "@/lib/wallet";
 import { getPerks } from "@/lib/itemPerks";
 import { discountedCost } from "@/lib/itemEffects";
+import { enhanceCouponOf, useEnhanceCoupon, returnEnhanceCoupon, withCoupon } from "@/lib/enhanceCoupon";
 import BotSetting from "@/models/BotSetting";
 import UserXp from "@/models/UserXp";
 
 const USER_FIELDS = { xp: 1, point: 1, level: 1, chatEnhance: 1, voiceEnhance: 1 };
 
 // 📌 강화 비용 할인(아이템 효과 enhanceDiscount — 상한 적용 %)도 함께 읽는다. 비용 = 정책 비용 × (1 − %/100) 올림 (lib/itemEffects discountedCost)
+// 📌 2026-12-20 강화 쿠폰(enhanceCoupon — 소모형)은 다음 1번에만 — 상시 할인과 합해 50% 까지(lib/enhanceCoupon)
 const loadState = async (userId) => {
-  const [setting, doc, perks] = await Promise.all([
+  const [setting, doc, perks, coupon] = await Promise.all([
     BotSetting.findOne({ key: "main" }).lean(),
     UserXp.findOne({ userId }, USER_FIELDS).lean(),
     getPerks(userId),
+    enhanceCouponOf(userId).catch(() => ({ pct: 0, thing: "", count: 0 })),
   ]);
-  return { setting, doc, discount: perks.enhanceDiscount || 0 };
+  return { setting, doc, discount: perks.enhanceDiscount || 0, coupon };
 };
 const balanceOf = (doc) => ({ xp: doc?.xp ?? 0, point: doc?.point ?? 0 });
 const levelOf = (doc, field) => Math.max(0, Math.floor(Number(doc?.[field]) || 0));
-// 화면용 강화 상태 — 다음 비용은 할인 반영 값(실제로 빼는 값). 정가는 baseCost, 할인 % 는 discount
-const viewOf = (setting, doc, discount) => {
+// 화면용 강화 상태 — 다음 비용은 할인 반영 값(실제로 빼는 값 — 쿠폰 포함). 정가는 baseCost, 상시 할인 % 는 discount, 쿠폰 % · 개수는 coupon
+const viewOf = (setting, doc, discount, coupon = null) => {
   const v = buildEnhanceView(setting, doc);
+  const next = withCoupon(discount, coupon?.pct);
   for (const k of ["chat", "voice"]) {
     v[k].baseCost = v[k].nextCost;
-    if (v[k].nextCost != null) v[k].nextCost = discountedCost(v[k].nextCost, discount);
+    if (v[k].nextCost != null) v[k].nextCost = discountedCost(v[k].nextCost, next);
   }
-  return { ...v, discount };
+  return { ...v, discount, coupon: { pct: coupon?.pct || 0, count: coupon?.count || 0 } };
 };
 
 // ── [조회] 내 강화 단계 · 다음 효과 · 다음 비용 · 잔액 ──
@@ -46,10 +50,10 @@ export async function GET() {
       return NextResponse.json({ success: false, message: "로그인이 필요합니다." }, { status: 401 });
     }
     await connectToDatabase();
-    const { setting, doc, discount } = await loadState(session.user.id);
+    const { setting, doc, discount, coupon } = await loadState(session.user.id);
     return NextResponse.json({
       success: true,
-      data: { ...viewOf(setting, doc, discount), balance: balanceOf(doc) },
+      data: { ...viewOf(setting, doc, discount, coupon), balance: balanceOf(doc) },
     });
   } catch (e) {
     console.error("강화 조회 오류:", e);
@@ -81,7 +85,7 @@ export async function POST(request) {
     const closed = await denyIfLevelClosed(session);
     if (closed) return closed;
     const userId = session.user.id;
-    const { setting, doc, discount } = await loadState(userId);
+    const { setting, doc, discount, coupon } = await loadState(userId);
     const p = enhancePolicy(setting);
 
     const levelField = `${kind}Enhance`;
@@ -89,7 +93,7 @@ export async function POST(request) {
     const max = kind === "chat" ? p.chatEnhanceMax : p.voiceEnhanceMax;
     if (cur >= max) {
       return NextResponse.json(
-        { success: false, message: "최대 단계입니다", view: viewOf(setting, doc, discount), balance: balanceOf(doc) },
+        { success: false, message: "최대 단계입니다", view: viewOf(setting, doc, discount, coupon), balance: balanceOf(doc) },
         { status: 400 }
       );
     }
@@ -98,12 +102,24 @@ export async function POST(request) {
       ? enhanceCost(p.chatEnhanceBaseCost, p.chatEnhanceCostGrowthPct, cur + 1)
       : enhanceCost(p.voiceEnhanceBaseCost, p.voiceEnhanceCostGrowthPct, cur + 1);
     // 📌 강화 비용 할인 — 화면(xp/me enhanceNextCost · GET view.nextCost)과 같은 식
-    const cost = discountedCost(baseCost, discount);
+    const cost = discountedCost(baseCost, withCoupon(discount, coupon.pct));
     if (body?.expectedCost != null && Number(body.expectedCost) !== cost) {
       return NextResponse.json(
-        { success: false, code: "PRICE_CHANGED", message: "비용이 바뀌었습니다. 다시 확인해 주세요.", view: viewOf(setting, doc, discount), balance: balanceOf(doc) },
+        { success: false, code: "PRICE_CHANGED", message: "비용이 바뀌었습니다. 다시 확인해 주세요.", view: viewOf(setting, doc, discount, coupon), balance: balanceOf(doc) },
         { status: 409 }
       );
+    }
+    // 📌 강화 쿠폰 — 차감 전에 1개를 쓴다(조건부). 그 사이 없어졌으면 비용이 바뀐 것으로 돌려보낸다 · 아래 차감이 안 되면 되돌린다
+    let usedCoupon = null;
+    if (coupon.pct > 0) {
+      usedCoupon = await useEnhanceCoupon(userId, coupon.thing);
+      if (!usedCoupon) {
+        const again = await loadState(userId);
+        return NextResponse.json(
+          { success: false, code: "PRICE_CHANGED", message: "비용이 바뀌었습니다. 다시 확인해 주세요.", view: viewOf(again.setting, again.doc, again.discount, again.coupon), balance: balanceOf(again.doc) },
+          { status: 409 }
+        );
+      }
     }
     // 📌 관리자도 일반 유저와 똑같이 차감한다 — 테스트로 올린 단계는 관리자 초기화로 되돌린다
     //    비용은 XP 로만 정한다. 빙옥으로 내면 환율(1 빙옥 = 10,000 XP · 올림 — lib/pointRate.js)을 적용한 값을 뺀다
@@ -113,6 +129,7 @@ export async function POST(request) {
 
     // 문서가 없는 유저(디스코드에서 XP 를 한 번도 못 받음)는 잔액 0 — 비용이 있으면 바로 거절
     if (!doc && charged > 0) {
+      await returnEnhanceCoupon(usedCoupon);
       return NextResponse.json({ success: false, message: shortMsg }, { status: 400 });
     }
 
@@ -135,12 +152,16 @@ export async function POST(request) {
         { new: true, projection: USER_FIELDS, ...(doc ? {} : { upsert: true, setDefaultsOnInsert: true }) }
       ).lean();
     } catch (e) {
-      if (e?.code !== 11000) throw e; // upsert 경합 — 아래에서 다시 읽어 판정한다
+      if (e?.code !== 11000) {
+        await returnEnhanceCoupon(usedCoupon);
+        throw e;
+      }
     }
 
     if (!updated) {
+      await returnEnhanceCoupon(usedCoupon);
       const now = await UserXp.findOne({ userId }, USER_FIELDS).lean();
-      const view = viewOf(setting, now, discount);
+      const view = viewOf(setting, now, discount, await enhanceCouponOf(userId).catch(() => null));
       if (levelOf(now, levelField) !== cur) {
         return NextResponse.json(
           { success: false, message: "단계가 바뀌었습니다. 다시 확인해 주세요.", view, balance: balanceOf(now) },
@@ -159,7 +180,7 @@ export async function POST(request) {
         amount: -charged,
         kind: "enhance",
         label: `강화 · ${ENHANCE_LABEL[kind]} ${cur + 1}단계`,
-        meta: { kind, level: cur + 1, ...(discount > 0 ? { baseCost, discountPct: discount } : {}) },
+        meta: { kind, level: cur + 1, ...(discount > 0 || usedCoupon ? { baseCost, discountPct: withCoupon(discount, usedCoupon ? coupon.pct : 0) } : {}), ...(usedCoupon ? { couponPct: coupon.pct } : {}) },
       });
     }
 
@@ -170,9 +191,10 @@ export async function POST(request) {
       updated.level = newLevel;
     }
 
-    const view = viewOf(setting, updated, discount);
+    const view = viewOf(setting, updated, discount, usedCoupon ? await enhanceCouponOf(userId).catch(() => null) : coupon);
     return NextResponse.json({
       success: true,
+      couponPct: usedCoupon ? coupon.pct : 0,
       message: `${ENHANCE_LABEL[kind]} 강화 ${view[kind].level}단계`,
       kind,
       payMethod,

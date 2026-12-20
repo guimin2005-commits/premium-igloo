@@ -113,10 +113,11 @@ export async function POST(request) {
         attendVoiceMin: num(b.attendVoiceMin, 60, { min: 1, max: 1440 }),
         // 잠수 확인 — 무작위 범위는 최대가 최소보다 작으면 최소로 맞춘다
         afkCheckOn: b.afkCheckOn !== false,
-        afkCheckFirstMin: num(b.afkCheckFirstMin, 60, { min: 1, max: 1440 }),
+        afkCheckFirstMin: num(b.afkCheckFirstMin, 15, { min: 1, max: 1440 }),
+        afkCheckMutedMin: num(b.afkCheckMutedMin, 30, { min: 1, max: 1440 }),
         afkCheckSanctionMin: num(b.afkCheckSanctionMin, 30, { min: 1, max: 1440 }),
         afkCheckMinMin: num(b.afkCheckMinMin, 20, { min: 1, max: 1440 }),
-        afkCheckMaxMin: Math.max(num(b.afkCheckMinMin, 20, { min: 1, max: 1440 }), num(b.afkCheckMaxMin, 60, { min: 1, max: 1440 })),
+        afkCheckMaxMin: Math.max(num(b.afkCheckMinMin, 20, { min: 1, max: 1440 }), num(b.afkCheckMaxMin, 30, { min: 1, max: 1440 })),
         afkCheckReplyMin: num(b.afkCheckReplyMin, 5, { min: 1, max: 60 }),
         // 📌 핫타임(lib/hotTime.js) — 본문에 없으면(이 칸을 모르는 옛 화면) 저장값 유지
         hotTimeOn: bool(b.hotTimeOn, cur?.hotTimeOn, false),

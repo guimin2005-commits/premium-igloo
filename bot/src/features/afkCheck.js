@@ -1,9 +1,19 @@
 // ── AFK 방지 시스템 (음성 채널에 혼자인 사람의 접속 확인 — 운영자가 붙인 이름) ──────────────────
+//    📌 2026-12-07 운영자 「잠수의 기준」 표로 대상 · 첫 확인을 바꿨다(아래 10/4 「혼자만 · 마이크 끈 사람 뺌」을 대신한다):
+//       마이크 + 헤드셋 끔(인원 무관) → 확인 안 함 — 이미 잠수로 본다(헤드셋 끔은 XP · 음성 시간이 막힘, voiceTime.js)
+//       마이크만 끔 · 혼자 → 15분(afkCheckFirstMin) · 마이크 켬 · 혼자 → 15분(같은 칸)
+//       마이크만 끔 · 2인 이상 → 30분(afkCheckMutedMin, 듣기만 하는 사람 배려) · 마이크 켬 · 2인 이상 → 확인 안 함
+//         (표는 40분 + 「발화 감지 시 초기화」였지만 봇은 들어가 있는 음성 채널 하나의 말소리만 알 수 있어 운영자가 「확인 안 함」으로 정함)
+//       다음 확인 20~30분(afkCheckMinMin~afkCheckMaxMin) · 응답 5분은 모든 경우 같다.
+//       서버 음소거(관리자가 끈 마이크)는 마이크 끔, 서버 헤드셋 끔은 헤드셋 끔으로 본다.
+//       대상인 채로 경우만 바뀌면(혼자 ↔ 2인 이상 마이크 끔) 이어서 세고, 첫 확인 전이면 첫 확인 시각만 그 경우 값으로 다시 잡는다
+//       (혼자 · 마이크 끔으로 10분 있다 누가 들어오면 30분까지 20분 남음). 대상이 아니게 되면 멈추고, 다시 대상이 되면 처음부터 센다.
+//       제재 중 첫 확인은 그 경우 값과 30분 중 짧은 쪽에서 이동마다 −5분 · 10분 바닥(afkFirstMin)
 //    📌 2026-10-04 운영자: "음성 채널에서 혼자 있는 인원 대상으로만 장시간 접속하면 확인 버튼 누르게 하자" · "최소 시간 1시간" ·
 //       "그 후는 랜덤하게" · "안 누르면 잠수 채널로 이동" · 버튼은 그 음성 채널 채팅(본인만 누를 수 있음).
-//    · 대상: 같은 음성 채널에 봇 말고 아무도 없는 사람. 잠수 채널 · XP 제외 채널은 원래 XP · 음성 시간이 없어 보지 않는다.
+//    · 대상: (12/7 바뀜 — 위 표) 같은 음성 채널에 봇 말고 아무도 없는 사람. 잠수 채널 · XP 제외 채널은 원래 XP · 음성 시간이 없어 보지 않는다.
 //      서포터즈(역할 보유자)는 자동으로 뺀다 — 운영자 "서포터즈들은 자동으로 제외". 역할 ID 는 사이트와 같은 순서(환경변수 → 관리 설정)
-//      마이크 · 헤드셋을 끈 사람도 뺀다 — 운영자 "어차피 잠수인 거니까 냅두고 · 90% XP 감소라서 의미 없음"(음소거 감소가 이미 걸린다).
+//      (12/7 바뀜 — 헤드셋을 끈 사람만 뺀다) 마이크 · 헤드셋을 끈 사람도 뺀다 — 운영자 "어차피 잠수인 거니까 냅두고 · 90% XP 감소라서 의미 없음"(음소거 감소가 이미 걸린다).
 //      관리자도 뺀다 — 운영자 "관리자들도 제외". 디스코드 관리자 · 서버 관리 권한이 있거나 사이트 관리자 계정(lib/admins.js ADMIN_USERS 와 같게)
 //    · 혼자가 된 뒤 afkCheckFirstMin 분(기본 60)이 되면 그 음성 채널 채팅에 본인 멘션 + [확인] 버튼을 띄운다.
 //      제재받은 사람은 afkCheckSanctionMin 분(기본 30) — 운영자 "제재 먹은 인원의 경우는 최소 시간을 30분으로".
@@ -34,7 +44,8 @@ const isStaff = (member) =>
   !!member?.permissions?.has?.(PermissionFlagsBits.ManageGuild);
 const PREFIX = "afkcheck:";
 
-// userId → { since: 혼자가 된 시각, dueAt: 다음 확인 시각, firstMs: 첫 확인까지 잡은 시간, prompt: { nonce, channelId, messageId, expiresAt } | null }
+// userId → { kind: "alone" | "muted", since: 대상이 된 시각, dueAt: 다음 확인 시각, firstMs: 첫 확인까지 잡은 시간, confirmed: 한 번이라도 눌렀나,
+//            prompt: { nonce, channelId, messageId, expiresAt } | null }
 const state = new Map();
 // 제재받은 사람 — userId → 제재 중 잠수 채널 이동 횟수. 5분마다 다시 읽는다. 읽기 전 · 실패 때는 예전 목록을 그대로 쓴다
 let sanctioned = new Map();
@@ -58,6 +69,15 @@ export function afkSanctionWaitMin(baseMin, moves) {
   const floor = Math.min(base, SANCTION_FLOOR_MIN);
   return Math.max(floor, base - Math.max(0, Number(moves) || 0) * SANCTION_STEP_MIN);
 }
+// 📌 2026-12-07 운영자 「잠수의 기준」 표 — 첫 확인(분)은 경우마다: "alone" 혼자(마이크 켬 · 마이크만 끔) afkCheckFirstMin(15) ·
+//    "muted" 다른 사람과 같이 있는데 마이크만 끔 afkCheckMutedMin(30). 제재 중(sanctionMoves 가 숫자)이면 그 값과 afkCheckSanctionMin(30) 중
+//    짧은 쪽에서 제재 중 이동 횟수 × 5분을 빼고 10분 바닥(afkSanctionWaitMin) — 제재받은 사람이 일반보다 늦게 확인받지 않게
+export function afkFirstMin(s, kind, sanctionMoves) {
+  const pos = (v, d) => Math.max(1, Number(v) || d);
+  const base = kind === "muted" ? pos(s?.afkCheckMutedMin, 30) : pos(s?.afkCheckFirstMin, 15);
+  if (sanctionMoves == null) return base;
+  return afkSanctionWaitMin(Math.min(base, pos(s?.afkCheckSanctionMin, 30)), sanctionMoves);
+}
 let guildRef = null;
 let started = false;
 let running = false;
@@ -71,16 +91,18 @@ const randomGap = (s) => {
   return lo + Math.random() * (hi - lo);
 };
 
-// 확인 대상인 음성 상태 — 봇 · 관리자 · 서포터즈가 아니고, 잠수 · 제외 채널이 아닌 음성 채널에 혼자
-function aloneHere(vs, supporterRoleId) {
+// 확인 대상인 경우 — 봇 · 관리자 · 서포터즈가 아니고, 잠수 · 제외 채널이 아닌 음성 채널에서
+//   "alone" 혼자(마이크 켬 · 마이크만 끔) | "muted" 2인 이상인데 마이크만 끔 | null 대상 아님(헤드셋 끔 · 2인 이상에 마이크 켬)
+function kindOf(vs, supporterRoleId) {
   const ch = vs?.channel;
-  if (!ch || !vs.member || vs.member.user?.bot) return false;
-  if (vs.selfMute || vs.selfDeaf || vs.serverMute || vs.serverDeaf) return false; // 마이크 · 헤드셋 끔 — 음소거 감소로 이미 거의 안 쌓인다
-  if (isStaff(vs.member)) return false;
-  if (supporterRoleId && vs.member.roles?.cache?.has(supporterRoleId)) return false;
-  if (ch.id === vs.guild?.afkChannelId) return false;
-  if (getChannelPolicy(ch).excluded) return false;
-  return humans(ch) === 1;
+  if (!ch || !vs.member || vs.member.user?.bot) return null;
+  if (vs.selfDeaf || vs.serverDeaf) return null; // 헤드셋 끔(디스코드는 마이크도 같이 끈다) — 이미 잠수로 본다, XP · 음성 시간이 막힘
+  if (isStaff(vs.member)) return null;
+  if (supporterRoleId && vs.member.roles?.cache?.has(supporterRoleId)) return null;
+  if (ch.id === vs.guild?.afkChannelId) return null;
+  if (getChannelPolicy(ch).excluded) return null;
+  if (humans(ch) === 1) return "alone";
+  return vs.selfMute || vs.serverMute ? "muted" : null;
 }
 
 async function deletePrompt(p) {
@@ -145,7 +167,7 @@ async function moveToAfk(userId, st) {
     await AfkLog.create({
       userId, displayName: name, channelId: from.id, channelName: from.name,
       sanctioned: wasSanctioned, waitMin: Math.round((st?.firstMs || 0) / 60_000), moves, sanctionMoves: sMoves,
-      nextWaitMin: wasSanctioned ? afkSanctionWaitMin(s.afkCheckSanctionMin, sMoves) : Math.max(1, Number(s.afkCheckFirstMin) || 60),
+      nextWaitMin: afkFirstMin(s, "alone", wasSanctioned ? sMoves : null), // 다음 첫 확인(혼자 기준)
     });
   } catch (e) {
     console.error(`잠수 채널 이동 기록 실패 (${userId}):`, e?.message || e);
@@ -183,12 +205,21 @@ async function runTick() {
   }
   const seen = new Set();
   for (const [userId, vs] of guild.voiceStates.cache) {
-    if (!aloneHere(vs, supporterRoleId)) continue;
+    const kind = kindOf(vs, supporterRoleId);
+    if (!kind) continue;
     seen.add(userId);
+    const moves = sanctioned.has(userId) ? sanctioned.get(userId) : null;
     let st = state.get(userId);
     if (!st) {
-      const first = sanctioned.has(userId) ? afkSanctionWaitMin(s.afkCheckSanctionMin, sanctioned.get(userId)) * 60_000 : minutes(s.afkCheckFirstMin, 60);
-      state.set(userId, (st = { since: now, dueAt: now + first, firstMs: first, prompt: null }));
+      const first = afkFirstMin(s, kind, moves) * 60_000;
+      state.set(userId, (st = { kind, since: now, dueAt: now + first, firstMs: first, confirmed: false, prompt: null }));
+    } else if (st.kind !== kind) {
+      // 대상인 채로 경우만 바뀜(혼자 ↔ 2인 이상 마이크 끔) — 이어서 세고, 첫 확인 전이면 첫 확인 시각만 그 경우 값으로
+      st.kind = kind;
+      if (!st.confirmed && !st.prompt) {
+        st.firstMs = afkFirstMin(s, kind, moves) * 60_000;
+        st.dueAt = st.since + st.firstMs;
+      }
     }
     if (st.prompt) {
       if (now >= st.prompt.expiresAt) {
@@ -206,7 +237,7 @@ async function runTick() {
       else st.dueAt = now + randomGap(s);
     }
   }
-  // 혼자가 아니게 됐거나 음성에서 나간 사람 — 멈추고 떠 있는 버튼은 지운다
+  // 대상이 아니게 됐거나(누가 들어왔는데 마이크 켬 · 헤드셋 끔 등) 음성에서 나간 사람 — 멈추고 떠 있는 버튼은 지운다
   for (const [userId, st] of [...state]) {
     if (seen.has(userId)) continue;
     state.delete(userId);
@@ -225,6 +256,7 @@ async function onButton(interaction) {
   const live = st?.prompt && st.prompt.nonce === nonce && Date.now() < st.prompt.expiresAt;
   if (live) {
     st.prompt = null;
+    st.confirmed = true;
     st.dueAt = Date.now() + randomGap(getSettings());
   }
   await interaction.reply({ content: live ? "확인됐습니다." : "이미 지난 확인입니다.", flags: MessageFlags.Ephemeral }).catch(() => {});
@@ -240,12 +272,12 @@ export function startAfkCheck(client) {
     if (i.guildId && i.guildId !== config.guildId) return;
     onButton(i).catch((e) => console.error("잠수 확인 버튼 오류:", e?.message || e));
   });
-  // 누가 들어오거나 나가면 바로 다시 본다 — 혼자가 아니게 된 사람의 버튼을 빨리 지우게
+  // 누가 들어오거나 나가거나 마이크 · 헤드셋을 켜고 끄면 바로 다시 본다 — 대상이 아니게 된 사람의 버튼을 빨리 지우게
   client.on(Events.VoiceStateUpdate, (o, n) => {
     if ((n.guild || o.guild)?.id !== config.guildId) return;
     if (!guildRef) guildRef = n.guild || o.guild;
-    if (o.channelId !== n.channelId) tick().catch(() => {});
+    if (o.channelId !== n.channelId || o.selfMute !== n.selfMute || o.selfDeaf !== n.selfDeaf || o.serverMute !== n.serverMute || o.serverDeaf !== n.serverDeaf) tick().catch(() => {});
   });
   setInterval(() => tick().catch((e) => console.error("잠수 확인 오류:", e?.message || e)), TICK_MS);
-  console.log("✅ AFK 방지 시스템 시작 — 음성 채널에 혼자 · 마이크 · 헤드셋 켠 사람만");
+  console.log("✅ AFK 방지 시스템 시작 — 혼자(마이크 켬 · 끔) · 2인 이상 마이크 끔, 헤드셋 끈 사람 제외");
 }

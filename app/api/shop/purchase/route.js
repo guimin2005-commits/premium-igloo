@@ -27,6 +27,7 @@ import { isBundle, bundleUnits, splitAmount } from "@/lib/bundle";
 import { bundleStateFor } from "@/lib/bundleServer";
 import { isDraftMode, draftBlockedProducts } from "@/lib/catalogDraft";
 import { saleEnded, SALE_ENDED_MSG } from "@/lib/saleWindow";
+import { buyCoinsArctic, isCoinProductId } from "@/lib/eventCoin";
 import { withPurchaseCategories } from "@/lib/itemCategoryServer";
 
 // 캐시백 % · 설정 · XP 획득 중단 — 이번 결제 전에 가진 것으로 정한다(아래 POST 와 같은 규칙). 읽지 못하면 캐시백 없이
@@ -246,6 +247,12 @@ export async function POST(request) {
     const { itemId, contact, days: rawDays } = body;
     if (!itemId) {
       return NextResponse.json({ success: false, message: "상품이 지정되지 않았습니다." }, { status: 400 });
+    }
+    // 📌 2026-12-20 이벤트 코인(lib/eventCoin buyCoinsArctic) — ShopItem 없는 가상 상품. 다른 상품 · 쿠폰과 섞지 않고 따로 결제, 구매 기록(Purchase) 없이 코인 지갑에 넣는다
+    if (isCoinProductId(itemId)) {
+      const r = await buyCoinsArctic({ userId, userName: session.user.name || "", productId: itemId, qty: body?.qty ?? 1, pointUse: body?.payMethod === "point" ? "max" : body?.pointUse, expectedPrice: body?.expectedPrice ?? null, orderId: String(body?.orderId || ""), isAdmin: (await getShopAccess()).isAdmin });
+      if (!r.ok) return NextResponse.json({ success: false, ...(r.code ? { code: r.code } : {}), message: r.error }, { status: r.status || 400 });
+      return NextResponse.json({ success: true, ...(r.duplicate ? { duplicate: true } : {}), message: r.duplicate ? "이미 처리된 결제입니다." : `${r.coinName} ${r.qty}개를 샀습니다.`, data: { orderId: String(body?.orderId || "") || "", coin: { qty: r.qty, bonus: r.bonus || 0, balance: r.balance ?? null }, remain: r.remain, remainXp: r.remain.xp, remainPoint: r.remain.point } });
     }
     // 📌 상품 초안(lib/catalogDraft.js) — 초안 모드(localhost)에서 그 상품 · 연결 아이템 · 세트 구성에 초안이 있으면 결제하지 않는다.
     //    결제는 실사이트 값으로 하므로(아래 읽기 · 재고 · 세트 판정 모두 실사이트) 초안 값이 구매 · 지갑 · 봇 지급으로 새지 않게. 실사이트 모드는 읽기 없이 지나간다

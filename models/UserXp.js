@@ -87,6 +87,9 @@ const UserXpSchema = new mongoose.Schema({
   // 📌 고른 레벨 막대(2026-10-31) — "" 한 번도 안 고름(입은 배경의 짝 막대 — 분리 전 모습 그대로) · "none" 기본 막대 · 막대 키 bar_*(lib/itemEffects.js pickCardBar).
   //    인벤토리에서 착용 · 해제 (app/api/xp/card-bar). 봇(bot/src/db.js)도 같은 칸 — 이미지 카드를 그릴 때 읽는다
   cardBarPick: { type: String, default: "" },
+  // 📌 고른 카드 단추 아이콘(2026-12-17 운영자 C안 — lib/cardIcons) — 단추마다 팩 키({ bag: "xmas1", … } · 없는 칸 = 기본 선 아이콘). 인벤토리 꾸미기 「아이콘」(app/api/xp/card-icon).
+  //    사이트만 읽는다(봇 카드엔 단추가 없다). default: undefined — 다른 쓰기가 빈 값을 만들지 않게
+  cardIconPick: { type: new mongoose.Schema({ bag: String, star: String, bolt: String, trophy: String }, { _id: false }), default: undefined },
   // 📌 고른 아바타 테두리 — 카드 스킨과 같은 규칙("" 안 고름 · "none" 끔 · 테두리 키 = 등급 키). 인벤토리에서 착용 · 해제 (app/api/xp/avatar-frame)
   //    봇(bot/src/db.js)도 같은 칸
   avatarFramePick: { type: String, default: "" },

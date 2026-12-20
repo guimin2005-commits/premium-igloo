@@ -7,6 +7,7 @@
 //    줄을 누르면 그 자리 상세 칸(폰은 아래 판) — 제재 해제(음성 XP 정지 · XP 획득 중단, 유저 조회와 같은 API) · 이동 횟수 지우기 · 이동 기록 · 유저 조회로 가기.
 //    「중단 기간 끝남 · 해제 안 함」(봇은 계속 제재 중으로 본다)도 여기서 [해제]로 지운다. 확인은 한 번.
 //    제재 중 첫 확인 = 기본(레벨 설정 afkCheckSanctionMin) − 제재 중 이동 횟수 × 5분, 10분이 바닥(lib/afkCheck.js · 봇 afkCheck.js 같은 식)
+//    📌 2026-12-07 첫 확인이 경우마다(혼자 15 · 2인 이상 마이크 끔 30) — 제재 중 시작 값은 그 경우 값과 30분 중 짧은 쪽(lib/afkCheck afkFirstMin)
 //    옛 주소 ?tab=logs(이동 기록 탭)는 잠수 이동 탭으로 연다 — 이동 기록은 상세 칸 안에 있다
 //    📌 2026-11-14 디스코드 제재(models/Sanction.js — 유저 조회에서 거는 경고 · 타임아웃 · 추방 · 차단, .claude/notes/admin-sanctions-contract.md 묶음 P)
 //      「제재 중」 = UserXp 제재 줄 + 살아 있는 타임아웃 · 차단(GET 의 mod)을 사람마다 한 줄로 합친다(UserXp 가 없는 사람도 — 차단 · 추방 때 봇이 지운다).
@@ -22,8 +23,8 @@ import {
 type StopStatus = "active" | "reserved" | "ended";
 type XpStop = { from: string | null; until: string | null; by: string; reason: string; status: StopStatus };
 type UserRow = { userId: string; displayName: string; username: string; afkMoves: number; afkSanctionMoves: number; afkMovedAt: string | null; sanctioned: boolean };
-type SanctionRow = UserRow & { voiceOff: { at: string | null; by: string } | null; xpStop: XpStop | null; nextWaitMin: number };
-type Rule = { on: boolean; baseMin: number; stepMin: number; floorMin: number };
+type SanctionRow = UserRow & { voiceOff: { at: string | null; by: string } | null; xpStop: XpStop | null; nextWaitMin: number; nextWaitMutedMin?: number };
+type Rule = { on: boolean; baseMin: number; stepMin: number; floorMin: number; aloneMin?: number; mutedMin?: number };
 // 📌 2026-11-14 디스코드 제재 기록 한 줄(Sanction — 서버의 SanctionRow). 목록 GET 은 살아 있는 타임아웃 · 차단만, ?userId= 는 그 사람 최근 50줄
 // 📌 2026-11-15 음성채널 제재 셋(관리 › 음성채널 · 유저 조회 제재): vcban 생성 금지(방장도 못 됨) · vcpanel 조작판 금지 · vcjoin 입장 금지
 type VcKind = "vcban" | "vcpanel" | "vcjoin";
@@ -489,7 +490,7 @@ export default function AdminSanctionsPage() {
           <SearchInput value={q} onChange={setQ} placeholder="이름 · 아이디" />
         </Toolbar>
       ) : (
-        <Toolbar right={rule ? <StatusChip tone={rule.on ? "neutral" : "warn"}>{rule.on ? `제재 중 첫 확인 ${rule.baseMin}분 · 이동마다 −${rule.stepMin}분 · 최소 ${rule.floorMin}분` : "잠수 확인 꺼짐"}</StatusChip> : null}>
+        <Toolbar right={rule ? <StatusChip tone={rule.on ? "neutral" : "warn"}>{rule.on ? `제재 중 첫 확인 혼자 ${rule.aloneMin ?? rule.baseMin}분, 마이크 끔 ${rule.mutedMin ?? rule.baseMin}분, 이동마다 −${rule.stepMin}분, 최소 ${rule.floorMin}분` : "잠수 확인 꺼짐"}</StatusChip> : null}>
           <SearchInput value={q} onChange={setQ} placeholder="이름 · 아이디" />
         </Toolbar>
       )}
@@ -598,7 +599,7 @@ export default function AdminSanctionsPage() {
                 )}
                 {base && <DefRow k="잠수 이동"><span className="tabular-nums">전체 {base.afkMoves}회 · 제재 중 {base.afkSanctionMoves}회</span></DefRow>}
                 {base && <DefRow k="마지막 이동"><span className="tabular-nums">{kst(base.afkMovedAt)}</span></DefRow>}
-                {su && (su.voiceOff || su.xpStop) && <DefRow k="다음 첫 확인"><span className="tabular-nums">{su.nextWaitMin}분</span></DefRow>}
+                {su && (su.voiceOff || su.xpStop) && <DefRow k="다음 첫 확인"><span className="tabular-nums">혼자 {su.nextWaitMin}분{su.nextWaitMutedMin != null ? `, 마이크 끔 ${su.nextWaitMutedMin}분` : ""}</span></DefRow>}
               </dl>
             )}
             {/* 이상 활동 — 그 탭에서 연 유저(지금 보기의 값) */}

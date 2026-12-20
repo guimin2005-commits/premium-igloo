@@ -20,6 +20,7 @@ import { rankTotalOf } from "@/lib/rankBoards";
 import { ownedItems } from "@/lib/ownedItems";
 import { OWN_PURCHASE_QUERY, OWN_PURCHASE_FIELDS, PERK_ITEM_FIELDS, withDraftBadgeLook } from "@/lib/itemPerks";
 import { petInfoOf, pickPet } from "@/lib/pets";
+import { pickCardIcons } from "@/lib/cardIcons";
 import { perksOfItems, discountedCost, pickCardSkin, pickCardScene, pickCardBar, pickAvatarFrame, pickBadges, PERK_KEYS, cashbackRuleOf, withSeasonFrame, withSeasonSkin, normalizeEffects } from "@/lib/itemEffects";
 import { buildEnhanceView } from "@/lib/enhance";
 import { normPick } from "@/lib/relic/meta";
@@ -140,9 +141,15 @@ export async function GET() {
 
     // 📌 다음 강화 비용(XP) — 강화 비용 할인(enhanceDiscount)을 반영한 값. 강화 API 가 실제로 빼는 값과 같다(빙옥은 이 값의 환산)
     const enh = buildEnhanceView(setting, doc);
+    // 📌 2026-12-20 강화 쿠폰(소모형 enhanceCoupon — lib/enhanceCoupon) — 다음 1번에만, 가진 것 중 가장 큰 % · 상시 할인과 합해 50% 까지
+    const couponPctOf = new Map(itemsAll.map((it) => [String(it._id), normalizeEffects(it.effects).filter((e) => e.on === "enhanceCoupon").reduce((m, e) => Math.max(m, Number(e.amount) || 0), 0)]).filter(([, v]) => v > 0));
+    const couponShopOf = new Map(shopItems.map((s) => [String(s._id), String(s.itemId || "")]));
+    const couponRows = couponPctOf.size ? myPurchases.filter((p) => !p.consumedAt && !p.roleId && couponPctOf.has(String(p.itemRef || "") || couponShopOf.get(String(p.itemId)) || "")) : [];
+    const enhanceCoupon = couponRows.reduce((m, p) => Math.max(m, couponPctOf.get(String(p.itemRef || "") || couponShopOf.get(String(p.itemId)) || "") || 0), 0);
+    const nextDisc = Math.min(50, (perks.enhanceDiscount || 0) + enhanceCoupon);
     const enhanceNextCost = {
-      chat: enh.chat.nextCost == null ? null : discountedCost(enh.chat.nextCost, perks.enhanceDiscount),
-      voice: enh.voice.nextCost == null ? null : discountedCost(enh.voice.nextCost, perks.enhanceDiscount),
+      chat: enh.chat.nextCost == null ? null : discountedCost(enh.chat.nextCost, nextDisc),
+      voice: enh.voice.nextCost == null ? null : discountedCost(enh.voice.nextCost, nextDisc),
     };
     const { allBadges, cardSkins } = perks;
     // 상시 효과 합만 — 배지 · 카드 스킨은 아래에서 유저가 고른 것으로 따로 준다
@@ -157,6 +164,8 @@ export async function GET() {
     // 📌 레벨 막대(2026-10-31) — 고른 막대 · 안 골랐으면 입은 배경의 짝 막대 · "none" 이면 기본(""). cardBarPick 은 고른 값 그대로(인벤토리 착용 표시)
     const cardBar = pickCardBar(perks.cardBars, doc?.cardBarPick || "");
     const cardBarPick = String(doc?.cardBarPick || "");
+    // 📌 카드 단추 아이콘(2026-12-17 — lib/cardIcons) — 고른 것 중 지금 가진 것만 { bag: "xmas1", … }. 빈 칸은 기본 선 아이콘
+    const cardIcons = pickCardIcons(perks.cardIcons, doc?.cardIconPick);
     // 📌 펫(2026-11-07) — 고른 것만, 더 이상 없으면 null(카드 위에서 내려온다). 자란 값은 lib/pets.js
     const pet = petInfoOf(doc, pickPet(perks.pets, doc?.petPick || ""));
     // 📌 2026-11-02 연속 출석 · 보호막 · 최고 레벨 · 오늘 음성 — 카드 「연속 출석」 칸 · 기록 화면(app/level/RecordView.js)
@@ -214,6 +223,9 @@ export async function GET() {
         perks: perkSums,
         // 강화 비용 할인 % 와 할인을 반영한 다음 단계 비용 { chat, voice } (최대 단계면 null) — 강화 창 비용 표시가 이 값을 쓴다
         enhanceDiscount: perks.enhanceDiscount,
+        // 강화 쿠폰 — 다음 1번에 쓰는 % · 가진 개수(enhanceNextCost 에 이미 들어 있다)
+        enhanceCoupon,
+        enhanceCoupons: couponRows.length,
         enhanceNextCost,
         // 단 프로필 배지(최대 3, 유저가 정한 순서) [{ itemId, name, icon, imageUrl, color, type }] · 카드 스킨 키("" 이면 기본)
         badges,
@@ -223,6 +235,8 @@ export async function GET() {
         // 지금 보이는 레벨 막대 키("" 이면 기본 막대) · 고른 값("" 안 고름 · "none" 기본 · 키)
         cardBar,
         cardBarPick,
+        // 고른 카드 단추 아이콘 { bag, star, bolt, trophy } — 칸마다 팩 키(없으면 기본 선 아이콘 · 유물을 입으면 유물이 그린다)
+        cardIcons,
         // 낀 펫 { key, art, stage, stageLabel, growth, next, pct } · 없으면 null
         pet,
         // 연속 출석(지금 이어진 일수 — 끊겼으면 0) · 최고 연속 · 남은 연속 보호막 · 최고 도달 레벨 · 오늘 음성 분(봇 voiceTodayMin, 날이 바뀌었으면 0)

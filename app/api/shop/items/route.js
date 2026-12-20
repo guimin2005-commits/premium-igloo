@@ -21,6 +21,7 @@ import { itemIndexOf, productRowsOf, normalizeProductOrder, syncProductOrder } f
 import { loadGroupMeta } from "@/lib/itemGroupsMeta";
 import { saleEnded } from "@/lib/saleWindow";
 import { cosmeticKeysOf } from "@/lib/cosmeticArt";
+import { coinProductFor } from "@/lib/eventCoin";
 
 // 📌 상품 정리 B안(2026-10-11) — 상품 순서는 상품마다(sortOrder = 상점 노출 순서), 묶음은 아이템 그룹을 따른다(세트는 첫 구성 아이템 그룹 — lib/productOrder.js).
 //    규칙: 같은 그룹 상품은 늘 붙어 있다(같은 상위의 그룹도 이어짐). 순서를 쓰는 길(끌기 · 「아이템 순서대로」 · 관리 목록 조회)은 모두 이 규칙으로 맞춘 뒤 바뀐 것만 쓴다
@@ -128,6 +129,9 @@ export async function GET(request) {
         : s));
     }
 
+    // 📌 2026-12-20 이벤트 코인(lib/eventCoin coinProductFor) — ShopItem 문서 없이 끼우는 가상 상품(공유 DB 라 본 사이트에 안 뜨게). 못 읽으면 빼고 그대로
+    const coin = await coinProductFor({ isAdmin }).catch((e) => { console.error("코인 상품 읽기 실패:", e?.message || e); return null; });
+    if (coin) data = [coin, ...data];
     return NextResponse.json({ success: true, data });
   } catch (e) {
     return NextResponse.json({ success: false, data: [] }, { status: 500 });

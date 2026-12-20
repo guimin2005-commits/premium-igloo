@@ -33,6 +33,8 @@ const SCENES = [
   { key: "sc_ecdawn", src: "assets/card-scenes/sc_ecdawn-bot.png", cell: 3, bot: {} },
   { key: "sc_ecrogue", src: "assets/card-scenes/sc_ecrogue-bot.png", cell: 3, bot: {} },
   { key: "sc_eccave", src: "assets/card-scenes/sc_eccave-bot.png", cell: 3, bot: {} },
+  // 📌 크리스마스 「홀리 나이트」(2026-12-17) — 봇 원본은 scripts/gen-holynight-scene.mjs 가 만든 봇 벌(하늘 · 먼 숲 · 언덕만 — 트리 · 별 · 눈은 가로 카드 글 줄에 걸려 뺌). 지울 칸 없음
+  { key: "sc_holynight", src: "assets/card-scenes/sc_holynight-bot.png", cell: 3, bot: {} },
 ];
 const BOT_PX = 10; // 봇 카드 폭 1200 ÷ 120칸
 

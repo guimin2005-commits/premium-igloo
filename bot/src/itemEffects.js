@@ -103,7 +103,9 @@ const EV_SKIN_KEYS = ["ev_ghost", "ev_clover"];
 const BS_SKIN_KEYS = ["bs_feather"];
 // 📌 시즌 3 일식 카드 테두리 넷(2026-11-07)
 const EC_SKIN_KEYS = ["ec_ring", "ec_multi", "ec_rogue", "ec_crystal", "ec_voyage"];
-const SKIN_KEYS = new Set(["gold", "aurora", "ice", "crimson", "newworld", "chart", "airship", ...RANK_SKIN_KEYS, SKIN_RANK_ALL, ...HW_SKIN_KEYS, ...EV_SKIN_KEYS, ...BS_SKIN_KEYS, ...EC_SKIN_KEYS]);
+// 📌 2026-12-17 크리스마스 카드 테두리 둘(황금 종소리 · 한밤의 썰매)
+const XM_SKIN_KEYS = ["xm_bells", "xm_sleigh"];
+const SKIN_KEYS = new Set(["gold", "aurora", "ice", "crimson", "newworld", "chart", "airship", ...RANK_SKIN_KEYS, SKIN_RANK_ALL, ...HW_SKIN_KEYS, ...EV_SKIN_KEYS, ...BS_SKIN_KEYS, ...EC_SKIN_KEYS, ...XM_SKIN_KEYS]);
 // 효과의 skin 값 → 가진 것으로 치는 스킨 키들 — 사이트 skinsOf 와 같다
 export const skinsOf = (skin) => (skin === SKIN_RANK_ALL ? RANK_SKIN_KEYS : SKIN_KEYS.has(skin) ? [skin] : []);
 // 📌 유저가 고른 스킨 적용 — 사이트 lib/itemEffects.js pickCardSkin 과 같은 규칙
@@ -115,7 +117,7 @@ export function pickCardSkin(skins, pick) {
   return list.includes(pick) ? pick : "";
 }
 // 📌 카드 배경 키 sc_<영문>(2026-10-15) — 사이트 lib/itemEffects.js SCENES · botCards.js CARD_SCENES 와 같아야 한다(모르는 키는 저장 때처럼 버린다)
-const SCENE_KEYS = new Set(["sc_ghost", "sc_clover", "sc_eclipse", "sc_ecdawn", "sc_ecrogue", "sc_eccave"]);
+const SCENE_KEYS = new Set(["sc_ghost", "sc_clover", "sc_eclipse", "sc_ecdawn", "sc_ecrogue", "sc_eccave", "sc_holynight"]);
 // 효과의 scene 값 → 가진 것으로 치는 배경 키들 — 사이트 scenesOf 와 같다
 export const scenesOf = (scene) => (SCENE_KEYS.has(scene) ? [scene] : []);
 // 📌 유저가 고른 배경(UserXp.cardScenePick) — 사이트 pickCardScene 과 같은 규칙(카드 스킨과 같다: "" 안 고름 · "none" 끔)
@@ -137,7 +139,7 @@ export function pickCardBar(bars, pick) {
 // 📌 아바타 테두리 키(등급 키) — 사이트 lib/itemEffects.js FRAMES 와 같아야 한다(모르는 키는 저장 때처럼 버린다)
 //    앞 9개는 등급 키(시즌 티어 보상), 뒤는 꾸미기 테두리(할로윈 hwf_* · A New World nwf_* · 이벤트 evf_* · 서버 부스터 bsf_*)
 const TIER_FRAME_KEYS = ["bronze", "silver", "gold", "platinum", "diamond", "master", "grandmaster", "challenger", "igloo"];
-const FRAME_KEYS = new Set([...TIER_FRAME_KEYS, "hwf_pumpkin", "hwf_crystal", "hwf_ghost", "hwf_candy", "hwf_mummy", "hwf_window", "hwf_blackcat", "hwf_patch", "hwf_party", "hwf_witch", "hwf_shop", "hwf_grave", "nwf_world", "nwf_chart", "nwf_airship", "evf_ghost", "evf_clover", "bsf_aura", "evf_rec", "ecf_glint", "ecf_moons", "ecf_ring", "ecf_crystal", "ecf_voyage"]);
+const FRAME_KEYS = new Set([...TIER_FRAME_KEYS, "hwf_pumpkin", "hwf_crystal", "hwf_ghost", "hwf_candy", "hwf_mummy", "hwf_window", "hwf_blackcat", "hwf_patch", "hwf_party", "hwf_witch", "hwf_shop", "hwf_grave", "nwf_world", "nwf_chart", "nwf_airship", "evf_ghost", "evf_clover", "bsf_aura", "evf_rec", "ecf_glint", "ecf_moons", "ecf_ring", "ecf_crystal", "ecf_voyage", "xmf_bells", "xmf_sleigh"]); // 📌 2026-12-17 크리스마스 xmf_*
 // 📌 유저가 고른 테두리(UserXp.avatarFramePick) — 사이트 pickAvatarFrame 과 같은 규칙(카드 스킨과 같다: "" 안 고름 · "none" 끔)
 export const pickAvatarFrame = (frames, pick) => pickCardSkin(frames, pick);
 // 📌 "all" — 테두리 9종 전부(관리자 테스트 아이템, 사이트 FRAME_ALL 과 같다). 효과의 frame 값 → 가진 것으로 치는 키들

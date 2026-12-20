@@ -16,6 +16,7 @@ import { loadAchievementValue, rememberAchievementValue } from "@/lib/achievemen
 //    POST { action: "publish" }     초안의 업적 값만 실사이트로(초안 모드에서만) · { action: "discard" } 초안의 업적 값만 버린다
 //    POST { action: "order", keys }  순서 저장(2026-11-14 끌어서 바꾸기) — 업적 key 전체 목록(lib/achievements savedAchievementOrder)
 //    DELETE ?key=                   새 업적은 지우고, 코드 표 업적은 기본값으로 되돌린다(고친 값을 뺀다). 깬 · 받은 기록은 지우지 않는다
+//    DELETE ?key=&mode=remove       📌 2026-12-20 코드 표 업적도 지운다 — value.removed 에 key 를 넣고 고친 값도 뺀다(lib/achievements savedRemovedKeys)
 //    실패는 { ok: false, error }
 const fail = (status, error) => NextResponse.json({ ok: false, error }, { status });
 async function relay(res) {
@@ -33,11 +34,12 @@ const savedItems = async () => {
   const v = await savedValue();
   return (Array.isArray(v?.items) ? v.items : []).filter((s) => s && typeof s === "object");
 };
-// 순서(order)는 그대로 두고 items 만 바꾼다 — order 를 주면 그것으로
-const writeItems = async (items, order) => {
-  const cur = order === undefined ? await savedValue() : null;
+// 순서(order) · 지운 목록(removed)은 그대로 두고 items 만 바꾼다 — order · removed 를 주면 그것으로
+const writeItems = async (items, order, removed) => {
+  const cur = order === undefined || removed === undefined ? await savedValue() : null;
   const keep = order !== undefined ? order : Array.isArray(cur?.order) ? cur.order : null;
-  const value = keep ? { items, order: keep } : { items };
+  const gone = removed !== undefined ? removed : Array.isArray(cur?.removed) ? cur.removed : null;
+  const value = { items, ...(keep ? { order: keep } : {}), ...(gone && gone.length ? { removed: gone } : {}) };
   const W = await forWrite(Setting, { key: ACH_DEFS_KEY });
   await W.updateOne({ key: ACH_DEFS_KEY }, { $set: { value, updatedAt: new Date() } }, { upsert: true });
   rememberAchievementValue(value);
@@ -142,8 +144,17 @@ export async function DELETE(request) {
     const auth = await requireAdmin();
     if (auth.deny) return relay(auth.deny);
     await connectToDatabase();
-    const key = String(new URL(request.url).searchParams.get("key") || "");
+    const url = new URL(request.url);
+    const key = String(url.searchParams.get("key") || "");
     const items = await savedItems();
+    if (url.searchParams.get("mode") === "remove" && isBuiltinAchievement(key)) {
+      const cur = await savedValue();
+      const gone = new Set((Array.isArray(cur?.removed) ? cur.removed : []).map(String));
+      if (gone.has(key)) return fail(404, "이미 삭제한 업적입니다.");
+      gone.add(key);
+      await writeItems(items.filter((s) => s.key !== key), undefined, [...gone]);
+      return NextResponse.json(await view());
+    }
     const next = items.filter((s) => s.key !== key);
     if (next.length === items.length) return fail(404, isBuiltinAchievement(key) ? "이미 기본값입니다." : "없는 업적입니다.");
     await writeItems(next);
