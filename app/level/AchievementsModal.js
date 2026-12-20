@@ -514,8 +514,9 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
         role="dialog"
         aria-modal="true"
         aria-label="업적"
+        data-fit-big=""
         onClick={(e) => e.stopPropagation()}
-        className="ach-pop relative w-full sm:w-[560px] lg:w-auto sm:max-w-[1040px] max-h-[92dvh] sm:max-h-[min(96dvh,calc(100dvh-24px))] overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white text-[#131313] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] flex flex-col"
+        className="ach-pop relative w-full sm:w-[560px] lg:w-auto fold:w-auto sm:max-w-[1040px] max-h-[92dvh] sm:max-h-[min(96dvh,calc(100dvh-24px))] overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white text-[#131313] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] flex flex-col"
         style={{ animation: leaving ? (typeof window !== "undefined" && window.matchMedia?.("(max-width: 639.98px)").matches ? OUT_DOWN : OUT_ANIM) : "achIn .32s cubic-bezier(0.16,1,0.3,1)" }}
       >
         <style>{ACH_CSS}</style>
@@ -564,7 +565,7 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
         ) : (
           <>
             {/* ═══ PC — 진열장 + 상세 칸 ═══ */}
-            <div className="hidden lg:flex">
+            <div className="hidden lg:flex fold:flex fold:flex-1 fold:justify-center">
               <div className={`px-[26px] ${compact ? "py-1.5" : "py-3.5"}`}>
                 {!data
                   ? Array.from({ length: 12 }, (_, r) => (
@@ -613,7 +614,7 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
 
             {/* ═══ 폰 · 태블릿 — 첫 화면(분야 12칸 · 내 최고 메달) → 누르면 그 분야 단계 목록 ═══ */}
             <div
-              className="lg:hidden"
+              className="lg:hidden fold:hidden"
               style={{ height: bodyH, paddingBottom: "env(safe-area-inset-bottom)", boxSizing: "content-box" }}
               onTouchStart={(e) => { const t = e.touches[0]; touch.current = { x: t.clientX, y: t.clientY }; }}
               onTouchEnd={(e) => {

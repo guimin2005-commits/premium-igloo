@@ -52,9 +52,14 @@ export default function RootLayout({
     <html lang="ko" suppressHydrationWarning>
       <head>
         {/* 📌 2026-12-05 아이폰이면 html[data-os=ios] — 펼친 아이폰 듀오는 사이트 세로 바를 오른쪽에 둔다(globals.css duo).
-               2026-12-06 안드로이드면 data-os=android — 실제 폴드 8 펼침(폭 1100 안팎)은 PC 판 + 세로 바(globals.css 「넓은 폴드」).
+               2026-12-06 안드로이드면 data-os=android — 폭 1024~1279 안드로이드는 PC 판 + 세로 바(globals.css 「넓은 폴드」). 12/20 부터 터치 화면은 아래 viewport 로 폴드 판이 되어 마우스 쓰는 안드로이드만 남는다.
                첫 그림 전에 달아야 바가 왼쪽에 떴다가 오른쪽으로 튀지 않는다 */}
         <script dangerouslySetInnerHTML={{ __html: `try{var u=navigator.userAgent;if(/iPhone|iPod/.test(u))document.documentElement.setAttribute("data-os","ios");else if(/Android/.test(u))document.documentElement.setAttribute("data-os","android")}catch(e){}` }} />
+        {/* 📌 2026-12-20 운영자 "폴드 8 왜 PC 디자인" → 「폴드 판으로」 + "태블릿도 태블릿 UI".
+               터치 화면(폴드 8 펼침 · 아이패드 · 갤럭시 탭)이 폭 1024~1535 면 화면을 폭 1020 으로 그려 키운다(viewport meta) —
+               폭 기준(Tailwind lg · 1024px 조건 · JS)이 전부 1024 아래로 보여 가로는 폴드 판(태블릿 판 + 세로 바), 세로는 태블릿 판이 그대로 뜬다.
+               창 나누기처럼 창이 화면보다 좁으면 안 바꾼다. 마우스 · 트랙패드를 쓰는 화면(노트북 · DeX)은 예전 그대로. 바뀌면 html[data-vp=tab] */}
+        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var d=document,h=d.documentElement,K="width=device-width, initial-scale=1";function fit(){try{var t=matchMedia("(hover: none) and (pointer: coarse)").matches||(navigator.maxTouchPoints>1&&/Macintosh/.test(navigator.userAgent));var a=screen.width,b=screen.height,w=matchMedia("(orientation: landscape)").matches?Math.max(a,b):Math.min(a,b),o=window.outerWidth;var on=t&&w>=1024&&w<1536&&!(o>0&&o<w-40),c=on?"width=1020, initial-scale="+Math.floor(w/1020*1e4)/1e4:K;var ms=d.querySelectorAll('meta[name="viewport"]');for(var i=0;i<ms.length;i++)if(ms[i].getAttribute("content")!==c)ms[i].setAttribute("content",c);if(on)h.setAttribute("data-vp","tab");else h.removeAttribute("data-vp")}catch(e){}}fit();addEventListener("resize",fit);addEventListener("orientationchange",fit);new MutationObserver(fit).observe(d.head,{childList:true,subtree:true,attributes:true,attributeFilter:["content"]})}catch(e){}})();` }} />
         {/* 📌 2026-11-14 LEVEL PC 항해 바탕 미리 — JS 가 오기 전 첫 HTML 부터 우주 바탕(흰 화면 → 어두운 바탕 깜빡임 방지).
                조건은 app/level/page.js 의 spacePreGuess 와 같다(지난번 항해 켜짐 · 로그인 · PC 폭). 정해지면 page.js 가 뗀다
                EXPLORE_ON(lib/wip — 본 사이트는 아직 꺼 둠) 이 false 면 넣지 않는다 */}
