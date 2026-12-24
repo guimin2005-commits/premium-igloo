@@ -3,6 +3,10 @@
 import type { ReactNode } from "react";
 import { Sk, SkWrap, CardSk } from "./Sk";
 import { HomePageSk, HomeBannerSk } from "./Home";
+import { StageFrame, StageRail, StageTitleArt } from "../SeasonStageFrame";
+import { MythWallSk } from "../MythWallFrame";
+import { STAGES } from "@/lib/seasonStage";
+import { currentSeason } from "@/lib/season";
 
 // 📌 상점(ArcticShopBody) 로딩 뼈대 — 로그인한 화면 값 그대로:
 //    스토어 줄(PC 두 줄 h-[60px] 재화 188(왼쪽) · 검색 · 도구 세 칸 + h-[46px] 유형 탭 / 폰 한 줄 h-[56px] 탭 · 카테고리 84 · 인벤토리),
@@ -123,14 +127,50 @@ export function SeasonPicksSk() {
   );
 }
 
+// ── 시즌 탭 세트 무대(../SeasonStage) — 무대 바탕 · 제목은 바로 그리고, 카드 · 값 · 구성 칸만 옅은 칸으로
+export function SeasonStageSk() {
+  const s = currentSeason();
+  const list = Object.values(STAGES).filter((x) => x.season === s.number);
+  return (
+    <SkWrap>
+      <StageRail>
+      {list.map((x) => (
+        <StageFrame key={x.key} k={x.key as "eclipse" | "dawn"} front={x.front} gear={2}>
+          <div className="ss-info">
+            <StageTitleArt t={x.title} />
+            <div className="ss-price"><p className="ss-was"><span className="inline-block w-20 h-3.5 rounded ss-sk align-middle" /></p><p className="ss-now"><span className="block w-32 md:w-44 h-8 my-0.5 md:my-[7px] rounded-lg ss-sk" /></p></div>
+          </div>
+          <div className="ss-card"><div className="rounded-3xl" style={{ height: 640, background: "#17122f" }} /></div>
+          <ul className="ss-parts">{Array.from({ length: 6 }, (_, i) => <li key={i}><span className="ss-t"><span className="std" /><span className="nm">&nbsp;</span><span className="ss-k">&nbsp;</span></span></li>)}</ul>
+        </StageFrame>
+      ))}
+      </StageRail>
+    </SkWrap>
+  );
+}
+
 // ── 상점 첫 화면(세션 · 공개 여부를 받는 동안) — 스토어 줄 + (상품 목록이면) 필터 줄 · 격자.
 //    list: 배너 없는 상품 목록으로 열리는가(전체 · 유형 탭 · 검색), search: 검색 결과로 열리는가(「검색 결과」 줄), slot: 스토어 줄 아래 끼우는 것(topSlot)
 //    📌 2026-11-01 body — 「list」 상품 목록 · 「season」 시즌 탭(배너 · 시즌 머리 · 필터 · 두 갈래 · 격자) · 「home」 메인(배너 · 두 갈래 · 신상품 · 이번 주) · 「none」 상점 줄만(첫 그림 Suspense)
 //       운영자 "상점 메인도 햇어?" — 예전엔 메인 · 시즌 탭이 상점 줄만 그리고 아래가 하얗게 비었다
-export function ShopPageSk({ className = "", list, body, search = false, back = false, slot = null }: {
-  className?: string; list?: boolean; body?: "list" | "theme" | "season" | "home" | "none"; search?: boolean; back?: boolean; slot?: ReactNode;
+export function ShopPageSk({ className = "", list, body, search = false, back = false, slot = null, night = false, wall = false }: {
+  className?: string; list?: boolean; body?: "list" | "theme" | "season" | "home" | "none"; search?: boolean; back?: boolean; slot?: ReactNode; night?: boolean; wall?: boolean; // night: 시즌 탭 세트 무대(밤 바탕) · wall: 신화의 새해 탭(네 칸 벽)
 }) {
   const view = body ?? (list ? "list" : "none");
+  if (night) return (
+    <div className={`${className} sea-page`}>
+      <div className="sea-night sea-top"><StoreBarSk back={back} /></div>
+      {slot}
+      <div className="sea-night">
+        <SeasonStageSk />
+        <section className="max-w-7xl mx-auto px-5 md:px-8 pt-8">
+          <div className="flex items-center mb-5 h-7 md:h-8"><Sk i={1} className="h-5 md:h-6 w-24 md:w-28 rounded" /></div>
+          <FilterBarSk i={2} />
+        </section>
+        <section className="max-w-7xl mx-auto px-5 md:px-8 py-10 pb-32 md:pb-24"><div className={GRID}>{cards(10, 3)}</div></section>
+      </div>
+    </div>
+  );
   return (
     <SkWrap className={className}>
       <StoreBarSk back={back} />
@@ -149,7 +189,7 @@ export function ShopPageSk({ className = "", list, body, search = false, back = 
           </section>
         </>
       )}
-      {view === "theme" && <HomeBannerSk />}
+      {view === "theme" && (wall ? <MythWallSk bare /> : <HomeBannerSk />)}
       {(view === "list" || view === "theme") && (
         <>
           <section className="max-w-7xl mx-auto px-5 md:px-8 pt-8">

@@ -13,7 +13,7 @@ import UserXp from "@/models/UserXp";
 import { withBundleItems } from "@/lib/bundleServer";
 import XpLog from "@/models/XpLog";
 import { isDraftMode, catalogFind } from "@/lib/catalogDraft";
-import { saleEnded } from "@/lib/saleWindow";
+import { inSaleWindow } from "@/lib/saleWindow";
 
 // 📌 ARCTIC 홈 추천 — '지금 잘 나가는' · '○○에게 맞는' · '이번 주' 의 상품 id 와 제목만 돌려준다 (계산은 lib/shopRecommend.js)
 //    구매 기록은 개인 데이터라 원자료는 내리지 않는다 — 결과 id 와 제목만.
@@ -120,8 +120,8 @@ export async function GET(request) {
       catalogFind(
         ShopItem,
         { active: true },
-        { select: { _id: 1, type: 1, itemId: 1, roleId: 1, unitSale: 1, price: 1, durations: 1, discountPct: 1, discountUntil: 1, saleUntil: 1, pointOnly: 1, stock: 1, sortOrder: 1, createdAt: 1, active: 1, bundle: 1 } }
-      ).then((list) => list.filter((s) => !saleEnded(s))).then(withBundleItems), // 판매 종료(lib/saleWindow)는 추천하지 않는다 // 세트는 구성을 다 가졌을 때만 보유(lib/shopRecommend bundleAllOwned — bundleItems 의 쌓임 판정까지)
+        { select: { _id: 1, type: 1, itemId: 1, roleId: 1, unitSale: 1, price: 1, durations: 1, discountPct: 1, discountUntil: 1, saleFrom: 1, saleUntil: 1, pointOnly: 1, pointPrice: 1, stock: 1, sortOrder: 1, createdAt: 1, active: 1, bundle: 1 } }
+      ).then((list) => list.filter((s) => inSaleWindow(s))).then(withBundleItems), // 판매 종료(lib/saleWindow)는 추천하지 않는다 // 세트는 구성을 다 가졌을 때만 보유(lib/shopRecommend bundleAllOwned — bundleItems 의 쌓임 판정까지)
       userId
         ? UserXp.findOne({ userId }, {
           _id: 0, level: 1, xp: 1, point: 1,

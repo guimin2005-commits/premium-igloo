@@ -5,7 +5,7 @@ import { getServerSession } from "next-auth/next";
 import { connectToDatabase } from "@/lib/mongodb";
 import { authOptions, isVerifiedNow } from "@/lib/authOptions";
 import { getShopAccess } from "@/lib/shopAccess";
-import { salePrice, isTimed, durationPrice } from "@/lib/shopPricing";
+import { salePrice, isTimed, durationPrice, isDual, payView } from "@/lib/shopPricing";
 import { getLevelByXp } from "@/lib/leveling";
 import { planPayment } from "@/lib/shopPay";
 import ShopItem from "@/models/ShopItem";
@@ -26,7 +26,7 @@ import mongoose from "mongoose";
 import { isBundle, bundleUnits, splitAmount } from "@/lib/bundle";
 import { bundleStateFor } from "@/lib/bundleServer";
 import { isDraftMode, draftBlockedProducts } from "@/lib/catalogDraft";
-import { saleEnded, SALE_ENDED_MSG } from "@/lib/saleWindow";
+import { saleEnded, saleNotStarted, SALE_ENDED_MSG, SALE_NOT_STARTED_MSG } from "@/lib/saleWindow";
 import { buyCoinsArctic, isCoinProductId } from "@/lib/eventCoin";
 import { withPurchaseCategories } from "@/lib/itemCategoryServer";
 
@@ -93,7 +93,7 @@ async function buyBundle({ session, userId, item, body }) {
 
     // 2) 결제 — 낱개 구매와 같은 계약(lib/shopPay.js)
     const pay = planPayment({
-      lines: [{ price, pointOnly: !!item.pointOnly }],
+      lines: [{ price, pointOnly: !!item.pointOnly, xpOnly: !!item.xpOnly }],
       pointUse: body?.payMethod === "point" ? "max" : body?.pointUse,
     });
     const chargedXp = pay.chargedXp;
@@ -260,12 +260,18 @@ export async function POST(request) {
       return NextResponse.json({ success: false, code: "DRAFT", message: "실사이트 반영 전인 상품입니다." }, { status: 409 });
     }
 
-    const item = await ShopItem.findById(itemId);
-    if (!item || !item.active) {
+    const found = await ShopItem.findById(itemId);
+    if (!found || !found.active) {
       return NextResponse.json({ success: false, message: "판매 중인 상품이 아닙니다." }, { status: 404 });
     }
+    // 📌 값이 둘인 상품(lib/shopPricing isDual) — 화면이 고른 쪽(payBy "xp" · "point") 하나로만 전부 낸다. 고른 값 없이 빙옥을 섞어 보낸 요청(값이 하나일 때 연 화면)은 다시 보게 한다
+    if (isDual(found) && body?.payBy == null && Number(body?.pointUse) > 0) {
+      return NextResponse.json({ success: false, code: "PRICE_CHANGED", message: "결제 수단이 바뀌었습니다. 다시 확인하고 구매해 주세요." }, { status: 409 });
+    }
+    const item = payView(found, body?.payBy ?? body?.payMethod);
     // 📌 판매 종료(lib/saleWindow) — 상세 화면이 잠가도 열어 둔 창 · 바로 부른 요청은 여기서 막는다(세트 포함)
     if (saleEnded(item)) return NextResponse.json({ success: false, code: "SALE_ENDED", message: SALE_ENDED_MSG }, { status: 409 });
+    if (saleNotStarted(item)) return NextResponse.json({ success: false, code: "SALE_SOON", message: SALE_NOT_STARTED_MSG }, { status: 409 });
     // 📌 세트 상품 — 구성 아이템마다 한 건씩(lib/bundle.js). 자물쇠 · 결제 · 기록을 따로 처리한다
     if (isBundle(item)) return await buyBundle({ session, userId, item, body });
     if (item.type === "physical" && !contact?.trim()) {
@@ -344,8 +350,9 @@ export async function POST(request) {
     //    📌 빙옥 전용 상품은 pointUse 를 보지 않는다 — 판매가 전부를 빙옥(xpToPoint, 올림)으로만 뺀다. XP 는 0
     //    XP 는 화폐이므로 쓰면 레벨도 내려가지만 빙옥은 레벨과 무관하다.
     //    📌 관리자도 일반 유저와 똑같이 차감한다 — 테스트로 쓴 건 관리자 초기화로 되돌린다
+    //    📌 값이 둘인 상품은 위 payView 로 이미 한쪽을 골랐다 — 빙옥이면 빙옥 전용과 같은 길, XP 면 빙옥을 섞지 않는다(xpOnly)
     const pay = planPayment({
-      lines: [{ price, pointOnly: !!item.pointOnly }],
+      lines: [{ price, pointOnly: !!item.pointOnly, xpOnly: !!item.xpOnly }],
       pointUse: body?.payMethod === "point" ? "max" : body?.pointUse,
     });
     const chargedXp = pay.chargedXp;

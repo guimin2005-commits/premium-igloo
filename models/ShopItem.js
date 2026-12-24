@@ -52,6 +52,9 @@ const ShopItemSchema = new mongoose.Schema({
   // 📌 빙옥 전용 결제 — 켜면 XP 로는 못 산다(기프트카드 같은 시즌 상품). 가격은 그대로 XP 로 저장하고(1 빙옥 = 1,000 XP 의 배수),
   //    화면은 "N 빙옥"으로만 보이며 결제 API 는 빙옥에서만 뺀다 (lib/shopPay.js). 관리자 폼은 빙옥으로 받아 ×1,000 해 저장한다
   pointOnly: { type: Boolean, default: false },
+  // 📌 빙옥 값(개수, 2026-12-25) — 0 보다 크면 XP 값(price)과 따로 매긴 값이고, 둘 중 하나로만 전부 낸다(섞어 내지 않는다). 0 이면 예전 그대로
+  //    (빙옥으로 내면 1 빙옥 = 10,000 XP). 빙옥 전용 · 기간제는 보지 않는다 (lib/shopPricing isDual · payView)
+  pointPrice: { type: Number, default: 0 },
   // 📌 이벤트 테마 — 테마 키(lib/shopThemes.js · Setting "shopThemes")면 ARCTIC 그 테마 탭에 모인다(2026-10-11 운영자 "이벤트 테마니까 잠깐 운용" → 만들 수 있는 테마).
   //    관리자가 상품 폼에서 고른다. "" = 테마 없음. 지운 테마 키는 테마 없음으로 친다(한꺼번에 고쳐 쓰지 않는다 — 저장 API 가 다음 저장 때 "" 로)
   theme: { type: String, default: "" },
@@ -61,6 +64,8 @@ const ShopItemSchema = new mongoose.Schema({
   discountUntil: { type: Date, default: null },  // 할인 종료 시각 — 지나면 할인이 저절로 끝난다(null 이면 기한 없음). lib/shopPricing discountActive
   // 📌 판매 종료 시각 — 지나면 상점에서 빠지고 구매가 막힌다(null 이면 끝 없음). lib/saleWindow.js saleEnded (2026-10-11)
   saleUntil: { type: Date, default: null },
+  // 📌 판매 시작 시각 — 그 전에는 유저에게 없는 상품이고 구매가 막힌다(null 이면 바로). lib/saleWindow.js saleNotStarted (2026-12-25)
+  saleFrom: { type: Date, default: null },
   stock: { type: Number, default: -1 },          // -1 = 무제한
   soldCount: { type: Number, default: 0 },
   active: { type: Boolean, default: true },      // 판매 중 여부

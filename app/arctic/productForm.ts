@@ -49,6 +49,8 @@ export type ProductForm = {
   detachOnSeason: boolean;
   // 📌 빙옥 전용 결제 — 켜면 가격 칸(price · price7 · price30 · priceInf)은 빙옥 단위다. 저장할 때 ×10,000 해 XP 로 보낸다(toPayload)
   pointOnly: boolean;
+  // 📌 빙옥 값(개수) — XP 값과 따로 매긴다. 비우면 1 빙옥 = 10,000 XP 로 섞어 낸다. 빙옥 전용 · 기간제에서는 쓰지 않는다(lib/shopPricing isDual)
+  pointPrice: string;
   // 📌 이벤트 테마 키(lib/shopThemes.js — "halloween" · 관리자가 만든 테마) — 그 테마 탭에 모인다. "" = 없음.
   //    저장된 값을 그대로 든다(지운 테마 키여도 — 고르기 칸이 「지운 테마」로 보이고, 저장하면 서버가 "" 로 정리한다)
   theme: string;
@@ -60,6 +62,8 @@ export type ProductForm = {
   discountUntil: string;
   // 📌 판매 종료 — 할인 종료와 같은 모양(KST). 지나면 상점에서 빠지고 구매가 막힌다(lib/saleWindow). 비우면 끝 없음
   saleUntil: string;
+  // 📌 판매 시작 — 같은 모양(KST). 그 전에는 유저에게 안 보이고 살 수 없다(lib/saleWindow). 비우면 바로
+  saleFrom: string;
   stock: string;
   // 편집을 시작할 때의 재고(-1 = 무제한) — 서버가 그 사이 팔린 수량을 되살리지 않게 바꾼 폭만 반영한다
   stockBase: string;
@@ -96,12 +100,14 @@ export const EMPTY_PRODUCT_FORM: ProductForm = {
   roleName: "",
   detachOnSeason: false,
   pointOnly: false,
+  pointPrice: "",
   theme: "",
   setArt: "",
   price: "",
   discountPct: "",
   discountUntil: "",
   saleUntil: "",
+  saleFrom: "",
   stock: "",
   stockBase: "",
   sortOrder: "",
@@ -203,12 +209,14 @@ export const formFromShopItem = (it: any): ProductForm => ({
   roleName: it.roleName || "",
   detachOnSeason: !!it.detachOnSeason,
   pointOnly: !!it.pointOnly,
+  pointPrice: Number(it.pointPrice) > 0 ? String(it.pointPrice) : "",
   theme: typeof it.theme === "string" ? it.theme : "",
   setArt: it.setArt === "combo" ? "combo" : "",
   price: toField(it.price, !!it.pointOnly),
   discountPct: it.discountPct ? String(it.discountPct) : "",
   discountUntil: toKstInput(it.discountUntil),
   saleUntil: toKstInput(it.saleUntil),
+  saleFrom: toKstInput(it.saleFrom),
   stock: it.stock < 0 || it.stock == null ? "" : String(it.stock),
   stockBase: String(it.stock ?? -1),
   sortOrder: String(it.sortOrder || 0),
@@ -241,6 +249,7 @@ export const setPointOnly = (f: ProductForm, on: boolean): ProductForm => {
 export const priceCalc = (f: ProductForm | null | undefined, raw: string | number) => {
   const n = Math.max(0, Math.floor(Number(raw) || 0));
   if (!n) return "";
+  if (!f?.pointOnly && Number(f?.pointPrice) > 0) return ""; // 빙옥 값을 따로 적었다
   return f?.pointOnly
     ? `${n.toLocaleString()} 빙옥 = ${pointToXp(n).toLocaleString()} XP 상당`
     : `빙옥으로 내면 ${xpToPoint(n).toLocaleString()} 빙옥 · 1 빙옥 = ${POINT_RATE.toLocaleString()} XP`;
@@ -441,6 +450,7 @@ export const unlinkItem = (f: ProductForm, snap?: CustomSnap | null): ProductFor
 export const toPayload = (f: ProductForm, roleName: string) => ({
   ...f,
   pointOnly: !!f.pointOnly,
+  pointPrice: f.pointOnly || f.timed ? 0 : Math.max(0, Math.floor(Number(f.pointPrice) || 0)),
   backdrop: isBackdropKey(f.backdrop) ? f.backdrop : "",
   // 1개 단위 — 못 고르는 폼(역할 · 유형)이면 끈다. 기간제 가격표는 buildDurations 가 비운다(timed 가 꺼져 있다)
   unitSale: !!f.unitSale && unitSaleOk(f),
@@ -453,6 +463,8 @@ export const toPayload = (f: ProductForm, roleName: string) => ({
   //    "23:59까지" 가 그 1분이 끝날 때까지 되도록 59초로 보낸다
   discountUntil: f.discountUntil ? `${f.discountUntil}:59+09:00` : "",
   saleUntil: f.saleUntil ? `${f.saleUntil}:59+09:00` : "",
+  // 시작은 그 1분이 시작될 때부터(00초)
+  saleFrom: f.saleFrom ? `${f.saleFrom}:00+09:00` : "",
   // 📌 세트 구성 — 세트일 때만 배열, 아니면 [](서버는 세트가 아니면 이 값을 보지 않는다)
   bundle: bundlePayload(f),
 });

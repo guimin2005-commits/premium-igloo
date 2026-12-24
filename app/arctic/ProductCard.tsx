@@ -5,12 +5,12 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ICON_PATHS } from "../components/Icons";
 import { openLogin, LOGIN_CTX } from "../components/LoginPrompt";
-import { isTimed, durationOptions, durationLabel, cardPick, cardFrom, discountPctOf, shownPrice, priceUnit, priceText } from "@/lib/shopPricing";
+import { isTimed, durationOptions, durationLabel, cardPick, cardFrom, discountPctOf, altPointOf, shownPrice, priceUnit, priceText } from "@/lib/shopPricing";
 import { itemTypeLabel, itemTypeColor } from "@/lib/items";
 import { isBundle, BUNDLE_TYPE } from "@/lib/bundle";
 import { splitItemName } from "@/lib/itemName";
 import { resolveCategory } from "@/lib/itemCategory";
-import { saleEnded } from "@/lib/saleWindow";
+import { inSaleWindow, releasedMs } from "@/lib/saleWindow";
 import { playTone } from "@/lib/sfx";
 import CardArt from "./CardArt";
 import { ownStateOf, type OwnState } from "./owned";
@@ -55,7 +55,7 @@ export const bundleCountOf = (it: { bundleItems?: unknown; bundle?: unknown } | 
 
 // 📌 NEW — 등록한 지 7일이 안 된 상품(2026-10-11 운영자 "그 new 달자" → "상품 이미지 왼쪽 상단에"). 그림 왼쪽 위 빨간 알약(찜 단추와 같은 여백)
 const NEW_MS = 7 * 86400e3;
-export const isNewProduct = (it: any) => { const t = Date.parse(String(it?.createdAt || "")); return Number.isFinite(t) && Date.now() - t < NEW_MS; };
+export const isNewProduct = (it: any) => { const t = releasedMs(it); return t > 0 && Date.now() - t < NEW_MS; };
 
 // 📌 label — 분류(categoryLabelOf — 「카드 테두리」 · 「프로필 배지」 …). 없으면 유형 이름(「꾸미기」 …). 색은 유형 색 그대로
 export function TypeBadge({ type, label = "", className = "" }: { type: string; label?: string; className?: string }) {
@@ -116,6 +116,7 @@ export default function ProductCard({
   const pct = pick.price < pick.list ? discountPctOf(it) : 0;
   // 📌 세트 — 가진 구성만큼 깎은 값(pick — owned.ts bundlePickOf)에도 정가 취소선을 단다. 할인율은 할인 중일 때만(할인 표기 그대로)
   const bundle = isBundle(it);
+  const alt = altPointOf(it, pick.price);
   const struck = bundle ? pick.price < pick.list : pct > 0;
   // 📌 칩 = 분류 · 이름 = 짧은 이름(분류를 칩과 이름에 두 번 쓰지 않게 — 2026-10-11 운영자). 옛 이름 「카드 스킨 · 새로운 세계」도 칩 「카드 테두리」 + 「새로운 세계」
   const nm = { kind: categoryLabelOf(it), short: itemShortName(it) };
@@ -123,7 +124,7 @@ export default function ProductCard({
   // 📌 장바구니 단추 — 담을 수 있는 상품만. 관리자 카드 미리보기(href "#")는 모양만(누를 수 없는 판 · 저장소 · 구매 목록을 안 본다)
   const pathname = usePathname();
   const preview = href === "#";
-  const ended = !!it.saleEnded || saleEnded(it);
+  const ended = !!it.saleEnded || !inSaleWindow(it); // 판매 시작 전(관리자만 본다)도 담을 수 없다
   // 📌 기본으로 끄는 곳 — 찜 목록(아래 '담기' 줄) · 상품 상세(다른 상품). 상세는 장바구니를 처음 읽은 state 로 통째 저장해서
   //    카드에서 담은 것을 그 화면의 담기 · 수량이 지운다 — 화면이 onCartChange 로 다시 읽게 되면 cart 를 넘겨 켠다
   const cartDefault = !pathname?.startsWith("/arctic/wish") && !pathname?.startsWith("/arctic/item/");
@@ -217,6 +218,8 @@ export default function ProductCard({
           <span className="whitespace-nowrap">{shownPrice(it, pick.price).toLocaleString()}<span className="ml-0.5 @min-[180px]:ml-1 text-[10.5px] @min-[180px]:text-[11px] font-bold text-[#8a8a8a]">{priceUnit(it)}</span></span>
           {isTimed(it) && pick.days != null && pick.days > 0 && <>{" "}<span className="text-[10.5px] @min-[180px]:text-[11px] font-bold text-[#8a8a8a] whitespace-nowrap">/ {durationLabel(pick.days)}</span></>}
         </p>
+        {/* 값이 둘인 상품 — 빙옥 값도(lib/shopPricing altPointOf) */}
+        {alt > 0 && <p className="mt-1.5 text-[11px] font-bold text-[#8a8a8a] tabular-nums leading-none">{alt.toLocaleString()} 빙옥</p>}
         {from && <p className="mt-1.5 text-[11px] font-bold text-[#8a8a8a] tabular-nums leading-none">{durationLabel(from.days)} {priceText(it, from.price)}부터</p>}
       </Link>
 

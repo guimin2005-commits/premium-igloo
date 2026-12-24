@@ -5,7 +5,7 @@ import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import BackLink from "../../components/BackLink";
-import { salePrice, basePrice, durationLabel, isPointOnly, shownPrice, priceUnit, couponScopeTail } from "@/lib/shopPricing";
+import { salePrice, basePrice, durationLabel, isPointOnly, isDual, payView, shownPrice, priceUnit, couponScopeTail } from "@/lib/shopPricing";
 import { POINT_RATE } from "@/lib/pointRate";
 import { planPayment } from "@/lib/shopPay";
 import { getLevelByXp } from "@/lib/leveling";
@@ -110,7 +110,7 @@ export default function CheckoutPage() {
   //    담아 둔 사이 관리자가 1회 최대를 줄였어도 화면 금액과 청구 금액이 같게(서버도 넘으면 400 으로 막는다)
   //    📌 세트(lib/bundle.js)는 혼자일 때만 — 상품 상세 · 찜의 바로 구매로 들어온 한 줄. 장바구니 결제(api/shop/checkout)는 세트를 받지 않아
   //       다른 상품과 섞여 있으면 뺀다(담기 길은 모두 막혀 있다 — 옛 저장값 대비)
-  const rows = useMemo(
+  const rawRows = useMemo(
     () => {
       const list = cart
         .map((c) => {
@@ -125,12 +125,12 @@ export default function CheckoutPage() {
   );
   // 📌 세트 바로 구매 — 값은 가진 구성만큼 깎은 값(owned.ts bundleViewOf — 결제 API 와 같은 bundleQuote), 결제는 바로 구매 API(api/shop/purchase).
   //    쿠폰은 받지 않는다(바로 구매 API 에 쿠폰이 없다). 구성을 다 가졌으면 결제할 수 없다
-  const setRow = rows.length === 1 && isBundle(rows[0].item) ? rows[0] : null;
-  const localSetView = setRow ? bundleViewOf(orders, setRow.item, items) : null;
+  const rawSet = rawRows.length === 1 && isBundle(rawRows[0].item) ? rawRows[0] : null;
   // 📌 세트 값은 서버 견적(api/shop/bundle-quote — 결제 API 와 같은 판정)을 쓴다. 화면 계산(내 구매 목록)은 옛 건 · 숨김 상품 · 목록 창 밖 건을
   //    다 못 봐 서버 값과 어긋나면 결제가 늘 '가격이 바뀌었습니다'로 막혔다. 받기 전 · 실패하면 화면 계산 그대로
-  const setId = setRow?.itemId || "";
-  const [setQuote, setSetQuote] = useState<{ id: string; price: number; full: number; list: number; owned: number; all: boolean; states: string[] } | null>(null);
+  const setId = rawSet?.itemId || "";
+  type SetNum = { price: number; full: number; list: number };
+  const [setQuote, setSetQuote] = useState<(SetNum & { id: string; owned: number; all: boolean; point?: SetNum | null; states: string[] }) | null>(null);
   useEffect(() => {
     if (!setId) return;
     let alive = true;
@@ -141,11 +141,31 @@ export default function CheckoutPage() {
     return () => { alive = false; };
   }, [setId, orders]);
   const sq = setQuote && setQuote.id === setId ? setQuote : null;
-  const setView = localSetView
-    ? sq
-      ? { ...localSetView, states: localSetView.comps.map((_, i) => ({ state: sq.states[i] || "new" })), quote: { ...localSetView.quote, price: sq.price, full: sq.full, list: sq.list, owned: sq.owned, all: sq.all } }
-      : localSetView
-    : null;
+  // 📌 값이 둘인 상품(lib/shopPricing isDual — 2026-12-25 「신화의 새해」) — XP · 빙옥 중 하나로만 전부 낸다(섞어 내지 않는다). 그런 상품은 모두 같은 쪽.
+  //    고르기 전에는 낼 수 있는 쪽(둘 다 되면 XP). 고른 쪽으로 바꾼 보기(payView)가 아래 줄 · 값 · 요청에 그대로 흐른다
+  type PayBy = "xp" | "point";
+  const [payPick, setPayPick] = useState<PayBy | null>(null);
+  const hasDual = rawRows.some((r) => isDual(r.item));
+  const setViewBy = (by: PayBy) => {
+    if (!rawSet) return null;
+    const v = bundleViewOf(orders, payView(rawSet.item, by), items);
+    const n = by === "point" && isDual(rawSet.item) ? sq?.point : sq;
+    return sq && n ? { ...v, states: v.comps.map((_, i) => ({ state: sq.states[i] || "new" })), quote: { ...v.quote, price: n.price, full: n.full, list: n.list, owned: sq.owned, all: sq.all } } : v;
+  };
+  const linesBy = (by: PayBy, only?: typeof isDual) => {
+    const sv = setViewBy(by);
+    return rawRows.filter((r) => !only || only(r.item)).flatMap((r) => {
+      const v = payView(r.item, by);
+      return Array.from({ length: r.qty }, () => ({ price: sv ? Number(sv.quote.price) || 0 : salePrice(v, r.days), pointOnly: isPointOnly(v), xpOnly: !!v.xpOnly }));
+    });
+  };
+  const okBy = (by: PayBy) => { const m = planPayment({ lines: linesBy(by), pointUse: "max", pointBalance: myPoint ?? 0 }); return myXp != null && m.point <= (myPoint ?? 0) && m.chargedXp <= myXp; };
+  const payBy: PayBy = !hasDual ? "xp" : payPick ?? (!okBy("xp") && okBy("point") ? "point" : "xp");
+  const dualXp = hasDual ? planPayment({ lines: linesBy("xp", isDual) }).chargedXp : 0;
+  const dualPoint = hasDual ? planPayment({ lines: linesBy("point", isDual) }).point : 0;
+  const rows = hasDual ? rawRows.map((r) => ({ ...r, item: payView(r.item, payBy) })) : rawRows;
+  const setRow = rawSet ? rows[0] : null;
+  const setView = setViewBy(payBy);
   const setPrice = setView ? Number(setView.quote.price) || 0 : 0;
   const setAll = !!setView?.quote.all;
   // 줄 판매가 — 세트는 이 사람이 낼 값, 나머지는 고른 기간의 판매가
@@ -163,7 +183,8 @@ export default function CheckoutPage() {
   const poRows = rows.filter((r) => isPointOnly(r.item));
   const hasNormal = normalRows.length > 0;
   const hasPO = poRows.length > 0;
-  const planLines = rows.flatMap((r) => Array.from({ length: r.qty }, () => ({ price: linePrice(r), pointOnly: isPointOnly(r.item) })));
+  const hasMix = normalRows.some((r) => !r.item.xpOnly); // 빙옥을 섞어 낼 수 있는 줄이 있나 — 없으면 빙옥 입력 칸을 감춘다
+  const planLines = rows.flatMap((r) => Array.from({ length: r.qty }, () => ({ price: linePrice(r), pointOnly: isPointOnly(r.item), xpOnly: !!r.item.xpOnly })));
   type CouponSpecIn = { type: string; value: number; maxDiscount?: number; payScope?: string } | null | undefined;
   const couponSpec = (c: CouponSpecIn) => (c ? { type: c.type, value: c.value, maxDiscount: c.maxDiscount || 0, payScope: c.payScope || "both" } : null);
   const plan = planPayment({ lines: planLines, coupon: setRow ? null : couponSpec(coupon), pointUse, pointBalance: myPoint ?? 0 });
@@ -338,14 +359,14 @@ export default function CheckoutPage() {
         ? await fetch("/api/shop/purchase", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ itemId: setRow.itemId, pointUse: usePoint, expectedPrice: setPrice, expectedPointOnly: isPointOnly(setRow.item) }),
+            body: JSON.stringify({ itemId: setRow.itemId, pointUse: usePoint, expectedPrice: setPrice, expectedPointOnly: isPointOnly(setRow.item), ...(hasDual ? { payBy } : {}) }),
           })
         : await fetch("/api/shop/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // 화면에 보이는 줄만 보낸다 — 저장소에 남은 옛 항목(지금은 없는 상품)이 결제 요청에 섞이지 않게
         // pointOnlyIds — 화면이 빙옥 전용으로 본 상품. 보는 사이 바뀌었으면 서버가 409(PRICE_CHANGED)로 돌려보낸다
-        body: JSON.stringify({ orderId, items: lines, contact, couponCode: coupon?.code || "", pointUse: usePoint, expectedSubtotal: subtotal, pointOnlyIds: poRows.map((r) => r.itemId) }),
+        body: JSON.stringify({ orderId, items: lines, contact, couponCode: coupon?.code || "", pointUse: usePoint, expectedSubtotal: subtotal, pointOnlyIds: poRows.map((r) => r.itemId), ...(hasDual ? { payBy } : {}) }),
       });
       const d = await res.json();
       if (d.code === "PRICE_CHANGED") { setPointUse(0); setReloadKey((k) => k + 1); }
@@ -536,9 +557,9 @@ export default function CheckoutPage() {
         {hasNormal && li("상품 금액", `${listTotal.toLocaleString()} XP`)}
         {itemDiscount > 0 && li("상품 할인", `−${itemDiscount.toLocaleString()} XP`, "red")}
         {setOwnedCut > 0 && li("보유 제외", `−${setOwnedCut.toLocaleString()} XP`, "red")}
-        {hasPO && li(`빙옥 전용 ${poRows.reduce((n, r) => n + r.qty, 0)}개`, `${plan.pointOnlyListPoint.toLocaleString()} 빙옥`)}
+        {hasPO && li(hasDual && payBy === "point" ? (hasNormal ? `빙옥 결제 ${poRows.reduce((n, r) => n + r.qty, 0)}개` : "상품 금액") : `빙옥 전용 ${poRows.reduce((n, r) => n + r.qty, 0)}개`, `${plan.pointOnlyListPoint.toLocaleString()} 빙옥`)}
         {!setRow && li("쿠폰", couponDiscount > 0 ? couponText : "0 XP", couponDiscount > 0 ? "red" : "faint")}
-        {hasNormal && li(usePoint > 0 ? `빙옥 ${usePoint.toLocaleString()}` : "빙옥", usePoint > 0 ? `−${(usePoint * POINT_RATE).toLocaleString()} XP` : "0 XP", usePoint > 0 ? "red" : "faint")}
+        {hasMix && li(usePoint > 0 ? `빙옥 ${usePoint.toLocaleString()}` : "빙옥", usePoint > 0 ? `−${(usePoint * POINT_RATE).toLocaleString()} XP` : "0 XP", usePoint > 0 ? "red" : "faint")}
       </div>
       <div className="mt-2 pt-4 border-t border-[#f0f0f0]">
         {hasNormal && (
@@ -596,7 +617,7 @@ export default function CheckoutPage() {
                 {rows.map((r) => {
                   // 📌 세트 한 줄 — 세트 이름 · 값(가진 구성만큼 깎은 값, 정가 취소선) + 아래에 구성 아이템(가진 것은 "보유 중 · 빠짐")
                   if (setRow && setView && r === setRow) {
-                    const info = new Map<string, { name?: string; categoryLabel?: string; shortName?: string }>((Array.isArray(r.item.bundleItems) ? r.item.bundleItems : []).map((c: { itemId: string; name?: string; categoryLabel?: string; shortName?: string }) => [String(c.itemId), c]));
+                    const info = new Map<string, { name?: string; categoryLabel?: string; shortName?: string; consumable?: boolean }>((Array.isArray(r.item.bundleItems) ? r.item.bundleItems : []).map((c: { itemId: string; name?: string; categoryLabel?: string; shortName?: string; consumable?: boolean }) => [String(c.itemId), c]));
                     const list = Number(setView.quote.list) || 0;
                     return (
                       <div key={r.itemId} className="py-3">
@@ -624,10 +645,10 @@ export default function CheckoutPage() {
                               <li key={c.itemId} className="flex items-baseline justify-between gap-3 text-[12px]">
                                 <span className={`min-w-0 truncate font-bold ${st === "owned" ? "text-[#a3a3a3]" : "text-[#5a5a5a]"}`}>
                                   {kind && <span className="text-[#a3a3a3]">{kind} · </span>}
-                                  {(part ? itemShortName(part) : "") || "아이템"}{c.qty > 1 ? ` ×${c.qty}` : ""}
+                                  {(part ? itemShortName(part) : "") || "아이템"}{c.qty > 1 && !part?.consumable ? ` ×${c.qty}` : ""}
                                 </span>
                                 <span className={`shrink-0 text-[11px] font-bold tabular-nums ${st === "renew" || st === "upgrade" ? "text-[#e91e3f]" : "text-[#8a8a8a]"}`}>
-                                  {st === "owned" ? "보유 중 · 빠짐" : st === "renew" ? `기간제 보유 · ${durationLabel(c.days)} 연장` : st === "upgrade" ? "기간제 보유 · 무제한으로" : durationLabel(c.days)}
+                                  {st === "owned" ? "보유 중 · 빠짐" : st === "renew" ? `기간제 보유 · ${durationLabel(c.days)} 연장` : st === "upgrade" ? "기간제 보유 · 무제한으로" : part?.consumable && !c.days ? `${c.qty}개` : durationLabel(c.days)}
                                 </span>
                               </li>
                             );
@@ -678,8 +699,24 @@ export default function CheckoutPage() {
               </div>
             )}
 
+            {/* 📌 결제 방법 — 값이 둘인 상품만. XP · 빙옥 두 칸 중 하나(그 상품 몫의 값), 모자라면 보유가 빨갛게 */}
+            {hasDual && !setAll && (
+              <div className={`${sec} co-rise mt-3 md:mt-4 lg:mt-0`} style={{ animationDelay: "60ms" }} onAnimationEnd={endRise}>
+                <h2 className="text-[17px] font-black mb-3">결제 방법</h2>
+                <div role="radiogroup" aria-label="결제 방법" className="grid grid-cols-2 gap-2">
+                  {([["xp", dualXp, "XP", myXp ?? 0], ["point", dualPoint, "빙옥", myPoint ?? 0]] as const).map(([k, v, u, have]) => (
+                    <button key={k} type="button" role="radio" aria-checked={payBy === k} onClick={() => { setPayPick(k); setPointUse(0); }}
+                      className={`co-press rounded-[14px] px-4 py-3 text-left tabular-nums whitespace-nowrap transition-shadow ${payBy === k ? "bg-white shadow-[inset_0_0_0_2px_#131313]" : "bg-[#f5f5f5] hover:shadow-[inset_0_0_0_1px_#a3a3a3]"}`}>
+                      <b className="block text-[18px] leading-6 font-black tracking-[-0.03em]">{v.toLocaleString()}<small className="ml-1 text-[13px] font-extrabold text-[#8a8a8a] tracking-normal">{u}</small></b>
+                      <span className={`block mt-0.5 text-[12px] leading-4 font-bold ${have < v ? "text-[#d01634]" : "text-[#8a8a8a]"}`}>보유 {have.toLocaleString()}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* 할인 — 쿠폰 한 칸 · 빙옥 한 칸(포인트처럼 입력 + 전액 사용). 머리 오른쪽에 깎인 합계 */}
-            {(!setRow || hasNormal) && (
+            {(!setRow || hasMix) && (
               <div className={`${sec} co-rise mt-3 md:mt-4 lg:mt-0`} style={{ animationDelay: "90ms" }} onAnimationEnd={endRise}>
                 <div className="flex items-baseline justify-between mb-3.5">
                   <h2 className="text-[17px] font-black">할인</h2>
@@ -765,7 +802,7 @@ export default function CheckoutPage() {
                 )}
 
                 {/* 📌 빙옥 — 포인트처럼(운영자 11/14 "빙옥은 포인트 개념"): 쓸 만큼 입력 + 전액 사용. 나머지는 XP 로. 빙옥 전용 상품만 있으면 고를 게 없어 감춘다 */}
-                {hasNormal && (
+                {hasMix && (
                   <div className={setRow ? "" : "mt-[18px]"}>
                     <div className="flex items-baseline justify-between mx-1 mb-2">
                       <label htmlFor="checkout-point" className="text-[14px] font-extrabold">빙옥</label>

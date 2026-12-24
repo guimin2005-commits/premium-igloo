@@ -5,9 +5,8 @@ import { useSession } from "next-auth/react";
 import Link from "next/link";
 import ArcticStoreBar from "../ArcticStoreBar";
 import CardArt from "../CardArt";
-import { basePrice, salePrice, durationLabel, isPointOnly, isTimed, priceText, shownPrice, priceUnit } from "@/lib/shopPricing";
+import { basePrice, salePrice, durationLabel, isPointOnly, isDual, payView, altPointOf, isTimed, priceText, shownPrice, priceUnit } from "@/lib/shopPricing";
 import { isUnitSale, maxPerOrderOf, qtyCapOf } from "@/lib/unitSale";
-import { pointToXp } from "@/lib/pointRate";
 import { planPayment } from "@/lib/shopPay";
 import { itemTypeColor } from "@/lib/items";
 import ArcticDock from "../ArcticDock";
@@ -18,7 +17,7 @@ import { isBundle } from "@/lib/bundle";
 import { categoryLabelOf, itemShortName } from "../ProductCard";
 import { CART_KEY, CHECKOUT_KEY, readShopList, writeShopList, useShopUid, useShopGuess, setCheckoutFrom } from "../shopStore";
 import { useGuestShopLogin } from "../useGuestShopLogin";
-import { saleEnded } from "@/lib/saleWindow";
+import { saleNotStarted, inSaleWindow } from "@/lib/saleWindow";
 import { useAdminView } from "../../components/AdminView";
 import { CartSkeleton } from "../skeletons/Cart";
 import EmptyShelf from "../EmptyShelf";
@@ -170,7 +169,7 @@ export default function CartPage() {
 
   // 📌 판매 종료 줄 — 관리자만 보인다(관리자는 ?all=1 로 받아 끝난 상품도 목록에 있다). 결제 화면은 판매 중 목록으로 받아 이 줄을 뺀다 —
   //    여기서도 고르기 · 합계에서 빼고 「판매 종료」 딱지만 단다(삭제는 그대로)
-  const buyable = rows.filter((r) => !saleEnded(r.item));
+  const buyable = rows.filter((r) => inSaleWindow(r.item));
 
   // 📌 결제할 상품만 골라서 진행 — 기본은 전체 선택(판매 종료 줄은 빼고)
   //    📌 2026-11-14 null = 전체 선택 — 예전엔 빈 목록으로 한 번 그린 뒤 effect 가 채워, 합계(이제 굴러가는 숫자)가 매번 0 에서 굴러 올라갔다.
@@ -179,7 +178,17 @@ export default function CartPage() {
   useEffect(() => { setSelected(null); }, [rows.length]);
   const selected = selectedRaw ?? buyable.map((r) => r.itemId);
 
-  const picked = buyable.filter((r) => selected.includes(r.itemId));
+  const pickedRaw = buyable.filter((r) => selected.includes(r.itemId));
+  // 📌 값이 둘인 상품(lib/shopPricing isDual) — XP · 빙옥 중 하나로만. 합계는 낼 수 있는 쪽(둘 다 되면 XP)으로 보이고, 고르는 건 결제 화면에서(같은 기본값)
+  const hasDual = pickedRaw.some((r) => isDual(r.item));
+  const planBy = (by: "xp" | "point", pointUse: number | "max" = 0) =>
+    planPayment({
+      lines: pickedRaw.map((r) => ({ ...r, item: payView(r.item, by) })).flatMap((r) => Array.from({ length: r.qty }, () => ({ price: salePrice(r.item, r.days), pointOnly: isPointOnly(r.item), xpOnly: !!r.item.xpOnly }))),
+      pointUse, pointBalance: myPoint,
+    });
+  const okBy = (by: "xp" | "point") => { const m = planBy(by, "max"); return myXp != null && m.point <= myPoint && m.chargedXp <= myXp; };
+  const payBy: "xp" | "point" = hasDual && !okBy("xp") && okBy("point") ? "point" : "xp";
+  const picked = hasDual ? pickedRaw.map((r) => ({ ...r, item: payView(r.item, payBy) })) : pickedRaw;
   const allChecked = buyable.length > 0 && picked.length === buyable.length;
   const toggleOne = (id: string) =>
     setSelected(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
@@ -189,9 +198,9 @@ export default function CartPage() {
   //    📌 빙옥 전용 줄은 따로 — 일반 줄은 XP 로, 빙옥 전용 줄은 빙옥으로 합친다(lib/shopPay planPayment — 결제 화면 · 서버와 같은 계산)
   const normal = picked.filter((r) => !isPointOnly(r.item));
   const listTotal = normal.reduce((n, r) => n + basePrice(r.item, r.days) * r.qty, 0);
-  const plan = planPayment({
-    lines: picked.flatMap((r) => Array.from({ length: r.qty }, () => ({ price: salePrice(r.item, r.days), pointOnly: isPointOnly(r.item) }))),
-  });
+  const plan = planBy(payBy);
+  const planMax = planBy(payBy, "max"); // 빙옥을 섞을 수 있는 만큼 다 섞었을 때 — 모자라는지 여기서 본다
+  const poLabel = hasDual && payBy === "point" ? "빙옥 결제" : "빙옥 전용";
   const total = plan.normalTotal;
   const discount = listTotal - total;
   const poPoint = plan.pointOnlyPoint;
@@ -199,9 +208,9 @@ export default function CartPage() {
   // 빙옥 전용 몫이 보유 빙옥보다 크면 결제할 수 없다
   const pointShort = myXp != null && poPoint > myPoint;
   // 빙옥을 결제 화면에서 섞어 쓸 수 있다 — XP 만으로 모자라도 (빙옥 전용 몫을 뺀) 빙옥까지 합쳐 되면 결제로 보낸다
-  const enoughXp = myXp != null && !pointShort && myXp + pointToXp(Math.max(0, myPoint - poPoint)) >= total;
+  const enoughXp = myXp != null && !pointShort && planMax.chargedXp <= myXp;
   const canCheckout = picked.length > 0 && enoughXp;
-  const shortXp = picked.length > 0 && myXp != null && !pointShort && !enoughXp ? Math.max(0, total - myXp - pointToXp(Math.max(0, myPoint - poPoint))) : 0;
+  const shortXp = picked.length > 0 && myXp != null && !pointShort && !enoughXp ? Math.max(0, planMax.chargedXp - myXp) : 0;
 
   // 선택한 항목만 결제로 넘긴다 (나머지는 장바구니에 남는다)
   const goCheckout = () => {
@@ -328,10 +337,11 @@ export default function CartPage() {
               <div className="bg-white rounded-[20px] overflow-hidden divide-y divide-[#f2f2f2] lg:bg-transparent lg:rounded-none lg:overflow-visible lg:py-1.5 lg:border-b lg:border-[#ededed]">
                 {rows.map((r) => {
                   const sp = salePrice(r.item, r.days);
-                  const ended = saleEnded(r.item); // 관리자만 — 고를 수 없고 합계에서 빠진다
+                  const ended = !inSaleWindow(r.item); // 관리자만 — 고를 수 없고 합계에서 빠진다
                   const on = !ended && selected.includes(r.itemId);
                   const list = basePrice(r.item, r.days);
                   const discounted = sp < list;
+                  const alt = altPointOf(r.item, sp); // 값이 둘인 상품의 빙옥 값(아니면 0)
                   const renew = isRenewal(orders, r.item, r.days);
                   // 상품 상세 — 기간 상품은 담은 기간으로 연다(상세는 ?days= 가 그 상품의 기간일 때만 받는다)
                   const itemHref = `/arctic/item/${r.itemId}${isTimed(r.item) ? `?days=${r.days || 0}` : ""}`;
@@ -402,7 +412,7 @@ export default function CartPage() {
                         <Link href={itemHref} className="truncate hover:underline underline-offset-4">{itemShortName(r.item)}</Link>
                         {/* 기간제를 가진 상품이면 "30일 연장" — 지금 만료 뒤에 이어 붙는다 */}
                         {(r.days ?? 0) > 0 && <span className={`shrink-0 px-1.5 py-0.5 rounded ${renew ? "bg-[#e91e3f]" : "bg-[#131313]"} text-white text-[10px] font-black`}>{durationLabel(r.days)}{renew ? " 연장" : ""}</span>}
-                        {ended && <span className="shrink-0 px-1.5 py-0.5 rounded bg-[#a3a3a3] text-white text-[10px] font-black">판매 종료</span>}
+                        {ended && <span className="shrink-0 px-1.5 py-0.5 rounded bg-[#a3a3a3] text-white text-[10px] font-black">{saleNotStarted(r.item) ? "판매 예정" : "판매 종료"}</span>}
                       </h3>
                         {/* PC — 분류 · 수량(1개 단위는 개당 값) 회색 한 줄(결제 화면 주문 상품과 같은 줄) */}
                         <p className="hidden lg:flex gap-2 text-[12px] font-bold text-[#8a8a8a] mt-0.5 truncate tabular-nums">
@@ -417,6 +427,7 @@ export default function CartPage() {
                           <div className="sm:hidden mt-1.5 flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
                             <span className="text-[17px] font-black text-[#131313] whitespace-nowrap">{priceText(r.item, sp)}</span>
                             {discounted && <s className="text-[11px] text-[#8a8a8a] whitespace-nowrap">{priceText(r.item, list)}</s>}
+                            {alt > 0 && <span className="basis-full text-[12px] font-bold text-[#8a8a8a] whitespace-nowrap">{alt.toLocaleString()} 빙옥</span>}
                           </div>
                         )}
                         {unit && <p className="lg:hidden text-[11px] font-bold text-[#8a8a8a] tabular-nums truncate mt-0.5">개당 {priceText(r.item, sp)}</p>}
@@ -431,6 +442,7 @@ export default function CartPage() {
                           <>
                             <div className="text-base lg:text-[16px] font-black text-[#131313] tabular-nums">{amount(shownPrice(r.item, sp))}</div>
                             {discounted && <div className="text-[11px] text-[#8a8a8a] line-through tabular-nums lg:absolute lg:right-0 lg:top-full lg:whitespace-nowrap lg:text-[10px] lg:text-[#a3a3a3]">{priceText(r.item, list)}</div>}
+                            {alt > 0 && !discounted && <div className="text-[11px] font-bold text-[#8a8a8a] tabular-nums">{alt.toLocaleString()} 빙옥</div>}
                           </>
                         )}
                       </div>
@@ -475,7 +487,7 @@ export default function CartPage() {
                     )}
                     {/* 빙옥 전용 상품 — 빙옥으로만 결제 (줄마다 보인 값의 합) */}
                     {hasPO && (
-                      <div className="flex justify-between"><span className="text-[#5a5a5a]">빙옥 전용</span><span className="font-bold tabular-nums"><Roll value={poPoint} /> 빙옥</span></div>
+                      <div className="flex justify-between"><span className="text-[#5a5a5a]">{poLabel}</span><span className="font-bold tabular-nums"><Roll value={poPoint} /> 빙옥</span></div>
                     )}
                     <div className="flex justify-between"><span className="text-[#5a5a5a]">보유 XP</span><span className="font-bold tabular-nums">{(myXp ?? 0).toLocaleString()} XP</span></div>
                     {(myPoint > 0 || hasPO) && <div className="flex justify-between"><span className="text-[#5a5a5a]">보유 빙옥</span><span className={`font-bold tabular-nums ${pointShort ? "text-[#d01634]" : ""}`}>{myPoint.toLocaleString()} 빙옥</span></div>}
@@ -502,7 +514,7 @@ export default function CartPage() {
                   <div className="text-[14px]">
                     {(!hasPO || normal.length > 0) && sumLine("상품 금액", <><Roll value={listTotal} /> XP</>)}
                     {discount > 0 && sumLine("상품 할인", <>−<Roll value={discount} /> XP</>, true)}
-                    {hasPO && sumLine("빙옥 전용", <><Roll value={poPoint} /> 빙옥</>)}
+                    {hasPO && sumLine(poLabel, <><Roll value={poPoint} /> 빙옥</>)}
                   </div>
                   <div className="mt-2 pt-4 border-t border-[#f0f0f0]">
                     {(!hasPO || normal.length > 0) && (

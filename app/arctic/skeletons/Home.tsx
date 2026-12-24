@@ -1,6 +1,7 @@
 "use client";
 
 import { Sk, SkWrap, CardSk } from "./Sk";
+import { MythWallSk, SeasonDuoSk } from "../MythWallFrame";
 
 // 📌 ARCTIC 홈 로딩 뼈대(2026-11-01 운영자 "그 로딩 뼈대 ARCTIC도 해") — ../ArcticHome.tsx 다 불러온 화면 값 그대로:
 //    두 갈래 큐레이션(grid md:grid-cols-2 · 왼쪽 md:pr-10 xl:pr-28 | 오른쪽 md:border-l md:pl-10 xl:pl-28) · 갈래마다 섹션 머리(제목 20/24px 굵게 + 오른쪽 12px) ·
@@ -83,6 +84,9 @@ export function HomePageSk() {
   return (
     <>
       <HomeBannerSk />
+      {/* 신화의 새해 벽 자리(../MythWall) — 여는 날부터 */}
+      <SeasonDuoSk />
+      <MythWallSk />
       <section className="max-w-7xl mx-auto px-5 md:px-8 pt-12 md:pt-14">
         <HomeCurationSk />
       </section>

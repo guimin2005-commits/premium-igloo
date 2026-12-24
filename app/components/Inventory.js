@@ -12,7 +12,7 @@ import { playTone, playRelicSfx } from "@/lib/sfx";
 import ItemIcon from "./ItemIcon";
 import TierEmblem from "./TierEmblem";
 import AvatarFrame from "./AvatarFrame";
-import { SceneBack, barStyleOfKey, GhostTrailBar, CloverVineBar, EcBar, EcGemBar, EcOrbitBar, EcBandBar, EcVeinBar } from "./SceneBack";
+import { SceneBack, barStyleOfKey, GhostTrailBar, CloverVineBar, EcBar, EcGemBar, EcOrbitBar, EcBandBar, EcVeinBar, EcMeteorBar, EcWakeBar, EcGoldBar, EcAuroraBar, EcIceBar, EcCrimsonBar } from "./SceneBack";
 import { sceneMetaOf } from "@/lib/cardScenes";
 import { VOICE_TIERS } from "@/lib/voiceTiers";
 import { ICON_PATHS } from "./Icons";
@@ -28,6 +28,7 @@ import { PETS, PET_OF, PET_NONE, petArtOf, petInfoOf } from "@/lib/pets";
 import { PETS_ON, ACHIEVEMENTS_LIVE } from "@/lib/wip";
 import { CARD_ICON_KINDS, ICON_PACKS, ICON_PACK_OF, cardIconArtOf, sameCardIcons } from "@/lib/cardIcons";
 import PetRoom from "./PetRoom";
+const MYTH_BARS = { ecGold: EcGoldBar, ecAurora: EcAuroraBar, ecIce: EcIceBar, ecCrimson: EcCrimsonBar }; // 신화의 새해(2026-12-25)
 const RARITY_TOP = RARITIES.length; // 등급 보상 — 모든 희귀도보다 앞
 import {
   SKIN_OF, SKIN_NONE, FRAME_OF, SCENE_OF, BAR_OF, BARS, shownBarOf, SKIN_RANK_ALL, FRAME_ALL,
@@ -1302,7 +1303,7 @@ function LookArt({ it, size, image, name }) {
   // 레벨바(2026-10-31) — 실제 막대 그대로(작은 카드에 넣으면 막대가 안 보였다 · 운영자 "본 디자인이랑 너무 다르자나"). 칸이 크면 2배(2px 도트 그대로 또렷하게)
   if (it.barKey) {
     const st = barStyleOfKey(it.barKey);
-    const Bar = st === "ghostTrail" ? GhostTrailBar : st === "cloverVine" ? CloverVineBar : st === "ecGem" ? EcGemBar : st === "ecOrbit" ? EcOrbitBar : st === "ecBand" ? EcBandBar : st === "ecVein" ? EcVeinBar : null;
+    const Bar = st === "ghostTrail" ? GhostTrailBar : st === "cloverVine" ? CloverVineBar : st === "ecGem" ? EcGemBar : st === "ecOrbit" ? EcOrbitBar : st === "ecBand" ? EcBandBar : st === "ecVein" ? EcVeinBar : st === "ecMeteor" ? EcMeteorBar : st === "ecWake" ? EcWakeBar : MYTH_BARS[st] || null;
     if (Bar) {
       const ec = String(st).startsWith("ec"); // 시즌 3 막대는 앞머리 장식이 커서 2배로 키우면 칸 밖으로 넘친다 — 칸 그대로 · 앞머리를 가운데쯤에
       const k = size >= 72 && !ec ? 2 : 1;

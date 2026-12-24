@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react";
 import { Reveal, CountUp } from "./components/Lux";
 import { openLogin } from "./components/LoginPrompt";
 import { statusOf } from "@/lib/tournamentPhase";
+import { promosNow } from "@/lib/promos";
 import { currentSeason, seasonEndMs } from "@/lib/season";
 import { playTone } from "@/lib/sfx";
 import TierEmblem from "./components/TierEmblem";
@@ -121,7 +122,8 @@ const lineCls = "group flex items-center gap-3.5 min-h-[52px] py-3 border-t bord
 // 📌 2026-12-20 이벤트 배너 띠(운영자 「B 낮은 띠로」 — 시안 .claude/mockups/home-banner/home-banner-sheet.png)
 //    바로가기 아래 · 랭킹 위. 진행 중 이벤트 글(isEventOngoing) 중 배너가 있는 것, 최신 글부터. 누르면 그 글
 //    PC 는 낮게(3.4:1, 배너 가운데 조금 위를 남겨 자름) · 폰은 16:7 그대로. 여럿이면 6초마다 넘김(올려 두면 멈춤) · 아래 점 · 폰은 밀어 넘김
-type HomeBanner = { id: string; title: string; src: string };
+//    📌 2026-12-25 상품 홍보(lib/promos)도 맨 앞에 — 누르면 그 상점 탭
+type HomeBanner = { id: string; title: string; src: string; href: string };
 const HomeBanners = ({ list }: { list: HomeBanner[] }) => {
   const [at, setAt] = useState(0);
   const [hold, setHold] = useState(false);
@@ -154,7 +156,7 @@ const HomeBanners = ({ list }: { list: HomeBanner[] }) => {
         >
           <div className="flex h-full transition-transform duration-500 ease-[cubic-bezier(.22,.61,.36,1)] motion-reduce:transition-none" style={{ transform: `translateX(-${at * 100}%)` }}>
             {list.map((b, k) => (
-              <Link key={b.id} href={`/event/${b.id}`} aria-label={b.title} tabIndex={k === at ? 0 : -1} aria-hidden={k !== at} className="block w-full h-full shrink-0">
+              <Link key={b.id} href={b.href} aria-label={b.title} tabIndex={k === at ? 0 : -1} aria-hidden={k !== at} className="block w-full h-full shrink-0">
                 <img src={b.src} alt={b.title} draggable={false} className="w-full h-full object-cover" style={{ objectPosition: "center 42%" }} />
               </Link>
             ))}
@@ -209,8 +211,11 @@ export default function Home() {
         const live = statusOf(p) === "진행중";
         return { chip: "대회", live, title: p.title, status: live ? "진행 중" : "접수 중", path: `/tournament/${p._id}`, when: p.tournamentDate || p.tournamentPeriod || "" };
       });
-      setBanners((Array.isArray(ev?.data) ? ev.data : []).filter((p: any) => isEventOngoing(p) && p.bannerUrl).slice(0, 5)
-        .map((p: any) => ({ id: String(p._id), title: p.title || "", src: p.bannerUrl })));
+      setBanners([
+        ...promosNow().map((p) => ({ id: p.key, title: p.title, src: p.src, href: p.href })),
+        ...(Array.isArray(ev?.data) ? ev.data : []).filter((p: any) => isEventOngoing(p) && p.bannerUrl)
+          .map((p: any) => ({ id: String(p._id), title: p.title || "", src: p.bannerUrl, href: `/event/${p._id}` })),
+      ].slice(0, 5));
       const events = (Array.isArray(ev?.data) ? ev.data : []).filter(isEventOngoing).slice(0, 2)
         .map((p: any) => ({ chip: "이벤트", live: false, title: p.title, status: "", path: `/event/${p._id}`, when: p.eventPeriod || "상시" }));
       const rows = [...liveAuctions, ...tournaments, ...events];

@@ -4,7 +4,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { sceneMetaOf } from "@/lib/cardScenes";
 import { barStyleOf } from "@/lib/itemEffects";
-import { ecBarArt } from "@/lib/cardSkins/ec";
+import { ecBarArt, liveBarFrame, LIVE_BARS } from "@/lib/cardSkins/ec";
+import { paintRuns, runFrames, useMotionOk } from "./LiveSkin";
 
 // 📌 카드 배경(2026-10-15) — 카드 바탕 장면을 통째로 바꾼다. 부르는 쪽(레벨 카드 · 인벤토리 장착 판)이 카드 맨 아래 겹에 깐다.
 //    그림은 도트(가로 폭에 맞춰 위에서부터 · 확대는 칸 그대로). glow — 등급 빛(부르는 쪽 색)을 장면 위에 옅게 다시 얹는다
@@ -142,6 +143,21 @@ function useBarTween(target, snap) {
   }, [target, snap]);
   return v;
 }
+// 📌 움직이는 막대(고래의 항적 · 신화의 새해 넷 — lib/cardSkins/ec.js LIVE_BARS). 막대 값이 바뀌는 동안에도 같은 장에서 이어 그린다
+function LiveBar({ kind, p, w }) {
+  const ref = useRef(null), now = useRef(p);
+  useEffect(() => { now.current = p; }, [p]);
+  const box = useMemo(() => liveBarFrame(kind, 0, w, 0), [kind, w]);
+  useEffect(() => {
+    const cv = ref.current, c = cv?.getContext("2d");
+    if (!c) return undefined;
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    cv.width = Math.round(box.width * dpr);
+    cv.height = Math.round(box.height * dpr);
+    return runFrames(cv, LIVE_BARS[kind].n, LIVE_BARS[kind].ms, (f) => { c.clearRect(0, 0, cv.width, cv.height); paintRuns(c, { ...liveBarFrame(kind, now.current, w, f), ox: 0, oy: 0 }, dpr); });
+  }, [kind, w, box]);
+  return <canvas ref={ref} aria-hidden className="absolute block max-w-none" style={{ left: box.left, top: box.top, width: box.width, height: box.height }} />;
+}
 export function EcBar({ kind, pct = 0, className = "", snap = false }) {
   const ref = useRef(null);
   const [w, setW] = useState(0);
@@ -153,9 +169,11 @@ export function EcBar({ kind, pct = 0, className = "", snap = false }) {
     return () => ro.disconnect();
   }, []);
   const p = useBarTween(Math.max(0, Math.min(100, Number(pct) || 0)), snap);
-  const art = useMemo(() => (w > 0 ? ecBarArt(kind, p / 100, w) : null), [kind, p, w]);
+  const move = useMotionOk() && !!LIVE_BARS[kind];
+  const art = useMemo(() => (w > 0 && !move ? ecBarArt(kind, p / 100, w) : null), [kind, p, w, move]);
   return (
     <div ref={ref} className={`relative ${className}`} style={{ height: 10 }}>
+      {move && w > 0 && <LiveBar kind={kind} p={p / 100} w={w} />}
       {art && <svg aria-hidden width={w} height={10} className="absolute left-0 top-0 block" style={{ overflow: "visible" }} dangerouslySetInnerHTML={{ __html: art.body }} />}
       {art?.flow && <div aria-hidden className="ec-flow absolute" style={art.flow}></div>}
     </div>
@@ -165,6 +183,13 @@ export const EcGemBar = (props) => <EcBar kind="ecGem" {...props} />;
 export const EcOrbitBar = (props) => <EcBar kind="ecOrbit" {...props} />;
 export const EcBandBar = (props) => <EcBar kind="ecBand" {...props} />;
 export const EcVeinBar = (props) => <EcBar kind="ecVein" {...props} />;
+export const EcMeteorBar = (props) => <EcBar kind="ecMeteor" {...props} />;
+export const EcWakeBar = (props) => <EcBar kind="ecWake" {...props} />; // 고래의 항적(2026-12-25)
+// 📌 신화의 새해 막대 넷(2026-12-25) — 승천 · 북쪽 하늘 · 얼어붙은 길 · 꺼지지 않는 불
+export const EcGoldBar = (props) => <EcBar kind="ecGold" {...props} />;
+export const EcAuroraBar = (props) => <EcBar kind="ecAurora" {...props} />;
+export const EcIceBar = (props) => <EcBar kind="ecIce" {...props} />;
+export const EcCrimsonBar = (props) => <EcBar kind="ecCrimson" {...props} />;
 
 // 📌 카드 스킨 장식 — 레벨 페이지 프로필 카드(잉크 판)에 착용한 카드 스킨을 얹는다.
 //    "'카드' 스킨인 만큼 좀 꾸며 달라"(테두리만으론 심심) — 스킨마다 액자 + 장식 요소:

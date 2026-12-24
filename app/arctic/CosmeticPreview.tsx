@@ -1,12 +1,15 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import SkinFrame from "../components/SkinFrame";
+import { cardIconsOf, cardIconArtOf } from "@/lib/cardIcons";
 import { SceneBack, barStyleOfKey, GhostTrailBar, CloverVineBar, EcBar } from "../components/SceneBack";
 import { sceneMetaOf } from "@/lib/cardScenes";
 import TierEmblem from "../components/TierEmblem";
 import AvatarFrame, { frameRoom } from "../components/AvatarFrame";
 import ItemIcon from "../components/ItemIcon";
+import CardBadges from "../components/CardBadges";
 import { RingGauge } from "../components/Hud";
 import { VOICE_TIERS, getTierIndex, tierPaint } from "@/lib/voiceTiers";
 import { getCumulativeXpByLevel } from "@/lib/leveling";
@@ -16,6 +19,11 @@ import { MAX_BADGES } from "@/lib/itemEffects";
 import { nickOf } from "@/lib/nick";
 import { ICON_PATHS } from "../components/Icons";
 import { ACHIEVEMENTS_ON } from "@/lib/achievements";
+
+// 유물 그림은 커서 유물 카드를 그릴 때만 실어 온다(레벨 페이지와 같은 방식)
+const RelicLayers = dynamic(() => import("../components/RelicLayers"), { ssr: false });
+const RelicIcon = dynamic(() => import("../components/RelicIcon"), { ssr: false, loading: () => <span aria-hidden className="block w-6 h-6"></span> });
+export type RelicPick = { key: string; core: string; frame: number; border: number; bg: number; bar: number; icon: number };
 
 // 📌 꾸미기 상품의 '적용 모습' 부품 — 상품 상세 '적용 미리보기'(AppliedPreview, 효과 아래)가 쓴다.
 //    레벨 페이지 프로필 카드 · 프로필 헤더 · 랭킹 줄과 같은 모양을 가볍게 다시 그린 것(그 화면들을 통째로 옮기지 않는다 — 고칠 때 모양만 맞춘다).
@@ -89,6 +97,12 @@ export const badgeOfItem = (it: ShopItemLike): Badge => ({
   imageUrl: String(it?.itemImageUrl || ""), color: String(it?.color || ""), type: String(it?.type || "cosmetic"),
 });
 
+// 📌 디스코드 /레벨 미리보기 주소에 붙이는 배지(2026-12-25 등급 아래 배지 줄) — 도트 그림("art:키") 배지만 앞에서 셋. 없으면 "" (예전 주소 그대로)
+export const badgeQuery = (badges: Badge[] | null | undefined) => {
+  const keys = (badges || []).map((b) => (/^art:[a-z0-9_-]{1,40}$/i.test(b?.icon || "") ? b.icon.slice(4) : "")).filter(Boolean).slice(0, MAX_BADGES);
+  return keys.length ? `&badge=${keys.join(",")}` : "";
+};
+
 // 📌 칸에 맞춰 줄이기 — 안의 부품은 제 크기(고정 폭)로 그리고, 칸 폭 · 높이의 pad 배 안에 들어가게 transform 으로만 줄인다(가운데).
 //    재기 전 한 번은 숨긴다. 칸 크기는 바깥이 정하므로 아무것도 밀지 않는다. 부모는 relative overflow-hidden
 export function FitBox({ children, pad = 0.86, max = 1.25 }: { children: React.ReactNode; pad?: number; max?: number }) {
@@ -148,6 +162,11 @@ const GRID_DARK: React.CSSProperties = {
   maskImage: "radial-gradient(ellipse 90% 70% at 30% 0%, black 30%, transparent 100%)",
 };
 
+// 이름 글자 크기 — 이름 칸(폭 room)에 다 들어가게 줄인다(26 → 12). 한글은 약 0.92칸, 나머지는 약 0.58칸
+const nameFit = (name: string, room: number) => {
+  const w = [...String(name || "")].reduce((a, ch) => a + (/[\u1100-\uffdc]/.test(ch) ? 0.92 : 0.58), 0);
+  return Math.max(12, Math.min(26, Math.floor(room / Math.max(1, w))));
+};
 export function Avatar({ who, px, text }: { who: Who; px: number; text: string }) {
   return who.image ? (
     // eslint-disable-next-line @next/next/no-img-element
@@ -162,14 +181,17 @@ export function Avatar({ who, px, text }: { who: Who; px: number; text: string }
 // ── 카드 테두리 · 카드 배경 — 레벨 페이지 프로필 카드(PC 모양)와 같은 잉크 판에 SkinFrame 으로 입힌다(배경 위에 테두리) ──
 //    프로필 테두리(frame)는 사진(68px) 가운데에 겹친다 — 이름 칸은 relative 라 테두리 위에 그려진다
 //    📌 카드 배경(scene) — 레벨 페이지 카드와 같은 겹: 맨 아래 장면(SceneBack) + 그 위 등급 빛(옅게) · 바둑판 무늬는 뺀다 · 📌 레벨 막대(2026-10-31 따로 끼운다) — bar 를 주면 그 막대("" 기본), 없으면 배경의 짝 막대(배경 상품 미리보기는 분리 전 모습 그대로)
-export function ProfileCardPreview({ who, skin, scene = "", bar, frame }: { who: Who; skin: string; scene?: string; bar?: string; frame?: string }) {
+//    📌 유물(relic) — 배경 · 테두리 · 레벨바 · 프로필 테두리 · 아이콘을 통째로(다른 꾸미기 겹은 뺀다). 시즌 패스 창의 기울인 판에서 쓴다(flat)
+//    📌 cardIcon(2026-12-25) — 카드 단추 아이콘 효과 값("ec3" 한 벌 · "ec3:bag" 낱개). 그 단추만 도트 그림으로 바뀐다(유물이면 유물이 그린다)
+//    📌 badges(2026-12-25) — 이름 아래 프로필 배지 줄(레벨 페이지 카드와 같은 자리). 안 주면 그 사람이 단 배지. badgeRoom = 비어도 자리만 지킨다(시즌 탭 세트 무대에서 배지를 벗겼을 때 이름이 안 움직이게)
+export function ProfileCardPreview({ who, skin, scene = "", bar, frame, relic, cardIcon = "", badges, badgeRoom = false }: { who: Who; skin: string; scene?: string; bar?: string; frame?: string; relic?: RelicPick; cardIcon?: string; badges?: Badge[]; badgeRoom?: boolean }) {
+  const pixIcons: Record<string, string> = Object.fromEntries(cardIconsOf(cardIcon).map((v: string) => { const [pack, kind] = v.split(":"); return [kind, cardIconArtOf(pack, kind)]; }));
   const barStyle = barStyleOfKey(bar || ""); // 배경은 막대를 바꾸지 않는다(2026-10-31 레벨바 분리)
   const tIdx = getTierIndex(who.level);
   const tier = VOICE_TIERS[tIdx];
   const pct = Math.min(100, Math.floor((who.cur / Math.max(1, who.req)) * 100));
   const sceneOn = !!sceneMetaOf(scene);
   const glow = `radial-gradient(420px 320px at 86% 30%, ${hexA(tier.c, 0.26)} 0%, ${hexA(tier.c, 0)} 72%)`;
-  const topPct = who.total ? Math.max(1, Math.ceil((who.rank / who.total) * 100)) : null;
   const max = who.level >= 1000;
   // 📌 2026-12-20 운영자 "카드 디자인 왜 옛날 버전이냐" — 레벨 페이지 카드(app/level/page.js)의 11/2 모양 그대로: 등급 줄 ⓘ(다음 등급 줄 없음) · 아이콘 줄 · 현재 XP 크게 + 최고 레벨 · 연속 출석 · 누적 음성 세 칸
   const vh = Math.floor((who.voiceSeconds || 0) / 3600);
@@ -187,30 +209,23 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame }: { who:
         background: `${glow}, linear-gradient(180deg, #1b1b1b 0%, #131313 55%)`,
       }}
     >
-      {sceneOn ? <SceneBack scene={scene} glow={glow} /> : <div className="absolute inset-0 opacity-70 pointer-events-none" style={GRID_DARK}></div>}
-      {skin && <SkinFrame skin={skin} scene={scene} />}
+      {relic ? <RelicLayers pick={relic} pct={max ? 1 : pct / 100} /> : sceneOn ? <SceneBack scene={scene} glow={glow} /> : <div className="absolute inset-0 opacity-70 pointer-events-none" style={GRID_DARK}></div>}
+      {skin && !relic && <SkinFrame skin={skin} scene={scene} />}
       {/* 레벨 페이지 카드와 같이 — 배경을 끼우면 뒤 큰 레벨 숫자는 뺀다(2026-11-15) */}
-      {!sceneOn && <span className="absolute -right-3 -bottom-10 text-[150px] font-black text-white/[0.035] leading-none tracking-tighter tabular-nums select-none pointer-events-none">{who.level}</span>}
+      {!sceneOn && !relic && <span className="absolute -right-3 -bottom-10 text-[150px] font-black text-white/[0.035] leading-none tracking-tighter tabular-nums select-none pointer-events-none">{who.level}</span>}
 
       <div className="relative z-10 p-7">
-        {/* 정체성 — 아바타(진행 링) 옆에 이름 · 랭크 칩 */}
+        {/* 정체성 — 아바타(진행 링) 옆에 이름 · 배지 */}
         <div className="flex items-center gap-5">
-          <div className="relative shrink-0" style={frame ? frameRoom(frame, 68, { box: 96, pad: 28, gap: 20 }) : undefined}>
-            <RingGauge pct={pct} size={96} stroke={6} trackClass="rgba(255,255,255,0.12)" hideRing={!!frame}>
+          <div data-relic-avatar={relic ? "" : undefined} className="relative shrink-0" style={frame ? frameRoom(frame, 68, { box: 96, pad: 28, gap: 20 }) : undefined}>
+            <RingGauge pct={pct} size={96} stroke={6} trackClass="rgba(255,255,255,0.12)" hideRing={!!frame || !!relic}>
               <Avatar who={who} px={68} text="text-2xl" />
             </RingGauge>
             <AvatarFrame frame={frame} px={68} />
           </div>
           <div className="relative min-w-0 flex-1">
-            <p className="max-w-full text-[26px] font-black text-white truncate tracking-tight leading-none">{who.name}</p>
-            <div className="flex flex-wrap items-center gap-2 mt-3">
-              <span className="inline-flex items-center h-6 px-2.5 rounded-full border border-white/20 text-[11px] font-bold text-white/75 tabular-nums">
-                랭크 #{who.rank.toLocaleString()}<span className="text-white/40 ml-1">/ {who.total.toLocaleString()}</span>
-              </span>
-              {topPct != null && (
-                <span className="inline-flex items-center h-6 px-2.5 rounded-full bg-[#e91e3f] text-[11px] font-bold text-white tabular-nums">상위 {topPct}%</span>
-              )}
-            </div>
+            <p className="max-w-full font-black text-white whitespace-nowrap tracking-tight leading-none" style={{ fontSize: nameFit(who.name, 168) }}>{who.name}</p>
+            <CardBadges badges={badges ?? who.badges} room={badgeRoom} className="mt-3" />
           </div>
         </div>
 
@@ -236,7 +251,9 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame }: { who:
 
         {/* 경험치 */}
         <div className="mt-6">
-          {barStyle === "ghostTrail" ? (
+          {relic ? (
+            <div data-skin-bar className="h-2.5"></div>
+          ) : barStyle === "ghostTrail" ? (
             <div data-skin-bar className="ml-[12px]"><GhostTrailBar pct={max ? 100 : pct} /></div>
           ) : barStyle === "cloverVine" ? (
             <div data-skin-bar><CloverVineBar pct={max ? 100 : pct} /></div>
@@ -257,11 +274,16 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame }: { who:
 
         {/* 아이콘 줄 — 레벨 페이지 카드와 같은 자리 · 크기(미리보기라 눌리지 않는다) */}
         <div className="grid grid-flow-col auto-cols-fr mt-6">
-          {icons.map(([k, l]) => (
+          {icons.map(([k, l], i) => (
             <span key={k} className="min-w-0 flex flex-col items-center justify-center gap-2 py-3">
+              {relic ? <span aria-hidden className="relative"><RelicIcon kind={k} style={relic.icon} core={relic.core} i={i} /></span> : pixIcons[k] ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={pixIcons[k]} alt="" width={24} height={24} draggable={false} className="block w-6 h-6" style={{ imageRendering: "pixelated" }} />
+              ) : (
               <svg aria-hidden viewBox="0 0 24 24" className="w-6 h-6 text-white/55" fill="none" stroke="currentColor" strokeWidth="1.8">
                 <path d={ICON_PATHS[k as keyof typeof ICON_PATHS]} strokeLinecap="round" strokeLinejoin="round" />
               </svg>
+              )}
               <span className="max-w-full text-[12px] font-bold text-white/80 whitespace-nowrap">{l}</span>
             </span>
           ))}

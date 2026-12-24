@@ -4,8 +4,8 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { salePrice, basePrice, isTimed, durationOptions, durationLabel, cardPick, discountPctOf, discountUntilLabel, isPointOnly, shownPrice, priceUnit, priceText, affordFor } from "@/lib/shopPricing";
-import { saleEnded, saleUntilLabel } from "@/lib/saleWindow";
+import { salePrice, basePrice, isTimed, durationOptions, durationLabel, cardPick, discountPctOf, discountUntilLabel, isPointOnly, isDual, altPointOf, shownPrice, priceUnit, priceText, affordFor } from "@/lib/shopPricing";
+import { saleEnded, saleNotStarted, saleFromLabel, saleUntilLabel } from "@/lib/saleWindow";
 import { itemTypeColor } from "@/lib/items";
 import { useAdminView } from "../../../components/AdminView";
 import ArcticDockFold from "../../ArcticDockFold";
@@ -16,6 +16,7 @@ import ItemIcon from "../../../components/ItemIcon";
 import CardArt from "../../CardArt";
 import AppliedPreview from "../../AppliedPreview";
 import { ownStateOf, renewBaseOf, renewPickOf, expiryLabel, ownedCountOf, bundleViewOf, bundlePickOf } from "../../owned";
+import { setPriceOf } from "../../SeasonStage";
 import { isBundle } from "@/lib/bundle";
 import { isUnitSale, maxPerOrderOf, qtyCapOf } from "@/lib/unitSale";
 import { openLogin, LOGIN_CTX } from "../../../components/LoginPrompt";
@@ -264,7 +265,8 @@ export default function ItemDetailPage() {
   const bundleInfo = new Map<string, BundleInfo>((bundle && Array.isArray(item.bundleItems) ? item.bundleItems : []).map((c: BundleInfo) => [String(c.itemId), c]));
   const bundleInfos = bv ? bv.comps.map((c) => bundleInfo.get(c.itemId) || { itemId: c.itemId }) : [];
   const sp = bv ? Number(bv.quote.all ? bv.quote.full : bv.quote.price) || 0 : salePrice(item, days);
-  const listPrice = bv ? Number(bv.quote.list) || 0 : basePrice(item, days);
+  // 할인을 건 세트는 정가, 아니면 구성을 따로 살 때의 합(무대 · 첫 화면 벽과 같은 수)
+  const listPrice = bv ? (Number(bv.quote.list) > Number(bv.quote.full) ? Number(bv.quote.list) : setPriceOf(item, allItems, orders).apart) : basePrice(item, days);
   const discounted = sp < listPrice;
   // 📌 보유 상태 — 서버와 같은 기준(owned.ts). 연결된 아이템을 수동 지급 · 시즌 패스로 받은 건(itemRef)도 보유다.
   //    무제한 보유면 더 살 수 없다(보유 중). 기간제만 가졌으면 기간제는 연장(지금 만료 뒤에 이어 붙음) · 무제한은 업그레이드로 산다
@@ -298,12 +300,16 @@ export default function ItemDetailPage() {
   }, 0);
   const soldOut = item.stock === 0;
   // 📌 판매 종료(lib/saleWindow — 2026-10-11) — 서버가 단 saleEnded 또는 지금 시각으로. 끝났으면 구매 · 장바구니 담기를 잠근다(결제 API 도 막는다)
-  const ended = !!item.saleEnded || saleEnded(item);
+  // 판매 시작 전(관리자만 들어올 수 있다)도 같은 잠금 — 글자만 「판매 예정」
+  const soon = !!item.saleSoon || saleNotStarted(item);
+  const ended = !!item.saleEnded || saleEnded(item) || soon;
   const wished = wish.includes(item._id);
   // 📌 빙옥도 함께 낼 수 있다(결제 화면에서 고른다) — XP + 빙옥 × 10,000 으로 판정. 빙옥 전용 상품은 빙옥만(affordFor)
   const po = isPointOnly(item);
   // 1개 단위는 고른 수량만큼 — 빙옥 전용은 1개 값(올림) × 수량(결제 · 장바구니와 같은 계산)
-  const affordable = myXp != null && (po ? shownPrice(item, sp) * qty <= (myPoint ?? 0) : affordFor(item, myXp, myPoint ?? 0)(sp * qty));
+  //    값이 둘인 상품(isDual)은 섞어 내지 않는다 — XP 만으로 또는 빙옥 값만으로
+  const alt = altPointOf(item, sp);
+  const affordable = myXp != null && (po ? shownPrice(item, sp) * qty <= (myPoint ?? 0) : isDual(item) ? sp * qty <= myXp || alt * qty <= (myPoint ?? 0) : affordFor(item, myXp, myPoint ?? 0)(sp * qty));
   // 빙옥 전용인데 빙옥이 모자라면 담기 · 구매를 잠근다 (지갑을 읽은 뒤에만)
   const pointShort = isLoggedIn && po && myXp != null && !affordable;
   const cartLocked = soldOut || owned || (ended && !inCart) || (pointShort && !inCart);
@@ -403,7 +409,7 @@ export default function ItemDetailPage() {
             buyLocked ? "bg-[#f2f2f2] text-[#a3a3a3] cursor-not-allowed" : isLoggedIn && !affordable ? "bg-[#f2f2f2] text-[#8a8a8a]" : "bg-[#e91e3f] text-white hover:bg-[#d01634]"
           }`}>
           {/* 로그인 전에도 '구매' — 누르면 로그인 창(ARCTIC · 구매)이 맥락을 말한다 */}
-          {owned ? "보유 중" : ended ? "판매 종료" : soldOut ? "품절" : !isLoggedIn ? "구매" : !affordable ? (po ? "빙옥 부족" : "XP 부족") : renewing ? "기간 연장" : "구매"}
+          {owned ? "보유 중" : soon ? "판매 예정" : ended ? "판매 종료" : soldOut ? "품절" : !isLoggedIn ? "구매" : !affordable ? (po ? "빙옥 부족" : "XP 부족") : renewing ? "기간 연장" : "구매"}
         </button>
       </>
     );
@@ -479,13 +485,18 @@ export default function ItemDetailPage() {
                 </span>
                 {timed && <span className="text-[15px] font-extrabold text-[#8a8a8a]">/ {durationLabel(days)}</span>}
               </div>
+              {/* 값이 둘인 상품의 빙옥 값 — 「또는」 말은 뺐다(2026-12-25 운영자). 한 줄에 붙이면 둘 다 내는 값으로 읽혀 아랫줄에 */}
+              {alt > 0 && <span className="block mt-2 text-[15px] font-extrabold text-[#5a5a5a] tabular-nums leading-none">{alt.toLocaleString()} 빙옥</span>}
               {/* 할인 종료 시각이 있으면 언제까지인지 */}
               {discounted && discountUntilLabel(item) && (
                 <span className="block mt-2 text-[12px] font-bold text-[#e91e3f]">할인 {discountUntilLabel(item)}</span>
               )}
               {/* 판매 종료 시각 — 한 줄(끝났으면 진하게) */}
+              {soon && saleFromLabel(item) && (
+                <span className="block mt-1.5 text-[12px] font-bold text-[#131313]">{saleFromLabel(item)} 판매 시작</span>
+              )}
               {saleUntilLabel(item) && (
-                <span className={`block mt-1.5 text-[12px] font-bold ${ended ? "text-[#131313]" : "text-[#8a8a8a]"}`}>{saleUntilLabel(item)} 판매 종료</span>
+                <span className={`block mt-1.5 text-[12px] font-bold ${ended && !soon ? "text-[#131313]" : "text-[#8a8a8a]"}`}>{saleUntilLabel(item)} 판매 종료</span>
               )}
             </div>
 
@@ -678,7 +689,7 @@ export default function ItemDetailPage() {
                       </div>
                       <span className="block mt-1.5 text-[14px] font-black text-[#131313] break-keep">{nm.short || "아이템"}</span>
                       <span className="block mt-0.5 text-[11px] font-bold text-[#8a8a8a] tabular-nums">
-                        {durationLabel(c.days)}{c.qty > 1 ? ` · ${c.qty.toLocaleString()}개` : ""}
+                        {info.consumable && !c.days ? `${c.qty.toLocaleString()}개` : <>{durationLabel(c.days)}{c.qty > 1 ? ` · ${c.qty.toLocaleString()}개` : ""}</>}
                       </span>
                       {(fx.length > 0 || !!scopeTxt) && (
                         <div className="mt-2.5 space-y-1">

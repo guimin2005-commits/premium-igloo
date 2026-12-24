@@ -31,9 +31,11 @@ export const FRAME_REACH = {
   // 📌 방구석 심야 괴담회 관람 「녹화 중」 프로필 테두리(2026-10-31) — scripts/gen-deco-frames.mjs 가 잰 값(뷰파인더 모서리까지)
   evf_rec: [36, 36, 36, 36],
   // 📌 시즌 3 일식 프로필 테두리(2026-11-07) — scripts/gen-deco-frames.mjs 가 잰 값. 「마지막 섬광」은 위 오른쪽 빛 갈래까지 · 「일곱 개의 달」은 궤도 호까지
-  ecf_glint: [33, 28, 40, 40], ecf_moons: [38, 28, 38, 38], ecf_ring: [29, 28, 41, 30], ecf_crystal: [41, 41, 43, 30], ecf_voyage: [37, 33, 35, 30], // 넷째 값 — 이름 쪽(오른쪽)은 고리 끝 · 작은 파편뿐이라 이름 칸을 밀지 않는다(밀면 폰에서 「상위 %」 알약이 카드 테두리 결정에 닿았다)
+  ecf_glint: [33, 28, 40, 40], ecf_moons: [38, 28, 39, 39], ecf_ring: [29, 28, 41, 30], ecf_crystal: [41, 41, 43, 30], ecf_voyage: [37, 33, 35, 30], ecf_meteor: [41, 40, 38, 30], ecf_sunrise: [38, 33, 40, 30], // 넷째 값 — 이름 쪽(오른쪽)은 고리 끝 · 작은 파편뿐이라 이름 칸을 밀지 않는다(밀면 폰에서 「상위 %」 알약이 카드 테두리 결정에 닿았다)
   // 📌 2026-12-17 크리스마스 — scripts/gen-deco-frames.mjs 가 잰 값. 넷째 값은 이름 쪽(오른쪽) 몸만: 종소리는 고리 · 썰매는 초승달까지(별 빼고)
   xmf_bells: [37, 37, 44, 30], xmf_sleigh: [41, 38, 42, 37],
+  // 📌 2026-12-25 상점 테마 「신화의 새해」 — scripts/gen-deco-frames.mjs 가 잰 값. 넷째 값은 이름 쪽(오른쪽) 고리 몸만(비늘 · 깃 끝은 이름 칸을 밀지 않는다)
+  myf_gold: [38, 41, 41, 30], myf_aurora: [45, 41, 44, 30], myf_ice: [45, 41, 39, 30], myf_crimson: [42, 41, 45, 30],
 };
 
 // 📌 테두리를 낀 사람만 사진 칸에 더할 여백(px) — 카드 모서리에 잘리거나 옆 이름 · 칩에 닿지 않게(2026-10-06 "닉네임이나 표기 되는 걸 조금 수정").
@@ -53,14 +55,18 @@ export function frameRoom(frame, px, { box, pad, gap }, overlap = 0.92) {
   return room.marginTop || room.marginLeft || room.marginRight ? room : undefined;
 }
 
+// 📌 움직이는 테두리(2026-12-25 상점 두 세트) — 움직임 그림 <키>.webp, 움직임 줄이기면 멈춘 <키>.svg. 원본 .claude/mockups/season-stage/_port_corona.mjs
+const LIVE_FRAMES = new Set(["ecf_moons", "ecf_sunrise", "myf_gold", "myf_aurora", "myf_ice", "myf_crimson"]);
+
 /** @param {{ frame?: string, px: number, overlap?: number, className?: string, style?: import("react").CSSProperties }} props */
 export default function AvatarFrame({ frame, px, overlap = 0.92, className = "", style }) {
   if (!frame || !FRAME_OF[frame] || !(px > 0)) return null;
   const size = frameSizeOf(px, overlap);
-  return (
+  const live = LIVE_FRAMES.has(frame);
+  const img = (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={`/avatar-borders/${frame}.svg`}
+      src={`/avatar-borders/${frame}.${live ? "webp" : "svg"}`}
       alt=""
       aria-hidden
       draggable={false}
@@ -70,4 +76,5 @@ export default function AvatarFrame({ frame, px, overlap = 0.92, className = "",
       style={{ width: size, height: size, transform: "translate(-50%, -50%)", ...style }}
     />
   );
+  return live ? <picture><source media="(prefers-reduced-motion: reduce)" srcSet={`/avatar-borders/${frame}.svg`} />{img}</picture> : img;
 }

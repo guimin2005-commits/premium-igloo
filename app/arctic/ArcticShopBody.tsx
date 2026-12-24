@@ -5,7 +5,7 @@ import { poppedRecently } from "./ScrollTop";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { ICON_PATHS } from "../components/Icons";
-import { salePrice, isTimed, durationOptions, durationLabel, cardPick, cardFrom, discountPctOf, isPointOnly, shownPrice, priceUnit, priceText, affordFor } from "@/lib/shopPricing";
+import { salePrice, isTimed, durationOptions, durationLabel, cardPick, cardFrom, discountPctOf, isPointOnly, isDual, shownPrice, priceUnit, priceText, affordFor } from "@/lib/shopPricing";
 import { POINT_RATE } from "@/lib/pointRate";
 import { planPayment } from "@/lib/shopPay";
 import { itemTypeLabel, itemTypeColor } from "@/lib/items";
@@ -15,11 +15,17 @@ import ArcticHome from "./ArcticHome";
 import BannerSlider, { useBanners } from "./BannerSlider";
 import { BUILTIN_BANNER_THEME, DEFAULT_THEMES, isThemeKey, onThemes, themeNameOf } from "@/lib/shopThemes";
 import { SeasonHead, SeasonPicks, seasonPicks } from "./ArcticSeason";
+import SeasonStage from "./SeasonStage";
+import MythWall, { SeasonDuo } from "./MythWall";
+import { MythWallSk, SeasonDuoSk } from "./MythWallFrame";
+import { MYTH_THEME, mythOpen, mythSets } from "@/lib/mythWall";
+import { stagedSets, seasonHasStage } from "@/lib/seasonStage";
+import { currentSeason } from "@/lib/season";
 import CardArt from "./CardArt";
 import ProductCard, { typeLabelOf, categoryLabelOf, itemShortName } from "./ProductCard";
 import { isBundle } from "@/lib/bundle";
 import ShopFilterBar from "./ShopFilterBar";
-import { ShopPageSk, ShopGridSk, SeasonPicksSk } from "./skeletons/Shop";
+import { ShopPageSk, ShopGridSk, SeasonPicksSk, SeasonStageSk } from "./skeletons/Shop";
 import { Sk } from "./skeletons/Sk";
 import { priceBuckets, inBucket } from "./priceBuckets";
 import { useSearchParams, useRouter } from "next/navigation";
@@ -30,7 +36,7 @@ import { openLogin, LOGIN_CTX } from "../components/LoginPrompt";
 import { CART_KEY, WISH_KEY, readShopList, writeShopList, useShopUid } from "./shopStore";
 import { onCartChange } from "./cardCart";
 import { toast } from "../components/Toast";
-import { saleEnded } from "@/lib/saleWindow";
+import { saleEnded, saleNotStarted, inSaleWindow, releasedMs } from "@/lib/saleWindow";
 import { useAdminView, useAdminTools } from "../components/AdminView";
 import { useShowHidden, setShowHidden, itemShownToUser } from "./hiddenView";
 import { usePresence } from "../components/usePresence";
@@ -150,6 +156,7 @@ export default function ArcticShopBody({
   }] : null);
   const [myXp, setMyXp] = useState<number | null>(null);
   const [myPoint, setMyPoint] = useState<number | null>(null);
+  const [me, setMe] = useState<unknown>(null); // /api/xp/me 통째 — 시즌 탭 세트 무대의 카드(./SeasonStage)
   const [myLevel, setMyLevel] = useState(0);
   const [myProgress, setMyProgress] = useState<{ current: number; required: number; needToNext: number } | null>(null);
   const [orders, setOrders] = useState<any[]>([]);
@@ -507,7 +514,7 @@ export default function ArcticShopBody({
     if (!isLoggedIn) return;
     fetch("/api/xp/me", { cache: "no-store" })
       .then((r) => r.json())
-      .then((d) => { if (d?.success) { setMyXp(d.data.xp); setMyPoint(d.data.point ?? 0); setMyLevel(d.data.level); setMyProgress(d.data.levelProgress || null); } })
+      .then((d) => { if (d?.success) { setMe(d.data); setMyXp(d.data.xp); setMyPoint(d.data.point ?? 0); setMyLevel(d.data.level); setMyProgress(d.data.levelProgress || null); } })
       .catch(() => {});
     fetch("/api/shop/purchase", { cache: "no-store" })
       .then((r) => r.json())
@@ -620,7 +627,7 @@ export default function ArcticShopBody({
     const sorted = [...filtered];
     if (sort === "priceAsc") sorted.sort((a, b) => a._pick.price - b._pick.price);
     else if (sort === "priceDesc") sorted.sort((a, b) => b._pick.price - a._pick.price);
-    else if (sort === "newest") sorted.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    else if (sort === "newest") sorted.sort((a, b) => releasedMs(b) - releasedMs(a));
     else if (sort === "popular") sorted.sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0));
     else sorted.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     return sorted;
@@ -629,7 +636,18 @@ export default function ArcticShopBody({
   // 📌 시즌 탭 두 갈래 큐레이션 — 기본 상태(필터 · 정렬을 안 건)에서만. 무엇이든 걸면 지금처럼 격자 결과만.
   //    시즌 상품이 적으면 null → 바로 격자 (ArcticSeason)
   const seasonPlain = seasonTop && !priceBucket && !inStockOnly && !affordableOnly && !wishOnly && sort === "recommended";
-  const seasonCur = useMemo(() => (seasonPlain ? seasonPicks(visible) : null), [seasonPlain, visible]);
+  // 📌 2026-12-25 세트 무대(./SeasonStage) — 무대 그림이 있는 세트(lib/seasonStage)가 시즌 탭에 있으면 맨 위 배너 · 시즌 머리 대신 무대가 서고,
+  //    탭 전체가 밤 바탕(sea-night · globals.css)이 된다. 무대에 선 세트는 아래 목록(낱개 상품)에서 뺀다. 필터 · 정렬은 목록만 거른다.
+  //    상품을 받기 전에는 이 시즌에 무대가 있는지만 보고 바탕을 고른다(흰 화면이 번쩍이지 않게)
+  const staged = useMemo(() => (seasonTop && !isLoading ? stagedSets(items.filter((it) => isPointOnly(it) && it.active !== false)) : []), [seasonTop, isLoading, items]);
+  const stageWait = seasonTop && isLoading && seasonHasStage(currentSeason().number);
+  const night = stageWait || staged.length > 0;
+  // 📌 2026-12-25 신화의 새해(./MythWall) — 첫 화면 배너 아래와 테마 탭 맨 위에 서는 네 칸 벽. 테마 탭에서는 벽에 선 세트를 아래 목록(낱개 상품)에서 뺀다
+  const myth = useMemo(() => mythSets(items), [items]);
+  const mythTab = themeTop && typeFilter === MYTH_THEME;
+  const mythWait = isLoading && mythOpen();
+  const shown = useMemo(() => { const out = new Set((mythTab ? myth : staged).map((s) => s.it._id)); return out.size ? visible.filter((it) => !out.has(it._id)) : visible; }, [staged, visible, mythTab, myth]);
+  const seasonCur = useMemo(() => (seasonPlain && !staged.length ? seasonPicks(visible) : null), [seasonPlain, staged, visible]);
   // 목록 격자의 key — 보는 조건이 바뀔 때만 새로 세운다(아래 shop-grid-in)
   const listKey = [typeFilter, submitted.trim(), sort, priceFilter, inStockOnly ? 1 : 0, affordableOnly ? 1 : 0, wishOnly ? 1 : 0].join("|");
 
@@ -658,7 +676,8 @@ export default function ArcticShopBody({
   const openBuy = (item: any) => {
     if (!isLoggedIn) return openLogin({ context: LOGIN_CTX.arcticBuy });
     // 📌 세트는 이 창이 아니라 상품 상세 → 결제 화면에서(가진 구성만큼 깎은 값 · 구성 표시)
-    if (isBundle(item)) return router.push(`/arctic/item/${item._id}`);
+    //    값이 둘인 상품(isDual)도 — 어느 쪽으로 낼지는 결제 화면에서 고른다
+    if (isBundle(item) || isDual(item)) return router.push(`/arctic/item/${item._id}`);
     // 고른 기간을 그대로 들고 모달로 넘어간다
     item = isTimed(item) ? { ...item, _days: daysFor(item) } : item;
     if (cart.some((c) => c.itemId === item._id)) {
@@ -784,7 +803,7 @@ export default function ArcticShopBody({
     //    📌 2026-11-14 폰 하단바도 같은 자리에 미리 — 뼈대 동안 비어 있다가 다 불러온 뒤 툭 나타났다(상품 상세 · 장바구니 뼈대는 이미 세워 둔다)
     return (
       <>
-        <ShopPageSk className={`w-full flex-1 bg-white ${embedded ? "" : "min-h-screen"}`} body={openList ? "list" : openType === "season" ? "season" : openType && isThemeKey(openType) ? "theme" : "home"} search={openSearch} back={!!origin} slot={topSlot} />
+        <ShopPageSk className={`w-full flex-1 bg-white ${embedded ? "" : "min-h-screen"}`} night={!openList && openType === "season" && seasonHasStage(currentSeason().number)} body={openList ? "list" : openType === "season" ? "season" : openType && isThemeKey(openType) ? "theme" : "home"} wall={openType === MYTH_THEME} search={openSearch} back={!!origin} slot={topSlot} />
         {!embedded && <ArcticDock activeKey={openList || openType ? "" : "home"} />}
       </>
     );
@@ -814,9 +833,9 @@ export default function ArcticShopBody({
     const href = `/arctic/item/${it._id}${isTimed(it) && it._pick && it._pick.days != null && it._pick.days !== cardPick(it)?.days ? `?days=${it._pick.days}` : ""}`;
     return (
       <ProductCard key={it._id} it={it} href={href} pick={isBundle(it) ? bundlePickOf(orders, it, items) : it._pick} wished={wish.includes(it._id)} onWish={() => toggleWish(it)}
-        overlay={isAdmin && (!it.active || saleEnded(it)) ? (
+        overlay={isAdmin && (!it.active || !inSaleWindow(it)) ? (
           // 📌 판매 종료(lib/saleWindow) — 관리자 목록(?all=1)에만 실린다. 숨김과 같은 자리 · 같은 모양(숨김이 먼저)
-          <span className="absolute top-2 left-2 @min-[180px]:top-2.5 @min-[180px]:left-2.5 px-2 py-0.5 rounded-full text-[10px] font-black bg-white/95 text-[#131313]">{!it.active ? "숨김" : "판매 종료"}</span>
+          <span className="absolute top-2 left-2 @min-[180px]:top-2.5 @min-[180px]:left-2.5 px-2 py-0.5 rounded-full text-[10px] font-black bg-white/95 text-[#131313]">{!it.active ? "숨김" : saleNotStarted(it) ? "판매 예정" : "판매 종료"}</span>
         ) : null}>
         {isAdmin && (
           <div className="mt-2 flex gap-2 text-[11px] font-bold">
@@ -836,11 +855,14 @@ export default function ArcticShopBody({
     else goProducts(v);
   };
   // 유형 탭 — 고른 것만 빨간 밑줄. 고르든 말든 굵기 · 크기 · 여백이 같다(탭 줄이 안 움직이게)
+  // 폰 한 줄 — 이름이 긴 테마(「신화의 새해」)가 서면 간격을 좁히고, 390 보다 좁은 폰은 글자도 한 단계 줄인다(이름이 잘리지 않게). 어느 탭을 골라도 같은 값이라 줄은 안 움직인다
+  const longTabs = themeTabs.reduce((a, t) => a + t.l.length, 0) > 3;
+  const phoneRow = longTabs ? "px-5 max-[389px]:px-4 gap-2" : "px-5 gap-3", phoneNav = longTabs ? "gap-2" : "gap-3", phoneCat = longTabs ? "w-[84px] max-[389px]:w-[78px] text-[14px] max-[389px]:text-[13px]" : "w-[84px] text-[14px]";
   const tabButton = (t: { v: string; l: string }) => {
     const on = tabOn(t.v);
     return (
       <button key={t.v} onClick={() => pickTab(t.v)}
-        className={`relative shrink-0 h-full -mx-1.5 px-1.5 flex items-center text-[14px] md:text-[15px] font-extrabold transition-colors ${on ? "text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
+        className={`relative shrink-0 h-full -mx-1.5 px-1.5 flex items-center text-[14px] ${longTabs ? "max-[389px]:text-[13px]" : ""} md:text-[15px] font-extrabold transition-colors ${on ? "text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
         {t.l}
         {on && <span className="absolute left-1.5 right-1.5 -bottom-px h-[2px] bg-[#e91e3f]" />}
       </button>
@@ -935,11 +957,11 @@ export default function ArcticShopBody({
   };
 
   return (
-    <div className={`w-full flex-1 bg-white text-[#131313] ${embedded ? "" : "min-h-screen"}`}>
+    <div className={`w-full flex-1 bg-white text-[#131313] ${night ? "sea-page" : ""} ${embedded ? "" : "min-h-screen"}`}>
       {/* ── 스토어 줄 — ARCTIC 표기와 브랜드 · 알림 · 프로필은 전역 상단 바가 갖고 있다(쿠폰 아이콘은 없음 — 프로필 창 · 지갑).
              PC(md~) 두 줄: ① 가운데 검색 · 오른쪽 재화 · 인벤토리 · 찜 · 장바구니 ② 가운데 유형 탭.
              모바일 한 줄: 돌아갈 길 · 홈 · 전체 · 시즌 | 카테고리 ▾ (나머지 유형은 칩 패널). 검색은 독에서 연다. ── */}
-      <div className="relative w-full bg-white border-b border-[#ededed]">
+      <div className={`relative w-full bg-white border-b border-[#ededed] ${night ? "sea-night sea-top" : ""}`}>
         {/* ① PC — 재화 · 검색 · 도구
              📌 좌우 칸은 flex-1 basis-0 에 같은 최소 폭을 준다 → 검색창은 늘 정가운데.
                 2026-11-14 다듬기: 재화는 왼쪽 빈 칸으로(오른쪽은 인벤토리 · 찜 · 장바구니만), 검색창은 굵은 검정 테두리 대신 연회색 채운 칸(누르면 흰 바탕 + 먹 테) */}
@@ -994,10 +1016,10 @@ export default function ArcticShopBody({
         </div>
 
         {/* 모바일 — 한 줄 */}
-        <div className="md:hidden px-5 h-[56px] flex items-center gap-3">
+        <div className={`md:hidden h-[56px] flex items-center ${phoneRow}`}>
           {/* 돌아갈 길 · 홈 · 전체 · 시즌 — 카테고리는 늘 보이게 밖에 둔다
                📌 좁은 폰(360 · 로그인 · "명예의 전당" 등 긴 이름)에선 돌아갈 길 이름이 먼저 … 으로 줄어 시즌이 잘리지 않는다. 그래도 넘치면 이 칸만 가로로 민다 */}
-          <nav className="flex items-center gap-3 overflow-x-auto overflow-y-hidden no-bar h-full min-w-0">
+          <nav className={`flex items-center ${phoneNav} overflow-x-auto overflow-y-hidden no-bar h-full min-w-0`}>
             {/* 들어온 곳으로 돌아갈 길 (독 · 메뉴 · 레벨 탭 어디서 왔든). 넓은 화면은 상단 바 · 브라우저 뒤로 */}
             {origin && (
               <>
@@ -1015,7 +1037,7 @@ export default function ArcticShopBody({
                  밑줄은 bottom-0 · 1px — 옆 탭은 스크롤 칸이 밑줄 아래 1px 을 잘라 1px 로 보인다, 같은 굵기로 */}
           <button ref={catBtnRef} type="button" onClick={() => setCatOpen((o) => !o)}
             aria-expanded={catOpen} aria-controls="arctic-cat-panel"
-            className={`shrink-0 w-[84px] h-full flex items-center whitespace-nowrap text-[14px] font-extrabold transition-colors ${catType || catOpen ? "text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
+            className={`shrink-0 ${phoneCat} h-full flex items-center whitespace-nowrap font-extrabold transition-colors ${catType || catOpen ? "text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
             <span className="relative h-full flex items-center">
               {catType ? catType.l : "카테고리"}
               {catType && <span className="absolute left-0 right-0 bottom-0 h-px bg-[#e91e3f]" />}
@@ -1061,7 +1083,7 @@ export default function ArcticShopBody({
                   바깥 칸이 overflow-hidden 으로 잘라 줄이 전역 바 뒤에 숨지 않게 한다(숨으면 전역 바 블러가 그 글자를 비춘다).
                 숨어 있을 땐 inert(누를 수도 · 탭으로 갈 수도 없다) ── */}
       {!embedded && (
-        <div inert={!docked} className={`fixed left-0 right-0 top-14 md:top-12 rail:top-0 rail:left-14 railr:left-0 railr:right-14 z-[35] overflow-hidden ${docked ? "" : "pointer-events-none"}`}>
+        <div inert={!docked} className={`fixed left-0 right-0 top-14 md:top-12 rail:top-0 rail:left-14 railr:left-0 railr:right-14 z-[35] overflow-hidden ${docked ? "" : "pointer-events-none"} ${night ? "sea-night sea-top" : ""}`}>
         <div
           className="bg-white/95 backdrop-blur-md border-b border-[#ededed] motion-reduce:!transition-none"
           style={{
@@ -1081,13 +1103,13 @@ export default function ArcticShopBody({
               {isLoggedIn && <span className="contents rail:hidden">{wishLink}{cartLink}</span>}
             </div>
           </div>
-          <div className="md:hidden px-5 h-[52px] flex items-center gap-3">
-            <nav className="flex items-center gap-3 overflow-x-auto overflow-y-hidden no-bar h-full min-w-0">
+          <div className={`md:hidden h-[52px] flex items-center ${phoneRow}`}>
+            <nav className={`flex items-center ${phoneNav} overflow-x-auto overflow-y-hidden no-bar h-full min-w-0`}>
               {[...MOBILE_TABS, ...themeTabs].map((t) => tabButton(t))}
             </nav>
             <span aria-hidden className="shrink-0 w-px h-4 bg-[#e0e0e0]" />
             <button type="button" onClick={() => { window.scrollTo({ top: 0, behavior: "smooth" }); window.setTimeout(() => setCatOpen(true), 380); }}
-              className={`shrink-0 w-[84px] h-full flex items-center whitespace-nowrap text-[14px] font-extrabold transition-colors ${catType ? "text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
+              className={`shrink-0 ${phoneCat} h-full flex items-center whitespace-nowrap font-extrabold transition-colors ${catType ? "text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
               <span className="relative h-full flex items-center">
                 {catType ? catType.l : "카테고리"}
                 {catType && <span className="absolute left-0 right-0 bottom-0 h-px bg-[#e91e3f]" />}
@@ -1114,6 +1136,7 @@ export default function ArcticShopBody({
           myXp={myXp} myPoint={myPoint} myLevel={myLevel} ownedItemIds={ownedItemIds}
           banners={homeBanner.banners} bannersLoaded={homeBanner.loaded} bannerIdx={homeBanner.idx} setBannerIdx={homeBanner.setIdx} bannerRatio={homeBanner.ratio} fitRatio={homeBanner.fitRatio}
           renderCard={renderCard} goProducts={goProducts} openEdit={() => router.push("/admin/shop?tab=products&new=1")}
+          feature={mythWait ? <><SeasonDuoSk /><MythWallSk /></> : <><SeasonDuo items={items} orders={orders} me={me} /><MythWall items={items} orders={orders} isLoggedIn={isLoggedIn} myXp={myXp} myPoint={myPoint} from={{ href: "/arctic", label: "ARCTIC" }} /></>}
           adminTools={
             // 📌 「유저 화면」 미리보기 토글은 계정 메뉴 「유저 화면으로 보기」로 옮겼다(사이트 전체 · 새로고침해도 유지)
             //    상태 글자 「비공개」와 링크 「공개로 바꾸기」를 따로(「 · 」로 잇지 않는다)
@@ -1131,20 +1154,25 @@ export default function ArcticShopBody({
       )}
 
       {/* ── 상품 · 검색 · 필터 ── */}
-      {showing === "products" && (<div className="ux-fade" onAnimationEnd={endFade}>
+      {showing === "products" && (<div className={`ux-fade ${night ? "sea-night" : ""}`} onAnimationEnd={endFade}>
       {/* 시즌 탭 — 맨 위 시즌 배너(노출 위치 '시즌 탭'). 홈과 같은 한 벌 · 같은 규칙(없으면 이 자리 없음) */}
-      {seasonTop && (
+      {/* 📌 2026-12-25 세트 무대가 서면 배너 · 시즌 머리 자리를 무대가 대신한다 */}
+      {staged.length > 0 && <SeasonStage list={items} items={items} orders={orders} me={me} myPoint={myPoint} isLoggedIn={isLoggedIn} wish={wish} onWish={toggleWish} />}
+      {stageWait && <SeasonStageSk />}
+      {seasonTop && !night && (
         <BannerSlider banners={seasonBanner.banners} bannerIdx={seasonBanner.idx} setBannerIdx={seasonBanner.setIdx}
           bannerRatio={seasonBanner.ratio} fitRatio={seasonBanner.fitRatio} isAdmin={isAdmin} loaded={seasonBanner.loaded} />
       )}
       {/* 테마 탭 — 맨 위 그 테마 배너(노출 위치 = 테마 키). 할로윈만 켜진 배너가 없으면 기본 배너(HW_BANNER), 다른 테마는 없으면 이 자리 없음 */}
-      {themeBanner && (
+      {themeBanner && !(mythTab && !themeBannerList.length) && (
         <BannerSlider banners={themeBannerList} bannerIdx={themeBanner.idx} setBannerIdx={themeBanner.setIdx}
           bannerRatio={themeBanner.ratio} fitRatio={themeBanner.fitRatio} isAdmin={isAdmin} loaded={themeBanner.loaded} />
       )}
+      {mythTab && (mythWait ? <MythWallSk bare /> : <MythWall bare items={items} orders={orders} isLoggedIn={isLoggedIn} myXp={myXp} myPoint={myPoint} from={{ href: "/arctic?type=myth", label: "신화의 새해" }} />)}
       <section className="max-w-7xl mx-auto px-5 md:px-8 pt-8">
         {/* 시즌 탭 — 시즌 번호 · 이름 · D-day 머리줄. 필터 줄은 그 아래 (큐레이션이 빠져도 필터 줄이 안 움직이게) */}
-        {seasonTop && <SeasonHead />}
+        {seasonTop && !night && <SeasonHead />}
+        {(night || (mythTab && (mythWait || myth.length > 0))) && <h2 className="mb-5 text-xl md:text-2xl font-black tracking-tight text-[#131313]">낱개 상품</h2>}
         {/* 📌 아이콘 상태로 접혀 있다가 호버·포커스·입력 시 펼쳐지는 검색창
                (모바일은 터치라 호버가 없으므로 항상 펼친 상태) */}
         {/* 검색어 표시 (검색은 헤더에서) */}
@@ -1162,7 +1190,7 @@ export default function ArcticShopBody({
           value={{ price: priceBucket ? priceBucket.v : "all", inStock: inStockOnly, afford: affordableOnly }}
           onChange={(v) => { setPriceFilter(v.price); setInStockOnly(v.inStock); setAffordableOnly(v.afford); }}
           showAfford={isLoggedIn}
-          count={isLoading ? null : visible.length}
+          count={isLoading ? null : shown.length}
           sort={sort}
           sorts={SORTS}
           onSort={setSort}
@@ -1178,7 +1206,7 @@ export default function ArcticShopBody({
         {isLoading ? (
           // 📌 로딩 뼈대 — 아래 격자와 같은 칸 수 · 간격의 상품 카드(./skeletons/Shop). 시즌 탭 기본 상태면 위에 두 갈래 자리부터(SeasonPicks 가 설 자리)
           <>
-            {seasonPlain && <SeasonPicksSk />}
+            {seasonPlain && !night && <SeasonPicksSk />}
             <ShopGridSk />
           </>
         ) : loadFailed ? (
@@ -1190,7 +1218,7 @@ export default function ArcticShopBody({
               다시 시도
             </button>
           </div>
-        ) : visible.length === 0 ? (
+        ) : shown.length === 0 ? (
           <div className="py-24 text-center break-keep">
             <p className="text-sm font-bold text-[#5a5a5a]">{typeFilter === "season" && !items.some((it) => isPointOnly(it)) ? "시즌 상품 준비 중입니다." : "조건에 맞는 상품이 없습니다."}</p>
           </div>
@@ -1201,7 +1229,7 @@ export default function ArcticShopBody({
                  📌 2026-11-14 탭 · 필터 · 정렬 · 검색을 바꾸면 격자를 새로 세워(key) 카드가 차례로 떠오른다(shop-grid-in — 앞 12장만 30ms 씩 늦춤, 아래 style).
                     같은 조건에서 값만 바뀌는 때(구매 뒤 재고 등)는 그대로 */}
           <div key={listKey} className="shop-grid-in grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-3 gap-y-7 sm:gap-x-4 lg:gap-x-5 lg:gap-y-9">
-            {visible.map((it) => renderCard(it))}
+            {shown.map((it) => renderCard(it))}
           </div>
         </>)}
       </section>
@@ -1467,7 +1495,7 @@ export default function ArcticShopBody({
         </div>
       )}
 
-      <ArcticFooter />
+      {night ? <div className="sea-night"><ArcticFooter /></div> : <ArcticFooter />}
     </div>
   );
 }

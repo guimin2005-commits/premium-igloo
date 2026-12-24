@@ -12,7 +12,7 @@ import { isBundle } from "@/lib/bundle";
 import { bundleCountOf, itemShortName } from "./ProductCard";
 import { SEASON, getSeasonDday } from "@/lib/season";
 import { getTier } from "@/lib/voiceTiers";
-import { saleEnded, saleUntilMs, saleUntilLabel } from "@/lib/saleWindow";
+import { inSaleWindow, releasedMs, saleUntilMs, saleUntilLabel } from "@/lib/saleWindow";
 import { productIconOf } from "@/lib/cosmeticArt";
 import { HomeCurationSk, HomeFreshSk, HomeWeekSk } from "./skeletons/Home";
 
@@ -44,6 +44,7 @@ type Props = {
   goProducts: (type?: string) => void;
   openEdit: () => void;
   adminTools?: React.ReactNode;
+  feature?: React.ReactNode; // 메인 배너 바로 아래 — 신화의 새해 벽 · 시즌 두 칸(./MythWall)
 };
 
 // 이번 주 월요일 ~ 일요일 (M.D – M.D)
@@ -58,7 +59,7 @@ function weekRange() {
   return `${f(mon)} – ${f(sun)}`;
 }
 
-const created = (it: any) => new Date(it?.createdAt || 0).getTime();
+const created = (it: any) => releasedMs(it);
 // 📌 작은 칸 아이콘 — 꾸미기는 상품 그림과 같은 고르기(productIconOf). 세트는 상품 아이콘이 비면 첫 구성 아이콘(2026-10-11 운영자 "이 상자에 아이템 상자로 나오는 버그")
 const iconOfProduct = (it: any): string => {
   const own = productIconOf(it)?.icon ?? it?.icon;
@@ -95,12 +96,12 @@ const freshRec = () => (recMemo && Date.now() - recMemo.at < REC_TTL ? recMemo.d
 
 export default function ArcticHome({
   items, isLoading, failed = false, onRetry, isAdmin, isLoggedIn, myXp, myPoint, myLevel, ownedItemIds,
-  banners, bannersLoaded, bannerIdx, setBannerIdx, bannerRatio, fitRatio, renderCard, goProducts, openEdit, adminTools,
+  banners, bannersLoaded, bannerIdx, setBannerIdx, bannerRatio, fitRatio, renderCard, goProducts, openEdit, adminTools, feature,
 }: Props) {
   const dday = getSeasonDday();
 
   // 홈 큐레이션은 유저가 보는 상품만 — 관리자 목록(?all=1)에 실린 숨김 · 판매 종료(lib/saleWindow) 상품은 빼고 고른다
-  const active = useMemo(() => items.filter((it) => it.active !== false && !saleEnded(it)), [items]);
+  const active = useMemo(() => items.filter((it) => it.active !== false && inSaleWindow(it)), [items]);
   const byId = useMemo(() => new Map(active.map((it) => [String(it._id), it])), [active]);
 
   // ── 서버 추천 — 상품 목록과 나란히 받는다(대개 목록보다 먼저 와서 첫 카드부터 추천으로 그려진다) ──
@@ -280,6 +281,8 @@ export default function ArcticHome({
              모양 · 넘김은 시즌 탭과 한 벌(BannerSlider) ── */}
       <BannerSlider banners={banners} bannerIdx={bannerIdx} setBannerIdx={setBannerIdx} bannerRatio={bannerRatio} fitRatio={fitRatio} isAdmin={isAdmin} loaded={bannersLoaded} />
 
+      {feature}
+
       {/* ── 두 갈래 큐레이션 ── */}
       <section ref={curRef} className="max-w-7xl mx-auto px-5 md:px-8 pt-12 md:pt-14" style={lockH ? { minHeight: lockH } : undefined}>
         {failed ? (
@@ -425,7 +428,7 @@ export default function ArcticHome({
           </button>
           <Link href="/admin/shop?tab=products" className="text-[12px] font-bold text-[#5a5a5a] hover:text-[#131313] underline underline-offset-4">전체 상품 관리</Link>
           <Link href="/admin/shop?tab=items" className="text-[12px] font-bold text-[#5a5a5a] hover:text-[#131313] underline underline-offset-4">아이템 등록</Link>
-          <Link href="/admin/shop?tab=orders" className="text-[12px] font-bold text-[#5a5a5a] hover:text-[#131313] underline underline-offset-4">구매 관리</Link>
+          <Link href="/admin/ledger" className="text-[12px] font-bold text-[#5a5a5a] hover:text-[#131313] underline underline-offset-4">구매 관리</Link>
           <Link href="/admin/shop?tab=banners" className="text-[12px] font-bold text-[#5a5a5a] hover:text-[#131313] underline underline-offset-4">배너 관리</Link>
           {adminTools}
         </div>

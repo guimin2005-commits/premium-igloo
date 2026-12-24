@@ -12,7 +12,7 @@ import Coupon from "@/models/Coupon";
 import UserCoupon from "@/models/UserCoupon";
 import ShopLock from "@/models/ShopLock";
 import BotSetting from "@/models/BotSetting";
-import { salePrice, couponError, couponClaimFilter, couponReleaseUpdate, isTimed, durationPrice } from "@/lib/shopPricing";
+import { salePrice, couponError, couponClaimFilter, couponReleaseUpdate, isTimed, durationPrice, isDual, payView } from "@/lib/shopPricing";
 import { getLevelByXp } from "@/lib/leveling";
 import { planPayment, splitByPrice } from "@/lib/shopPay";
 import { denyIfMaintenance } from "@/lib/apiAuth";
@@ -25,7 +25,7 @@ import { liveHoldings, planPurchase, timingOf } from "../_lib/renewal";
 import { isUnitSale, maxPerOrderOf } from "@/lib/unitSale";
 import mongoose from "mongoose";
 import { isDraftMode, draftBlockedProducts } from "@/lib/catalogDraft";
-import { saleEnded, SALE_ENDED_MSG } from "@/lib/saleWindow";
+import { saleEnded, saleNotStarted, SALE_ENDED_MSG } from "@/lib/saleWindow";
 import { buyCoinsArctic, isCoinProductId } from "@/lib/eventCoin";
 
 // 결제 화면이 만든 주문 id — crypto.randomUUID() 또는 그 대체값(영문 · 숫자 · - _ 8~64자)
@@ -114,7 +114,13 @@ export async function POST(request) {
     if (isDraftMode() && (await draftBlockedProducts([...wanted.keys()]))) {
       return NextResponse.json({ success: false, code: "DRAFT", message: "실사이트 반영 전인 상품입니다." }, { status: 409 });
     }
-    const docs = await ShopItem.find({ _id: { $in: [...wanted.keys()] }, active: true });
+    const found = await ShopItem.find({ _id: { $in: [...wanted.keys()] }, active: true });
+    // 📌 값이 둘인 상품(lib/shopPricing isDual) — 결제 화면이 고른 쪽(payBy "xp" · "point") 하나로만 전부 낸다(그런 상품 모두 같은 쪽).
+    //    고른 값 없이 빙옥을 섞어 보낸 요청(값이 하나일 때 연 화면)은 다시 보게 한다
+    if (body?.payBy == null && Number(body?.pointUse) > 0 && found.some((d) => isDual(d))) {
+      return NextResponse.json({ success: false, code: "PRICE_CHANGED", message: "결제 수단이 바뀐 상품이 있습니다. 다시 확인하고 결제해 주세요." }, { status: 409 });
+    }
+    const docs = found.map((d) => payView(d, body?.payBy ?? body?.payMethod));
     // 📌 세트 상품(lib/bundle.js)은 바로 구매만 — 구성마다 가진 것 · 깎은 값을 따로 정해야 해서 장바구니 결제에는 넣지 않는다
     if (docs.some((d) => d.type === "bundle")) {
       return NextResponse.json({ success: false, message: "세트 상품은 상품 화면에서 바로 구매해 주세요." }, { status: 400 });
@@ -125,6 +131,9 @@ export async function POST(request) {
     // 📌 판매 종료(lib/saleWindow) — 장바구니에 담아 둔 사이 끝난 상품이 있으면 결제하지 않는다
     if (docs.some((d) => saleEnded(d))) {
       return NextResponse.json({ success: false, code: "SALE_ENDED", message: `판매가 끝난 상품이 포함되어 있습니다: ${docs.filter((d) => saleEnded(d)).map((d) => d.name).join(", ")}` }, { status: 409 });
+    }
+    if (docs.some((d) => saleNotStarted(d))) {
+      return NextResponse.json({ success: false, code: "SALE_SOON", message: `아직 판매 전인 상품이 포함되어 있습니다: ${docs.filter((d) => saleNotStarted(d)).map((d) => d.name).join(", ")}` }, { status: 409 });
     }
 
     // 📌 기간제 상품은 파는 기간 중 하나를 반드시 골라야 한다
@@ -241,7 +250,7 @@ export async function POST(request) {
     //    수량만큼 한 건씩 풀어 둔다 — 아래 구매 기록(rows)과 같은 순서. 재고 · 쿠폰을 잡기 전에 세워 둔다(범위 쿠폰이 이 주문에 안 맞으면 잡지 않고 거절)
     const units = [];
     for (const d of docs) {
-      for (let i = 0; i < wanted.get(String(d._id)); i++) units.push({ d, price: unitPrice.get(String(d._id)), pointOnly: !!d.pointOnly });
+      for (let i = 0; i < wanted.get(String(d._id)); i++) units.push({ d, price: unitPrice.get(String(d._id)), pointOnly: !!d.pointOnly, xpOnly: !!d.xpOnly });
     }
     const pay = planPayment({ lines: units, coupon, pointUse: body?.payMethod === "point" ? "max" : body?.pointUse });
     // 📌 빙옥 전용 쿠폰의 할인이 1 빙옥이 안 되는데 올려 줄 수도 없는 경우(lib/shopPay couponReachesPoint) — 그 이유로 거절

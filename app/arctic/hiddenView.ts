@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { saleEnded } from "@/lib/saleWindow";
+import { inSaleWindow, inBannerWindow } from "@/lib/saleWindow";
 
 // 📌 ARCTIC 「숨김 상품 보기」 (2026-11-14 운영자 "관리자 시점에서 숨김 처리한 상품, 배너가 보이는데 기본은 안 보이게 · 버튼 누르면 보이게")
 //    관리자로 보는 중이어도 기본은 손님과 같은 목록(켜진 상품 · 켜진 배너만). 계정 메뉴 「관리 도구」 스위치를 켜면 숨김 · 판매 종료 상품과 숨김 배너까지.
@@ -29,7 +29,7 @@ export function setShowHidden(on: boolean) {
 // 스위치 값(관리자인지는 보지 않는다 — 쓰는 쪽이 useAdminView().admin 과 함께 본다)
 export const useShowHidden = () => useSyncExternalStore(subscribe, read, serverOff);
 
-// 손님에게도 보이는 상품인가 — 서버 손님 목록(app/api/shop/items: active true · 판매 종료 아님)과 같은 판정
-export const itemShownToUser = (it: any) => !!it?.active && !saleEnded(it);
-// 손님에게도 보이는 배너인가 — 서버 손님 목록(app/api/shop/banners: active true)과 같은 판정
-export const bannerShownToUser = (b: any) => !!b?.active;
+// 손님에게도 보이는 상품인가 — 서버 손님 목록(app/api/shop/items: active true · 판매 기간 안)과 같은 판정
+export const itemShownToUser = (it: any) => !!it?.active && inSaleWindow(it);
+// 손님에게도 보이는 배너인가 — 서버 손님 목록(app/api/shop/banners: active true · 노출 기간 안)과 같은 판정
+export const bannerShownToUser = (b: any) => !!b?.active && inBannerWindow(b);

@@ -3,6 +3,7 @@
 import React from "react";
 import { SEASON, getSeasonDday } from "@/lib/season";
 import { secHead, secTitle } from "./ArcticHome";
+import { inSaleWindow, releasedMs } from "@/lib/saleWindow";
 
 // 📌 스토어 '시즌' 탭 첫 화면 조각 — 홈(ArcticHome)과 같은 문법(섹션 머리 · 두 갈래 큐레이션).
 //    순서: 시즌 배너(BannerSlider · 노출 위치 '시즌 탭') → 시즌 머리줄 → 필터 줄 → 두 갈래 큐레이션 → 전체 격자.
@@ -12,7 +13,7 @@ import { secHead, secTitle } from "./ArcticHome";
 // 시즌 상품이 이보다 적으면 큐레이션 없이 바로 전체 격자 — 몇 개 안 되는 걸 위아래로 두 번 보여 주지 않게
 const PICKS_MIN = 8;
 
-const created = (it: any) => new Date(it?.createdAt || 0).getTime();
+const created = (it: any) => releasedMs(it);
 
 // 📌 시즌 머리줄 — 시즌 번호 · 이름 · D-day 만 (홈 '이번 주' 시즌 칸과 같은 값)
 export function SeasonHead() {
@@ -35,7 +36,7 @@ type Pick = { title: string; items: any[] };
 //    왼쪽: 꾸미기(시즌 꾸미기 상품이 2개 이상일 때) → 없으면 잘 나가는(판매 수) → 팔린 게 없으면 추천순 앞 2개.
 //    오른쪽: 새로 들어온(등록 최신순, 왼쪽과 겹치지 않게). 숨김 · 판매 종료 상품(관리자 목록 ?all=1 에만 실린다)은 빼고 고른다 — 홈 큐레이션(ArcticHome)과 같은 기준.
 export function seasonPicks(list: any[]): [Pick, Pick] | null {
-  const on = list.filter((it) => it.active !== false);
+  const on = list.filter((it) => it.active !== false && inSaleWindow(it));
   if (on.length < PICKS_MIN) return null;
   const deco = on.filter((it) => it.type === "cosmetic");
   const sold = on.some((it) => (it.soldCount || 0) > 0);

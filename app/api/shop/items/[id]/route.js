@@ -13,7 +13,7 @@ import RoleConfig from "@/models/RoleConfig";
 import { withBundleItems } from "@/lib/bundleServer";
 import { cosmeticKeysOf } from "@/lib/cosmeticArt";
 import { catalogFindById } from "@/lib/catalogDraft";
-import { saleEnded } from "@/lib/saleWindow";
+import { saleEnded, saleNotStarted } from "@/lib/saleWindow";
 import { normalizeRarity } from "@/lib/rarity";
 import { categoryFieldsOf } from "@/lib/itemCategory";
 import { coinProductFor, isCoinProductId } from "@/lib/eventCoin";
@@ -52,7 +52,8 @@ export async function GET(request, { params }) {
     }
     // 📌 표시용 읽기 — 초안 모드(localhost)는 초안을 덧씌운 상품 · 연결 아이템(lib/catalogDraft). 실사이트 모드는 지금과 같은 findById
     const item = await catalogFindById(ShopItem, id);
-    if (!item || (!item.active && !isAdmin)) {
+    // 판매 시작 전(lib/saleWindow)은 숨김과 같다 — 유저에게는 없는 상품, 관리자만 「판매 예정」으로 본다
+    if (!item || ((!item.active || saleNotStarted(item)) && !isAdmin)) {
       return NextResponse.json({ success: false, error: "상품을 찾을 수 없습니다." }, { status: 404 });
     }
 
@@ -75,7 +76,7 @@ export async function GET(request, { params }) {
       effects = [...effectTiles, ...roleBuffTiles(cfg || {})];
       disp = { ...d, effectLines: [...d.effectLines, ...describeRoleBuff(cfg || {})] };
       // 꾸미기 — 효과 문장과 같은 원천(연결된 등록 아이템). 시즌 패스 보상 칸과 같은 계산(lib/itemCosmetic)
-      cosmetic = cosmeticOf(linked);
+      cosmetic = cosmeticOf(linked, { withIcon: true });
       // 📌 상세 큰 그림도 목록 카드와 같은 아이콘 고르기(lib/cosmeticArt productIconOf — 공용 · 옛 테두리 아이콘이면 그 스킨 · 테두리 도트)
       cosmeticKeys = cosmeticKeysOf(linked);
       if (linked && linked.type !== "physical" && hasConsumable(linked)) consumable = true;
@@ -90,7 +91,7 @@ export async function GET(request, { params }) {
     const withBundle = item.type === "bundle" ? (await withBundleItems([item], { detail: true }))[0] : item;
     // 📌 2026-10-17 세트 구성마다 희귀도는 withBundleItems(detail)가 구성 객체에 붙인다(bundleItems[].rarity — lib/bundleServer.js)
     // 📌 판매 종료(lib/saleWindow) — 상세는 그대로 보이되 saleEnded 를 달아 화면이 「판매 종료」로 보이고 구매를 잠근다(결제 API 도 막는다)
-    return NextResponse.json({ success: true, data: { ...withBundle, ...categoryFieldsOf(item, linkedItem), effects, ...disp, rarity, ...(cosmetic ? { cosmetic } : {}), ...(cosmeticKeys ? { cosmeticKeys } : {}), ...(consumable ? { consumable } : {}), ...(saleEnded(item) ? { saleEnded: true } : {}) } });
+    return NextResponse.json({ success: true, data: { ...withBundle, ...categoryFieldsOf(item, linkedItem), effects, ...disp, rarity, ...(cosmetic ? { cosmetic } : {}), ...(cosmeticKeys ? { cosmeticKeys } : {}), ...(consumable ? { consumable } : {}), ...(saleEnded(item) ? { saleEnded: true } : {}), ...(saleNotStarted(item) ? { saleSoon: true } : {}) } });
   } catch (e) {
     return NextResponse.json({ success: false, data: null }, { status: 500 });
   }

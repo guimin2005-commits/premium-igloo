@@ -54,6 +54,7 @@ import GoedamGroupModal from "./GoedamGroupModal";
 import EventHub from "./EventTabs";
 import XmasCoinWindow, { loadCoinState } from "./XmasCoinWindow";
 import EventPopup from "./EventPopup";
+import { promosNow } from "@/lib/promos";
 import { HotTimeStrip, HotTimeModal, hotShown } from "./HotTime";
 import { ACHIEVEMENTS_ON } from "@/lib/achievements";
 import { EXPLORE_ON, PETS_ON } from "@/lib/wip";
@@ -5318,10 +5319,10 @@ export default function LevelPage() {
 
       {/* 📌 2026-12-20 LEVEL 이벤트 팝업 — 승급 화면 · 이벤트 창이 닫혀 있을 때(./EventPopup 규칙) */}
       <EventPopup
-        pops={coinOn ? [{ key: "holy-night", src: "/notices/xmas-coin-2026-12.gif", alt: "크리스마스 코인 이벤트", tab: "xq" }] : []}
+        pops={[...promosNow().map((p) => ({ key: p.key, src: p.src, alt: p.title, href: p.href })), ...(coinOn ? [{ key: "holy-night", src: "/notices/xmas-coin-2026-12.gif", alt: "크리스마스 코인 이벤트", tab: "xq" }] : [])]}
         ready={levelOpen && coinMeta != null && (!!me || guest) && !promo && !evTab}
         skip={evPopSkip}
-        onGo={openEventKey}
+        onGo={(x) => (x.href ? router.push(x.href) : openEventKey(x.tab))}
         tone={playTone}
       />
 

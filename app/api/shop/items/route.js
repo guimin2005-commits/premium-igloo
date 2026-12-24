@@ -19,7 +19,7 @@ import { isDraftMode, catalogWriteBlocked, liveLockedResponse, catalogFind, cata
 import { themeKeyOf } from "@/lib/shopThemes";
 import { itemIndexOf, productRowsOf, normalizeProductOrder, syncProductOrder } from "@/lib/productOrder";
 import { loadGroupMeta } from "@/lib/itemGroupsMeta";
-import { saleEnded } from "@/lib/saleWindow";
+import { inSaleWindow } from "@/lib/saleWindow";
 import { cosmeticKeysOf } from "@/lib/cosmeticArt";
 import { coinProductFor } from "@/lib/eventCoin";
 
@@ -113,8 +113,8 @@ export async function GET(request) {
     } catch (e) {
       console.error("상품 소모품 판정 오류:", e);
     }
-    // 📌 판매 종료 — 지난 상품은 관리자 전체 목록(?all=1) 말고는 내보내지 않는다(상점 목록 · 검색 · 홈 · 장바구니 정리가 이 목록을 쓴다)
-    if (!(isAdmin && all)) items = items.filter((s) => !saleEnded(s));
+    // 📌 판매 기간 — 시작 전 · 끝난 상품은 관리자 전체 목록(?all=1) 말고는 내보내지 않는다(상점 목록 · 검색 · 홈 · 장바구니 정리가 이 목록을 쓴다)
+    if (!(isAdmin && all)) items = items.filter((s) => inSaleWindow(s));
     let data = items.map((s) => {
       const consumable = isUnitSale(s) || consumableIds.has(String(s.itemId || ""));
       const keys = keysById.get(String(s.itemId || ""));
@@ -184,6 +184,14 @@ async function productPayload(b0, { themes } = {}) {
     if (!Number.isFinite(t.getTime())) return reject("판매 종료 시각을 다시 확인해 주세요.");
     saleUntil = t;
   }
+  // 판매 시작 시각 — 비우면 바로. 종료보다 앞이어야 한다
+  let saleFrom = null;
+  if (b.saleFrom) {
+    const t = new Date(b.saleFrom);
+    if (!Number.isFinite(t.getTime())) return reject("판매 시작 시각을 다시 확인해 주세요.");
+    saleFrom = t;
+  }
+  if (saleFrom && saleUntil && saleFrom >= saleUntil) return reject("판매 종료가 판매 시작보다 빠릅니다.");
   const type = wantsBundle ? BUNDLE_TYPE : isItemType(b.type) ? b.type : "role";
   // 📌 세트 구성 — 모양을 정리하고(normalizeBundle) 아이템이 실제로 있는지 · 넣을 수 있는지 본다(기프트카드 · 역할 아이템 여러 개는 안 됨)
   let bundle = [];
@@ -242,9 +250,12 @@ async function productPayload(b0, { themes } = {}) {
     roleName: grantsRole ? String(b.roleName || "").trim() : "",
     price,
     pointOnly,
+    // 📌 빙옥 값(개수) — XP 값과 따로 매긴 값(lib/shopPricing isDual). 빙옥 전용 · 기간제는 0. 수정 저장에 안 보내면(옛 화면) 저장된 값 그대로
+    ...(b.pointPrice !== undefined || !b.id ? { pointPrice: pointOnly || durations.length ? 0 : Math.max(0, Math.floor(Number(b.pointPrice) || 0)) } : {}),
     discountPct,
     discountUntil: discountPct > 0 ? discountUntil : null,
     saleUntil,
+    saleFrom,
     // 시즌 전환 때 디스코드 역할만 뗄 대상인지 (권한 상품에는 켜면 안 된다)
     detachOnSeason: type !== "perk" && type !== "physical" && type !== "cosmetic" && type !== BUNDLE_TYPE && !!b.detachOnSeason,
     // 빈 값이면 무제한(-1)
@@ -336,7 +347,7 @@ export async function POST(request) {
 //    📌 2026-10-11 B안 — 받은 순서(빠진 상품은 뒤에 지금 차례로)를 묶음 규칙으로 맞춰 쓴다. 응답 order = 실제로 쓴 전체 순서(화면은 이것으로 맞춘다)
 //    { syncItems: true } — 「아이템 순서대로」(lib/productOrder.js syncProductOrder). 응답 moved = 자리가 바뀐 상품 수(차례가 그대로면 쓰지 않는다)
 //    pin — 끌어 옮긴 그룹 머리줄의 그룹 이름(상위 안 그룹 하나를 밖으로 끌면 상위 전체가 딸려가지 않게 — lib/itemOrder.js nestParents)
-// ── [일괄 편집] { batch: [{ id, set: { active?, discountPct?, discountUntil?, saleUntil?, theme?, price?, durations?, stock?, stockDelta?, description?, category? } }] } — 아래 batchOp
+// ── [일괄 편집] { batch: [{ id, set: { active?, discountPct?, discountUntil?, saleFrom?, saleUntil?, theme?, price?, durations?, stock?, stockDelta?, description?, category? } }] } — 아래 batchOp
 // ── [일괄 복제] { duplicate: [상품 id, ...] } — 아래 duplicateOp
 export async function PATCH(request) {
   let failMsg = "순서를 저장하지 못했습니다.";
@@ -383,14 +394,14 @@ export async function PATCH(request) {
 // ── 일괄 편집(2026-10-17 상점 관리 › 상품 여러 개 고르기) — PATCH 가 권한을 본 뒤 부른다 ──
 //    { batch: [{ id, set }] } — 줄마다 저장된 상품에 set 을 덧씌워 POST 와 같은 규칙(productPayload — 연결 아이템 스냅샷 · 세트 구성 · 판매 방식 · 가격 · 시각 · 테마)으로
 //    다시 정리한 뒤, set 이 건드린 칸만 쓴다(바뀐 것만 — 초안 모드는 바뀐 상품만 초안이 된다). 규칙에 걸린 줄은 이유와 함께 skipped 로 돌려주고 나머지는 쓴다.
-//      active · theme · saleUntil — 그 칸 · discountPct — 할인율(0 이면 할인 종료도 비운다) + discountUntil · price · durations — XP(빙옥 전용은 1 빙옥 배수로 올림)
+//      active · theme · saleFrom · saleUntil — 그 칸 · discountPct — 할인율(0 이면 할인 종료도 비운다) + discountUntil · price · durations — XP(빙옥 전용은 1 빙옥 배수로 올림)
 //      stock — 그 값으로(-1 · "" = 무제한) · stockDelta — 보이는 재고에 더한다(0 아래로는 안 내림 · 무제한 재고는 건너뜀 — POST 재고 폭과 같은 길)
 //      📌 description — 「설명 바꾸기」(2026-10-17 — 줄바꿈 · 300자, 아이템 설명과 같은 규칙) · category — 「분류」("" = 자동 — lib/itemCategory.js)
 //         두 칸은 직접 설정 상품 · 세트만 — 아이템 연결 상품은 아이템이 원천이라(설명은 스냅샷 · 분류는 아이템 값) 상품에서 바꾸지 않는다.
 //         연결 상품은 아이템 일괄 편집(app/api/admin/items PATCH { batch } — 상품의 itemId)으로. 그 칸만 보낸 연결 상품 줄은 skipped(why 「아이템 연결 상품」)
 //    응답: { success, updated, unchanged, skipped: [{ id, name, why }] }
 const BATCH_MAX = 500;
-const BATCH_KEYS = ["active", "discountPct", "discountUntil", "saleUntil", "theme", "price", "durations", "stock", "stockDelta", "description", "category"];
+const BATCH_KEYS = ["active", "discountPct", "discountUntil", "saleFrom", "saleUntil", "theme", "price", "durations", "stock", "stockDelta", "description", "category"];
 // 연결 상품에서는 쓰지 않는 칸(아이템이 원천)
 const ITEM_OWNED_KEYS = ["description", "category"];
 const LINKED_SKIP_WHY = "아이템 연결 상품";
@@ -399,6 +410,7 @@ const BATCH_WRITES = {
   active: ["active"],
   discountPct: ["discountPct", "discountUntil"],
   discountUntil: ["discountUntil"],
+  saleFrom: ["saleFrom"],
   saleUntil: ["saleUntil"],
   theme: ["theme"],
   price: ["price"],
@@ -409,7 +421,7 @@ const BATCH_WRITES = {
 // 견줄 값 — 기간제 가격표는 { days, price } 만(저장된 줄에 붙은 _id 는 빼고), 시각은 ms, 설명 · 분류는 글자
 const cmpOf = (k, v) => {
   if (k === "durations") return (Array.isArray(v) ? v : []).map((d) => [Math.floor(Number(d?.days) || 0), Math.floor(Number(d?.price) || 0)]);
-  if (k === "discountUntil" || k === "saleUntil") { const t = v ? new Date(v).getTime() : NaN; return Number.isFinite(t) ? t : null; }
+  if (k === "discountUntil" || k === "saleFrom" || k === "saleUntil") { const t = v ? new Date(v).getTime() : NaN; return Number.isFinite(t) ? t : null; }
   // 글자 칸 — 칸이 생기기 전 문서(분류 없음)는 "" 로 본다(같은 값을 다시 쓰지 않게)
   if (k === "description" || k === "category") return String(v ?? "");
   return v ?? null;

@@ -8,6 +8,7 @@ import { getShopAccess } from "@/lib/shopAccess";
 import ShopBanner from "@/models/ShopBanner";
 import { isDraftMode, catalogWriteBlocked, liveLockedResponse, catalogFind, forWrite, catalogCreate, catalogDelete, stripDraft, loadShopThemes } from "@/lib/catalogDraft";
 import { isThemeKey, themeOf } from "@/lib/shopThemes";
+import { inBannerWindow } from "@/lib/saleWindow";
 
 // 📌 배너 초안(lib/catalogDraft.js) — 초안 모드(localhost)는 목록이 초안을 덧씌운 보기이고 관리 쓰기는 draft_shopbanners 로 간다.
 //    실사이트(Vercel)에서는 관리 쓰기를 막는다(LIVE_LOCKED). 실사이트 모드에서는 지금의 직접 호출과 같다
@@ -54,7 +55,8 @@ export async function GET(request) {
     const filter = { ...(isAdmin && all ? {} : { active: true }), ...placementFilter(params.get("placement")) };
     // 관리자 전체 목록(?all=1)이면 초안 행에 _draft("new" | "edit")를 단다
     const banners = await catalogFind(ShopBanner, filter, { sort: { sortOrder: 1, createdAt: -1 }, mark: isAdmin && all });
-    return NextResponse.json({ success: true, data: banners });
+    // 📌 노출 기간(lib/saleWindow) — 시작 전 · 끝난 배너는 관리자 전체 목록에만
+    return NextResponse.json({ success: true, data: isAdmin && all ? banners : banners.filter((x) => inBannerWindow(x)) });
   } catch (e) {
     return NextResponse.json({ success: false, data: [] }, { status: 500 });
   }
@@ -88,6 +90,16 @@ export async function POST(request) {
       link: (b.link || "").trim(),
       active: b.active !== false,
     };
+    // 📌 노출 시작 · 종료 — 비우면 끝 없음(폼은 KST 에 +09:00 을 붙여 보낸다). 안 보내면(줄 스위치) 저장된 값 그대로
+    for (const [k, name] of [["showFrom", "노출 시작"], ["showUntil", "노출 종료"]]) {
+      if (b[k] === undefined) continue;
+      const t = b[k] ? new Date(b[k]) : null;
+      if (t && !Number.isFinite(t.getTime())) return NextResponse.json({ success: false, message: `${name} 시각을 다시 확인해 주세요.` }, { status: 400 });
+      payload[k] = t;
+    }
+    if (payload.showFrom && payload.showUntil && payload.showFrom >= payload.showUntil) {
+      return NextResponse.json({ success: false, message: "노출 종료가 노출 시작보다 빠릅니다." }, { status: 400 });
+    }
     // 📌 노출 위치 — 보냈으면 그 값. 새로 만들 때 안 보내면 홈, 수정 때 안 보내면 저장된 값 그대로
     //    (위치를 모르는 옛 관리자 화면이 열려 있다가 저장해도 시즌 배너가 홈으로 넘어가지 않게)
     if (b.placement != null) payload.placement = b.placement;

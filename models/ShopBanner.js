@@ -14,6 +14,9 @@ const ShopBannerSchema = new mongoose.Schema({
   placement: { type: String, default: "home" },
   sortOrder: { type: Number, default: 0 },
   active: { type: Boolean, default: true },
+  // 📌 노출 시작 · 노출 종료 시각 — null 이면 그쪽 끝 없음. lib/saleWindow.js inBannerWindow (2026-12-25)
+  showFrom: { type: Date, default: null },
+  showUntil: { type: Date, default: null },
   createdAt: { type: Date, default: Date.now },
 });
 
