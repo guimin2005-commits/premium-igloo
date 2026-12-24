@@ -13,7 +13,8 @@ import ArcticStoreBar from "../../ArcticStoreBar";
 import ArcticFooter from "../../ArcticFooter";
 import ProductCard, { typeLabelOf, typeColorOf, categoryLabelOf, itemShortName } from "../../ProductCard";
 import ItemIcon from "../../../components/ItemIcon";
-import CardArt from "../../CardArt";
+import CardArt, { IconPackArt, iconPackOf } from "../../CardArt";
+import { CARD_ICON_KINDS } from "@/lib/cardIcons";
 import AppliedPreview from "../../AppliedPreview";
 import { ownStateOf, renewBaseOf, renewPickOf, expiryLabel, ownedCountOf, bundleViewOf, bundlePickOf } from "../../owned";
 import { setPriceOf } from "../../SeasonStage";
@@ -77,7 +78,7 @@ const BUNDLE_MARK: Record<string, string> = { owned: "보유 중 · 빠짐", ren
 type EffectPart = { label: string; amount: string; unit: string; cond?: string[]; once?: boolean; cosmetic?: boolean; line?: string; custom?: boolean };
 type BundleInfo = {
   itemId: string; name?: string; categoryLabel?: string; shortName?: string; icon?: string; imageUrl?: string; color?: string; type?: string; hasRole?: boolean; consumable?: boolean;
-  effects?: EffectPart[]; cosmeticKeys?: { skin?: string; scene?: string; frame?: string }; rarity?: string | null;
+  effects?: EffectPart[]; cosmeticKeys?: { skin?: string; scene?: string; frame?: string; icon?: string }; rarity?: string | null;
   // 📌 2026-10-18 적용 범위(lib/itemEffects effectDisplayOf) — 꾸미기 구성은 효과 대신 「적용 범위」 아래 줄에 「대시보드 / 명령어 카드 / 알림 카드」
   isCosmetic?: boolean; scopeLabel?: string;
 };
@@ -586,6 +587,8 @@ export default function ItemDetailPage() {
                 ...(item.roleName ? [{ l: "지급 역할", v: item.roleName }] : []),
                 // 세트 — 구성 수 · 가진 수(가진 것은 빠지고 그만큼 깎인다)
                 ...(bv ? [{ l: "구성", v: `아이템 ${bv.comps.length}개${bv.quote.owned > 0 ? `, ${bv.quote.owned}개 보유` : ""}` }] : []),
+                // 아이콘 한 벌 — 카드의 어느 단추들이 바뀌나(그림은 위 칸에 네 개 다)
+                ...(iconPackOf(item) ? [{ l: "구성", v: CARD_ICON_KINDS.map((k) => k.l).join(", ") }] : []),
                 {
                   l: "재고",
                   v: item.stock < 0 ? "제한 없음" : item.stock === 0 ? "품절" : `${item.stock}개 남음`,
@@ -675,7 +678,7 @@ export default function ItemDetailPage() {
                 return (
                   <div key={c.itemId} className="flex gap-4 min-w-0 bg-[#f2f2f2] px-5 py-4">
                     <span className={`w-12 h-12 shrink-0 bg-white flex items-center justify-center overflow-hidden ${st === "owned" ? "opacity-50" : ""}`}>
-                      <ItemIcon icon={face ? face.icon : info.icon} imageUrl={face ? face.imageUrl : info.imageUrl} type={info.type} size={28} color={info.color || itemTypeColor(info.type || "")} />
+                      {iconPackOf(info) ? <IconPackArt pack={iconPackOf(info)} size={42} gap={2} /> : <ItemIcon icon={face ? face.icon : info.icon} imageUrl={face ? face.imageUrl : info.imageUrl} type={info.type} size={28} color={info.color || itemTypeColor(info.type || "")} />}
                     </span>
                     <div className="flex-1 min-w-0">
                       {/* 분류 칩(이름 위) — 이름이 같은 구성(검은 고양이 테두리 · 카드 스킨 · 배지)도 한눈에 갈린다 */}

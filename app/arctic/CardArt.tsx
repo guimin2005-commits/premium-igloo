@@ -2,6 +2,7 @@ import ItemIcon from "../components/ItemIcon";
 import { itemTypeColor, artKeyOf, presetKeyOf } from "@/lib/items";
 import { backdropSrc } from "@/lib/itemBackdrops";
 import { legacyFrameArtOf, productIconOf } from "@/lib/cosmeticArt";
+import { CARD_ICON_KINDS, cardIconArtOf } from "@/lib/cardIcons";
 
 // 📌 카드 그림 자리 — 상품 이미지 > 아이템 이미지 > 아이콘(ItemIcon: 프리셋 SVG·이모지·유형 기본).
 //    배경은 등록 색을 연하게 깐 그라데이션이라 이미지 없는 상품도 서로 구분된다.
@@ -106,6 +107,23 @@ export function BundleArt({ parts, color, small = false, mode = "", hero }: { pa
   );
 }
 
+// 📌 아이콘 한 벌(카드 단추 넷) — 주머니 하나만 보이던 것을 넷 다 2×2 로(2026-12-25 운영자 "아이콘들은 뭐가 있는지 보여야 하는데 보이지도 않고"). 인벤토리 LookArt 와 같은 배치
+//    운영자가 상품 이미지를 따로 올렸으면 그 이미지(그림 주소가 /card-icons/ 가 아니면 "")
+export const iconPackOf = (it: any): string => {
+  const pack = String(it?.cosmeticKeys?.icon || "");
+  return pack && /^\/card-icons\//.test(String(it?.imageUrl || it?.itemImageUrl || "")) && cardIconArtOf(pack, "bag") ? pack : "";
+};
+export function IconPackArt({ pack, size, gap = "8%" }: { pack: string; size: number | string; gap?: number | string }) {
+  return (
+    <span className="grid grid-cols-2 shrink-0" style={{ width: size, gap }}>
+      {CARD_ICON_KINDS.map((k) => (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img key={k.v} src={cardIconArtOf(pack, k.v)} alt={k.l} draggable={false} className="block w-full aspect-square select-none" style={{ imageRendering: "pixelated" }} />
+      ))}
+    </span>
+  );
+}
+
 export default function CardArt({ it, imgClass = "", iconSize = 48, stage = false }: { it: any; imgClass?: string; iconSize?: number; stage?: boolean }) {
   const color = it?.color || itemTypeColor(it?.type);
   // 📌 옛 테두리 그림(/avatar-borders/<키>.svg — 예전 추천 아이템이 이미지 칸에 넣었다)은 그림으로 깔지 않는다 — 아이콘 자리로 넘겨
@@ -118,7 +136,7 @@ export default function CardArt({ it, imgClass = "", iconSize = 48, stage = fals
   const legacy = legacyFrameArtOf(raw) ? raw : "";
   const img = legacy ? "" : raw;
   const scene = stage ? backdropSrc(it?.backdrop) : "";
-  if (img && !scene) {
+  if (img && !scene && !iconPackOf(it)) {
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={img} alt={it.name || ""} className={`absolute inset-0 w-full h-full object-cover ${imgClass}`} style={{ transform: "scale(var(--pz, 1))" }} />;
   }
@@ -138,10 +156,11 @@ export default function CardArt({ it, imgClass = "", iconSize = 48, stage = fals
       </div>
     );
   }
+  const pack = iconPackOf(it);
   if (!stage) {
     return (
       <div className="absolute inset-0 flex items-center justify-center" style={bg}>
-        <ItemIcon icon={iconIn} imageUrl={legacy} type={it?.type} size={iconSize} color={color} />
+        {pack ? <IconPackArt pack={pack} size={iconSize >= 28 ? 44 : iconSize * 1.5} gap={iconSize >= 28 ? 4 : 2} /> : <ItemIcon icon={iconIn} imageUrl={legacy} type={it?.type} size={iconSize} color={color} />}
       </div>
     );
   }
@@ -151,7 +170,9 @@ export default function CardArt({ it, imgClass = "", iconSize = 48, stage = fals
   const figure = (
     <div className={`flex flex-col items-center ${scene ? "shrink-0" : ""} ${imgClass}`} style={{ width: "calc(46% * var(--pz, 1))", marginTop: scene ? "auto" : "-4%" }}>
       {/* 아이콘 — SVG(도트 · 프리셋)는 256 으로 그려 폭 100% 로 맞춘다(여백 없이). 이모지는 96px 고정 */}
-      {img ? (
+      {pack ? (
+        <IconPackArt pack={pack} size="100%" />
+      ) : img ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={img} alt={it.name || ""} draggable={false} className="block w-full aspect-square object-contain select-none" />
       ) : emoji ? (
