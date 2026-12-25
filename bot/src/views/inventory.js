@@ -6,7 +6,7 @@ import { ownedItemList, pickBadgeIds, pickCardSkin, pickCardScene, pickCardBar, 
 import { isBoosterMember } from "../booster.js";
 import { formatUntil } from "../botMessages.js";
 import { goedamTicketInfo } from "../goedamTicket.js";
-import { SEASONS, seasonEndMs } from "../leveling.js";
+import { SEASONS, seasonEndMs, currentSeason } from "../leveling.js";
 import { normalizeRarity } from "../rarity.js";
 
 // 시즌 티어 테두리 이름 · 색 — 사이트 lib/itemEffects.js FRAMES · lib/voiceTiers.js 색과 같다
@@ -205,5 +205,5 @@ export async function inventoryCardData(v, name, cards) {
       };
     })
   );
-  return { name, total: v?.itemCount ?? all.length, items };
+  return { season: currentSeason().number, name, total: v?.itemCount ?? all.length, items }; // season — 시즌 3부터 새 카드(botCards BAG_NEW_FROM)
 }

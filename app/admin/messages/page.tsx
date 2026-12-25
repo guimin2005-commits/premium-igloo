@@ -318,7 +318,7 @@ export default function AdminBotMessagesPage() {
   }, [withKey, withTpl, rendered]);
   const cardView = useMemo<CardView | null>(() => {
     if (!cardOn) return null;
-    const size = cardSizeOf(sel, { ...sampleCardData(sel), skin: dress.skin, ...(sel === "cmdPass" ? { season: currentSeason().number } : null) }) as { width: number; height: number } | undefined;
+    const size = cardSizeOf(sel, { ...sampleCardData(sel), skin: dress.skin, ...(sel === "cmdPass" || sel === "cmdInventory" ? { season: currentSeason().number } : null) }) as { width: number; height: number } | undefined;
     const q = new URLSearchParams({ key: sel });
     if (tierCard) q.set("tier", String(cardTier));
     if (DRESS_KEYS.has(sel)) { if (dress.scene) q.set("scene", dress.scene); if (dress.skin) q.set("skin", dress.skin); }

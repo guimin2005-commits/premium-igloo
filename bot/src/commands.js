@@ -7,7 +7,7 @@ import {
 } from "discord.js";
 import mongoose from "mongoose";
 import { UserXp, XpLog, Payout, Purchase, WalletLog } from "./db.js";
-import { getCumulativeXpByLevel, getLevelByXp, currentSeason, seasonStartMs } from "./leveling.js";
+import { getCumulativeXpByLevel, getLevelByXp, currentSeason, seasonStartMs, SEASONS } from "./leveling.js";
 import { RANK_PERIODS, rankPeriodOf, rankMonthStart, rankTotalSince, monthBoard, totalBoard, attendBoard, isAttendPeriod, rankToday, voiceTimeText, rankTotalOf } from "./rankBoards.js";
 import { serverHumanCount } from "./serverMembers.js";
 import { config } from "./config.js";
@@ -22,7 +22,11 @@ import { perksOf, pickAvatarFrame, withSeasonFrame, streakShieldHolders } from "
 
 const MAX_LEVEL = 1000; // leveling.js getLevelByXp 의 끝
 
-const definitions = [
+// 📌 2026-12-25 운영자 「시즌 3까지 숨겨」 — /랭크 「기준」의 누적 출석 · 연속 출석은 시즌 3부터(사이트 랭킹 「출석」 탭과 같은 날)
+const ATTEND_RANK_FROM = 3;
+export const rankChoices = (now = Date.now()) => RANK_PERIODS.filter((p) => !isAttendPeriod(p.v) || currentSeason(now).number >= ATTEND_RANK_FROM);
+
+const definitions = () => [
   new SlashCommandBuilder().setName("레벨").setDescription("다음 레벨까지 필요한 XP를 확인합니다."),
   // 📌 2026-10-18 「기준」 — 현재 · 누적 · 이번 달 · 음성 시간 · 누적 출석 · 연속 출석(12/25)(사이트 랭킹 탭과 같은 값 — rankBoards.js). 비우면 현재
   new SlashCommandBuilder()
@@ -30,7 +34,7 @@ const definitions = [
     .setDescription("서버 순위표(1~10위)와 내 순위를 확인합니다.")
     .addStringOption((o) =>
       o.setName("기준").setDescription("순위 기준 — 비우면 현재 XP").setRequired(false)
-        .addChoices(...RANK_PERIODS.map((p) => ({ name: p.l, value: p.v })))
+        .addChoices(...rankChoices().map((p) => ({ name: p.l, value: p.v })))
     ),
   new SlashCommandBuilder().setName("출석체크").setDescription("오늘 출석을 체크합니다. 하루 한 번 받을 수 있습니다."),
   new SlashCommandBuilder().setName("퀘스트").setDescription("일일 · 주간 · 월간 퀘스트 진행도를 확인합니다."),
@@ -38,10 +42,27 @@ const definitions = [
   new SlashCommandBuilder().setName("시즌패스").setDescription("시즌 패스 티어와 받을 보상을 확인합니다."),
 ].map((c) => c.toJSON());
 
+// 📌 선택지는 등록할 때 정해진다 — 봇이 켜진 채로 시즌 3을 맞으면 그 시각에 한 번 더 등록한다(실패하면 5분 뒤 다시)
+let reopenTimer = null;
+function reopenAt(client, retry = 0) {
+  const s = SEASONS.find((x) => x.number === ATTEND_RANK_FROM);
+  const left = s ? seasonStartMs(s) - Date.now() : 0;
+  if (!retry && left <= 0) return;
+  clearTimeout(reopenTimer);
+  reopenTimer = setTimeout(() => {
+    if (s && seasonStartMs(s) > Date.now()) return reopenAt(client); // setTimeout 은 24일까지만 — 남았으면 이어서 기다린다
+    registerCommandDefinitions(client).then(
+      () => console.log("✅ 시즌 3 — 슬래시 커맨드 다시 등록(/랭크 출석 기준)"),
+      (e) => { console.error("❌ 시즌 3 슬래시 커맨드 등록 실패 — 5분 뒤 다시:", e?.message || e); reopenAt(client, 5 * 60 * 1000); }
+    );
+  }, retry || Math.min(left + 1000, 2 ** 31 - 1));
+}
+
 // 길드 전용 등록 — 즉시 반영
 export async function registerCommandDefinitions(client) {
+  reopenAt(client);
   const rest = new REST().setToken(config.token);
-  await rest.put(Routes.applicationGuildCommands(client.user.id, config.guildId), { body: definitions });
+  await rest.put(Routes.applicationGuildCommands(client.user.id, config.guildId), { body: definitions() });
 }
 
 // ── 공용 ──────────────────────────────────

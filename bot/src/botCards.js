@@ -52,7 +52,7 @@ export const CARD_SIZE = {
   autoAttend: { width: 1200, height: 630 }, // 음성 자동 출석 — /출석체크 카드와 같은 그림(attendCard)
   rankerAnnounce: { width: 1200, height: 675 },
   cmdQuest: { width: 1200, height: 698 }, // 일일 · 주간 · 월간 세 칸 — 높이는 퀘스트가 가장 많은 칸에 맞춰 준다(cardSizeOf). 이 값은 가장 클 때(한 칸 4줄 — questHeight)
-  cmdInventory: { width: 1200, height: 626 }, // 가방 6칸 × 2줄
+  cmdInventory: { width: 1200, height: 690 }, // 가방 6칸 × 2줄 — 시즌 2까지의 카드 높이(가장 클 때). 시즌 3부터는 BAG_CARD_H(cardSizeOf)
   cmdPass: { width: 1200, height: 823 }, // 다음 보상 칸이 한 줄(PASS_SHOW)을 넘으면 두 줄 — 높이는 칸 수에 맞춰 준다(cardSizeOf). 이 값은 두 줄일 때. 시즌 3부터는 PW_H(800)
 };
 export const CARD_KINDS = Object.keys(CARD_SIZE);
@@ -80,7 +80,7 @@ export const CARD_FIELDS = {
   rankerAnnounce: ["season", "seasonName", "top: [{ name, avatar, xp }] — 1위부터 최대 3명"],
   //  item: { name, type, icon("art:키" · "svg:키" · 짧은 글자), image?(png · jpeg data URI — 원격 주소는 받지 않는다), color? } — 그림은 itemIconEl
   cmdQuest: ["name", "claimable", "periods: [{ key: daily|weekly|monthly, left: 초기화까지 ms, quests: [{ name, metric: count|minute|xp|day|run|channel|point, unit?: 회|분|일|곳|건|개|빙옥, current, target, rewardXp, rewardPoint, done, claimed, claimable }] }]", "skin?", "scene?"],
-  cmdInventory: ["name", "total", "items: [item + { count, stack?: 쌓이는 묶음(칸 오른쪽 아래 ×N — 1개여도), days?: 남은 일수(영구면 없음), pending?, worn?, rarity?: 희귀도 키(\"\" = 일반 · 없으면 등급 없는 칸) }] — 앞에서 BAG_SLOTS 칸까지", "skin?", "scene?"],
+  cmdInventory: ["season — 지금 시즌 번호(BAG_NEW_FROM 부터 새 카드, 없으면 예전 카드)", "name", "total", "items: [item + { count, stack?: 쌓이는 묶음(칸 오른쪽 아래 ×N — 1개여도), days?: 남은 일수(영구면 없음), pending?, worn?, rarity?: 희귀도 키(\"\" = 일반 · 없으면 등급 없는 칸) }] — 앞에서 BAG_SLOTS 칸까지", "skin?", "scene?"],
   cmdPass: ["season", "seasonName", "tier", "maxTier", "progress — 다음 티어까지 0~1", "need — 다음 티어까지 남은 XP", "claimFree", "claimPaid", "premium", "nextTier — 다음 보상 티어(다 넘었으면 0)", "next: [{ kind: xp|point|role|item, amount?, label?, premium, ...item }] — 그 티어의 무료 → 프리미엄 전부(최대 PASS_MAX)", "시즌 3부터(PASS_NEW_FROM) — cur · span: 이번 단계 경험치, dday · ended, hero, steps — 위 passWindowCard"],
 };
 
@@ -1796,6 +1796,106 @@ function bagCard(k, kind, d, text, art) {
   );
 }
 
+// /인벤토리(시즌 2까지) — 운영자 2026-12-25 「시즌 3까지 숨겨」: 위 새 카드는 시즌 3부터. 시즌 3이 열리면 이 함수와 BAG_H_S2 는 지워도 된다
+const BAG_NEW_FROM = 3;
+const BAG_CARD_H = 626;
+const BAG_H_S2 = 190;
+const bagNew = (d) => int(d?.season) >= BAG_NEW_FROM;
+function bagCardS2(k, kind, d, text, art) {
+  const items = Array.isArray(d.items) ? d.items : [];
+  const total = Math.max(items.length, int(d.total));
+  const over = total > BAG_SLOTS;
+  const shown = items.slice(0, over ? BAG_SLOTS - 1 : BAG_SLOTS);
+  const cell = (style, ...children) => k.box({ width: BAG_W, height: BAG_H_S2, flexShrink: 0, position: "relative", overflow: "hidden", ...style }, ...children);
+  // 📌 2026-10-17 사이트 인벤토리 「홈 칸」과 같은 칸(운영자 "봇 카드 디자인 좀 바꿔라 · 인벤토리 지금 형식이랑도 맞지도 않는데") —
+  //    각진 칸 · 판보다 어두운 바닥(#0c0c0c) · 위 · 왼쪽 안쪽 그늘 + 아래 · 오른쪽 밝은 선 · 바깥 1px 선(#262626),
+  //    아래 띠 = 희귀도 색(없으면 아이템 색) · 희귀부터 안쪽 아래 빛 · 영웅부터 테가 등급 색, 착용은 네 모서리 꺾쇠(아이템 색 — 글자 없이)
+  const HOME_BG = "#0c0c0c";
+  // 📌 이름은 앞머리(카드 테두리 · · 배지 · 등)를 뗀 것 — 사이트 인벤토리 invShortName 과 같은 규칙(lib/itemName.js ITEM_NAME_HEAD_RE 와 같은 글자). 떼면 비는 이름은 그대로
+  const bagName = (n) => { const raw = String(n || ""); const cut = raw.replace(NAME_HEAD, ""); return cut.trim() ? cut : raw; };
+  const shade = (edge) => [
+    k.box({ position: "absolute", left: 0, top: 0, right: 0, height: 4, backgroundColor: "rgba(0,0,0,0.55)" }),
+    k.box({ position: "absolute", left: 0, top: 0, bottom: 0, width: 4, backgroundColor: "rgba(0,0,0,0.55)" }),
+    edge ? k.box({ position: "absolute", left: 0, right: 0, bottom: 0, height: 2, backgroundColor: "rgba(255,255,255,0.06)" }) : null,
+    edge ? k.box({ position: "absolute", top: 0, bottom: 0, right: 0, width: 2, backgroundColor: "rgba(255,255,255,0.06)" }) : null,
+  ];
+  const corners = (c) => {
+    const L = 18, T = 4, o = 6;
+    return [
+      k.box({ position: "absolute", left: o, top: o, width: L, height: L, borderTop: `${T}px solid ${c}`, borderLeft: `${T}px solid ${c}` }),
+      k.box({ position: "absolute", right: o, top: o, width: L, height: L, borderTop: `${T}px solid ${c}`, borderRight: `${T}px solid ${c}` }),
+      k.box({ position: "absolute", left: o, bottom: o + 6, width: L, height: L, borderBottom: `${T}px solid ${c}`, borderLeft: `${T}px solid ${c}` }),
+      k.box({ position: "absolute", right: o, bottom: o + 6, width: L, height: L, borderBottom: `${T}px solid ${c}`, borderRight: `${T}px solid ${c}` }),
+    ];
+  };
+  const slot = (it) => {
+    const accent = itemAccent(it);
+    const dead = !!it.pending;
+    // 희귀도 — rarity 가 문자열인 칸만(""은 일반). 지급 대기는 띠 · 빛 없이 흐리게
+    const rar = typeof it.rarity === "string" && !dead ? rarityOf(it.rarity) : null;
+    const days = it.days == null || it.days === "" ? null : Math.max(0, int(it.days));
+    // 📌 2026-10-25 운영자 "인벤토리 오른 아래에 몇 개인지 적어" — 수량은 상태 줄이 아니라 칸 오른쪽 아래(쌓이는 묶음이면 1개여도)
+    const qty = it.stack || int(it.count) > 1 ? int(it.count) : 0;
+    let status = [
+      dead ? { k: "pending", t: "지급 대기", c: W(0.45) } : null,
+      days != null ? { k: "days", t: `D-${days}`, c: days <= 3 ? "#ff5c77" : W(0.55) } : null,
+    ].filter(Boolean);
+    const statusW = (list) => list.reduce((a, x, j) => a + emWidth(x.t) * 22 * 0.95 + (j ? 8 : 0), 0);
+    const wide = () => statusW(status) > BAG_W - 24;
+    if (wide() && dead) status = status.map((x) => (x.k === "pending" ? { ...x, t: "대기" } : x));
+    while (status.length > 1 && wide()) status = status.slice(0, -1);
+    const band = dead ? null : rar ? rar.c : accent;
+    return cell(
+      {
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        paddingLeft: 10,
+        paddingRight: 10,
+        paddingBottom: 6,
+        backgroundColor: HOME_BG,
+        ...(rar && rar.glow > 0 ? { backgroundImage: `linear-gradient(0deg, ${rgba(rar.c, rar.glow)} 0%, ${rgba(rar.c, 0)} 58%)` } : null),
+        border: `2px solid ${rar && rar.edge ? rar.c : "#262626"}`,
+      },
+      ...shade(true),
+      it.worn && !dead ? k.box({ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundImage: `linear-gradient(0deg, ${rgba(accent, 0.2)} 0%, ${rgba(accent, 0)} 62%)` }) : null,
+      ...(it.worn && !dead ? corners(accent) : []),
+      band ? k.box({ position: "absolute", left: 0, right: 0, bottom: 0, height: 6, backgroundColor: band }) : null,
+      qty > 0 ? k.box({ position: "absolute", right: 12, bottom: 14, fontSize: 21, fontWeight: 900, lineHeight: 1, color: dead ? W(0.4) : W(0.9) }, `×${num(qty)}`) : null,
+      itemIconEl(k, it, 64, text, art, dead),
+      k.para(text(bagName(it.name)) || "아이템", 2, { marginTop: 10, width: BAG_W - 24, textAlign: "center", justifyContent: "center", fontSize: 22, fontWeight: 900, lineHeight: 1.15, color: dead ? W(0.4) : W(0.88) }),
+      status.length
+        ? k.box(
+            { marginTop: 4, maxWidth: BAG_W - 24, overflow: "hidden", whiteSpace: "nowrap", fontSize: 19, fontWeight: 700 },
+            status.map((s, j) => k.box({ color: s.c, marginLeft: j ? 8 : 0, flexShrink: 0 }, s.t))
+          )
+        : null
+    );
+  };
+  const cells = Array.from({ length: BAG_SLOTS }, (_, i) => {
+    if (i < shown.length) return slot(shown[i] || {});
+    if (over && i === BAG_SLOTS - 1) {
+      return cell(
+        { alignItems: "center", justifyContent: "center", backgroundColor: HOME_BG, border: "2px solid #1f1f1f", fontSize: 40, fontWeight: 900, color: W(0.55) },
+        ...shade(false),
+        `+${num(total - shown.length)}`
+      );
+    }
+    return cell({ backgroundColor: HOME_BG, border: "2px solid #1f1f1f" }, ...shade(false));
+  });
+  const rows = [cells.slice(0, BAG_COLS), cells.slice(BAG_COLS, BAG_COLS * 2)];
+  return frame(
+    k,
+    kind,
+    ACCENT,
+    cardHead(k, nameCaption(k, text(d.name)), "인벤토리", headStat(k, num(total), "개")),
+    k.box(
+      { position: "absolute", left: 72, right: 72, top: 190, flexDirection: "column" },
+      rows.map((r, i) => k.box({ marginTop: i ? 20 : 0 }, r.map((c, j) => k.box({ marginLeft: j ? BAG_GAP : 0 }, c))))
+    )
+  );
+}
+
 // /시즌패스(시즌 2까지 — 시즌 3부터는 아래 passWindowCard) — 머리(SEASON n · 이름 · 시즌 패스 · 프리미엄 알약) → 티어(지금 / 전체) · 다음 티어까지 · 받을 보상(무료 · 프리미엄)
 //   → 막대(지금 티어 → 다음 티어 — 이번 시즌에 번 XP 기준) → 다음 보상(다음 티어 하나의 무료 → 프리미엄 전부 — XP · 빙옥은 글자만, 역할 · 아이템은 아이콘 + 이름).
 //   📌 다음 보상 머리에 티어를 한 번만 적고("다음 보상 · T8"), 칸은 한 줄 PASS_SHOW 칸 — 넘으면 무료 줄 · 프리미엄 줄 두 줄(사이트 티어 표의 트랙 결)로
@@ -2098,7 +2198,7 @@ export function cardSizeOf(kind, data) {
   const base = CARD_SIZE[kind];
   if (kind === "cmdQuest" && base) return { width: base.width, height: Math.min(base.height, questHeight(data)) };
   if (kind === "cmdPass" && base) return { width: base.width, height: passNew(data) ? passHeight(data) : Math.min(base.height, passHeight(data)) };
-  if (kind === "cmdInventory" && base) return { width: base.width, height: base.height + skinPad(data) };
+  if (kind === "cmdInventory" && base) return { width: base.width, height: bagNew(data) ? BAG_CARD_H + skinPad(data) : base.height };
   if (kind === "cmdRank" && base) return { width: base.width, height: base.height + rankExtra(data) }; // 테두리 낀 줄만큼 길게
   return base;
 }
@@ -2135,7 +2235,7 @@ export function buildCard(kind, data, h, opts = {}) {
   if (kind === "cmdRank") return rankBoardCard(k, kind, d, text);
   if (kind === "cmdAttend" || kind === "autoAttend") return attendCard(k, kind, d, text);
   if (kind === "cmdQuest") return questCard(k, kind, d, text);
-  if (kind === "cmdInventory") return bagCard(k, kind, d, text, art);
+  if (kind === "cmdInventory") return (bagNew(d) ? bagCard : bagCardS2)(k, kind, d, text, art);
   if (kind === "cmdPass") return (passNew(d) ? passWindowCard : passCard)(k, kind, d, text, art);
   return rankerCard(k, kind, d, text);
 }
@@ -2213,7 +2313,7 @@ export function sampleCardData(kind, tierIndex = 1, avatar = null, skin = "", sc
       it("기프트카드", "physical", ""),
       it("개근 도장", "item", "art:attend-stamp"),
     ];
-    return { avatar, name: "펭귄", total: items.length, items };
+    return { season: 2, avatar, name: "펭귄", total: items.length, items };
   }
   if (kind === "cmdPass") {
     return {

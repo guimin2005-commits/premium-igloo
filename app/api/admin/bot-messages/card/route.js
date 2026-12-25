@@ -70,8 +70,8 @@ export async function GET(request) {
     const data = sampleCardData(key, tier, avatar, dressed ? skin : "", dressed ? scene : "");
     if (one && auth.name) data.name = auth.name;
     if (frame) data.frame = frame;
-    // 📌 /시즌패스 — 지금 시즌의 카드로(시즌 3부터 새 모습 — 봇과 같다)
-    if (key === "cmdPass") {
+    // 📌 /시즌패스 · /인벤토리 — 지금 시즌의 카드로(시즌 3부터 새 모습 — 봇과 같다)
+    if (key === "cmdPass" || key === "cmdInventory") {
       const season = currentSeason();
       data.season = season.number;
       data.seasonName = season.name;
