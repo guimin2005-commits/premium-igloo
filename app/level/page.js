@@ -51,6 +51,7 @@ import EnhanceWindow from "./EnhanceWindow";
 import { CURRENCY_PIXEL } from "@/lib/currencyIcons";
 import { SEASON_BANNERS } from "@/lib/seasonBanners";
 import PromoOverlay from "./PromoOverlay";
+import { prepLevelBgm, setLevelBgm } from "@/lib/levelBgm";
 import AchievementsModal, { useAchievements, AchievementNotice } from "./AchievementsModal";
 import AchievementsOld, { AchievementNotice as AchievementNoticeOld } from "./AchievementsOld";
 import EventPassModal from "./EventPassModal";
@@ -4516,6 +4517,11 @@ export default function LevelPage() {
   const [giftDone, setGiftDone] = useState(false);
   const giftTest = isAdminUser && searchParams.get("gift") === "1";
   const giftOn = !giftDone && !guest && levelOpen && !!me && (!!me.gift || giftTest);
+  // 📌 2026-12-25 LEVEL 배경 음악(lib/levelBgm) — 정보가 온 뒤부터. 승급 화면(자기 소리가 있음)이 끝난 뒤. 선물 연출에서도 처음부터(운영자 "선물 연출에서 그냥 바로 나오게") — 첫 누름에 바로 나오게 미리 받아 둔다
+  const bgmOn = levelOpen && (guest || !!me) && !promo;
+  useEffect(() => { prepLevelBgm(giftOn); }, [giftOn]);
+  useEffect(() => { setLevelBgm(bgmOn); }, [bgmOn]);
+  useEffect(() => () => { prepLevelBgm(false); setLevelBgm(false); }, []);
   const closePromo = useCallback(() => {
     if (promo && !promo.preview) savePromoSeen(promo.to);
     setPromo(null);

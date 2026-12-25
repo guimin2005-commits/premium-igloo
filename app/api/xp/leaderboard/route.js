@@ -90,10 +90,11 @@ async function decorate(rows, skip) {
 // 📌 이름 옆 프로필 배지(최대 3) — 쪽 전체를 한 번에 모아 계산한다(lib/itemPerks badgesOfUsers · 구매 기록 기준 보유).
 //    사진 · 이름 채우기(decorate)와 함께 돌리고, 배지 계산이 실패해도 랭킹은 그대로 보낸다
 //    📌 시상대(첫 쪽 1~3위)는 낀 아바타 테두리(avatarFrame)도 — lib/itemPerks framesOfUsers. 실패해도 테두리만 빠진다
-async function finish(rows, skip) {
+//    📌 2026-12-25 내 줄(mine)의 배지도 같이 센다 — 예전엔 목록이 끝난 뒤 따로 세어 로그인한 사람만 한 번 더 기다렸다. 반환: { data, me }
+async function finish(rows, skip, mine = null) {
   const [out, badgeMap, frameMap] = await Promise.all([
     decorate(rows, skip),
-    badgesOfUsers(rows.map((r) => r.userId)).catch((e) => {
+    badgesOfUsers([...rows.map((r) => r.userId), ...(mine ? [mine.userId] : [])]).catch((e) => {
       console.error("랭킹 배지 계산 오류:", e?.message || e);
       return null;
     }),
@@ -104,11 +105,14 @@ async function finish(rows, skip) {
         })
       : null,
   ]);
-  if (!badgeMap?.size && !frameMap?.size) return out;
-  return out.map((r) => {
+  const myBadges = mine ? badgeMap?.get(mine.userId) : null;
+  const me = myBadges ? { ...mine, badges: myBadges } : mine;
+  if (!badgeMap?.size && !frameMap?.size) return { data: out, me };
+  const data = out.map((r) => {
     const badges = badgeMap?.get(r.userId), avatarFrame = frameMap?.get(r.userId);
     return badges || avatarFrame ? { ...r, ...(badges ? { badges } : {}), ...(avatarFrame ? { avatarFrame } : {}) } : r;
   });
+  return { data, me };
 }
 
 // 📌 이번 달 · 누적 순위표 계산은 lib/rankBoards.js — 봇 /랭크 「기준」(bot/src/rankBoards.js)과 글자 그대로 같은 공용 블록(2026-10-18 운영자
@@ -140,11 +144,7 @@ async function attendBoard(period) {
 }
 
 // 📌 내 순위 한 줄(me=1) — 로그인한 본인 것만(세션 기준, 남의 순위는 물을 수 없다). 그 기준에서 순위가 없으면 null.
-//    page = 이 limit 로 넘길 때 내가 있는 쪽(0 부터). 배지는 목록과 같은 판정(badgesOfUsers)
-async function withMyBadges(row) {
-  const map = await badgesOfUsers([row.userId]).catch(() => null);
-  return map?.has(row.userId) ? { ...row, badges: map.get(row.userId) } : row;
-}
+//    page = 이 limit 로 넘길 때 내가 있는 쪽(0 부터). 배지는 목록과 함께 finish 가 붙인다(같은 판정)
 
 // 📌 이름 검색(q — 2026-10-31 운영자 "랭킹탭에 검색 기능 · 편의기능") — 서버 별명(displayName) · 아이디(username)에 q 가 든 사람 중
 //    이 기준(period)에 순위가 있는 사람을 순위 순으로 최대 SEARCH_MAX 명. 순위는 목록과 같은 규칙(값 내림차순 · 동점은 userId 오름차순 · 누적 · 이번 달은 같은 순위표).
@@ -226,17 +226,17 @@ export async function GET(request) {
       const board = await totalBoard(since);
       const rows = board.slice(skip, skip + limit);
       const myIdx = myId ? board.findIndex((r) => r.userId === myId) : -1;
-      const totalData = await finish(rows.map((r, i) => ({ rank: skip + i + 1, ...r })), skip);
-      let me = null;
+      let mine = null;
       if (myIdx >= 0) {
         const r = board[myIdx];
-        me = await withMyBadges({
+        mine = {
           ...r,
           rank: myIdx + 1,
           page: pageOf(myIdx + 1),
           name: r.name === NO_NAME ? myName || NO_NAME : r.name,
-        });
+        };
       }
+      const { data: totalData, me } = await finish(rows.map((r, i) => ({ rank: skip + i + 1, ...r })), skip, mine);
       return NextResponse.json({ success: true, period, since, data: totalData, total: board.length, members: await membersOf(board.length), ...(wantMe ? { me } : {}) });
     }
 
@@ -254,7 +254,19 @@ export async function GET(request) {
       ).lean();
       const byId = new Map(docs.map((u) => [u.userId, u]));
 
-      const monthData = await finish(
+      let mine = null;
+      if (myIdx >= 0) {
+        const r = board[myIdx];
+        mine = {
+          rank: myIdx + 1,
+          page: pageOf(myIdx + 1),
+          userId: myId,
+          name: byId.get(myId)?.displayName || r.displayName || myName || NO_NAME,
+          xp: r.xp,
+          level: byId.get(myId)?.level ?? 0,
+        };
+      }
+      const { data: monthData, me } = await finish(
         rows.map((r, i) => ({
           rank: skip + i + 1,
           userId: r.userId,
@@ -262,32 +274,21 @@ export async function GET(request) {
           xp: r.xp,
           level: byId.get(r.userId)?.level ?? 0,
         })),
-        skip
+        skip,
+        mine
       );
-      let me = null;
-      if (myIdx >= 0) {
-        const r = board[myIdx];
-        me = await withMyBadges({
-          rank: myIdx + 1,
-          page: pageOf(myIdx + 1),
-          userId: myId,
-          name: byId.get(myId)?.displayName || r.displayName || myName || NO_NAME,
-          xp: r.xp,
-          level: byId.get(myId)?.level ?? 0,
-        });
-      }
       return NextResponse.json({ success: true, period, monthStart, data: monthData, total: board.length, members: await membersOf(board.length), ...(wantMe ? { me } : {}) });
     }
 
     if (isAttendPeriod(period)) {
       const board = await attendBoard(period);
       const myIdx = myId ? board.findIndex((r) => r.userId === myId) : -1;
-      const attendData = await finish(board.slice(skip, skip + limit).map((r, i) => ({ rank: skip + i + 1, ...r })), skip);
-      let me = null;
+      let mine = null;
       if (myIdx >= 0) {
         const r = board[myIdx];
-        me = await withMyBadges({ ...r, rank: myIdx + 1, page: pageOf(myIdx + 1), name: r.name === NO_NAME ? myName || NO_NAME : r.name });
+        mine = { ...r, rank: myIdx + 1, page: pageOf(myIdx + 1), name: r.name === NO_NAME ? myName || NO_NAME : r.name };
       }
+      const { data: attendData, me } = await finish(board.slice(skip, skip + limit).map((r, i) => ({ rank: skip + i + 1, ...r })), skip, mine);
       return NextResponse.json({ success: true, period, data: attendData, total: board.length, members: await membersOf(board.length), ...(wantMe ? { me } : {}) });
     }
 
@@ -311,7 +312,15 @@ export async function GET(request) {
         myV > 0 ? UserXp.countDocuments({ $or: [{ voiceSeconds: { $gt: myV } }, { voiceSeconds: myV, userId: { $lt: myId } }] }) : null,
       ]);
 
-      const voiceData = await finish(
+      const mine = myAbove == null ? null : {
+        rank: myAbove + 1,
+        page: pageOf(myAbove + 1),
+        userId: myId,
+        name: myDoc.displayName || myDoc.username || myName || NO_NAME,
+        level: myDoc.level ?? 0,
+        voiceSeconds: myV,
+      };
+      const { data: voiceData, me } = await finish(
         rows.map((r, i) => ({
           rank: skip + i + 1,
           userId: r.userId,
@@ -319,16 +328,9 @@ export async function GET(request) {
           level: r.level,
           voiceSeconds: r.voiceSeconds || 0,
         })),
-        skip
+        skip,
+        mine
       );
-      const me = myAbove == null ? null : await withMyBadges({
-        rank: myAbove + 1,
-        page: pageOf(myAbove + 1),
-        userId: myId,
-        name: myDoc.displayName || myDoc.username || myName || NO_NAME,
-        level: myDoc.level ?? 0,
-        voiceSeconds: myV,
-      });
       return NextResponse.json({ success: true, period, data: voiceData, total, members: await membersOf(total), ...(wantMe ? { me } : {}) });
     }
 
@@ -343,7 +345,16 @@ export async function GET(request) {
       myDoc ? UserXp.countDocuments({ $or: [{ xp: { $gt: myXp } }, { xp: myXp, userId: { $lt: myId } }] }) : null,
     ]);
 
-    const allData = await finish(
+    const mine = myAbove == null ? null : {
+      rank: myAbove + 1,
+      page: pageOf(myAbove + 1),
+      userId: myId,
+      name: myDoc.displayName || myDoc.username || myName || NO_NAME,
+      xp: myXp,
+      level: myDoc.level ?? 0,
+      attendCount: myDoc.attendCount || 0,
+    };
+    const { data: allData, me } = await finish(
       rows.map((r, i) => ({
         rank: skip + i + 1,
         userId: r.userId,
@@ -352,17 +363,9 @@ export async function GET(request) {
         level: r.level,
         attendCount: r.attendCount || 0,
       })),
-      skip
+      skip,
+      mine
     );
-    const me = myAbove == null ? null : await withMyBadges({
-      rank: myAbove + 1,
-      page: pageOf(myAbove + 1),
-      userId: myId,
-      name: myDoc.displayName || myDoc.username || myName || NO_NAME,
-      xp: myXp,
-      level: myDoc.level ?? 0,
-      attendCount: myDoc.attendCount || 0,
-    });
     return NextResponse.json({ success: true, period, data: allData, total, members: await membersOf(total), ...(wantMe ? { me } : {}) });
   } catch (e) {
     console.error("리더보드 조회 오류:", e);

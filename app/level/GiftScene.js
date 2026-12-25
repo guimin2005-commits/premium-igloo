@@ -2,6 +2,8 @@
 // 📌 2026-12-25 크리스마스 선물 연출 — 운영자 "SYSTEM : LEVEL 들어가면 선물 주는 연출 띄우자"
 //    썰매가 지나가며 상자를 떨어뜨림 → 「선물 열기」(상자를 눌러도) → 들썩이다 열림 → 코인 · 프로필 테두리(내 사진에 씌워) · 배지가 상자에서 나와 자리에 앉음 → 「바로 착용」 / 「닫기」
 //    물건은 이미 지급돼 있다(lib/levelGift) — 이 화면은 보여 주기만. 상자가 열린 순간 서버에 본 것으로 적어 다시 안 뜬다. 관리자는 /level?gift=1 로 미리 볼 수 있다(적지 않음)
+//    📌 음악 — LEVEL 음악(lib/levelBgm, page.js 가 켠다)이 연출 시작부터 흐르고 닫아도 그대로 이어진다.
+//       주소로 바로 들어와 브라우저가 소리를 막아 두었을 때만 「선물 받기」부터(누르면 썰매 출발) — 떨어지는 「툭」부터 들리게. 음악 · 효과음을 다 꺼 둔 사람은 바로 시작
 //    나오는 동안 아무 데나 누르면 그 자리 끝으로 건너뜀. 움직임 줄이기면 놓인 상자부터 · 열면 바로 결과
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -10,6 +12,8 @@ import ItemIcon from "../components/ItemIcon";
 import { CoinIcon } from "./XmasCoinWindow";
 import { createGiftStage, T, LAND_AT } from "./giftFx";
 import { playPouchSfx } from "./xmasPouchSfx";
+import { playTone, sfxMuted } from "@/lib/sfx";
+import { musicMuted, soundOpen } from "@/lib/music";
 import { LEVEL_GIFT } from "@/lib/levelGift";
 
 const POP0 = 260, GAP = 300, FLY = 640; // ms — 뚜껑이 튀고 첫 선물이 나올 때까지 · 선물 사이 · 날아가 앉는 시간
@@ -60,7 +64,7 @@ const CSS = `
 `;
 const wantsStill = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 // 누른 적이 없으면 브라우저가 소리를 막아 두었다가 첫 누름에 한꺼번에 쏟는다 — 그때까지는 내지 않는다
-const sfx = (name, o) => { if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return; playPouchSfx(name, o); };
+const sfx = (name, o) => { if (navigator.userActivation && !navigator.userActivation.hasBeenActive && playTone.ctx?.state !== "running") return; playPouchSfx(name, o); };
 const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }).then((r) => r.json()).catch(() => null);
 
 function CountUp({ to, delay, still }) {
@@ -78,13 +82,13 @@ function CountUp({ to, delay, still }) {
 export default function GiftScene({ gift, photo, name, preview, pushToast, onWorn, onClose }) {
   const root = useRef(null), cv = useRef(null), stage = useRef(null), run = useRef({ mode: "in", t0: 0 }), acts = useRef({});
   const [still] = useState(wantsStill);
-  const [phase, setPhase] = useState(still ? "wait" : "in"); // in 썰매 · 떨어짐 → wait 놓여 있음 → open 들썩임 → show 열림
+  const [phase, setPhase] = useState(still ? "wait" : "boot"); // boot 소리 되나 묻는 0.25초 → (막혀 있으면 call 「선물 받기」) → in 썰매 · 떨어짐 → wait 놓여 있음 → open 들썩임 → show 열림
   const [box, setBox] = useState(null); // 무대 자리(px)
   const [busy, setBusy] = useState(false), [out, setOut] = useState(false);
 
   // 무대 — 크기 재기 · 그리기(30장/초)
   useLayoutEffect(() => {
-    const st = createGiftStage(cv.current); stage.current = st; st.setStill(still); run.current = { mode: still ? "wait" : "in", t0: performance.now() };
+    const st = createGiftStage(cv.current); stage.current = st; st.setStill(still); run.current = { mode: still ? "wait" : "in", t0: still ? performance.now() : Infinity }; // Infinity = 썰매가 오기 전 밤 풍경에서 멈춤
     const fit = () => { const W = root.current.clientWidth, H = root.current.clientHeight, m = st.layout(W, H); if (m) setBox({ ...m, W, H }); };
     fit();
     const ro = new ResizeObserver(fit); ro.observe(root.current);
@@ -104,13 +108,18 @@ export default function GiftScene({ gift, photo, name, preview, pushToast, onWor
 
   const go = (mode, next) => { run.current = { mode, t0: performance.now() }; setPhase(next); };
   const open = () => { if (phase !== "in" && phase !== "wait") return; go("open", "open"); if (still) { run.current.t0 -= T.SHAKE + T.LID + 2000; setPhase("show"); } };
-  const skip = () => { if (phase === "in") go("wait", "wait"); else if (phase === "open") { run.current.t0 = performance.now() - T.SHAKE; setPhase("show"); } };
+  const skip = () => { if (phase === "call") go("in", "in"); else if (phase === "in") go("wait", "wait"); else if (phase === "open") { run.current.t0 = performance.now() - T.SHAKE; setPhase("show"); } };
   const close = () => { if (out) return; setOut(true); setTimeout(() => onClose?.(), 220); };
   useEffect(() => { acts.current = { phase, open, skip, close }; });
 
   // 차례 · 소리
   useEffect(() => {
     const ts = [], at = (ms, f) => ts.push(setTimeout(f, ms));
+    if (phase === "boot") {
+      let live = true;
+      (sfxMuted() && musicMuted() ? Promise.resolve(true) : soundOpen()).then((ok) => { if (live) { if (ok) go("in", "in"); else setPhase("call"); } });
+      return () => { live = false; };
+    }
     if (phase === "in") {
       [150, 800, 1450, 2100].forEach((ms) => at(ms, () => sfx("sleigh")));
       at(T.DROP, () => sfx("fall"));
@@ -177,6 +186,9 @@ export default function GiftScene({ gift, photo, name, preview, pushToast, onWor
     <div ref={root} className={`gs fixed inset-0${out ? " out" : ""}`} role="dialog" aria-modal="true" aria-label="크리스마스 선물" onClick={skip}>
       <style>{CSS}</style>
       <canvas ref={cv} aria-hidden />
+      {box && phase === "call" && (
+        <div className="gs-btns" style={{ top: btnTop }}><button type="button" className="gs-b" autoFocus onClick={(e) => { e.stopPropagation(); skip(); }}>선물 받기</button></div>
+      )}
       {box && phase === "wait" && (
         <>
           <p className="gs-t gs-say" style={{ top: box.textY }}>특별 선물이 도착했습니다</p>

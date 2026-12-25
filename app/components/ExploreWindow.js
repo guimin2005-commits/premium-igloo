@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { fitScale } from "@/lib/windowFit";
 import { createPortal } from "react-dom";
 import { exploreSfx } from "@/lib/exploreSfx";
+import { holdLevelBgm } from "@/lib/levelBgm";
 import { startBgm, stopBgm, isBgmMuted, setBgmMuted, getBgmVolume, setBgmVolume, BGM_STEPS } from "@/lib/exploreBgm";
 import { EXPLORE_ENDINGS, EXPLORE_STORY, EXPLORE_PROLOGUE, EXPLORE_FRAGS, EXPLORE_FINALE, storyPages, storyText } from "@/lib/exploreStory";
 import { EXPLORE_W, EXPLORE_H, NODE_NAME, routePoint, CRAFT_NAME } from "@/lib/exploreWorld";
@@ -1461,6 +1462,11 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     setBgmOff(isBgmMuted());
     setBgmVol(getBgmVolume());
   }, []);
+  useEffect(() => {
+    if (!open || !live) return undefined; // 항해 · 보스전 동안 LEVEL 음악은 비킨다
+    holdLevelBgm("explore", true);
+    return () => holdLevelBgm("explore", false);
+  }, [open, live]);
   useEffect(() => {
     if (!open || !live || bossOn) return undefined; // 보스전 중엔 보스 음악(BossFight)
     startBgm();
