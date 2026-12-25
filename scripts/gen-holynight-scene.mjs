@@ -9,9 +9,9 @@
 //      sc_holynight-base.png   바탕(하늘 · 별 · 숲 · 언덕 · 불 꺼진 트리 — 120 × 186 · 칸 1px)
 //      sc_holynight-live.webp  움직이는 겹(바탕과 다른 칸만 · 투명 · 칸 1px · N칸 · STEP ms · 무한 반복)
 //    겹 순서: base → live (app/components/SceneBack — meta.anim)
-//    + assets/card-scenes/sc_holynight-bot.png — 봇 · 서버 가로 카드 원본(scripts/gen-card-scenes.mjs). 하늘 · 먼 숲 · 언덕만(트리 · 별 · 눈은 가로 카드 글 줄에 걸려서 뺀다)
+//    봇 · 서버 가로 카드 그림은 scripts/gen-holynight-bot.mjs(2026-12-26 — 이 파일이 만들던 트리 없는 봇 벌은 없앴다)
 import { createRequire } from "module";
-import { writeFileSync, mkdirSync } from "fs";
+import { writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -380,9 +380,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const STATIC = rawOf(unlit());
   writeFileSync(out("sc_holynight.png"), await pngOf(rawOf(still()), CELL));
   writeFileSync(out("sc_holynight-base.png"), await pngOf(STATIC, 1));
-  // 봇 원본 — 하늘 · 먼 숲 · 언덕만(별 · 트리 · 눈 없음)
-  mkdirSync(join(ROOT, "assets", "card-scenes"), { recursive: true });
-  writeFileSync(join(ROOT, "assets", "card-scenes", "sc_holynight-bot.png"), await pngOf(rawOf(base({ stars: false })), CELL));
   const raws = [];
   for (let f = 0; f < N; f++) raws.push(liveRaw(rawOf(anim(f)), STATIC));
   const frames = await Promise.all(raws.map((r) => sharp(r, { raw: { width: SW, height: SH, channels: 4 } }).png().toBuffer()));

@@ -602,7 +602,7 @@ function frame(k, kind, glow, ...children) {
       k.img(svgUri(k.relicArt.over), width, height, { position: "absolute", left: 0, top: 0 })
     );
   }
-  const sl = k.scene && k.sceneArt ? k.sceneArt(k.scene.key, width, height, { clear: !SCENE_TOP_KINDS.includes(kind) }) : null;
+  const sl = k.scene && k.sceneArt ? k.sceneArt(k.scene.key, width, height, { clear: !SCENE_TOP_KINDS.includes(kind), kind }) : null;
   return k.box(
     { width, height, position: "relative", backgroundColor: k.scene?.bg || k.flat || INK, color: "#ffffff", fontFamily: CARD_FONT, overflow: "hidden" },
     sl && sl.src ? k.img(sl.src, sl.width, sl.height, { position: "absolute", left: sl.x, top: sl.y }) : null,
@@ -2207,7 +2207,7 @@ export function cardSizeOf(kind, data) {
  * 카드 요소 트리 — kind: CARD_KINDS 중 하나, data: CARD_FIELDS 모양, h: (type, props, ...children) => 요소
  * opts.has(codePoint): 글꼴에 있는 글자인지(fontCoverage) — 주면 없는 글자를 빼고 그린다
  * opts.art(key): 도트 아이콘 SVG 문자열("art:<키>" 아이템 아이콘 — 사이트 lib/itemArt.js itemArtSvg, 봇은 그 사본). 없으면 유형 기본 모양
- * opts.scene(key, w, h, { clear }): 카드 배경 그림 자리 { src, x, y, width, height } — lib/cardScenes/art.js sceneLayer(봇은 그 사본). 없으면 배경 바탕색 · 등급 빛만
+ * opts.scene(key, w, h, { clear, kind }): 카드 배경 그림 자리 { src, x, y, width, height } — lib/cardScenes/art.js sceneLayer(봇은 그 사본). 없으면 배경 바탕색 · 등급 빛만
  * opts.pass(season): /시즌패스 시즌 그림 { sky, skyW, skyH, title, titleW, titleH, coins } — lib/passCardArt.js passCardArt(봇은 그 사본). 없으면 단색 바탕 · 글자 제목
  * data.skin: 카드 테두리 키(CARD_SKINS) · data.scene: 카드 배경 키(CARD_SCENES) — SKIN_CARD_KINDS 에만(배경 위에 테두리)
  */
