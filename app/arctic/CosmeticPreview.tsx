@@ -184,8 +184,10 @@ export function Avatar({ who, px, text }: { who: Who; px: number; text: string }
 //    📌 유물(relic) — 배경 · 테두리 · 레벨바 · 프로필 테두리 · 아이콘을 통째로(다른 꾸미기 겹은 뺀다). 시즌 패스 창의 기울인 판에서 쓴다(flat)
 //    📌 cardIcon(2026-12-25) — 카드 단추 아이콘 효과 값("ec3" 한 벌 · "ec3:bag" 낱개). 그 단추만 도트 그림으로 바뀐다(유물이면 유물이 그린다)
 //    📌 badges(2026-12-25) — 이름 아래 프로필 배지 줄(레벨 페이지 카드와 같은 자리). 안 주면 그 사람이 단 배지. badgeRoom = 비어도 자리만 지킨다(시즌 탭 세트 무대에서 배지를 벗겼을 때 이름이 안 움직이게)
-export function ProfileCardPreview({ who, skin, scene = "", bar, frame, relic, cardIcon = "", badges, badgeRoom = false }: { who: Who; skin: string; scene?: string; bar?: string; frame?: string; relic?: RelicPick; cardIcon?: string; badges?: Badge[]; badgeRoom?: boolean }) {
+//    📌 cardIcons(2026-12-25) — 그 사람이 단추마다 고른 아이콘 { bag: "xmas1", … }(관리자 유저 조회 — 운영자 "아이콘 바뀐 거는 안 보여")
+export function ProfileCardPreview({ who, skin, scene = "", bar, frame, relic, cardIcon = "", cardIcons = null, badges, badgeRoom = false }: { who: Who; skin: string; scene?: string; bar?: string; frame?: string; relic?: RelicPick; cardIcon?: string; cardIcons?: Record<string, string> | null; badges?: Badge[]; badgeRoom?: boolean }) {
   const pixIcons: Record<string, string> = Object.fromEntries(cardIconsOf(cardIcon).map((v: string) => { const [pack, kind] = v.split(":"); return [kind, cardIconArtOf(pack, kind)]; }));
+  for (const [kind, pack] of Object.entries(cardIcons || {})) { const src = cardIconArtOf(pack, kind); if (src) pixIcons[kind] = src; }
   const barStyle = barStyleOfKey(bar || ""); // 배경은 막대를 바꾸지 않는다(2026-10-31 레벨바 분리)
   const tIdx = getTierIndex(who.level);
   const tier = VOICE_TIERS[tIdx];

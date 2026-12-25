@@ -24,6 +24,7 @@ import TierEmblem from "../components/TierEmblem";
 import SystemGuide from "./SystemGuide";
 import SeasonView from "./SeasonView";
 import ItemIcon from "../components/ItemIcon";
+import CardBadges from "../components/CardBadges";
 import { ICON_PATHS } from "../components/Icons";
 import { cardIconArtOf } from "@/lib/cardIcons";
 import { ToastItems, toast as showToast, toastKindOf } from "../components/Toast";
@@ -5439,13 +5440,8 @@ export default function LevelPage() {
                           <div className="relative min-w-0 flex-1">
                           {/* 📌 2026-10-24 이름 = 서버 별명(/api/xp/me displayName — 랭킹 · 피드와 같은 이름), 없으면 로그인 이름 */}
                           <FitName className="max-w-full text-xl lg:text-[26px] font-black text-white truncate tracking-tight leading-none" text={guest ? "— — —" : (me?.displayName || nickOf(session.user))} />
-                          <div className="flex flex-wrap items-center gap-2 mt-3">
-                            <span className="inline-flex items-center h-6 px-2.5 rounded-full border border-white/20 text-[11px] font-bold text-white/75 tabular-nums">
-                              {guest ? "랭크 —" : <>랭크 #{me.rank.toLocaleString()}<span className="text-white/40 ml-1">/ {me.total.toLocaleString()}</span></>}
-                            </span>
-                            <span className="inline-flex items-center h-6 px-2.5 rounded-full bg-[#e91e3f] text-[11px] font-bold text-white tabular-nums">상위 {guest ? "—" : rankPct}%</span>
-                            {/* 📌 2026-10-11 "오늘 획득이 두 개" — 이름 아래 '오늘 +N XP' 칩은 뺐다(스탯 '오늘 획득' 칸과 같은 값). 오늘 번 양은 그 칸 · [효과] 에서 */}
-                          </div>
+                          {/* 📌 2026-12-25 운영자 「아니 걍 랭크를 없애자」 — 「랭크 #N」 「상위 N%」를 빼고 그 자리에 프로필 배지(없으면 이름만). 순위는 랭킹 「내 순위」 판에서 */}
+                          {!guest && <CardBadges badges={me?.badges} className="mt-3" />}
                           </div>
                         </div>
 

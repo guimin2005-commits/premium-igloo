@@ -29,6 +29,7 @@ import { ownedItems } from "@/lib/ownedItems";
 import { VOICE_TIERS } from "@/lib/voiceTiers";
 import { OWN_PURCHASE_QUERY, OWN_PURCHASE_FIELDS, PERK_ITEM_FIELDS, withDraftBadgeLook } from "@/lib/itemPerks";
 import { perksOfItems, pickCardSkin, pickCardScene, pickCardBar, pickAvatarFrame, pickBadges, withSeasonFrame, withSeasonSkin } from "@/lib/itemEffects";
+import { pickCardIcons } from "@/lib/cardIcons";
 
 // 📌 관리자 '유저 조회' — 한 유저의 지갑 · 구매 · 지급 · 쿠폰 · 알림 · 문의 · 지원서를 한 번에 묶어 준다.
 //    GET ?q=      검색 — 디스코드 ID 는 정확히, 이름(username · displayName)은 부분 일치. 최대 20명 (기능 검색 app/admin/AdminSearch 가 쓴다)
@@ -263,6 +264,7 @@ async function profileOf(userId, doc, memberP) {
     cardScene: pickCardScene(perks.cardScenes, doc?.cardScenePick || ""),
     cardBar: pickCardBar(perks.cardBars, doc?.cardBarPick || ""),
     avatarFrame: pickAvatarFrame(withSeasonFrame(perks.avatarFrames, doc), doc?.avatarFramePick || ""),
+    cardIcons: pickCardIcons(perks.cardIcons, doc?.cardIconPick), // 카드 단추 아이콘(2026-12-25) — /api/xp/me 와 같다
     badges: await withDraftBadgeLook(pickBadges(perks.allBadges, doc?.badgePick)),
     rank: above + 1,
     total: rankTotalOf(docCount, members),

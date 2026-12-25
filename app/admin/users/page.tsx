@@ -76,7 +76,7 @@ const listKeyOf = (l: Look) => `${scopeOf(l)}\n${l.sort}\n${l.filter}`;
 const SORT_COL: Record<ListSort, string> = { xp: "xp", level: "level", point: "point", recent: "active" };
 const COL_SORT: Record<string, ListSort> = { xp: "xp", level: "level", point: "point", active: "recent" };
 // 📌 상세 맨 위 — 프로필 카드 값(app/api/admin/users profileOf) · 디스코드 상태(lib/discordModeration memberModState) · 디스코드 제재 기록(Sanction 최근 20)
-type Profile = { avatarUrl: string | null; cardSkin: string; cardScene: string; cardBar: string; avatarFrame: string; badges: Badge[]; rank: number; total: number };
+type Profile = { avatarUrl: string | null; cardSkin: string; cardScene: string; cardBar: string; avatarFrame: string; cardIcons?: Record<string, string>; badges: Badge[]; rank: number; total: number };
 type ModState = { present: boolean; timeoutUntil: string | null; banned: boolean; unknown?: boolean };
 // 📌 2026-11-15 음성채널 제재 셋(디스코드 조치 없음 — 봇 features/voiceRooms.js 가 막는다): vcban 생성 금지(방장도 못 됨) · vcpanel 조작판 금지 · vcjoin 입장 금지
 type VcKind = "vcban" | "vcpanel" | "vcjoin";
@@ -1966,7 +1966,7 @@ export default function AdminUsersPage() {
               {who && profile && (
                 <div className="relative shrink-0 w-[140px] h-[218px] md:w-[200px] md:h-[312px]">
                   <FitBox pad={1} max={1}>
-                    <ProfileCardPreview who={who} skin={profile.cardSkin || ""} scene={profile.cardScene || ""} bar={profile.cardBar || ""} frame={profile.avatarFrame || ""} />
+                    <ProfileCardPreview who={who} skin={profile.cardSkin || ""} scene={profile.cardScene || ""} bar={profile.cardBar || ""} frame={profile.avatarFrame || ""} cardIcons={profile.cardIcons} />
                   </FitBox>
                 </div>
               )}
