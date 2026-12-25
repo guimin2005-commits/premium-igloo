@@ -29,7 +29,6 @@ import {
   loadGoedamConfig,
   getGoedamAdmin,
   goedamRoster,
-  goedamDraws,
   goedamWatchCounts,
   addGoedamCodes,
   listGoedamCodes,
@@ -40,7 +39,7 @@ import Goedam from "@/models/Goedam";
 import { SESSION_KEY_RE } from "@/lib/levelSessions";
 import { loadSession, seedOf } from "@/lib/levelSessionStore";
 
-// 📌 2026-11-07 세션(방) — ?key=<문서 키> 면 그 세션의 추첨 문서(구성만 — 명단 · 추첨 기록은 지금 괴담회 것). 안 주면 지금 괴담회(GOEDAM_KEY) 그대로.
+// 📌 2026-11-07 세션(방) — ?key=<문서 키> 면 그 세션의 추첨 문서(구성만 — 명단은 지금 괴담회 것). 안 주면 지금 괴담회(GOEDAM_KEY) 그대로.
 //    유저 화면 · 봇은 지금 괴담회만 읽으므로 다른 문서는 저장해도 유저에게 보이지 않는다. 다른 문서는 읽기만으로 만들지 않고(저장할 때 생긴다) 켜지 않는다
 const docKeyFrom = (sp) => {
   const k = sp.get("key");
@@ -60,7 +59,7 @@ const docKeyFrom = (sp) => {
 //    GET               → { success, data: { config, itemStates, stock, shop, voiceDays } } — shop: 추첨권을 파는 상품 { id, name, href } | null · voiceDays: 음성 기록이 있는 날
 //    GET ?watch=<sid>  → { success, data: [{ userId, userName, seconds, pct, earned, grantedAt, granted, manual }] } — 그 회차 명단(머문 초 많은 순).
 //                        sid 자리에 "voice:<YYYY-MM-DD>" 를 주면 그날 음성 명단(비율 · 달성은 지금 설정의 하루 분 기준)
-//    GET ?draws=1      → { success, data: [{ id, at, userId, userName, pid, prizeName, kind, amount, code, granted, error }] } — 최근 추첨 300건
+//    추첨 기록은 GET /api/admin/draws(내역 › 뽑기 — lib/adminDraws.js)
 //    PUT body { enabled?, title?, channelId?, ticketItemId?, drawOpensAt?, drawClosesAt?, screenings?, voice?, prizes? }
 //              → { success, data: { config, itemStates, stock, shop, voiceDays, added: { pid: 넣은 코드 수 } } }
 //    실패는 { success: false, error, message }
@@ -74,7 +73,7 @@ const dateOf = (v) => {
 };
 const isInt = (v, min, max) => Number.isInteger(Number(v)) && v !== "" && v !== null && Number(v) >= min && Number(v) <= max;
 
-// ── [조회] 설정 · 회차 명단 · 추첨 기록 ──
+// ── [조회] 설정 · 회차 명단 ──
 export async function GET(request) {
   try {
     const auth = await requireAdmin();
@@ -88,7 +87,6 @@ export async function GET(request) {
       if (!rows) return fail(404, "존재하지 않는 회차입니다.");
       return NextResponse.json({ success: true, data: rows });
     }
-    if (sp.get("draws") === "1") return NextResponse.json({ success: true, data: await goedamDraws() });
     // 📌 완청 횟수(명단 탭 맨 위 「완청 횟수」 — 녹화 중 테두리 줄 사람 고르기 · 2026-11-01)
     if (sp.get("watchCount") === "1") return NextResponse.json({ success: true, data: await goedamWatchCounts() });
     // 📌 code 상품의 등록된 코드 목록(상품 편집 창) — ?codes=<pid>

@@ -1,449 +1,218 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
-import Link from "next/link";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { DiscordIdInput, parseIds, useDiscordProfiles } from "../../components/DiscordIds";
-import {
-  useAdminGuard,
-  AdminPage,
-  AdminTabs,
-  Toolbar,
-  Segmented,
-  SearchInput,
-  ChoiceChip,
-  Btn,
-  DataTable,
-  DetailPane,
-  StatusChip,
-  ConfirmDialog,
-  useToast,
-  inputClass,
-  labelClass,
-  type Column,
-} from "../ui";
-import { HONOR_CATEGORIES } from "@/lib/honors";
+import { parseIds, useDiscordProfiles } from "../../components/DiscordIds";
+import { useAdminGuard, AdminPage, AdminTabs, Btn, ConfirmDialog, DefRow, DetailPane, useToast, sfxTick } from "../ui";
+import { AddFab, DayBar, ListBar, ListBody, ListEmpty, ListRow, ListSearch, ListSkeleton, PaneLabel, PillMenu, WRAP, navOf } from "../listParts";
+import HonorSheet, { EMPTY_HONOR, type HonorForm } from "./HonorSheet";
+import { HONOR_CATEGORIES, yearsOf } from "@/lib/honors";
 import { statusOf } from "@/lib/tournamentPhase";
 
-/* 📌 명예의 전당 관리 — 등재·수정·삭제를 이 한 곳에서 처리한다.
-   (예전에는 공개 페이지 위에서 수정·삭제를 했는데, 관리 동선이 두 군데로 갈라져 있었다)
-   📌 2026-09 개편 — 목록 화면 틀: 머리 → 한 줄 도구(검색 · 등재) → 전체 폭 표 → 줄을 누르면 상세 칸.
-      가운데 모달 두 개(등재·수정 / 우승 정보)를 상세 칸 하나로 합쳐, 목록을 보면서 다른 줄로 바로 옮겨 가게 했다.
-   📌 2026-10-17 정리
-      · 수동 기록 / 대회 우승은 머리 탭(?tab=tournament) — 링크 · 뒤로가기 · 기능 검색 바로가기가 산다
-      · 요약 숫자 4칸은 아래 탭 · 표와 겹쳐(「대회 우승」은 기준도 달랐다) 「우승자 미기재」 하나만 — 도구 줄 칩. 누르면 대회 우승 탭에서 미기재만(&missing=1)
-      · 목록 아래 안내 두 줄은 뺐다(설명 문장 금지)
-      · 결과 알림 · 효과음은 공용 토스트(useToast)
-      · ?new=1 — 새 기록 등재 칸을 연다(연 뒤 주소에서 지운다) */
+/* 📌 명예의 전당 관리 — 등재 · 수정 · 삭제를 이 한 곳에서. 탭은 주소가 원본(?tab=tournament · &missing=1 · ?new=1 은 새 기록 창을 연다)
+   📌 2026-12-24 알림 발송과 같은 틀로(운영자 "알림 발송 시안처럼") — 머리 검은 단추 「기록 추가」, 해마다 묶은 줄, 줄을 누르면 옆 칸(보기),
+      쓰기는 창 하나(HonorSheet — 오른쪽에 공개 화면에서 보이는 모습). 우승자를 적지 않은 대회는 맨 위에 모은다 */
 
-type Honor = { _id: string; category: string; title: string; winner: string; winnerId: string; detail: string; dateLabel: string; createdAt?: string };
-type TournamentRow = { _id: string; title: string; game: string; winner: string; winnerId: string; dateLabel: string; prize: string; status: string };
-
-const EMPTY: Omit<Honor, "_id"> = { category: "SYSTEM : LEVEL", title: "", winner: "", winnerId: "", detail: "", dateLabel: "" };
-
-const TABS = [
-  { id: "manual", short: "수동 기록" },
-  { id: "tournament", short: "대회 우승" },
-];
+type Row = HonorForm & { game?: string; prize?: string };
 const BASE = "/admin/honors";
-const hrefTab = (id: string) => (id === "tournament" ? `${BASE}?tab=tournament` : BASE);
-
-// 📌 링크를 Btn(secondary) 과 같은 알약으로 — 공개 페이지 · 대회 글처럼 다른 화면으로 가는 것
-const linkBtn = (size: "sm" | "md") =>
-  `inline-flex items-center justify-center gap-1.5 rounded-full font-bold whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40 bg-white text-[#131313] border border-[#a3a3a3] hover:border-[#131313] ${size === "sm" ? "h-8 px-3.5 text-[12px]" : "h-10 px-5 text-[13px]"}`;
-
-// 📌 상세 칸 아래 줄의 저장 단추는 <form> 밖에 있다. DetailPane 이 PC 칸 · 모바일 판을 둘 다 그려 form id 를 겹쳐 쓸 수 없으니,
-//    누른 단추가 속한 칸 안의 form 을 찾아 제출한다(requestSubmit — required 검사 · onSubmit 은 예전 그대로).
-const submitNearest = (e: React.MouseEvent<HTMLButtonElement>) => {
-  const f = e.currentTarget.closest('[role="dialog"]')?.querySelector("form");
-  if (!f) return;
-  if (typeof f.requestSubmit === "function") f.requestSubmit();
-  else f.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-};
-
-// 필수 · 선택 표시 (라벨 옆 기호)
-const Req = () => <span className="text-[#e91e3f]"> *</span>;
-const Opt = () => <span className="text-[#5a5a5a] font-medium"> (선택)</span>;
+const TABS = [{ id: "manual", short: "수동 기록" }, { id: "tournament", short: "대회 우승" }];
+const CAT_CLS: Record<string, string> = { "SYSTEM : LEVEL": "text-[#1f6fb2]", 대회: "text-[#0a7d4b]", 이벤트: "text-[#d01634]" };
 
 export default function AdminHonorsPage() {
   // 화면 가리기 전용 — 실제 방어는 /api/honors 가 서버에서 한 번 더 한다
   const { gate } = useAdminGuard();
-
-  const [honors, setHonors] = useState<Honor[]>([]);
-  const [tournaments, setTournaments] = useState<TournamentRow[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [query, setQuery] = useState("");
-
-  // 📌 탭 · 미기재 거르기는 주소가 원본(?tab=tournament · &missing=1)
   const router = useRouter();
   const sp = useSearchParams();
   const tab: "manual" | "tournament" = sp.get("tab") === "tournament" ? "tournament" : "manual";
   const missingOnly = tab === "tournament" && sp.get("missing") === "1";
   const wantNew = sp.get("new") === "1";
-
-  const [form, setForm] = useState<{ mode: "create" | "edit"; data: any } | null>(null);
-  const [winnerEdit, setWinnerEdit] = useState<TournamentRow | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<Honor | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-
+  const { toast, toastEl } = useToast();
   const { profiles, load } = useDiscordProfiles();
 
-  // 📌 결과 알림 — 공용 토스트(성공 · 실패 효과음 포함). 예전엔 이 화면이 소리 · 토스트를 따로 만들었다
-  const { toast: notify, toastEl } = useToast();
+  const [honors, setHonors] = useState<Row[]>([]);
+  const [tours, setTours] = useState<Row[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
+  const [cat, setCat] = useState("");
+  const [selId, setSelId] = useState("");
+  const [form, setForm] = useState<HonorForm | null>(null);
+  const [del, setDel] = useState<Row | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  // 📌 탭을 바꾸면 열린 칸을 닫는다 · ?new=1 이 오면 새 기록 칸을 연다 — 렌더 중 조정(앞 탭의 칸이 한 번 그려지지 않게).
-  //    권한 확인 화면보다 앞에 둔다 — 주소의 new 를 지우는 일(아래 효과)이 먼저 끝나도 칸 열기를 놓치지 않게
-  const [seenTab, setSeenTab] = useState(tab);
+  // ?new=1 — 창을 열고 주소에서 지운다(새로고침에 또 열리지 않고, 같은 바로가기를 다시 누르면 또 열린다). 렌더 중 조정
   const [seenNew, setSeenNew] = useState(false);
-  if (seenTab !== tab) {
-    setSeenTab(tab);
-    setForm(null);
-    setWinnerEdit(null);
-  }
-  if (seenNew !== wantNew) {
-    setSeenNew(wantNew);
-    if (wantNew) {
-      setWinnerEdit(null);
-      setForm({ mode: "create", data: { ...EMPTY } });
-    }
-  }
-  // 열었으면 주소에서 new 를 지운다 — 새로고침에 또 열리지 않고, 같은 바로가기를 다시 누르면 또 열린다
-  useEffect(() => {
-    if (wantNew) router.replace(BASE, { scroll: false });
-  }, [wantNew, router]);
+  if (seenNew !== wantNew) { setSeenNew(wantNew); if (wantNew) setForm({ ...EMPTY_HONOR }); }
+  useEffect(() => { if (wantNew) router.replace(BASE, { scroll: false }); }, [wantNew, router]);
 
-  // ── 불러오기 ──
-  const fetchAll = useCallback(() => {
-    Promise.all([
-      fetch("/api/honors", { cache: "no-store" }).then((r) => r.json()).catch(() => ({ data: [] })),
-      fetch("/api/posts?category=대회&all=1", { cache: "no-store" }).then((r) => r.json()).catch(() => ({ data: [] })),
-    ])
-      .then(([hn, tn]) => {
-        const h: Honor[] = (Array.isArray(hn?.data) ? hn.data : []).map((x: any) => ({
-          _id: x._id, category: x.category || "기타", title: x.title || "", winner: x.winner || "",
-          winnerId: x.winnerId || "", detail: x.detail || "", dateLabel: x.dateLabel || "", createdAt: x.createdAt,
-        }));
-        const t: TournamentRow[] = (Array.isArray(tn?.data) ? tn.data : [])
-          .filter((p: any) => statusOf(p) === "종료됨")
-          .map((p: any) => ({
-            _id: p._id, title: p.title || "", game: p.tournamentGame || "", winner: p.tournamentWinner || "",
-            winnerId: p.tournamentWinnerId || "", dateLabel: p.tournamentDate || "", prize: p.tournamentPrize || "", status: statusOf(p),
-          }));
-        setHonors(h);
-        setTournaments(t);
-        load(Array.from(new Set([...h, ...t].flatMap((r) => parseIds(r.winnerId)))));
-      })
-      .finally(() => setIsLoading(false));
+  const fetchAll = useCallback(async () => {
+    const read = (u: string) => fetch(u, { cache: "no-store" }).then((r) => r.json()).then((d) => (Array.isArray(d?.data) ? d.data : [])).catch(() => []);
+    const [hn, tn] = await Promise.all([read("/api/honors"), read("/api/posts?category=대회&all=1")]);
+    const h: Row[] = hn.map((x: Partial<HonorForm> & { _id: string }) => ({
+      _id: x._id, source: "manual", category: x.category || "기타", title: x.title || "", winner: x.winner || "",
+      winnerId: x.winnerId || "", detail: x.detail || "", dateLabel: x.dateLabel || "", createdAt: x.createdAt,
+    }));
+    const t: Row[] = tn.filter((p: { _id: string }) => statusOf(p) === "종료됨").map((p: Record<string, string>) => ({
+      _id: p._id, source: "tournament", category: "대회", title: p.title || "", winner: p.tournamentWinner || "", winnerId: p.tournamentWinnerId || "",
+      detail: p.tournamentPrize || "", dateLabel: p.tournamentDate || "", createdAt: p.createdAt, game: p.tournamentGame || "",
+    }));
+    setHonors(h);
+    setTours(t);
+    setLoading(false);
+    load(Array.from(new Set([...h, ...t].flatMap((r) => parseIds(r.winnerId)))));
   }, [load]);
-
-  useEffect(() => { fetchAll(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void (async () => { await fetchAll(); })(); }, [fetchAll]);
 
   // ── 저장 ──
-  const submitForm = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!form || isSaving) return;
-    if (!form.data.title?.trim() || !form.data.winner?.trim()) { notify("기록 제목과 우승자는 필수입니다.", true); return; }
-    setIsSaving(true);
-    try {
-      const creating = form.mode === "create";
-      // _id·createdAt까지 함께 보내면 몽고가 불변 필드 수정으로 보고 막는다 — 입력 필드만 추린다
-      const fields = {
-        category: form.data.category, title: form.data.title.trim(), winner: form.data.winner.trim(),
-        winnerId: form.data.winnerId || "", detail: form.data.detail || "", dateLabel: form.data.dateLabel || "",
-      };
-      const res = await fetch("/api/honors", {
-        method: creating ? "POST" : "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(creating ? fields : { id: form.data._id, ...fields }),
-      });
-      if (res.ok) {
-        const savedId = form.data._id;
-        setForm((f) => (f && (creating ? f.mode === "create" : f.data?._id === savedId) ? null : f));
-        fetchAll();
-        notify(creating ? "명예의 전당에 등재되었습니다." : "기록이 수정되었습니다.");
-      } else {
-        notify(creating ? "등재에 실패했습니다." : "수정에 실패했습니다.", true);
-      }
-    } catch {
-      notify("서버 통신 오류가 발생했습니다.", true);
-    } finally {
-      setIsSaving(false);
-    }
+  const save = async () => {
+    if (!form || busy) return;
+    const tour = form.source === "tournament";
+    // _id · createdAt 까지 함께 보내면 몽고가 불변 필드 수정으로 보고 막는다 — 입력 칸만 추린다
+    const fields = { category: form.category, title: form.title.trim(), winner: form.winner.trim(), winnerId: form.winnerId || "", detail: form.detail || "", dateLabel: form.dateLabel || "" };
+    const [url, method, body] = tour ? [`/api/posts/${form._id}`, "PUT", { tournamentWinner: fields.winner, tournamentWinnerId: fields.winnerId }]
+      : form._id ? ["/api/honors", "PUT", { id: form._id, ...fields }] : ["/api/honors", "POST", fields];
+    setBusy(true);
+    const r = await fetch(url as string, { method: method as string, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+    setBusy(false);
+    if (!r?.ok) return toast(form._id ? "저장하지 못했습니다." : "추가하지 못했습니다.", true);
+    toast(form._id ? "저장했습니다." : "명예의 전당에 올렸습니다.");
+    if (tour) setTours((l) => l.map((x) => (x._id === form._id ? { ...x, winner: fields.winner, winnerId: fields.winnerId } : x)));
+    setForm(null);
+    void fetchAll();
+  };
+  const runDelete = async () => {
+    if (!del || busy) return;
+    setBusy(true);
+    const r = await fetch(`/api/honors?id=${del._id}`, { method: "DELETE" }).catch(() => null);
+    setBusy(false);
+    if (!r?.ok) return toast("삭제하지 못했습니다.", true);
+    setHonors((l) => l.filter((h) => h._id !== del._id));
+    setSelId("");
+    setDel(null);
+    toast("삭제했습니다.");
   };
 
-  const submitWinner = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!winnerEdit || isSaving) return;
-    setIsSaving(true);
-    try {
-      const res = await fetch(`/api/posts/${winnerEdit._id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tournamentWinner: winnerEdit.winner, tournamentWinnerId: winnerEdit.winnerId }),
-      });
-      if (res.ok) {
-        setTournaments((prev) => prev.map((t) => (t._id === winnerEdit._id ? winnerEdit : t)));
-        load(parseIds(winnerEdit.winnerId));
-        const savedId = winnerEdit._id;
-        setWinnerEdit((w) => (w && w._id === savedId ? null : w));
-        notify("대회 우승 정보가 수정되었습니다.");
-      } else {
-        notify("수정에 실패했습니다.", true);
-      }
-    } catch {
-      notify("서버 통신 오류가 발생했습니다.", true);
-    } finally {
-      setIsSaving(false);
-    }
-  };
+  // ── 거르기 · 묶기 ──
+  const q = query.trim().toLowerCase();
+  const pool = useMemo(() => (tab === "manual" ? honors : tours).filter((r) => !q || [r.title, r.winner, r.category, r.detail, r.game || ""].some((v) => v.toLowerCase().includes(q))), [tab, honors, tours, q]);
+  const shown = tab === "manual" ? (cat ? pool.filter((r) => r.category === cat) : pool) : missingOnly ? pool.filter((r) => !r.winner.trim()) : pool;
+  const missing = tab === "tournament" ? shown.filter((r) => !r.winner.trim()) : [];
+  const done = shown.filter((r) => !missing.includes(r)).sort((a, b) => yearsOf(b)[0] - yearsOf(a)[0]);
+  const years = [...new Set(done.map((r) => yearsOf(r)[0]))].map((y) => ({ y, items: done.filter((r) => yearsOf(r)[0] === y) }));
+  const order = [...missing, ...done];
+  const sel = order.find((r) => r._id === selId) || null;
+  const missingN = tours.filter((r) => !r.winner.trim()).length;
+  const setMissing = (v: string) => window.history.replaceState(null, "", `${BASE}?tab=tournament${v ? "&missing=1" : ""}`);
 
-  const executeDelete = async () => {
-    if (!deleteTarget) return;
-    try {
-      const res = await fetch(`/api/honors?id=${deleteTarget._id}`, { method: "DELETE" });
-      if (res.ok) {
-        setHonors((prev) => prev.filter((h) => h._id !== deleteTarget._id));
-        // 삭제는 상세 칸 안에서 누르므로, 지운 기록의 편집 칸도 함께 닫는다
-        setForm((f) => (f?.data?._id === deleteTarget._id ? null : f));
-        notify("기록이 삭제되었습니다.");
-      } else {
-        notify("삭제에 실패했습니다.", true);
-      }
-    } catch {
-      notify("서버 통신 오류가 발생했습니다.", true);
-    } finally {
-      setDeleteTarget(null);
-    }
-  };
-
-  // ── 검색 ──
-  const match = (s: string) => s.toLowerCase().includes(query.trim().toLowerCase());
-  const manualRows = useMemo(
-    () => (!query.trim() ? honors : honors.filter((h) => match(h.title) || match(h.winner) || match(h.category) || match(h.detail))),
-    [honors, query]
-  );
-  const tournamentRows = useMemo(
-    () => (!query.trim() ? tournaments : tournaments.filter((t) => match(t.title) || match(t.winner) || match(t.game))),
-    [tournaments, query]
-  );
-  const missingWinner = tournaments.filter((t) => !t.winner.trim()).length;
-  const tournamentShown = missingOnly ? tournamentRows.filter((t) => !t.winner.trim()) : tournamentRows;
-  // 「우승자 미기재」 칩 — 수동 기록 탭에서 누르면 대회 우승 탭의 미기재만으로, 대회 우승 탭에서는 켜고 끈다
-  const toggleMissing = () => {
-    if (tab !== "tournament") router.push(`${BASE}?tab=tournament&missing=1`, { scroll: false });
-    else router.replace(missingOnly ? `${BASE}?tab=tournament` : `${BASE}?tab=tournament&missing=1`, { scroll: false });
-  };
-
-  // 로딩 · 권한 없음 화면은 공용 가드가 만든다 (관리자 화면마다 복사돼 있던 것)
   if (gate) return gate;
 
-  const Members = ({ ids }: { ids: string }) => {
-    const list = parseIds(ids).map((id) => profiles[id]).filter((p) => p && !p.failed);
-    if (list.length === 0) return null;
+  const open = (r: Row) => { sfxTick(); setSelId(r._id); };
+  const edit = (r: HonorForm) => { sfxTick(); setForm({ ...r }); };
+  const membersOf = (r: Row) => parseIds(r.winnerId).map((id) => profiles[id]).filter((p) => p && !p.failed);
+  const Faces = ({ r }: { r: Row }) => {
+    const list = membersOf(r);
+    if (!list.length) return null;
     return (
-      <span className="inline-flex -space-x-2 align-middle shrink-0">
-        {list.slice(0, 5).map((p, i) => (
+      <span className="inline-flex shrink-0 -space-x-2">
+        {list.slice(0, 5).map((p) => (
           // eslint-disable-next-line @next/next/no-img-element
-          <img key={i} src={p.avatarUrl} alt={p.globalName} title={p.globalName} className="w-6 h-6 rounded-full bg-[#f2f2f2] object-cover ring-2 ring-white" />
+          <img key={p.id} src={p.avatarUrl} alt="" title={p.globalName} className="w-6 h-6 rounded-full bg-[#f2f2f2] object-cover ring-2 ring-white" />
         ))}
         {list.length > 5 && <span className="w-6 h-6 rounded-full bg-[#f2f2f2] ring-2 ring-white grid place-items-center text-[9px] font-bold text-[#5a5a5a]">+{list.length - 5}</span>}
       </span>
     );
   };
-
-  // 등재 · 수정 칸과 우승 정보 칸은 같은 자리를 쓴다 — 하나를 열면 다른 하나는 닫는다
-  const openForm = (next: { mode: "create" | "edit"; data: any }) => { setWinnerEdit(null); setForm(next); };
-  const openWinner = (t: TournamentRow) => { setForm(null); setWinnerEdit({ ...t }); };
-
-  // ── 표 열 ──
-  const manualCols: Column<Honor>[] = [
-    { key: "category", label: "분류", className: "w-40", render: (h) => <StatusChip>{h.category}</StatusChip> },
-    {
-      key: "winner", label: "우승자", mobile: "title",
-      render: (h) => (
-        <span className="flex items-center gap-2 min-w-0">
-          <Members ids={h.winnerId} />
-          <span className="font-bold text-[#131313] truncate">{h.winner}</span>
+  const kindOf = (r: Row) => (r.source === "tournament" ? r.game || "대회" : r.category);
+  const kindCls = (r: Row) => (r.source === "tournament" ? "text-[#5a5a5a]" : CAT_CLS[r.category] || "text-[#5a5a5a]");
+  const row = (r: Row) => {
+    const span = r.dateLabel.split("~").map((x) => x.trim()).filter(Boolean);
+    const name = r.winner.trim();
+    return (
+      <ListRow key={r._id} on={sel?._id === r._id} onOpen={() => open(r)}>
+        <span className={`hidden @2xl:block w-[104px] shrink-0 text-[12px] font-black leading-[1.35] ${WRAP} ${kindCls(r)}`}>{kindOf(r)}</span>
+        <div className="min-w-0 flex-1">
+          <p className={`@2xl:hidden mb-0.5 text-[12px] font-black ${WRAP} ${kindCls(r)}`}>{kindOf(r)}</p>
+          <div className="flex items-center gap-2 text-[14px]">
+            <Faces r={r} />
+            <b className={`min-w-0 font-black ${WRAP} ${name ? "" : "text-[#d01634]"}`}>{name || "우승자 없음"}</b>
+          </div>
+          <p className={`mt-0.5 text-[13px] font-bold leading-normal text-[#5a5a5a] ${WRAP}`}>{r.title}</p>
+          <p className="@2xl:hidden mt-0.5 text-[12px] font-bold text-[#8a8a8a] tabular-nums">{r.dateLabel}</p>
+        </div>
+        <span className="hidden @2xl:block w-[104px] shrink-0 text-right text-[12px] font-bold leading-normal text-[#8a8a8a] tabular-nums">
+          {span.map((l, i) => <span key={i} className="block">{l}{i < span.length - 1 ? " ~" : ""}</span>)}
         </span>
-      ),
-    },
-    { key: "title", label: "기록 제목", render: (h) => <span className="text-[#131313]">{h.title}</span> },
-    { key: "detail", label: "부가 설명", render: (h) => (h.detail ? <span className="text-[#5a5a5a] break-keep">{h.detail}</span> : null) },
-    { key: "date", label: "표시 기간", className: "whitespace-nowrap", render: (h) => (h.dateLabel ? <span className="text-[#8a8a8a] tabular-nums">{h.dateLabel}</span> : null) },
-  ];
-  const tournamentCols: Column<TournamentRow>[] = [
-    { key: "game", label: "게임", className: "w-40", render: (t) => <StatusChip className="max-w-[10rem]"><span className="truncate">{t.game || "대회"}</span></StatusChip> },
-    {
-      key: "winner", label: "우승팀 / 우승자", mobile: "title",
-      render: (t) => (
-        <span className="flex items-center gap-2 min-w-0">
-          <Members ids={t.winnerId} />
-          {t.winner.trim() ? <span className="font-bold text-[#131313] truncate">{t.winner}</span> : <StatusChip tone="bad">우승자 미기재</StatusChip>}
-        </span>
-      ),
-    },
-    { key: "title", label: "대회", render: (t) => <span className="text-[#131313]">{t.title}</span> },
-    { key: "date", label: "날짜", className: "whitespace-nowrap", render: (t) => (t.dateLabel ? <span className="text-[#8a8a8a] tabular-nums">{t.dateLabel}</span> : null) },
-  ];
+      </ListRow>
+    );
+  };
+  const members = sel ? parseIds(sel.winnerId) : [];
+  const filtered = !!(q || cat || missingOnly);
 
   return (
-    <AdminPage
-      section="콘텐츠"
-      title="명예의 전당"
-      actions={<Link href="/hall-of-fame" className={linkBtn("sm")}>공개 페이지 보기 ↗</Link>}
-      tabs={<AdminTabs tabs={TABS} current={tab} hrefOf={hrefTab} />}
+    <AdminPage section="콘텐츠" title="명예의 전당"
+      actions={
+        <>
+          <Btn variant="secondary" onClick={() => router.push("/hall-of-fame")}>공개 화면</Btn>
+          {tab === "manual" && <span className="hidden md:inline-flex"><Btn onClick={() => edit(EMPTY_HONOR)}>기록 추가</Btn></span>}
+        </>
+      }
+      tabs={<AdminTabs tabs={TABS.map((t) => (t.id === "tournament" ? { ...t, n: missingN } : t))} current={tab}
+        onSelect={(id) => { if (id === tab) return; sfxTick(); setSelId(""); setCat(""); window.history.replaceState(null, "", id === "tournament" ? `${BASE}?tab=tournament` : BASE); }} />}
     >
-      {/* ── 검색 · 우승자 미기재 · 등재 — 두 탭이 같은 줄(칩은 늘 같은 자리) ── */}
-      <Toolbar
-        right={tab === "manual" && <Btn onClick={() => openForm({ mode: "create", data: { ...EMPTY } })}>+ 새 기록 등재</Btn>}
-      >
-        <SearchInput value={query} onChange={setQuery} placeholder="제목·우승자 검색" />
-        <ChoiceChip on={missingOnly} onClick={toggleMissing}>
-          우승자 미기재
-          {/* 남은 게 있으면 빨간 숫자 — 처리할 일 표시(켜면 흰 글자) */}
-          <span className={`text-[12px] tabular-nums ${missingOnly ? "text-white/70" : missingWinner > 0 ? "font-black text-[#d01634]" : "text-[#a3a3a3]"}`}>
-            {isLoading ? "–" : missingWinner}
-          </span>
-        </ChoiceChip>
-      </Toolbar>
+      <ListBar>
+        <ListSearch value={query} onChange={setQuery} placeholder="제목 또는 우승자" />
+        {tab === "manual"
+          ? <PillMenu name="분류" value={cat} onChange={setCat} options={[{ v: "", l: "전체" }, ...HONOR_CATEGORIES.map((c) => ({ v: c, l: c, n: pool.filter((r) => r.category === c).length }))]} />
+          : <PillMenu name="우승자" value={missingOnly ? "1" : ""} onChange={setMissing} options={[{ v: "", l: "전체" }, { v: "1", l: "없음", n: missingN }]} />}
+      </ListBar>
 
-      {/* ── 목록 ── */}
-      {isLoading ? (
-        <div className="py-16 text-center text-[13px] text-[#8a8a8a]">불러오는 중…</div>
-      ) : tab === "manual" ? (
-        <DataTable
-          columns={manualCols}
-          rows={manualRows}
-          rowKey={(h) => h._id}
-          onRowClick={(h) => { if (isSaving || form?.data?._id === h._id) return; openForm({ mode: "edit", data: { ...h } }); }}
-          selectedKey={form?.mode === "edit" ? form.data._id : null}
-          empty={query.trim() ? "검색 결과가 없습니다." : "등재된 수동 기록이 없습니다."}
-        />
-      ) : (
-        <DataTable
-          columns={tournamentCols}
-          rows={tournamentShown}
-          rowKey={(t) => t._id}
-          onRowClick={(t) => { if (isSaving || winnerEdit?._id === t._id) return; openWinner(t); }}
-          selectedKey={winnerEdit?._id ?? null}
-          empty={query.trim() ? "검색 결과가 없습니다." : missingOnly ? "우승자 미기재 대회가 없습니다." : "종료된 대회가 없습니다."}
-        />
+      {loading ? <ListSkeleton /> : !shown.length ? <ListEmpty>{filtered ? "검색 결과가 없습니다." : tab === "manual" ? "기록이 없습니다." : "끝난 대회가 없습니다."}</ListEmpty> : (
+        <ListBody paneOpen={!!sel}>
+          {missing.length > 0 && <section><DayBar bad title={`우승자 없음 ${missing.length}`} />{missing.map(row)}</section>}
+          {years.map((g) => <section key={g.y}><DayBar title={`${g.y}년`} sum={`${g.items.length}건`} />{g.items.map(row)}</section>)}
+        </ListBody>
       )}
+      {tab === "manual" && <AddFab onClick={() => edit(EMPTY_HONOR)}>기록</AddFab>}
 
-      {/* 📌 등재 / 수정 — 상세 칸 */}
-      <DetailPane
-        open={!!form}
-        onClose={() => setForm(null)}
-        title={form?.mode === "create" ? "새 기록 등재" : "기록 수정"}
-        sub={form?.mode === "edit" ? form.data.title : undefined}
-        footer={
-          form && (
-            <>
-              {form.mode === "edit" && (
-                <Btn variant="ghost" className="!text-[#d01634]" onClick={() => setDeleteTarget(form.data as Honor)} disabled={isSaving}>삭제</Btn>
-              )}
-              <div className="ml-auto flex items-center gap-2">
-                <Btn variant="secondary" onClick={() => setForm(null)}>취소</Btn>
-                <Btn onClick={submitNearest} disabled={isSaving}>{isSaving ? "저장 중…" : form.mode === "create" ? "등재" : "저장"}</Btn>
-              </div>
-            </>
-          )
-        }
-      >
-        {form && (
-          <form onSubmit={submitForm} className="space-y-4">
-            <div>
-              <p className={labelClass}>분류<Req /></p>
-              <Segmented
-                options={HONOR_CATEGORIES.map((c) => ({ v: c, l: c }))}
-                value={form.data.category}
-                onChange={(c) => setForm({ ...form, data: { ...form.data, category: c } })}
-              />
-            </div>
-
-            {[
-              { label: "기록 제목", key: "title", required: true, placeholder: "예: LEVEL SEASON 1" },
-              { label: "우승자 / 팀명", key: "winner", required: true, placeholder: "예: 팀 이글루 · elahw.06" },
-              { label: "표시 기간", key: "dateLabel", required: false, placeholder: "예: 2026.01 ~ 2026.06" },
-              { label: "부가 설명", key: "detail", required: false, placeholder: "예: 최종 레벨 512 달성 · 보상 문화상품권 5만원" },
-            ].map((f) => (
-              <label key={f.key} className="block">
-                <span className={labelClass}>{f.label}{f.required ? <Req /> : <Opt />}</span>
-                <input
-                  type="text"
-                  required={f.required}
-                  placeholder={f.placeholder}
-                  value={form.data[f.key] || ""}
-                  onChange={(e) => setForm({ ...form, data: { ...form.data, [f.key]: e.target.value } })}
-                  className={inputClass}
-                />
-              </label>
-            ))}
-
-            <DiscordIdInput
-              value={form.data.winnerId || ""}
-              onChange={(next) => setForm({ ...form, data: { ...form.data, winnerId: next } })}
-              label="우승자 명단"
-            />
-
-            {/* Enter 로 제출되던 동작을 살리는 숨은 단추 (보이는 저장 단추는 칸 아래 줄에 있다) */}
-            <button type="submit" tabIndex={-1} aria-hidden className="sr-only">저장</button>
-          </form>
+      <DetailPane open={!!sel} onClose={() => setSelId("")} docked dockKey="honors" width={440} title={sel ? sel.winner.trim() || "우승자 없음" : ""}
+        nav={sel ? navOf(order, order.indexOf(sel), (r) => setSelId(r._id)) : undefined}
+        footer={sel ? (
+          <>
+            {sel.source === "manual"
+              ? <Btn variant="ghost" className="!h-11" onClick={() => { sfxTick(); setDel(sel); }}>삭제</Btn>
+              : <Btn variant="secondary" className="!h-11" onClick={() => router.push(`/write?id=${sel._id}`)}>대회 글</Btn>}
+            <Btn className="!h-11 ml-auto" onClick={() => edit(sel)}>{sel.source === "manual" ? "수정" : sel.winner.trim() ? "우승 정보 수정" : "우승자 적기"}</Btn>
+          </>
+        ) : undefined}>
+        {sel && (
+          <>
+            <dl>
+              <DefRow k={sel.source === "manual" ? "분류" : "게임"}><span className={kindCls(sel)}>{kindOf(sel)}</span></DefRow>
+              <DefRow k={sel.source === "manual" ? "기록" : "대회"}>{sel.title}</DefRow>
+              {sel.dateLabel && <DefRow k="기간"><span className="tabular-nums">{sel.dateLabel}</span></DefRow>}
+              {sel.detail && <DefRow k={sel.source === "manual" ? "설명" : "보상"}><span className="whitespace-pre-line">{sel.detail}</span></DefRow>}
+            </dl>
+            {members.length > 0 && (
+              <>
+                <PaneLabel n={members.length}>명단</PaneLabel>
+                {members.map((id) => {
+                  const p = profiles[id];
+                  return (
+                    <div key={id} className="min-h-11 py-2 flex items-center gap-2.5 border-b border-[#f2f2f2] text-[14px] font-extrabold">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      {p && !p.failed ? <img src={p.avatarUrl} alt="" className="w-7 h-7 shrink-0 rounded-full bg-[#f2f2f2] object-cover" /> : <span className="w-7 h-7 shrink-0 rounded-full bg-[#f2f2f2]" />}
+                      {p ? <span className={`min-w-0 flex-1 ${WRAP}`}>{p.failed ? id : p.globalName}</span> : <span aria-hidden className="h-4 w-24 rounded bg-[#f2f2f2] animate-pulse" />}
+                    </div>
+                  );
+                })}
+              </>
+            )}
+          </>
         )}
       </DetailPane>
 
-      {/* 📌 대회 우승 정보 수정 — 상세 칸 */}
-      <DetailPane
-        open={!!winnerEdit}
-        onClose={() => setWinnerEdit(null)}
-        title="대회 우승 정보 수정"
-        sub={winnerEdit?.title}
-        footer={
-          winnerEdit && (
-            <>
-              <Link href={`/write?id=${winnerEdit._id}`} className={linkBtn("md")}>대회 글 ↗</Link>
-              <div className="ml-auto flex items-center gap-2">
-                <Btn variant="secondary" onClick={() => setWinnerEdit(null)}>취소</Btn>
-                <Btn onClick={submitNearest} disabled={isSaving}>{isSaving ? "저장 중…" : "저장"}</Btn>
-              </div>
-            </>
-          )
-        }
-      >
-        {winnerEdit && (
-          <form onSubmit={submitWinner} className="space-y-4">
-            <label className="block">
-              <span className={labelClass}>우승팀 / 우승자<Req /></span>
-              <input
-                type="text"
-                required
-                placeholder="예: 이글루A"
-                value={winnerEdit.winner}
-                onChange={(e) => setWinnerEdit({ ...winnerEdit, winner: e.target.value })}
-                className={inputClass}
-              />
-            </label>
-            <DiscordIdInput
-              value={winnerEdit.winnerId}
-              onChange={(next) => setWinnerEdit({ ...winnerEdit, winnerId: next })}
-              label="우승 팀원 명단"
-            />
-            <button type="submit" tabIndex={-1} aria-hidden className="sr-only">저장</button>
-          </form>
-        )}
-      </DetailPane>
-
-      {/* 📌 삭제 확인 */}
-      <ConfirmDialog
-        open={!!deleteTarget}
-        title="삭제 확인"
-        body={deleteTarget && <><b className="text-[#131313]">{deleteTarget.title}</b> 기록을 명예의 전당에서 삭제하시겠습니까?</>}
-        confirmLabel="삭제"
-        danger
-        onConfirm={executeDelete}
-        onCancel={() => setDeleteTarget(null)}
-      />
-
+      {form && <HonorSheet form={form} onChange={setForm} onClose={() => setForm(null)} onSave={save} busy={busy} />}
+      <ConfirmDialog open={!!del} danger busy={busy} title="기록을 삭제할까요?" confirmLabel="삭제" onConfirm={runDelete} onCancel={() => setDel(null)}
+        body={del && <><p className="font-bold text-[#131313] break-keep">{del.winner}, {del.title}</p><p className="mt-1">되돌릴 수 없습니다.</p></>} />
       {toastEl}
     </AdminPage>
   );

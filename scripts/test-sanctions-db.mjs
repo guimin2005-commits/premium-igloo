@@ -1,4 +1,4 @@
-// 📌 관리 › 제재 · 잠수 기록(app/api/admin/sanctions) · 제재 중 첫 확인 시간(lib/afkCheck.js ↔ bot/src/features/afkCheck.js) 시험.
+// 📌 관리 › 제재(app/api/admin/sanctions · users/xp-stop · users/voice-stop · lib/sanctions.js · 서포터즈 평가 셈) · 제재 중 첫 확인 시간(lib/afkCheck.js ↔ bot/src/features/afkCheck.js) 시험.
 //    시험용 DB "pi_sanctionstest_20261013" 에서만 돈다(실사이트 DB 는 읽지도 쓰지도 않는다). 끝나면 지운다.
 //    사용 (저장소 루트에서): node scripts/test-sanctions-db.mjs
 import { registerHooks } from "node:module";
@@ -91,47 +91,138 @@ try {
     { userId: "100000000000000001", displayName: "서냥", channelName: "수다방", sanctioned: true, waitMin: 20, moves: 3, sanctionMoves: 3, nextWaitMin: 15, createdAt: new Date(now - H) },
     { userId: "100000000000000004", displayName: "일반", channelName: "게임방", sanctioned: false, waitMin: 60, moves: 2, sanctionMoves: 0, nextWaitMin: 60, createdAt: new Date(now - 3 * H) },
   ]);
-  const { GET, POST } = await import("../app/api/admin/sanctions/route.js");
+  const Sanction = (await import("../models/Sanction.js")).default;
+  const { GET, POST, PATCH, DELETE } = await import("../app/api/admin/sanctions/route.js");
+  const xpStop = (await import("../app/api/admin/users/xp-stop/route.js")).POST;
+  const voiceStop = (await import("../app/api/admin/users/voice-stop/route.js")).POST;
+  const { listSanctions } = await import("../lib/supporterSanctions.js");
+  const { getEvalAuto } = await import("../lib/supporters.js");
+  const url = "http://localhost/api/admin/sanctions";
+  const get = async (qs = "") => { guard(); const r = await GET(new Request(url + qs)); const j = await r.json(); assert.equal(r.status, 200, JSON.stringify(j)); return j.data; };
+  const send = async (fn, method, body, qs = "") => { guard(); const r = await fn(new Request(url + qs, { method, ...(body ? { body: JSON.stringify(body) } : {}) })); return { status: r.status, ...(await r.json()) }; };
+  const post = (body) => send(POST, "POST", body);
+  const [A, B, C, D, E] = [1, 2, 3, 4, 5].map((n) => `10000000000000000${n}`);
+  const brief = (rows) => rows.map((r) => `${r.name} ${r.kind} ${r.state}`);
 
-  await t("GET — 제재 중 셋(끝났지만 해제 안 한 중단 · 음성 정지 · 예약) · 다음 첫 확인", async () => {
-    guard();
-    const res = await GET();
-    const j = await res.json();
-    assert.equal(res.status, 200, JSON.stringify(j));
-    const s = j.data.sanctioned;
-    assert.deepEqual(s.map((r) => r.userId).sort(), ["100000000000000001", "100000000000000002", "100000000000000003"]);
-    const sy = s.find((r) => r.displayName === "서냥");
-    assert.equal(sy.xpStop.status, "ended");
-    assert.equal(sy.nextWaitMin, 15, "3회 → 15분");
-    assert.equal(s[0].userId, "100000000000000001", "이동 많은 사람이 위");
-    assert.equal(s.find((r) => r.displayName === "예약").xpStop.status, "reserved");
-    assert.ok(s.find((r) => r.displayName === "정지").voiceOff, "음성 정지");
-    assert.equal(s.find((r) => r.displayName === "정지").nextWaitMin, 30);
-    assert.equal(j.data.rule.floorMin, 10);
+  await t("목록 — 기록이 없던 레벨 제재도 UserXp 에서 줄이 된다(끝났지만 해제 안 함 · 정지 · 예약)", async () => {
+    const d = await get();
+    assert.deepEqual(brief(d.live), ["예약 xpstop reserved", "정지 voice on", "서냥 xpstop ended"]);
+    assert.ok(d.live.every((r) => r.active));
+    assert.deepEqual(d.past, []);
+    assert.equal(d.next, "");
+    assert.equal(d.live[2].reason, "도배");
+    assert.equal(d.live[2].id, `xpstop:${A}`);
   });
-  await t("GET — 잠수 이동 목록 · 기록", async () => {
-    guard();
-    const j = await (await GET()).json();
-    assert.deepEqual(j.data.moved.map((r) => r.displayName), ["서냥", "일반"], "최근 이동 순");
-    assert.equal(j.data.moved[0].sanctioned, true);
-    assert.equal(j.data.moved[1].sanctioned, false);
-    assert.equal(j.data.logs.length, 2);
-    assert.equal(j.data.logs[0].displayName, "서냥");
+  await t("한 유저 — 다음 첫 확인 · 이동 기록 · 제재 기록", async () => {
+    const d = await get(`?userId=${A}`);
+    assert.equal(d.user.nextWaitMin, 15, "3회 → 15분");
+    assert.equal(d.user.xpStop.status, "ended");
+    assert.equal(d.logs.length, 1);
+    assert.deepEqual(brief(d.mod), ["서냥 xpstop ended"]);
+    assert.equal(d.rule.floorMin, 10);
+    assert.equal((await get(`?userId=${E}`)).mod.length, 0);
+  });
+  await t("서포터즈에게 보이기 — 줄만 있던 제재는 이때 기록이 되고 id 가 바뀐다, 다시 눌러도 한 줄", async () => {
+    const r = await send(PATCH, "PATCH", { id: `xpstop:${A}`, visible: true });
+    assert.equal(r.status, 200, JSON.stringify(r));
+    assert.ok(mongoose.isValidObjectId(r.data.id));
+    const again = await send(PATCH, "PATCH", { id: `xpstop:${A}`, visible: true });
+    assert.equal(again.data.id, r.data.id);
+    assert.equal(await Sanction.countDocuments({}), 1);
+    const live = (await get()).live;
+    assert.equal(live.length, 3, "줄이 겹치지 않는다");
+    assert.equal(live.find((x) => x.userId === A).visible, true);
+    const pub = await listSanctions({ limit: 50 });
+    assert.deepEqual(pub.map((p) => [p.name, p.action, p.status]), [["서냥", "xpstop", "off"]]);
+    assert.equal((await send(PATCH, "PATCH", { id: "없음", visible: true })).status, 404);
+    assert.equal((await send(PATCH, "PATCH", { id: r.data.id })).status, 400);
+  });
+  await t("XP 획득 중단 해제 — 기록은 「끝남」으로 남고 제재 중에서 빠진다", async () => {
+    const r = await send(xpStop, "POST", { userId: A, on: false });
+    assert.equal(r.status, 200, JSON.stringify(r));
+    const d = await get();
+    assert.deepEqual(brief(d.live), ["예약 xpstop reserved", "정지 voice on"]);
+    assert.deepEqual(brief(d.past), ["서냥 xpstop over"]);
+    assert.equal(d.past[0].liftedBy, "test");
+    assert.equal((await UserXp.findOne({ userId: A }).lean()).xpStopUntil, null);
+  });
+  await t("XP 획득 중단 걸기 — 다시 걸면 앞 줄은 해제, 새 줄 하나만 진행", async () => {
+    const a = await send(xpStop, "POST", { userId: D, on: true, from: "now", days: 3, reason: "첫 번째" });
+    assert.ok(mongoose.isValidObjectId(a.data.sanctionId));
+    await send(xpStop, "POST", { userId: D, on: true, from: "now", days: 5, reason: "두 번째" });
+    const d = await get(`?userId=${D}`);
+    assert.deepEqual(d.mod.map((m) => [m.reason, m.state]), [["두 번째", "on"], ["첫 번째", "lifted"]]);
+    await send(xpStop, "POST", { userId: D, on: false });
+    assert.deepEqual((await get(`?userId=${D}`)).mod.map((m) => m.state), ["lifted", "lifted"]);
+  });
+  await t("음성 XP 정지 — 기록 없던 옛 정지를 풀면 해제한 줄로 남는다", async () => {
+    await send(voiceStop, "POST", { userId: B, off: false });
+    const d = await get(`?userId=${B}`);
+    assert.deepEqual(brief(d.mod), ["정지 voice lifted"]);
+    assert.equal(d.user.voiceOff, null);
+    const on = await send(voiceStop, "POST", { userId: B, off: true, reason: "잠수" });
+    assert.ok(mongoose.isValidObjectId(on.data.sanctionId));
+    assert.deepEqual((await get(`?userId=${B}`)).mod.map((m) => [m.reason, m.state]), [["잠수", "on"], ["", "lifted"]]);
+    await send(voiceStop, "POST", { userId: B, off: false });
+  });
+  await t("기록만 — 시작 시각 그대로, 디스코드 조치 없이. 타임아웃은 지난 줄 · 차단은 제재 중", async () => {
+    const to = await post({ userId: E, action: "timeout", record: true, from: "2026-11-08T03:30:00+09:00", minutes: 3 * 1440, reason: "허가 없는 홍보글" });
+    assert.equal(to.status, 200, JSON.stringify(to));
+    assert.equal(to.data.sanction.from, "2026-11-07T18:30:00.000Z");
+    assert.equal(to.data.sanction.until, "2026-11-10T18:30:00.000Z");
+    const ban = await post({ userId: C, action: "ban", record: true, from: "2026-11-13T19:27:00+09:00", reason: "음란물 유포", visible: true });
+    assert.equal(ban.status, 200, JSON.stringify(ban));
+    const d = await get();
+    const b = d.live.find((r) => r.kind === "ban");
+    assert.deepEqual([b.userId, b.record, b.visible, b.state, b.notice.sent], [C, true, true, "on", false]);
+    assert.equal(d.past.find((r) => r.kind === "timeout").state, "over");
+    for (const bad of [{ from: "" }, { from: new Date(now + 5 * H).toISOString() }, { from: "2019-01-01T00:00:00Z" }, { action: "vcban", days: 1, from: "2026-11-08T03:30:00+09:00" }, { reason: "" }]) {
+      assert.equal((await post({ userId: E, action: "warn", record: true, reason: "r", from: "2026-11-08T03:30:00+09:00", ...bad })).status, 400, JSON.stringify(bad));
+    }
+  });
+  await t("경고 · 음성채널 제재 — 걸고 풀기", async () => {
+    assert.equal((await post({ userId: E, action: "warn", reason: "도배" })).status, 200);
+    assert.equal((await post({ userId: E, action: "vcban", days: 0, reason: "금칙어" })).status, 200);
+    assert.deepEqual((await get()).live.filter((r) => r.userId === E).map((r) => r.kind), ["vcban"]);
+    assert.equal((await post({ userId: E, action: "unvcban" })).status, 200);
+    const m = (await get(`?userId=${E}`)).mod;
+    assert.deepEqual(m.map((r) => [r.kind, r.state]), [["vcban", "lifted"], ["warn", ""], ["timeout", "over"]]);
+  });
+  await t("서포터즈 평가 — 경고 · 타임아웃 셈, 레벨 · 음성채널 제재는 세지 않음, 해제한 차단은 빠짐", async () => {
+    const dec = (await getEvalAuto([A, C, E], "2026-11"));
+    assert.deepEqual([dec.get(E).warns, dec.get(E).timeouts, dec.get(E).removed], [0, 1, false]);
+    assert.equal(dec.get(C).removed, true);
+    assert.deepEqual([dec.get(A).warns, dec.get(A).timeouts, dec.get(A).removed], [0, 0, false]);
+    await Sanction.updateOne({ userId: C, kind: "ban" }, { $set: { liftedAt: new Date() } });
+    assert.equal((await getEvalAuto([C], "2026-11")).get(C).removed, false);
+  });
+  await t("지우기 — 「기록만」 줄만, 사이트가 건 제재는 404", async () => {
+    const m = (await get(`?userId=${E}`)).mod;
+    const only = m.find((r) => r.record), real = m.find((r) => r.kind === "warn");
+    assert.equal((await send(DELETE, "DELETE", null, `?id=${only.id}`)).status, 200);
+    assert.equal((await send(DELETE, "DELETE", null, `?id=${real.id}`)).status, 404);
+    assert.equal((await send(DELETE, "DELETE", null, "?id=x")).status, 400);
+    assert.equal((await get(`?userId=${E}`)).mod.length, m.length - 1);
+  });
+  await t("이어 읽기 — 300줄씩, 겹치거나 빠지지 않는다(같은 시각 포함)", async () => {
+    await Sanction.deleteMany({});
+    await Sanction.insertMany(Array.from({ length: 650 }, (_, i) => ({ userId: D, name: "일반", kind: "warn", from: new Date(now - Math.floor(i / 7) * H), reason: `r${i}`, by: "t" })));
+    const seen = [];
+    let d = await get();
+    seen.push(...d.past);
+    while (d.next) { d = await get(`?before=${encodeURIComponent(d.next)}`); assert.equal(d.live, undefined); seen.push(...d.past); }
+    assert.equal(seen.length, 650);
+    assert.equal(new Set(seen.map((r) => r.id)).size, 650);
   });
   await t("POST resetAfk — 횟수만 0 · 기록은 남음 · 잘못된 요청 400 · 없는 유저 404", async () => {
-    guard();
-    const call = (body) => POST(new Request("http://localhost/api/admin/sanctions", { method: "POST", body: JSON.stringify(body) }));
-    const ok = await call({ userId: "100000000000000001", action: "resetAfk" });
-    assert.equal(ok.status, 200);
-    const u = await UserXp.findOne({ userId: "100000000000000001" }).lean();
-    assert.equal(u.afkMoves, 0);
-    assert.equal(u.afkSanctionMoves, 0);
-    assert.equal(await AfkLog.countDocuments({ userId: "100000000000000001" }), 1);
-    const j = await (await GET()).json();
-    assert.equal(j.data.sanctioned.find((r) => r.displayName === "서냥").nextWaitMin, 30, "지우면 다시 30분");
-    assert.equal((await call({ userId: "abc", action: "resetAfk" })).status, 400);
-    assert.equal((await call({ userId: "100000000000000001", action: "x" })).status, 400);
-    assert.equal((await call({ userId: "199999999999999999", action: "resetAfk" })).status, 404);
+    assert.equal((await post({ userId: A, action: "resetAfk" })).status, 200);
+    const u = await UserXp.findOne({ userId: A }).lean();
+    assert.deepEqual([u.afkMoves, u.afkSanctionMoves], [0, 0]);
+    assert.equal(await AfkLog.countDocuments({ userId: A }), 1);
+    assert.equal((await get(`?userId=${A}`)).user.nextWaitMin, 30, "지우면 다시 30분");
+    assert.equal((await post({ userId: "abc", action: "resetAfk" })).status, 400);
+    assert.equal((await post({ userId: A, action: "x" })).status, 400);
+    assert.equal((await post({ userId: "199999999999999999", action: "resetAfk" })).status, 404);
   });
 } catch (e) {
   fail++;

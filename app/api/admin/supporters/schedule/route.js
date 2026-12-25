@@ -4,30 +4,12 @@ import { NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { requireAdmin } from "@/lib/apiAuth";
-import { isMonthKey, monthKeyKST } from "@/lib/supporters";
-import { adminSchedule, listMonthSchedules, mergeSchedule, validateSchedule } from "@/lib/supporterSchedule";
+import { adminSchedule, mergeSchedule, validateSchedule } from "@/lib/supporterSchedule";
 import SupporterSchedule from "@/models/SupporterSchedule";
 
 const bad = (error, status = 400) => NextResponse.json({ success: false, error }, { status });
 
-// ── [조회] 그 달에 걸친 일정 — ?month=YYYY-MM (없으면 이번 달) ──
-export async function GET(request) {
-  try {
-    const auth = await requireAdmin();
-    if (auth.deny) return auth.deny;
-
-    const month = new URL(request.url).searchParams.get("month") || monthKeyKST();
-    if (!isMonthKey(month)) return bad("월 형식이 올바르지 않습니다.");
-    await connectToDatabase();
-
-    const rows = await listMonthSchedules(month);
-    return NextResponse.json({ success: true, month, items: rows.map(adminSchedule) });
-  } catch (e) {
-    console.error("서포터즈 일정 관리 조회 오류:", e);
-    return bad("조회 중 오류가 발생했습니다.", 500);
-  }
-}
-
+// 📌 관리 › 일정의 이벤트 · 서버 · 서포터즈 일정 저장 — 조회는 /api/admin/schedule 한 곳
 // ── [추가] body { title, kind, start, end, time, memo } ──
 export async function POST(request) {
   try {

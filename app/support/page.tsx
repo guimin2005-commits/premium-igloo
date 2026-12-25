@@ -6,13 +6,12 @@ import Link from "next/link";
 import { useAdminView } from "../components/AdminView";
 import { priceText } from "@/lib/shopPricing";
 import { ITEM_TYPE_LABEL } from "@/lib/items";
-import { ICON_PATHS } from "../components/Icons";
 import { openLogin } from "../components/LoginPrompt";
 import { nickOf } from "@/lib/nick";
 
 // 📌 1:1 문의 — 화이트 & 블랙.
 //    유저: 예전 서식의 흐름 — 왼쪽 문의 입력(라벨 좌측 줄 · 알약) + 오른쪽 답변 알림 · 문의하기.
-//    관리(?admin=1): 헤어라인 줄 목록 + 흰 시트 답변 모달.
+//    답변하는 화면은 관리 › 1:1 문의(app/admin/inquiry) — 옛 주소 ?admin=1 은 next.config.ts 가 그리로 넘긴다.
 
 // 문의 유형 — 고르면 아래에 짧은 설명이 붙는다
 const TYPE_META = [
@@ -24,24 +23,6 @@ const TYPE_META = [
 const SUB_TYPES = ["일반", "이용", "건의/제안", "기타"];
 const REPORT_TYPES = ["운영정책 위반", "테러", "분쟁", "기타"];
 const ORDER_TYPE_LABEL: Record<string, string> = ITEM_TYPE_LABEL;
-
-// 관리자가 자주 쓰는 답변 서식
-const ANSWER_TEMPLATES = [
-  { l: "접수 완료", t: "안녕하세요, 고급 이글루 운영진입니다.\n문의하신 내용이 정상적으로 접수되었습니다. 확인 후 순차적으로 처리해 드리겠습니다.\n감사합니다." },
-  { l: "버그 확인", t: "안녕하세요, 고급 이글루 운영진입니다.\n제보해 주신 오류를 확인하였으며, 현재 수정 작업을 진행하고 있습니다. 빠른 시일 내에 해결하겠습니다.\n소중한 제보 감사드립니다." },
-  { l: "환불 안내", t: "안녕하세요, 고급 이글루 운영진입니다.\n환불 및 교환은 기프트 상품을 제외한 모든 상품에 한해 구매 후 30분 이내 신청 시 처리가 가능합니다.\n요청하신 건은 확인 후 처리 결과를 안내드리겠습니다." },
-  { l: "처리 완료", t: "안녕하세요, 고급 이글루 운영진입니다.\n문의하신 사항이 정상적으로 처리 완료되었습니다. 이용에 불편을 드려 죄송하며, 추가 문의 사항이 있으시면 언제든지 1:1 문의를 이용해 주세요.\n감사합니다." },
-];
-
-const pad = (n: number) => String(n).padStart(2, "0");
-// 올해 건은 MM.DD, 지난해 건은 YYYY.MM.DD
-const fmtDate = (v: string) => {
-  const d = new Date(v);
-  if (isNaN(d.getTime())) return "";
-  const md = `${pad(d.getMonth() + 1)}.${pad(d.getDate())}`;
-  return d.getFullYear() === new Date().getFullYear() ? md : `${d.getFullYear()}.${md}`;
-};
-const isPending = (s?: string) => s !== "답변 완료";
 
 // 알약 — 고른 것만 검정 테두리 · 검정 글자 (잉크 채움 없음). 미선택 테두리는 조작 요소 기준 #a3a3a3
 const Pill = ({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) => (
@@ -86,15 +67,12 @@ const FormRow = ({
 
 // 칸 — 테두리 #a3a3a3 · 각짐. 모바일은 16px(iOS 확대 방지)
 const boxClass = "w-full h-11 bg-white border border-[#a3a3a3] px-3.5 text-[16px] sm:text-[14px] text-[#131313] outline-none focus:border-[#131313] transition-colors placeholder:text-[#8a8a8a]";
-const taClass =
-  "w-full border border-[#ededed] px-3.5 py-3 text-[16px] sm:text-[14px] text-[#131313] leading-relaxed outline-none focus:border-[#131313] transition-colors resize-none";
 
 export default function SupportPage() {
   const { data: session, status } = useSession();
-  // 📌 관리(?admin=1) · 「관리자 대시보드 열기」는 관리자로 볼 때만 — 「유저 화면으로 보기」를 켜면 유저처럼 문의 폼만
+  // 📌 「관리자 대시보드 열기」는 관리자로 볼 때만 — 「유저 화면으로 보기」를 켜면 유저처럼 문의 폼만
   const { admin: isAdmin } = useAdminView();
 
-  const [viewMode, setViewMode] = useState<"user" | "admin">("user");
   const [mainType, setMainType] = useState(""); // 고르기 전에는 아래 항목을 감춰둔다
   const [subType, setSubType] = useState("");
   const [errorDesc, setErrorDesc] = useState("");
@@ -108,30 +86,7 @@ export default function SupportPage() {
 
   const [orders, setOrders] = useState<any[]>([]); // ARCTIC 구매 내역 (환불·교환 문의에서 고른다)
   const [isSubmitted, setIsSubmitted] = useState(false);
-  const [allInquiries, setAllInquiries] = useState<any[]>([]);
-  const [isLoadingAdmin, setIsLoadingAdmin] = useState(false);
-  const [selectedAdminInquiry, setSelectedAdminInquiry] = useState<any>(null);
-  const [answerText, setAnswerText] = useState("");
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [popupConfig, setPopupConfig] = useState({ isOpen: false, message: "", isError: false });
-
-  const fetchAllInquiries = async () => {
-    setIsLoadingAdmin(true);
-    try {
-      const res = await fetch("/api/inquiry", { cache: "no-store" });
-      if (res.ok) setAllInquiries((await res.json()).data);
-    } catch (e) { console.error(e); } finally { setIsLoadingAdmin(false); }
-  };
-
-  useEffect(() => {
-    if (viewMode === "admin" && isAdmin) fetchAllInquiries();
-  }, [viewMode, isAdmin]);
-
-  useEffect(() => {
-    if (isAdmin && new URLSearchParams(window.location.search).get("admin") === "1") {
-      setViewMode("admin");
-    }
-  }, [isAdmin]);
 
   // 환불·교환 문의에서 고를 수 있도록 내 ARCTIC 구매 내역을 읽어둔다
   useEffect(() => {
@@ -141,34 +96,6 @@ export default function SupportPage() {
       .then((d) => setOrders(Array.isArray(d?.data) ? d.data.filter((o: any) => o.status !== "cancelled") : []))
       .catch(() => {});
   }, [status]);
-
-  const executeDelete = async () => {
-    if (!deleteConfirmId) return;
-    try {
-      const res = await fetch(`/api/inquiry?id=${deleteConfirmId}`, { method: "DELETE" });
-      if (res.ok) {
-        setAllInquiries((prev) => prev.filter((inq) => inq._id !== deleteConfirmId));
-        setSelectedAdminInquiry(null);
-        setPopupConfig({ isOpen: true, message: "문의가 삭제되었습니다.", isError: false });
-      } else { setPopupConfig({ isOpen: true, message: "삭제 중 오류가 발생했습니다.", isError: true }); }
-    } catch (e) { setPopupConfig({ isOpen: true, message: "서버와 통신하는 중 문제가 발생했습니다.", isError: true }); }
-    finally { setDeleteConfirmId(null); }
-  };
-
-  const handleAnswerSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const res = await fetch(`/api/inquiry`, {
-        method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: selectedAdminInquiry._id, answer: answerText })
-      });
-      if (res.ok) {
-        setSelectedAdminInquiry(null);
-        fetchAllInquiries();
-        setPopupConfig({ isOpen: true, message: "답변이 저장되었습니다.", isError: false });
-      } else { setPopupConfig({ isOpen: true, message: "답변 저장에 실패했습니다.", isError: true }); }
-    } catch (e) { setPopupConfig({ isOpen: true, message: "서버와 통신하는 중 문제가 발생했습니다.", isError: true }); }
-  };
 
   const handleSubmit = async () => {
     // 필수 필드 검증
@@ -209,7 +136,7 @@ export default function SupportPage() {
     } catch { setPopupConfig({ isOpen: true, message: "서버와 통신하는 중 문제가 발생했습니다.", isError: true }); }
   };
 
-  // 완료 · 오류 알림 (유저 화면 · 관리 화면 공용) — 흰 시트, 확인 하나
+  // 완료 · 오류 알림 — 흰 시트, 확인 하나
   const popupSheet = popupConfig.isOpen ? (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
       <div className="bg-white rounded-3xl w-full max-w-sm p-7 text-center border border-[#ededed] shadow-2xl">
@@ -248,207 +175,6 @@ export default function SupportPage() {
     );
   }
 
-  /* ═══════════ 관리 (?admin=1) ═══════════ */
-  if (viewMode === "admin" && isAdmin) {
-    const pendingCount = allInquiries.filter((inq) => isPending(inq.status)).length;
-
-    return (
-      <main key={viewMode} className="w-full flex-1 flex flex-col text-[#131313]">
-        <section className="w-full max-w-5xl mx-auto px-5 md:px-8 pt-8 md:pt-10 pb-24 md:pb-16 flex-1">
-          {/* 돌아가는 길 — 같은 페이지 안의 화면 전환이라 링크가 아닌 버튼 */}
-          <button
-            type="button"
-            onClick={() => setViewMode("user")}
-            className="inline-flex items-center gap-1.5 mb-5 text-[12px] font-bold text-[#8a8a8a] hover:text-[#131313] transition-colors outline-none"
-          >
-            <svg className="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2.4} stroke="currentColor" aria-hidden>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
-            </svg>
-            1:1 문의
-          </button>
-
-          <div className="flex items-end justify-between gap-4 mb-5">
-            <h1 className="text-[30px] md:text-[34px] font-black tracking-tight leading-none">문의 관리</h1>
-            <p className="shrink-0 text-[12px] font-bold text-[#8a8a8a] tabular-nums">
-              전체 {allInquiries.length} · 미답변 <span className="text-[#e91e3f] font-black">{pendingCount}</span>
-            </p>
-          </div>
-
-          {isLoadingAdmin ? (
-            <div className="border-t border-[#131313]">
-              {[0, 1, 2, 3, 4].map((i) => (
-                <div key={i} className="py-4 border-b border-[#ededed]">
-                  <div className="h-3 w-1/2 rounded bg-[#f2f2f2]" />
-                  <div className="h-2.5 w-1/4 rounded bg-[#f2f2f2] mt-2" />
-                </div>
-              ))}
-            </div>
-          ) : allInquiries.length === 0 ? (
-            <div className="border-t border-[#131313]">
-              <p className="py-20 text-center text-sm text-[#8a8a8a]">등록된 문의 내역이 없습니다.</p>
-            </div>
-          ) : (
-            <div className="border-t border-[#131313]">
-              {allInquiries.map((inq) => (
-                <div
-                  key={inq._id}
-                  onClick={() => { setSelectedAdminInquiry(inq); setAnswerText(inq.answer || ""); }}
-                  className="group flex items-center gap-3 md:gap-4 py-4 border-b border-[#ededed] cursor-pointer"
-                >
-                  <span className={`w-[52px] md:w-[60px] shrink-0 text-[11px] font-black whitespace-nowrap ${isPending(inq.status) ? "text-[#e91e3f]" : "text-[#8a8a8a]"}`}>
-                    {inq.status}
-                  </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="block text-[14px] md:text-[15px] font-extrabold leading-snug break-keep [overflow-wrap:anywhere] group-hover:text-[#e91e3f] transition-colors">{inq.title}</span>
-                    <span className="block mt-1 text-[11.5px] text-[#8a8a8a] truncate">
-                      {inq.user}
-                      {inq.mainType ? ` · ${inq.mainType}` : ""}
-                      {inq.subType ? ` › ${inq.subType}` : ""}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-[11.5px] text-[#8a8a8a] tabular-nums">{fmtDate(inq.createdAt)}</span>
-                  <span className="shrink-0 text-[#a3a3a3] font-black">›</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* 답변 — 흰 시트 */}
-        {selectedAdminInquiry && (
-          <div
-            className="fixed inset-0 z-[100] flex items-end md:items-center justify-center bg-black/50 backdrop-blur-sm md:p-4"
-            onClick={() => setSelectedAdminInquiry(null)}
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white w-full max-w-4xl rounded-t-3xl md:rounded-3xl border border-[#ededed] shadow-2xl max-h-[92dvh] md:max-h-[86vh] flex flex-col overflow-hidden"
-            >
-              <div className="flex items-center gap-3 px-5 md:px-6 h-14 shrink-0 border-b border-[#131313]">
-                <span className={`shrink-0 text-[11px] font-black whitespace-nowrap ${isPending(selectedAdminInquiry.status) ? "text-[#e91e3f]" : "text-[#8a8a8a]"}`}>
-                  {selectedAdminInquiry.status}
-                </span>
-                <h2 className="flex-1 min-w-0 text-[14px] md:text-[15px] font-black truncate">{selectedAdminInquiry.title}</h2>
-                <button
-                  onClick={() => setSelectedAdminInquiry(null)}
-                  className="shrink-0 -mr-1 p-1.5 text-[#8a8a8a] hover:text-[#131313] transition-colors outline-none"
-                  aria-label="닫기"
-                >
-                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" d={ICON_PATHS.close} />
-                  </svg>
-                </button>
-              </div>
-
-              {/* 모바일: 세로 스택 / 데스크톱: 좌 문의 · 우 답변 */}
-              <div className="flex-1 min-h-0 overflow-y-auto md:overflow-hidden flex flex-col md:grid md:grid-cols-2">
-                {/* 문의 */}
-                <div className="p-5 md:p-6 border-b md:border-b-0 md:border-r border-[#ededed] md:overflow-y-auto">
-                  <p className="text-[11px] font-black text-[#131313] tracking-wide mb-3">문의</p>
-                  <div className="pb-3 border-b border-[#ededed] space-y-2">
-                    <div className="flex gap-3 text-[12.5px]">
-                      <span className="w-14 shrink-0 font-bold text-[#8a8a8a]">작성자</span>
-                      <span className="min-w-0 flex-1 font-bold text-[#131313] truncate">{selectedAdminInquiry.user}</span>
-                    </div>
-                    {selectedAdminInquiry.email && selectedAdminInquiry.email !== "미제공" && (
-                      <div className="flex gap-3 text-[12.5px]">
-                        <span className="w-14 shrink-0 font-bold text-[#8a8a8a]">이메일</span>
-                        <span className="min-w-0 flex-1 font-bold text-[#131313] truncate">{selectedAdminInquiry.email}</span>
-                      </div>
-                    )}
-                    <div className="flex gap-3 text-[12.5px]">
-                      <span className="w-14 shrink-0 font-bold text-[#8a8a8a]">분류</span>
-                      <span className="min-w-0 flex-1 font-bold text-[#131313] break-keep">
-                        {selectedAdminInquiry.mainType}
-                        {selectedAdminInquiry.subType ? ` › ${selectedAdminInquiry.subType}` : ""}
-                      </span>
-                    </div>
-                    {/* 유형별 세부 항목 — 고른 유형의 것만 (예전 문의는 다른 유형 칸이 남아 있을 수 있다) */}
-                    {([
-                      ["오류", "errorDesc", "발생 오류"],
-                      ["신고", "reportDate", "발생 일시"],
-                      ["신고", "reportType", "신고 유형"],
-                      ["환불 및 교환", "productName", "구매 상품"],
-                      ["환불 및 교환", "refundType", "처리 유형"],
-                    ] as const)
-                      .filter(([t, k]) => selectedAdminInquiry.mainType === t && selectedAdminInquiry[k])
-                      .map(([, k, label]) => (
-                        <div key={k} className="flex gap-3 text-[12.5px]">
-                          <span className="w-14 shrink-0 font-bold text-[#8a8a8a]">{label}</span>
-                          <span className="min-w-0 flex-1 font-bold text-[#131313] break-keep break-words">{selectedAdminInquiry[k]}</span>
-                        </div>
-                      ))}
-                    <div className="flex gap-3 text-[12.5px]">
-                      <span className="w-14 shrink-0 font-bold text-[#8a8a8a]">접수</span>
-                      <span className="min-w-0 flex-1 font-bold text-[#131313] tabular-nums">
-                        {new Date(selectedAdminInquiry.createdAt).toLocaleString("ko-KR")}
-                      </span>
-                    </div>
-                  </div>
-                  <p className="mt-4 text-[14px] leading-[1.8] text-[#5a5a5a] whitespace-pre-wrap break-keep">{selectedAdminInquiry.content}</p>
-                </div>
-
-                {/* 답변 */}
-                <div className="p-5 md:p-6 md:overflow-y-auto">
-                  <p className="text-[11px] font-black text-[#e91e3f] tracking-wide mb-3">답변</p>
-                  <form onSubmit={handleAnswerSubmit}>
-                    <div className="flex items-center gap-3.5 mb-3 overflow-x-auto">
-                      <span className="shrink-0 text-[11.5px] font-bold text-[#8a8a8a]">서식</span>
-                      {ANSWER_TEMPLATES.map((tpl) => (
-                        <button
-                          key={tpl.l}
-                          type="button"
-                          onClick={() => setAnswerText(tpl.t)}
-                          className="shrink-0 text-[12px] font-extrabold text-[#5a5a5a] hover:text-[#131313] transition-colors outline-none"
-                        >
-                          {tpl.l}
-                        </button>
-                      ))}
-                    </div>
-                    <textarea
-                      value={answerText}
-                      onChange={(e) => setAnswerText(e.target.value)}
-                      placeholder="답변을 작성해 주세요."
-                      className={`${taClass} h-48 md:h-56`}
-                    />
-                    <div className="flex items-center gap-4 mt-4">
-                      <button type="submit" className="flex-1 h-12 rounded-full bg-[#e91e3f] hover:bg-[#d01634] text-white text-[13px] font-extrabold transition-colors outline-none">
-                        답변 저장
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteConfirmId(selectedAdminInquiry._id)}
-                        className="shrink-0 text-[13px] font-extrabold text-[#e91e3f] hover:text-[#d01634] transition-colors outline-none"
-                      >
-                        삭제
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* 삭제 확인 */}
-        {deleteConfirmId && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" onClick={() => setDeleteConfirmId(null)}>
-            <div className="bg-white rounded-3xl w-full max-w-sm p-7 text-center border border-[#ededed] shadow-2xl" onClick={(e) => e.stopPropagation()}>
-              <h2 className="text-base font-black text-[#131313] mb-2">이 문의를 삭제할까요?</h2>
-              <p className="text-[12px] text-[#8a8a8a] mb-6">되돌릴 수 없습니다.</p>
-              <div className="flex gap-2">
-                <button onClick={() => setDeleteConfirmId(null)} className="flex-1 py-3 rounded-xl bg-[#f2f2f2] hover:bg-[#e0e0e0] text-[#5a5a5a] text-[13px] font-bold transition-colors">취소</button>
-                <button onClick={executeDelete} className="flex-1 py-3 rounded-xl bg-[#e91e3f] hover:bg-[#d01634] text-white text-[13px] font-bold transition-colors">삭제</button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {popupSheet}
-      </main>
-    );
-  }
-
   /* ═══════════ 접수 완료 ═══════════ */
   if (isSubmitted) {
     return (
@@ -477,7 +203,7 @@ export default function SupportPage() {
   //    색 · 선 · 모서리만 화이트 & 블랙 기준으로 바꿨다. PC 는 오른쪽 칸이 따라 내려온다.
   const typeDesc = TYPE_META.find((t) => t.key === mainType)?.desc;
   return (
-    <main key={viewMode} className="w-full flex-1 flex flex-col text-[#131313]">
+    <main className="w-full flex-1 flex flex-col text-[#131313]">
       <style>{`.supportGrid{display:grid;grid-template-columns:minmax(0,1fr);gap:40px;align-items:start}@media (min-width:1024px){.supportGrid{grid-template-columns:minmax(0,1fr) 300px;gap:56px}}`}</style>
       <section className="w-full max-w-5xl mx-auto px-5 md:px-8 pt-12 md:pt-16 pb-24 md:pb-16 flex-1">
         <form onSubmit={(e) => { e.preventDefault(); handleSubmit(); }} className="supportGrid">
@@ -637,10 +363,10 @@ export default function SupportPage() {
             </Link>
 
             {isAdmin && (
-              <button type="button" onClick={() => setViewMode("admin")}
-                className="mt-6 w-full h-10 rounded-full border border-[#131313] text-[#131313] text-[12px] font-extrabold hover:bg-[#131313] hover:text-white transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40">
+              <Link href="/admin/inquiry"
+                className="mt-6 w-full h-10 inline-flex items-center justify-center rounded-full border border-[#131313] text-[#131313] text-[12px] font-extrabold hover:bg-[#131313] hover:text-white transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40">
                 관리자 대시보드 열기
-              </button>
+              </Link>
             )}
           </aside>
         </form>

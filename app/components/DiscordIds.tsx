@@ -70,12 +70,14 @@ export function DiscordIdInput({
   accent = "#e91e3f",
   label = "우승자 디스코드 ID",
   required = false,
+  light = false,
 }: {
   value: string;
   onChange: (next: string) => void;
   accent?: string;
   label?: string;
   required?: boolean;
+  light?: boolean; // 흰 바탕 화면(관리)
 }) {
   const ids = parseIds(value);
   const { profiles, load } = useDiscordProfiles();
@@ -105,14 +107,14 @@ export function DiscordIdInput({
   return (
     <div>
       <div className="flex items-baseline justify-between mb-2">
-        <label className="block text-xs font-bold text-gray-500">
+        <label className={light ? "block text-[13px] font-bold text-[#5a5a5a]" : "block text-xs font-bold text-gray-500"}>
           {label}
-          {required ? <span style={{ color: accent }}> *</span> : <span className="text-gray-600 font-medium"> (선택)</span>}
+          {required ? <span style={{ color: accent }}> *</span> : !light && <span className="text-gray-600 font-medium"> (선택)</span>}
         </label>
-        {ids.length > 0 && <span className="text-[10px] font-bold text-gray-500 tabular-nums">{ids.length}명</span>}
+        {ids.length > 0 && <span className={`${light ? "text-[12px] text-[#8a8a8a]" : "text-[10px] text-gray-500"} font-bold tabular-nums`}>{ids.length}명</span>}
       </div>
 
-      <div className="rounded-xl bg-[#121212] border border-white/10 p-2.5 focus-within:border-[color:var(--dii-accent)] transition-colors" style={{ ["--dii-accent" as any]: accent }}>
+      <div className={`rounded-xl border p-2.5 focus-within:border-[color:var(--dii-accent)] transition-colors ${light ? "bg-white border-[#a3a3a3]" : "bg-[#121212] border-white/10"}`} style={{ ["--dii-accent" as any]: accent }}>
         {ids.length > 0 && (
           <div className="flex flex-wrap gap-1.5 mb-2">
             {ids.map((id) => {
@@ -121,22 +123,22 @@ export function DiscordIdInput({
               return (
                 <span
                   key={id}
-                  className={`inline-flex items-center gap-2 pl-1 pr-1.5 py-1 rounded-full border text-xs font-bold ${bad ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-white/10 bg-white/[0.06] text-white"}`}
+                  className={`inline-flex items-center gap-2 pl-1 pr-1.5 py-1 rounded-full border text-xs font-bold ${light ? (bad ? "border-[#f3c3cc] text-[#d01634]" : "border-[#e0e0e0] text-[#131313]") : bad ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-white/10 bg-white/[0.06] text-white"}`}
                 >
                   {p && !p.failed ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={p.avatarUrl} alt="" className="w-6 h-6 rounded-full bg-gray-800 object-cover" />
                   ) : (
-                    <span className={`w-6 h-6 rounded-full grid place-items-center text-[10px] ${bad ? "bg-red-500/20" : "bg-white/10 animate-pulse"}`}>{bad ? "!" : ""}</span>
+                    <span className={`w-6 h-6 rounded-full grid place-items-center text-[10px] ${bad ? "bg-red-500/20" : light ? "bg-[#f2f2f2] animate-pulse" : "bg-white/10 animate-pulse"}`}>{bad ? "!" : ""}</span>
                   )}
-                  <span className="max-w-[9rem] truncate">
+                  <span className={light ? "[overflow-wrap:anywhere]" : "max-w-[9rem] truncate"}>
                     {p && !p.failed ? p.globalName : bad ? "확인 실패" : "확인 중…"}
                   </span>
                   <button
                     type="button"
                     onClick={() => remove(id)}
                     aria-label="명단에서 제거"
-                    className="w-5 h-5 shrink-0 grid place-items-center rounded-full text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
+                    className={`w-5 h-5 shrink-0 grid place-items-center rounded-full transition-colors ${light ? "text-[#8a8a8a] hover:text-[#131313] hover:bg-[#f2f2f2]" : "text-gray-400 hover:text-white hover:bg-white/10"}`}
                   >
                     ×
                   </button>
@@ -161,14 +163,14 @@ export function DiscordIdInput({
               if (/[^0-9]/.test(text.trim())) { e.preventDefault(); add(text); }
             }}
             onBlur={() => draft.trim() && add(draft)}
-            placeholder="ID 입력 후 Enter — 여러 개 붙여넣기도 됩니다"
-            className="flex-1 min-w-0 bg-transparent px-2 py-2 text-sm text-white outline-none placeholder:text-gray-600"
+            placeholder={light ? "디스코드 ID" : "ID 입력 후 Enter — 여러 개 붙여넣기도 됩니다"}
+            className={`flex-1 min-w-0 bg-transparent px-2 py-2 text-sm outline-none ${light ? "text-[#131313] placeholder:text-[#a3a3a3]" : "text-white placeholder:text-gray-600"}`}
           />
           <button
             type="button"
             onClick={() => add(draft)}
             disabled={!draft.trim()}
-            className="shrink-0 px-3.5 py-2 rounded-lg text-xs font-bold text-white disabled:opacity-35 transition-opacity"
+            className={`shrink-0 px-3.5 py-2 text-xs font-bold text-white disabled:opacity-35 transition-opacity ${light ? "rounded-full" : "rounded-lg"}`}
             style={{ background: accent }}
           >
             추가
@@ -176,9 +178,11 @@ export function DiscordIdInput({
         </div>
       </div>
 
-      <p className={`text-[11px] mt-2 leading-relaxed ${error ? "text-red-400" : "text-gray-600"}`}>
-        {error || "디스코드 · 설정 → 고급 → 개발자 모드를 켜고 사용자 우클릭 → ‘사용자 ID 복사’"}
-      </p>
+      {(!light || error) && (
+        <p className={`text-[11px] mt-2 leading-relaxed ${error ? (light ? "font-bold text-[#d01634]" : "text-red-400") : "text-gray-600"}`}>
+          {error || "디스코드 · 설정 → 고급 → 개발자 모드를 켜고 사용자 우클릭 → ‘사용자 ID 복사’"}
+        </p>
+      )}
     </div>
   );
 }

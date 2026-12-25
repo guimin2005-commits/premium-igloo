@@ -4,7 +4,7 @@
 //
 //    2026-10-10 운영자 지정 짜임: 지금 티어 엠블럼(scripts/gen-tier-emblems.mjs)을 사진 아래 받침으로 — 가로는 사진 너비 정도, 두께는 세로로만 얇게(세부 그대로).
 //    옆: 마스터부터 「겹선 테」(운영자가 8안 중 고름) — 뿔 · 날개 · 떠다니는 보석 · 위 문장 · 닫힌 고리 · 빛줄기는 반려되어 없음. 마스터부터 받침에서 사진 양옆을 감싸 오르는 빛줄기 + 타고 오르는 빛,
-//    반짝이 · 빛무리 · 빛 훑기(움직임은 마스터부터).
+//    반짝이 · 빛 훑기(움직임은 마스터부터). 빛무리는 2026-12-25 뺐다.
 //    색은 엠블럼과 같게(이글루 그라데이션은 해 보고 되돌림 — 테두리 · 엠블럼 색이 같아야 함). 다이아는 테두리에서 결정 조각 대신 날개 보석(FRAME_TIER, 색은 엠블럼 그대로).
 //
 //    판: 128칸 정사각형, 가운데 구멍 반지름 24칸(app/components/AvatarFrame.js · lib/botCards ringAvatar — 사진 지름의 128/48 배, 구멍은 사진의 0.92).
@@ -160,13 +160,16 @@ function arcCells(R, a0, a1) {
 // 📌 등급 테(2026-11-15 "2차로 진행") — 사진 가장자리를 두르는 얇은 등급 금속 테. 사진 쪽으로 걸쳐 바깥 크기는 그대로, 테가 받침 앞.
 //   마스터부터 안쪽 한 칸은 결 색(이글루는 세 빛). 사진 둘레에 흩어져 있던 반짝이는 뺀다(테가 대신)
 // 테에 박힌 것 — 등급이 오를수록 늘고 커진다(2026-11-15 "다른 등급들도 밋밋하긴 하지"): 징 → 옆 징 → 보석 → 물림쇠. gems: [꼭대기에서 벌어진 각(0 아니면 좌우 한 쌍), 가로 반, 세로 반, 색(M 금속 징 · J 등급 보석 · I 이글루 하늘 보석)] · span: 물림쇠 각
+//   2026-12-25 실버 ~ 다이아가 색만 다른 듯 보여 등급마다 자리 · 색을 갈랐다(운영자 「이대로 넣기」): 실버 꼭대기 파란 보석 · 골드 양옆 루비 · 플래티넘 보석 셋 · 다이아 큰 보석 셋
 const TOP_GEM = {
-  bronze: { gems: [[0, 2.2, 3, "M"]] }, silver: { gems: [[0, 2.2, 3, "M"], [42, 1.9, 2.2, "M"]] },
-  gold: { gems: [[0, 2.2, 3.2, "J"]] }, platinum: { gems: [[0, 2.2, 3.2, "J"], [42, 1.9, 2.2, "M"]] },
-  diamond: { span: 14, gems: [[0, 2.5, 3.6, "J"]] }, master: { span: 18, gems: [[0, 2.6, 3.8, "J"]] },
+  bronze: { gems: [[0, 2.2, 3, "M"]] }, silver: { gems: [[0, 2.4, 3.4, "J"], [42, 1.9, 2.2, "M"]] },
+  gold: { gems: [[0, 2.4, 3.4, "J"], [80, 2.1, 2.7, "J"]] }, platinum: { gems: [[0, 2.4, 3.4, "J"], [42, 2.1, 2.6, "J"]] },
+  diamond: { span: 18, gems: [[0, 2.8, 4.1, "J"], [60, 2.2, 2.9, "J"]] }, master: { span: 18, gems: [[0, 2.6, 3.8, "J"]] },
   grandmaster: { span: 20, gems: [[0, 2.8, 4.1, "J"]] }, challenger: { span: 22, gems: [[0, 3, 4.4, "J"]] },
   igloo: { span: 24, gems: [[0, 3.2, 4.8, "I"]] },
 };
+// 테 안쪽 결 색 줄이 받침에서 어디까지 오르나(1 = 한 바퀴) — 마스터부터는 늘 한 바퀴(2026-12-25)
+const INNER = { platinum: 0.6, diamond: 1 };
 function addRing(g, T) {
   const c = g.c, M = T.M, J = T.J, hi = !!LINES[T.key];
   g.roles.fx.forEach((st) => st.forEach((k) => { const [x, y] = k.split(",").map(Number); c[y][x] = null; })); g.roles.fx = [];
@@ -175,8 +178,9 @@ function addRing(g, T) {
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const dx = x + 0.5 - C, dy = y + 0.5 - C, r = Math.hypot(dx, dy);
     if (r < RP - 1.6 || r >= RP + 0.9 || solid(x, y)) continue; // 받침이 앞 — 받침 그림은 한 칸도 건드리지 않는다
-    const a = Math.abs((Math.atan2(dx, dy) * 180) / Math.PI), inner = hi && r < RP - 0.6; // a: 0 아래 → 180 위(좌우 대칭)
-    ring.push([x, y, a / 180, inner, inner ? (T.prism ? T.prism[a < 70 ? 0 : a < 125 ? 1 : 2] : J.m) : dx + dy < -8 ? M.l : dx + dy > 16 ? M.d : M.m]);
+    const a = Math.abs((Math.atan2(dx, dy) * 180) / Math.PI), inner = r < RP - 0.6 && (hi || a / 180 <= (INNER[T.key] || 0)); // a: 0 아래 → 180 위(좌우 대칭)
+    // a < 14 — 쐐기 바로 위, 두 날개 사이로 결 줄 토막이 삐져나와 보이던 칸은 외곽색
+    ring.push([x, y, a / 180, inner, inner && a < 14 ? M.o : inner ? (T.prism ? T.prism[a < 70 ? 0 : a < 125 ? 1 : 2] : J.m) : dx + dy < -8 ? M.l : dx + dy > 16 ? M.d : M.m]);
   }
   // 테가 받침 뒤로 들어가는 자리 — 받침에 맞닿은 테 칸은 진한 외곽(받침 쪽이 아니라 테 쪽을 눌러 받침 그림은 그대로)
   const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -470,22 +474,7 @@ export function renderFrame(T0) {
       for (const k of st) { const [x, y] = k.split(",").map(Number); const v = gf.c[y][x]; if (v && !c[y][x] && dist(x, y) >= HOLE + 2) { c[y][x] = v; set.add(k); } }
       if (set.size) roles.fx.push(set);
     }
-    // 4) 빛무리 — 받침 · 보석 둘레 한 겹(숨쉬듯). 이글루는 오로라 색이 흐른다
-    const solid = (x, y) => { const v = c[y]?.[x]; return v && !v.includes("|") && !roles.fx.some((s) => s.has(`${x},${y}`)); };
-    const colAt = (y) => (T.glow === "prism" ? GLOW_PRISM[y < C - 6 ? 0 : y < C + 18 ? 1 : 2] : T.J.l);
-    let edge = [];
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (solid(x, y)) edge.push([x, y]);
-    const seen = new Set(edge.map(([x, y]) => `${x},${y}`));
-    for (const [alpha, dotted] of [["0.32", false]]) {
-      const next = [];
-      for (const [x, y] of edge) for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
-        const X = x + a, Y = y + b, k = `${X},${Y}`;
-        if (X < 0 || Y < 0 || X >= N || Y >= N || seen.has(k) || c[Y][X] || dist(X, Y) < HOLE + 1) continue;
-        seen.add(k); next.push([X, Y]);
-      }
-      for (const [x, y] of next) { if (dotted && (x + y) % 2) continue; c[y][x] = `${colAt(y)}|${alpha}`; roles.glow.add(`${x},${y}`); }
-      edge = next;
-    }
+    // 📌 빛무리(받침 둘레 반투명 한 겹)는 2026-12-25 뺐다 — 어두운 카드에서 회색 · 갈색 띠로 보여 색이 탁했다
   }
   const gem = STAR[T.key] ? [best.g.gem[0], Math.max(best.g.gem[1], C + RP + 3.5)] : best.g.gem; // 받침 보석(별) 가운데 — 움직임의 터짐 자리
   const g = { c, roles, S: best.S, extra, gem, orbitSteps: ORBIT_STEPS, orbitPeriod: RING[T.key]?.period };

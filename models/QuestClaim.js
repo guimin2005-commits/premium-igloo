@@ -12,6 +12,7 @@ const QuestClaimSchema = new mongoose.Schema({
   amount: { type: Number, default: 0 },        // 실지급 XP
   pointAmount: { type: Number, default: 0 },   // 실지급 POINT (퀘스트 보너스 반영 후)
   passPoint: { type: Number, default: 0 },     // 지급한 패스 포인트                // 지급한 XP
+  passPct: { type: Number },                   // 받을 때 붙어 있던 「시즌 패스 진행」 가속 % — 시즌 3 패스 경험치에 더한다(lib/passXp.js)
   createdAt: { type: Date, default: Date.now },
 });
 

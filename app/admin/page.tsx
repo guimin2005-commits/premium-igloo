@@ -42,9 +42,9 @@ const agoText = (sec: number | null) => {
 
 // 📌 확인할 일 — 처리할 게 남은 곳으로 가는 줄. 숫자는 메뉴 빨간 숫자와 같은 열쇠(AdminCounts)
 const TODOS: { k: keyof AdminCounts; l: string; href: string }[] = [
-  { k: "inquiry", l: "미답변 문의", href: "/support?admin=1" },
-  { k: "apply", l: "심사 중 지원", href: "/recruit?admin=1" },
-  { k: "orders", l: "구매 처리 대기", href: "/admin/shop?tab=orders" },
+  { k: "inquiry", l: "미답변 문의", href: "/admin/inquiry" },
+  { k: "apply", l: "심사 중 지원", href: "/admin/apply" },
+  { k: "orders", l: "구매 처리 대기", href: "/admin/ledger" },
   { k: "supportReports", l: "서포터즈 미처리 신고", href: "/admin/supporters?tab=reports" },
 ];
 

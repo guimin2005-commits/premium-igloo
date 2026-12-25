@@ -51,6 +51,8 @@ const bandLabel = (t) => {
 // 시즌 패스 단계 길 치수(px) — pad: 양 끝 여백, ty: 길 높이, tile/ic: 보상 칸 · 그림, top: 칸 위치, gap: 폰 단계 간격
 const T_PC = { pad: 38, ty: 140, tile: 72, ic: 48, top: 10 };
 const T_PH = { pad: 28, ty: 124, tile: 52, ic: 32, top: 8, gap: 62 };
+// 단계가 많은 시즌(시즌 3 = 40단계) — 단계 자리에 놓으면 칸 · 이름이 겹쳐, 보상이 있는 단계(+ 내 단계 · 끝 단계)만 고르게 늘어놓는다. unit: 폰 한 칸 폭
+const T_DENSE = { from: 20, ty: 116, tile: 54, ic: 36, top: 8, unit: 72 };
 
 // 시즌 상점 목록 — 한 번 읽어 두고(판을 다시 열 때 또 읽지 않게) 빙옥 전용만
 let shopCache = null;
@@ -133,13 +135,24 @@ export default function SeasonView({ me, guest, user, todayTotal, seasonTotal, s
   }, [passTiers]);
   const passMax = Math.max(0, Number(passMaxTier) || 0);
   const passCur = Math.min(passMax, Math.max(0, Number(passTierNo) || 0));
+  // 단계가 많은 시즌의 마디 — [{ tier, items, w(차지하는 칸), at(왼쪽부터) }] · 한 단계에 보상이 둘이면 두 칸
+  const dense = useMemo(() => {
+    if (passMax <= T_DENSE.from) return null;
+    const by = new Map([[passMax, []]]);
+    if (passCur > 0) by.set(passCur, []);
+    for (const r of passItems) by.set(r.tier, [...(by.get(r.tier) || []), r]);
+    let at = 0;
+    const nodes = [...by].sort((a, b) => a[0] - b[0]).map(([tier, items]) => { const w = items.length || 0.7; const n = { tier, items, w, mid: at + w / 2 }; at += w; return n; });
+    return { nodes, total: at };
+  }, [passItems, passCur, passMax]);
   // 폰 단계 길 — 열면 내 단계가 화면 오른쪽 쯤에 오게 넘겨 둔다
   const trackRef = useRef(null);
   useEffect(() => {
     const el = trackRef.current;
     if (!el || passCur < 1) return;
-    el.scrollLeft = Math.max(0, T_PH.pad + (passCur - 1) * T_PH.gap - el.clientWidth * 0.62);
-  }, [passCur, passMax]);
+    const x = dense ? (dense.nodes.find((n) => n.tier === passCur)?.mid || 0) * T_DENSE.unit : T_PH.pad + (passCur - 1) * T_PH.gap;
+    el.scrollLeft = Math.max(0, x - el.clientWidth * 0.62);
+  }, [passCur, passMax, dense]);
 
   // ⑤ 시즌 상점 — 빙옥 전용(ARCTIC 「시즌」 탭과 같은 거름)
   const [shop, setShop] = useState(shopCache);
@@ -199,8 +212,45 @@ export default function SeasonView({ me, guest, user, todayTotal, seasonTotal, s
       {right}
     </div>
   );
+  const gotMark = (
+    <i role="img" aria-label="받음" className="absolute -right-1.5 -top-1.5 w-[22px] h-[22px] rounded-full bg-[#131313] text-white ring-2 ring-white flex items-center justify-center">
+      <svg aria-hidden viewBox="0 0 24 24" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+    </i>
+  );
+  // ⑤ 단계 길 — 단계가 많은 시즌: 마디(보상이 있는 단계)를 고르게. PC 는 폭에 맞춰, 폰은 칸 폭 고정
+  const denseTrack = (ph) => {
+    const g = T_DENSE, { nodes, total } = dense;
+    const pc = (v) => `${(v / total) * 100}%`;
+    const first = nodes[0].mid, last = nodes[nodes.length - 1].mid, cur = nodes.find((n) => n.tier === passCur)?.mid ?? first;
+    return (
+      <div className="relative flex" style={{ width: ph ? total * g.unit : "100%", height: g.ty + 34 }}>
+        <span aria-hidden className="absolute h-1.5 rounded-full bg-[#ededed]" style={{ left: pc(first), width: pc(last - first), top: g.ty - 3 }}></span>
+        {cur > first && <span aria-hidden className="absolute h-1.5 rounded-full bg-[#131313]" style={{ left: pc(first), width: pc(cur - first), top: g.ty - 3 }}></span>}
+        {nodes.map((n) => {
+          const on = n.tier === passCur, done = n.tier < passCur;
+          return (
+            <div key={n.tier} className="relative flex min-w-0" style={{ flex: `${n.w} 1 0px`, paddingTop: g.top }}>
+              {n.items.map((r) => (
+                <div key={r.itemId} className="flex-1 min-w-0 flex flex-col items-center">
+                  <span className="relative flex items-center justify-center rounded-[14px] bg-[#f4f4f5]" style={{ width: g.tile, height: g.tile }}>
+                    <ItemIcon icon={r.icon} imageUrl={r.imageUrl} type={r.itemType} size={g.ic} color={r.color || (r.itemType ? itemTypeColor(r.itemType) : undefined)} />
+                    {r.got && gotMark}
+                  </span>
+                  <b className="mt-1.5 px-0.5 text-[11px] xl:text-[12px] font-black leading-[15px] text-center break-keep">{passShortName(r)}</b>
+                </div>
+              ))}
+              {n.items.length > 0 && <i aria-hidden className="absolute left-1/2 -translate-x-1/2 w-0.5 h-3 bg-[#e1e1e4]" style={{ top: g.ty - 17 }}></i>}
+              <i aria-hidden className={`absolute left-1/2 rounded-full -translate-x-1/2 -translate-y-1/2 ${on ? "w-[18px] h-[18px] bg-[#e91e3f] ring-[3px] ring-white z-[1]" : `w-2.5 h-2.5 ${done ? "bg-[#131313]" : "bg-[#d4d4d8]"}`}`} style={{ top: g.ty }}></i>
+              <span aria-hidden className={`absolute left-1/2 -translate-x-1/2 leading-4 tabular-nums ${on ? "text-[13px] font-black text-[#e91e3f]" : `text-[12px] font-extrabold ${done ? "text-[#131313]" : "text-[#b5b5b5]"}`}`} style={{ top: g.ty + 13 }}>{n.tier}</span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
   // ⑤ 단계 길 — PC 는 폭에 맞춰(calc), 폰은 단계 간격 고정 폭
   const track = (ph) => {
+    if (dense) return denseTrack(ph);
     const g = ph ? T_PH : T_PC;
     const frac = (i) => (passMax > 1 ? (i - 1) / (passMax - 1) : 0);
     const left = (i) => (ph ? g.pad + (i - 1) * g.gap : `calc(${g.pad}px + (100% - ${g.pad * 2}px) * ${frac(i)})`);
@@ -214,11 +264,7 @@ export default function SeasonView({ me, guest, user, todayTotal, seasonTotal, s
           <div key={r.itemId} className="absolute flex flex-col items-center -translate-x-1/2" style={{ left: left(r.tier), top: g.top }}>
             <span className="relative flex items-center justify-center rounded-[14px] bg-[#f4f4f5]" style={{ width: g.tile, height: g.tile }}>
               <ItemIcon icon={r.icon} imageUrl={r.imageUrl} type={r.itemType} size={g.ic} color={r.color || (r.itemType ? itemTypeColor(r.itemType) : undefined)} />
-              {r.got && (
-                <i role="img" aria-label="받음" className="absolute -right-1.5 -top-1.5 w-[22px] h-[22px] rounded-full bg-[#131313] ring-2 ring-white flex items-center justify-center">
-                  <svg aria-hidden viewBox="0 0 24 24" className="w-3 h-3" fill="none" stroke="#fff" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-                </i>
-              )}
+              {r.got && gotMark}
             </span>
             <b className="mt-1.5 text-[12px] font-black leading-4 whitespace-nowrap">{passShortName(r)}</b>
             <i aria-hidden className="block w-0.5 mt-1 bg-[#e1e1e4]" style={{ height: stem }}></i>

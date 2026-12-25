@@ -33,6 +33,13 @@ const SCENES = [
   { key: "sc_ecdawn", src: "assets/card-scenes/sc_ecdawn-bot.png", cell: 3, bot: {} },
   { key: "sc_ecrogue", src: "assets/card-scenes/sc_ecrogue-bot.png", cell: 3, bot: {} },
   { key: "sc_eccave", src: "assets/card-scenes/sc_eccave-bot.png", cell: 3, bot: {} },
+  // 여명의 운해 세트(2026-12-25) — .claude/mockups/season3-dawn/_port_dawn.mjs bot
+  { key: "sc_ecwhale", src: "assets/card-scenes/sc_ecwhale-bot.png", srcClear: "assets/card-scenes/sc_ecwhale-bot-clear.png", cell: 3, bot: {} },
+  // 📌 상점 테마 「신화의 새해」(2026-12-25) — .claude/mockups/base-deco/_port_myth.mjs bot. srcClear 는 동물을 글 뒤에 짙은 색 몇 가지로만 눌러 둔 벌
+  { key: "sc_gold", src: "assets/card-scenes/sc_gold-bot.png", srcClear: "assets/card-scenes/sc_gold-bot-clear.png", cell: 3, bot: {} },
+  { key: "sc_aurora", src: "assets/card-scenes/sc_aurora-bot.png", srcClear: "assets/card-scenes/sc_aurora-bot-clear.png", cell: 3, bot: {} },
+  { key: "sc_ice", src: "assets/card-scenes/sc_ice-bot.png", srcClear: "assets/card-scenes/sc_ice-bot-clear.png", cell: 3, bot: {} },
+  { key: "sc_crimson", src: "assets/card-scenes/sc_crimson-bot.png", srcClear: "assets/card-scenes/sc_crimson-bot-clear.png", cell: 3, bot: {} },
   // 📌 크리스마스 「홀리 나이트」(2026-12-17) — 봇 원본은 scripts/gen-holynight-scene.mjs 가 만든 봇 벌(하늘 · 먼 숲 · 언덕만 — 트리 · 별 · 눈은 가로 카드 글 줄에 걸려 뺌). 지울 칸 없음
   { key: "sc_holynight", src: "assets/card-scenes/sc_holynight-bot.png", cell: 3, bot: {} },
 ];

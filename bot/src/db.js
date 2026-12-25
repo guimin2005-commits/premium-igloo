@@ -90,6 +90,12 @@ const UserXpSchema = new mongoose.Schema({
   passSeason: { type: Number, default: 0 },        // SEASON.number 와 다르면 새 시즌 — 사이트가 진행도를 다시 스냅샷한다
   passBaseXp: { type: Number, default: 0 },        // 시즌 시작 시점의 누적 XP (진행도 = xp - passBaseXp)
   passUnlocked: { type: Boolean, default: false }, // 프리미엄 트랙 해금 여부 (시즌마다 초기화)
+  // 📌 패스 경험치 출발점(시즌 3 부터 — lib/passXp.js · bot/src/passXp.js) — 시즌이 시작될 때의 통산 음성 초 · 출석 수. null 이면 아직 안 찍힘(사이트가 조회 때 찍는다)
+  //    passFast: 이번 시즌에 패스가 열린 적 있음(20% 더 — 부스트를 멈춰도 쌓은 값이 줄지 않게). models/UserXp.js · bot/src/db.js 와 같은 칸
+  passVoiceBase: { type: Number, default: null },
+  passAttendBase: { type: Number, default: null },
+  passBoostXp: { type: Number, default: 0 }, // 이번 시즌에 가속(아이템 효과 passBoost)으로 더 받은 패스 경험치 — 음성 · 출석 몫(xp.js)
+  passFast: { type: Boolean, default: false },
   // 고른 카드 스킨 — "" 안 고름 · "none" 끔 · 스킨 키 (models/UserXp.js 와 같은 칸). 이미지 카드 그릴 때 읽는다(botMessages withSkin)
   cardSkinPick: { type: String, default: "" },
   // 고른 카드 배경 — "" 안 고름 · "none" 끔 · 배경 키 sc_* (models/UserXp.js 와 같은 칸). 카드 스킨과 따로 고르고 함께 입는다 — 이미지 카드 그릴 때 읽는다(botMessages withSkin)
@@ -104,6 +110,8 @@ const UserXpSchema = new mongoose.Schema({
   // 시즌 티어 테두리 — 시즌 결산(features/seasonSettle.js settleFrames)이 「시즌 끝 순간 등급」을 적는다(아이언은 ""). 다음 결산이 덮어쓴다 (models/UserXp.js 와 같은 칸)
   //    default: undefined — upsert 가 빈 값을 만들지 않게
   seasonFrame: { type: new mongoose.Schema({ season: Number, frame: String, at: Date }, { _id: false }), default: undefined },
+  // 📌 시즌 XP 초기화 — 봇(features/seasonSettle.js resetEnded)이 결산 뒤 모두의 XP 를 0 으로 돌릴 때 { 끝난 시즌, 그때 지운 XP, 시각 }. 사람마다 한 번만 하게 하는 표시이자 되살릴 때 쓰는 값
+  seasonReset: { type: new mongoose.Schema({ season: Number, xp: Number, at: Date }, { _id: false }), default: undefined },
   // 지난 시즌 기록 — 시즌 결산(features/seasonSettle.js settleFrames)이 seasonFrame 과 같은 차례에 한 줄씩 붙인다(같은 시즌은 한 번 · 최근 20개).
   //    { season, name, level, tier(등급 키 — 아이언은 "iron"), rank, total, at } (models/UserXp.js 와 같은 칸)
   //    default: undefined — upsert 가 빈 배열을 만들지 않게
@@ -322,6 +330,8 @@ const XpLogSchema = new mongoose.Schema({
   // 📌 시즌 패스 가속(아이템 효과 passBoost) — 이 지급과 함께 passBaseXp 를 낮춘 폭(진행도에만 더해진 XP). 없으면 0.
   //    시즌 기준선을 로그로 되짚을 때(seasonStartBaseXp) amount 와 함께 빼야 가속분이 사라지지 않는다
   passBoost: { type: Number, default: 0 },
+  // 📌 가속으로 더 받은 패스 경험치(시즌 3 부터 — passXp.js) — 음성 · 출석 줄에만. 시즌 출발점을 되짚을 때 다시 더한다. models/XpLog.js 와 같은 칸
+  passXp: { type: Number },
   // 📌 핫타임으로 더 받은 몫(+ 그 몫의 패스 가속) — 채팅 · 음성 줄에만, 핫타임 밖 · 예전 줄은 칸 없음(xp.js grantXp meta.hot).
   //    2026-10-19 운영자 "핫타임 수치는 이벤트 패스 진행도에 포함 안 되게" — 사이트 lib/eventPass.js 가 amount + passBoost 에서 뺀다. models/XpLog.js 와 같은 칸
   hot: { type: Number },
@@ -398,6 +408,8 @@ const PurchaseSchema = new mongoose.Schema({
   grantDmError: { type: String, default: "" },
   grantDmTitle: { type: String, default: null },
   grantDmBody: { type: String, default: null },
+  // 📌 2026-12-25 선물 연출 표시 — 사이트 LEVEL 이 쓴다(models/Purchase.js 와 같아야 한다)
+  gift: { type: String, default: "" },
   createdAt: { type: Date, default: Date.now },
   processedAt: { type: Date },
 });
@@ -431,6 +443,20 @@ const PayoutSchema = new mongoose.Schema({
   paidAt: { type: Date },
 });
 export const Payout =mongoose.models.Payout || mongoose.model("Payout", PayoutSchema);
+
+// 📌 2026-12-23 관리 › 지급 「받은 사람에게 DM」 — 쿠폰 지갑(사이트 models/UserCoupon.js) · 이벤트 코인 내역(models/EventCoinLog.js)에서 DM 에 쓰는 칸만.
+//    봇은 grantDm 을 켠 줄을 집어 보내고 grantDmAt · grantDmError 만 적는다(features/giftDm.js). 인덱스는 사이트 모델이 만든다
+const giftDmFields = {
+  userId: { type: String },
+  userName: { type: String },
+  grantDm: { type: Boolean },
+  grantDmAt: { type: Date },
+  grantDmError: { type: String },
+  grantDmWhat: { type: String },
+  grantDmUnit: { type: String },
+};
+export const UserCoupon = mongoose.models.UserCoupon || mongoose.model("UserCoupon", new mongoose.Schema({ ...giftDmFields, reason: { type: String }, issuedAt: { type: Date } }, { autoIndex: false, autoCreate: false }));
+export const EventCoinLog = mongoose.models.EventCoinLog || mongoose.model("EventCoinLog", new mongoose.Schema({ ...giftDmFields, label: { type: String }, at: { type: Date } }, { versionKey: false, autoIndex: false, autoCreate: false }));
 
 // 코드 사용 시 지급할 역할 — 봇이 처리 (코드 자체는 사이트에서 검증)
 const CodeGrantSchema = new mongoose.Schema({
@@ -519,6 +545,7 @@ const BotStatusSchema = new mongoose.Schema({
   version: { type: String, default: "" },
   lastError: { type: String, default: "" },
   lastErrorAt: { type: Date, default: null },
+  can: { type: [String], default: [] }, // 이 봇이 할 줄 아는 일 — 사이트가 옛 봇에 맡기지 않게("notice": 단체 알림)
 });
 export const BotStatus = mongoose.models.BotStatus || mongoose.model("BotStatus", BotStatusSchema);
 
@@ -543,6 +570,8 @@ const SeasonResultSchema = new mongoose.Schema({
   announcedAt: { type: Date, default: null },
   framesAt: { type: Date, default: null }, // 시즌 티어 테두리를 적은 시각 (models/SeasonResult.js 와 같은 칸)
   frameCount: { type: Number, default: 0 }, // 받은 사람 수(아이언 제외)
+  resetAt: { type: Date, default: null }, // 시즌 XP 초기화를 마친 시각 · 지운 사람 수 (models/SeasonResult.js 와 같은 칸)
+  resetCount: { type: Number, default: 0 },
   error: { type: String, default: "" },
 });
 export const SeasonResult = mongoose.models.SeasonResult || mongoose.model("SeasonResult", SeasonResultSchema);
@@ -764,7 +793,9 @@ const NotificationSchema = new mongoose.Schema({
   detail: [{ _id: false, name: String, value: String }],
   read: { type: Boolean, default: false },
   dmSent: { type: Boolean, default: false },
+  dmSkip: { type: Boolean },
   sentBy: { type: String, default: "" },
+  sendId: { type: String }, // 단체 발송(DmBlast _id) — features/dmBlast.js
   hiddenAt: { type: Date, default: null },
   expireAt: { type: Date, default: null },
   createdAt: { type: Date, default: Date.now },
@@ -772,7 +803,7 @@ const NotificationSchema = new mongoose.Schema({
 NotificationSchema.index({ expireAt: 1 }, { expireAfterSeconds: 0 });
 export const Notification = mongoose.models.Notification || mongoose.model("Notification", NotificationSchema);
 
-// 📌 단체 DM(2026-11-01 관리 › 괴담회 「홍보 DM」) — 사이트 models/DmBlast.js 와 같은 칸 · 같은 컬렉션(dmblasts). 봇은 features/dmBlast.js 가 한 통씩 보낸다.
+// 📌 단체 발송(관리 › 알림 발송) — 사이트 models/DmBlast.js 와 같은 칸 · 같은 컬렉션(dmblasts). 봇은 features/dmBlast.js 가 한 통씩 보낸다.
 //    DmBlastSend — 보낸 한 줄(blastId + userId 유니크 — 겹친 봇 · 재시작에도 한 사람 한 통). 인덱스는 봇이 첫 보내기 전에 만든다(ensureBlastIndexes)
 //    ⚠️ autoCreate · autoIndex 를 끈다(문서는 관리자가 보내기를 누를 때만 생긴다)
 const DmBlastSchema = new mongoose.Schema({
@@ -847,6 +878,7 @@ const VoiceRoomSchema = new mongoose.Schema({
   panelMessageId: { type: String, default: "" },
   locked: { type: Boolean, default: false },
   hidden: { type: Boolean, default: false },
+  allowed: { type: [String], default: [] }, // 방장이 추가한 사람 — 잠김 · 숨김이어도 들어온다
   renames: { type: [Date], default: [] },
   joined: { type: mongoose.Schema.Types.Mixed, default: {} },
   // 관리 › 음성채널 목록용 — 채널 이름 · 방장 이름 · 들어온 사람 이름({ userId: 서버 별명 })
@@ -860,7 +892,7 @@ const VoiceRoomSchema = new mongoose.Schema({
 export const VoiceRoom = mongoose.models.VoiceRoom || mongoose.model("VoiceRoom", VoiceRoomSchema);
 
 // 📌 2026-11-15 음성채널 기록 — 만듦 · 닫힘 · 이름 · 인원 · 잠금 · 숨김 · 방장(관리 › 음성채널 「기록」). 30일 뒤 자동 삭제. models/VoiceRoomLog.js 와 같은 칸
-//    kind: create · close · rename · limit · lock · unlock · hide · unhide · owner / by: owner(방장) · auto(봇이 저절로) · admin(운영진)
+//    kind: create · close · rename · limit · lock · unlock · hide · unhide · owner · memberAdd · memberRemove / by: owner(방장) · auto(봇이 저절로) · admin(운영진)
 const VoiceRoomLogSchema = new mongoose.Schema({
   channelId: { type: String, index: true },
   num: { type: Number, default: 0 },

@@ -5,7 +5,7 @@ import { Fragment, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { ICON_PATHS } from "../components/Icons";
-import { InventoryPopup } from "../components/Inventory";
+import { InventoryPopup } from "../components/InventoryGate";
 import { openLogin, LOGIN_CTX } from "../components/LoginPrompt";
 import { CART_KEY, WISH_KEY, readShopList, useShopUid } from "./shopStore";
 import ArcticWallet, { WALLET_ICON, warmWallet } from "./ArcticWallet";

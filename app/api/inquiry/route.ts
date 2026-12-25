@@ -143,9 +143,10 @@ export async function POST(request: Request) {
 //    2026-10-04 "처음 답변할 때만 보내거나 '답변 수정됨'으로 보냅니다. 잘린 경우에는 '…(사이트에서 전체 보기)'를 붙입니다"
 //    edited: 이미 답변이 있던 문의를 고친 것 — 제목을 '답변이 수정되었습니다'로. DM 본문은 1,500자에서 자르고, 잘렸으면 끝에 표시
 const DM_ANSWER_MAX = 1500;
-async function sendAnswerDm(inquiry: any, edited = false) {
+//    돌려주는 값: true 보냄 · false 막힘/실패 · null 보낼 일이 없음(비회원 · 알림 안 받음)
+async function sendAnswerDm(inquiry: any, edited = false): Promise<boolean | null> {
   const token = process.env.DISCORD_BOT_TOKEN;
-  if (!token || !inquiry?.userId || inquiry.notifyDiscord === false) return;
+  if (!token || !inquiry?.userId || inquiry.notifyDiscord === false) return null;
 
   try {
     // 1) 유저와의 개인 대화방을 연다
@@ -154,14 +155,14 @@ async function sendAnswerDm(inquiry: any, edited = false) {
       headers: { Authorization: `Bot ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ recipient_id: inquiry.userId }),
     });
-    if (!dmRes.ok) return;
+    if (!dmRes.ok) return false;
     const dm = await dmRes.json();
-    if (!dm?.id) return;
+    if (!dm?.id) return false;
 
     // 2) 답변 내용을 보낸다 (DM이 막혀 있으면 디스코드가 거절하므로 조용히 넘어간다)
     const full = String(inquiry.answer || "");
     const body = full.length > DM_ANSWER_MAX ? `${full.slice(0, DM_ANSWER_MAX).trimEnd()}…(사이트에서 전체 보기)` : full;
-    await fetch(`https://discord.com/api/v10/channels/${dm.id}/messages`, {
+    const sent = await fetch(`https://discord.com/api/v10/channels/${dm.id}/messages`, {
       method: "POST",
       headers: { Authorization: `Bot ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -174,8 +175,10 @@ async function sendAnswerDm(inquiry: any, edited = false) {
         }],
       }),
     });
+    return sent.ok;
   } catch {
     // 알림 실패가 답변 저장을 막지 않도록 한다
+    return false;
   }
 }
 
@@ -191,12 +194,13 @@ export async function PUT(request: Request) {
     // 📌 고치기 전 문서를 같은 쓰기에서 받아 첫 답변인지 본다 — 이미 답변이 있었으면 '수정됨' DM, 같은 답을 다시 저장하면 DM 없음
     const prev: any = await Inquiry.findByIdAndUpdate(id, next, { returnDocument: "before" }).lean();
     const updatedInquiry = prev ? { ...prev, ...next } : null;
+    let dm: boolean | null = null;
     if (prev) {
       const before = String(prev.answer || "");
-      if (!before.trim()) await sendAnswerDm(updatedInquiry);
-      else if (before !== String(answer || "")) await sendAnswerDm(updatedInquiry, true);
+      if (!before.trim()) dm = await sendAnswerDm(updatedInquiry);
+      else if (before !== String(answer || "")) dm = await sendAnswerDm(updatedInquiry, true);
     }
-    return NextResponse.json({ success: true, data: updatedInquiry });
+    return NextResponse.json({ success: true, data: updatedInquiry, dm });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }

@@ -30,7 +30,7 @@ export const FLAG_HIT = [
 // 엔진 불꽃 자리(노즐 가운데 · 반지름)
 export const FLAMES = [[-59.6, -3.6, 0.4, 1.25], [-59.6, 0, 0.4, 1.25], [-59.6, 3.6, 0.4, 1.25], [-68.6, 28, 0, 1.2], [-68.6, -28, 0, 1.2]];
 
-function build() {
+function build(fine) {
   const parts = []; // { faces, cen, mat, grp, piv }
   let GRP = 0, PIV = [0, 0, 0];
   const add = (faces, mat) => { const all = faces.flat(), cen = [0, 1, 2].map((k) => all.reduce((s, p) => s + p[k], 0) / all.length); parts.push({ faces, cen, mat, grp: mat === "glow" && GRP === 0 ? FLAG_GRP.glow : mat === "nozzle" && GRP === 0 ? FLAG_GRP.nozzle : GRP, piv: PIV }); };
@@ -120,6 +120,87 @@ function build() {
   const crack = (pts, z) => { for (let i = 0; i < pts.length - 1; i++) strut([pts[i][0], pts[i][1], z], [pts[i + 1][0], pts[i + 1][1], z], 0.16, "crack"); };
   crack([[-34, -3], [-31.5, -1.8], [-29.8, -3.6], [-27, -2.4]], 7.45); crack([[28, -6.6], [31, -5.6], [33.6, -7], [37, -6]], 4.55);
 
+
+  // ── 디테일판(12/23) — 겹친 장갑판 · 함교 층과 창 · 안테나 · 갑판 배관 · 고리 안쪽 기계. 구도 · 맞는 자리 · 포탑 · 노심은 그대로, 3D 판에만 붙는다 ──
+  if (fine) {
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const secAt = (T, x) => { let i = 0; while (i < T.length - 2 && x > T[i + 1][0]) i++; const A = T[i], B = T[i + 1], t = (x - A[0]) / (B[0] - A[0]); return A.map((v, k) => lerp(v, B[k], t)); };
+    // 겉면에 덧댄 판 — face(x) = [아래 점, 위 점](y · z), v0~v1 높이 비율. 바깥 면을 조금 좁혀 비스듬한 모서리가 생김
+    const tile = (face, x0, x1, v0, v1, th, mat, o = {}) => {
+      const at = (x, v) => { const [a, c] = face(x); return [x, lerp(a[0], c[0], v), lerp(a[1], c[1], v)]; };
+      const sl = o.slant || 0, q = [at(x0, v0), at(x1, v0), at(x1 - sl, v1), at(x0 - sl, v1)], c = [0, 1, 2].map((k) => (q[0][k] + q[1][k] + q[2][k] + q[3][k]) / 4);
+      let n = norm(cross(sub(q[1], q[0]), sub(q[3], q[0]))); if (dot(n, sub(c, [c[0], o.yc || 0, o.zc || 0])) < 0) n = n.map((v) => -v);
+      const bv = o.bevel ?? 0.4, up = q.map((p) => { const d = sub(c, p), l = Math.hypot(...d) || 1; return p.map((v, k) => v + (d[k] / l) * bv + n[k] * th); });
+      const lo = q.map((p) => p.map((v, k) => v - n[k] * 0.2)), faces = [up]; for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; faces.push([lo[i], lo[j], up[j], up[i]]); } add(faces, mat);
+    };
+    pair((s) => {
+      // 옆구리 — 위아래 두 줄 장갑판(길이 들쭉날쭉 · 뒤로 기운 이음새)
+      const hi = (x) => { const [, w, t] = secAt(HULL, x); return [[s * w, 0], [s * w * 0.62, t * 0.82]]; }, lo = (x) => { const [, w, , bt] = secAt(HULL, x); return [[s * w, 0], [s * w * 0.42, -bt]]; };
+      [[-45, -38], [-37.4, -27], [-26.4, -19], [-18.4, -7], [-6.4, 1], [1.6, 10], [10.6, 20]].forEach(([a, c], i) => { tile(hi, a, c, 0.13, i % 2 ? 0.62 : 0.8, 0.55, i % 3 === 1 ? "plate" : "steel", { slant: 1.4 }); });
+      [[-44, -33], [-32.4, -24], [-23.4, -11], [-10.4, -2], [-1.4, 11]].forEach(([a, c], i) => { tile(lo, a, c, 0.12, 0.66, 0.5, i % 2 ? "steel" : "dark", { slant: -1.2 }); });
+      // 옆구리 통풍 칸 — 짙은 칸 안에 살 다섯
+      tile(hi, -25.4, -20, 0.24, 0.62, 0.75, "dark", { bevel: 0.2 });
+      for (let k = 0; k < 5; k++) tile(hi, -25 + k * 1, -24.6 + k * 1, 0.28, 0.58, 1.0, "steel", { bevel: 0.05 });
+      // 뱃머리 두 갈래 — 겹치는 등판 셋 · 바깥 옆판 · 안쪽 레일 받침
+      const NB = [[18, 4.4, 4.6, 3.4], [40, 3.8, 3.8, 2.8], [56, 2.6, 2.6, 1.8], [70, 0.25, 0.3, 0.25]], yc = s * 7.2;
+      const nout = (x) => { const [, w, t] = secAt(NB, x); return [[yc + s * w, 0.4], [yc + s * w * 0.62, 0.4 + t * 0.82]]; }, ntop = (x) => { const [, w, t] = secAt(NB, x); return [[yc + s * w * 0.62, 0.4 + t * 0.82], [yc, 0.4 + t]]; };
+      [[22, 31, "steel"], [31.6, 40, "plate"], [40.6, 51, "steel"], [51.6, 58, "dark"]].forEach(([a, c, mt]) => tile(nout, a, c, 0.1, 0.86, 0.38, mt, { yc, zc: 0.4, slant: 1.2, bevel: 0.3 }));
+      [[25, 33], [35, 42], [44, 50]].forEach(([a, c]) => tile(ntop, a, c, 0.1, 0.8, 0.35, "dark", { yc, zc: 0, bevel: 0.25 }));
+      for (let x = 24; x <= 48; x += 6) box(x, x + 1.3, s * 2.7 - 0.5, s * 2.7 + 0.5, -1.4, 0.6, "steel"); // 레일 조임쇠
+      // 포 꾸러미 — 허리띠 셋 · 등판
+      const PD = [[-26, 1.6, 2, 1.6], [-8, 3.6, 3.8, 2.8], [12, 3, 3, 2.2], [30, 0.4, 0.5, 0.4]], py = s * 16;
+      for (const x of [-15, 3.5, 13]) { const [, w, t, bt] = secAt(PD, x); loft([[x, hept(w + 0.4, t + 0.4, bt + 0.4, 1, py)], [x + 1.4, hept(w + 0.4, t + 0.4, bt + 0.4, 1, py)]], "dark"); }
+      const pout = (x) => { const [, w, t] = secAt(PD, x); return [[py + s * w, 1], [py + s * w * 0.62, 1 + t * 0.82]]; };
+      tile(pout, -13, -3, 0.1, 0.85, 0.35, "plate", { yc: py, zc: 1, bevel: 0.3 }); tile(pout, 5.5, 12, 0.1, 0.85, 0.35, "steel", { yc: py, zc: 1, bevel: 0.3 });
+      strut([-7, s * 12.6, 2.6], [-7, s * 13.6, 2.4], 0.9, "dark"); strut([4, s * 11, 1.8], [4, s * 14, 2], 0.8, "dark"); // 몸통과 잇는 팔
+      // 갑판 배관 — 등 양옆 굵은 관 둘 + 마디
+      const pz = (x, y) => { const [, w, t] = secAt(HULL, x), k = Math.min(1, y / (w * 0.62)); return lerp(t, t * 0.82, k) + 0.25; };
+      const PX = [-33, -22, -12, 0, 9]; for (let i = 0; i < PX.length - 1; i++) strut([PX[i], s * 7, pz(PX[i], 7)], [PX[i + 1], s * 7, pz(PX[i + 1], 7)], 0.32, "dark");
+      for (const x of [-29, -16, -8, 4]) box(x, x + 1.2, s * 7 - 0.65, s * 7 + 0.65, pz(x, 7) - 0.4, pz(x, 7) + 0.6, "steel");
+      // 배 밑 — 길쭉한 연료통과 매단 띠
+      loft([[-34, 0.3], [-31, 1.5], [-16, 1.5], [-13, 0.4]].map(([x, r]) => [x, Array.from({ length: 6 }, (_, k) => [s * 5.4 + Math.cos((k / 6) * 6.2832) * r, -7.2 + Math.sin((k / 6) * 6.2832) * r])]), "steel");
+      for (const x of [-29, -20]) box(x, x + 1, s * 5.4 - 1.75, s * 5.4 + 1.75, -8.9, -5.4, "dark");
+    });
+    // 함교 — 층 띠 둘 · 옆 창 두 줄 · 앞면 덧판 · 양옆 관측 날개 · 지붕 안테나 숲
+    const BR = [[-34, 3, 9], [-26, 5.4, 15.5], [-18, 5, 14.5], [-10, 1.6, 8]];
+    const bz = (x, v) => { const [, w, H] = secAt(BR, x); return [lerp(w, w * 0.75, v), 6.4 + H * 0.78 * v]; };
+    for (const [z, th, X] of [[10.4, 0.5, [-31, -26, -18, -13.6]], [16.2, 0.6, [-26.6, -26, -18, -17.4]]]) for (const s of [1, -1]) for (let i = 0; i < 3; i++) {
+      const wy = (x) => { const [, w, H] = secAt(BR, x); return lerp(w, w * 0.75, Math.min(1, (z - 6.4) / (H * 0.78))); }, a = wy(X[i]), c = wy(X[i + 1]);
+      const lo = [[X[i], s * (a - 0.5), z], [X[i + 1], s * (c - 0.5), z], [X[i + 1], s * (c + th), z], [X[i], s * (a + th), z]], up = lo.map(([x, y, q]) => [x, y, q + 0.5]), F = [lo, up]; for (let k = 0; k < 4; k++) { const j = (k + 1) % 4; F.push([lo[k], lo[j], up[j], up[k]]); } add(F, "dark");
+    }
+    for (const s of [1, -1]) {
+      const side = (x) => { const a = bz(x, 0), c = bz(x, 1); return [[s * a[0], a[1]], [s * c[0], c[1]]]; }, o = { yc: 0, zc: 12 };
+      tile(side, -25.6, -18.6, 0.42, 0.66, 0.4, "dark", { ...o, bevel: 0.15 }); for (let k = 0; k < 5; k++) tile(side, -25.1 + k * 1.3, -24.1 + k * 1.3, 0.47, 0.6, 0.52, "win", { ...o, bevel: 0.05 });
+      tile(side, -30.5, -27, 0.4, 0.68, 0.35, "plate", { ...o, bevel: 0.25 }); tile(side, -17, -13.6, 0.4, 0.68, 0.35, "plate", { ...o, bevel: 0.25 });
+      tile(side, -27.5, -20.5, 0.06, 0.27, 0.35, "steel", { ...o, bevel: 0.25 }); tile(side, -19.8, -14, 0.06, 0.27, 0.35, "plate", { ...o, bevel: 0.25 });
+      for (let k = 0; k < 3; k++) tile(side, -26.4 + k * 2, -25.6 + k * 2, 0.12, 0.2, 0.5, "win", { ...o, bevel: 0.04 });
+      // 관측 날개 — 팔 끝에 작은 방
+      strut([-22, s * 4.4, 17.2], [-22, s * 8, 17.2], 0.45, "steel"); box(-23.6, -20.4, s * 8.6 - 0.9, s * 8.6 + 0.9, 16.4, 18.2, "plate"); box(-20.5, -20.2, s * 8.6 - 0.65, s * 8.6 + 0.65, 17.1, 17.7, "win");
+      strut([-27.5, s * 2.6, 20.6], [-28.5, s * 3, 27], 0.16, "dark"); strut([-23, s * 1.8, 20.4], [-23, s * 1.8, 24], 0.14, "dark");
+    }
+    // 레이더 — 기둥 · 넓은 판 · 가로 막대 셋
+    strut([-20.5, 0, 20], [-20.5, 0, 24.4], 0.4, "steel"); box(-20.9, -20.3, -3.4, 3.4, 23.6, 26, "dark"); for (const z of [24, 24.8, 25.6]) box(-20.3, -20, -3.2, 3.2, z - 0.12, z + 0.12, "steel"); box(-20.8, -20.2, -0.3, 0.3, 26, 27.2, "warn");
+    // 등 — 앞 갑판 덮개 · 짧은 방공포 둘
+    for (const [x, w] of [[14, 2.4], [18.4, 1.9]]) box(x, x + 3, -w, w, 4.4, 5.7 - (x - 14) * 0.12, "steel");
+    pair((s) => { const x = 12.5, y = s * 5.6; box(x - 1.2, x + 1.2, y - 1, y + 1, 4.4, 5.8, "dark"); for (const d of [-0.4, 0.4]) strut([x + 0.8, y + d, 5.6], [x + 4.6, y + d, 6.7], 0.16, "steel"); });
+    // 배 밑 등뼈
+    loft([[-44, 1.2, -5.6, -7], [-30, 1.8, -6.3, -8.2], [-6, 1.6, -5.8, -7.4], [14, 0.7, -4.2, -5.2]].map(([x, w, z1, z0]) => [x, [[w, z1], [w * 0.6, z0], [-w * 0.6, z0], [-w, z1]]]), "dark");
+    // 엔진 — 통 띠 · 뒤 꽃잎 / 고리 — 바깥 덮개 여덟 · 안쪽 코일 열여섯 · 살마다 누름대
+    pair((s) => {
+      const ny = s * 28, oc = (r) => Array.from({ length: 8 }, (_, k) => { const an = (k / 8) * Math.PI * 2 + Math.PI / 8; return [ny + Math.cos(an) * r, Math.sin(an) * r]; });
+      for (const [x, r] of [[-57.4, 3.05], [-65.4, 2.65]]) loft([[x, oc(r)], [x + 0.9, oc(r)]], "dark");
+      for (let k = 0; k < 6; k++) { const an = (k / 6) * Math.PI * 2, c = Math.cos(an), d = Math.sin(an); strut([-66.4, ny + c * 2.3, d * 2.3], [-69.8, ny + c * 1.75, d * 1.75], 0.34, "steel"); }
+      const cx = -61, half = 1.6, seg = (a0, a1, r0, r1, h, mat) => { const P = (r, an, y) => [cx + r * Math.cos(an), ny + y, r * Math.sin(an)], A = [P(r0, a0, -h), P(r0, a0, h), P(r1, a0, h), P(r1, a0, -h)], B = [P(r0, a1, -h), P(r0, a1, h), P(r1, a1, h), P(r1, a1, -h)]; add([A, B, [A[0], A[1], B[1], B[0]], [A[1], A[2], B[2], B[1]], [A[2], A[3], B[3], B[2]], [A[3], A[0], B[0], B[3]]], mat); };
+      GRP = 12; PIV = [cx, ny, 0]; const T = Math.PI * 2;
+      for (let k = 0; k < 8; k++) { const a = ((k + 0.5) / 8) * T; seg(a - 0.24, a, 7.5, 9.75, half + 0.4, k % 2 ? "plate" : "steel"); seg(a, a + 0.24, 7.5, 9.75, half + 0.4, k % 2 ? "plate" : "steel"); }
+      for (let k = 0; k < 16; k++) { const a = ((k + 0.5) / 16) * T; seg(a - 0.09, a + 0.09, 6.2, 6.9, 1.1, k % 4 === 0 ? "glow" : "dark"); }
+      for (let k = 0; k < 4; k++) { const a = (k / 4) * T + Math.PI / 4, c = Math.cos(a), d = Math.sin(a), px = -d * 1.25, pz2 = c * 1.25; strut([cx + c * 3 + px, ny, d * 3 + pz2], [cx + c * 6.6 + px, ny, d * 6.6 + pz2], 0.3, "steel"); strut([cx + c * 3 + px, ny, d * 3 + pz2], [cx + c * 4.8 + px, ny, d * 4.8 + pz2], 0.5, "dark"); }
+      GRP = 0; PIV = [0, 0, 0];
+    });
+    // 포탑 — 옆 덧판 · 뒤 탄약통(함께 돎)
+    TURRETS.forEach(([x, y, z], ti) => { GRP = 1 + ti; PIV = [x, y, z]; for (const s of [-1, 1]) box(x - 2.2, x + 1.6, y + s * 2.95 - 0.3, y + s * 2.95 + 0.3, z + 1.1, z + 2.9, "steel"); box(x - 4.3, x - 3, y - 1.7, y + 1.7, z + 1, z + 3.4, "dark"); for (const s of [-1, 1]) box(x + 6, x + 8.4, y + s * 1.15 - 0.62, y + s * 1.15 + 0.62, z + 1.55, z + 2.75, "steel"); GRP = 0; PIV = [0, 0, 0]; });
+  }
+
   // ── 엔진 불꽃(묶음 8 · 길이는 셰이더가 늘였다 줄임) — 바깥 시안 + 안쪽 흰 빛 ──
   for (const [x, y, z, r] of FLAMES) {
     GRP = FLAG_GRP.flame; PIV = [x, y, z];
@@ -150,5 +231,6 @@ function toMesh(parts) {
   return { pos: new Float32Array(P), nrm: new Float32Array(N), mat: new Float32Array(M), grp: new Float32Array(G), piv: new Float32Array(V), cen: new Float32Array(C), fid: new Float32Array(F), count: P.length / 3 };
 }
 
-let mesh = null;
-export const flagMesh = () => mesh || (mesh = toMesh(build()));
+let mesh = null, meshFine = null;
+// fine — 3D 판용 디테일 모형. 도트 그리기(bossFP)는 삼각형마다 셈하므로 가벼운 원래 모형을 쓴다
+export const flagMesh = (fine) => (fine ? meshFine || (meshFine = toMesh(build(true))) : mesh || (mesh = toMesh(build(false))));

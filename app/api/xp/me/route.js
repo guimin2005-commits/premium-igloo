@@ -23,8 +23,10 @@ import { petInfoOf, pickPet } from "@/lib/pets";
 import { pickCardIcons } from "@/lib/cardIcons";
 import { perksOfItems, discountedCost, pickCardSkin, pickCardScene, pickCardBar, pickAvatarFrame, pickBadges, PERK_KEYS, cashbackRuleOf, withSeasonFrame, withSeasonSkin, normalizeEffects } from "@/lib/itemEffects";
 import { buildEnhanceView } from "@/lib/enhance";
+import { couponItemView } from "@/lib/enhanceCoupon";
 import { normPick } from "@/lib/relic/meta";
 import { VOICE_TIERS, getTier } from "@/lib/voiceTiers";
+import { giftOf } from "@/lib/levelGift";
 
 // 📌 지난 시즌 기록(UserXp.seasonHistory — 봇 시즌 결산이 붙인다) — 최근 시즌부터, 시즌마다 한 줄. 등급 키가 낯설면 그때 레벨로 다시 고른다
 const TIER_KEYS = new Set(VOICE_TIERS.map((t) => t.key));
@@ -145,7 +147,12 @@ export async function GET() {
     const couponPctOf = new Map(itemsAll.map((it) => [String(it._id), normalizeEffects(it.effects).filter((e) => e.on === "enhanceCoupon").reduce((m, e) => Math.max(m, Number(e.amount) || 0), 0)]).filter(([, v]) => v > 0));
     const couponShopOf = new Map(shopItems.map((s) => [String(s._id), String(s.itemId || "")]));
     const couponRows = couponPctOf.size ? myPurchases.filter((p) => !p.consumedAt && !p.roleId && couponPctOf.has(String(p.itemRef || "") || couponShopOf.get(String(p.itemId)) || "")) : [];
-    const enhanceCoupon = couponRows.reduce((m, p) => Math.max(m, couponPctOf.get(String(p.itemRef || "") || couponShopOf.get(String(p.itemId)) || "") || 0), 0);
+    const couponIdOf = (p) => String(p.itemRef || "") || couponShopOf.get(String(p.itemId)) || "";
+    const enhanceCoupon = couponRows.reduce((m, p) => Math.max(m, couponPctOf.get(couponIdOf(p)) || 0), 0);
+    // 가진 쿠폰 — 종류마다 한 줄, 할인 큰 순(강화 창에서 고른다). 강화 응답 view.coupons 와 같은 모양(lib/enhanceCoupon enhanceCouponsOf)
+    const enhanceCouponList = [...new Set(couponRows.map(couponIdOf))]
+      .map((id) => ({ id, pct: couponPctOf.get(id) || 0, have: couponRows.filter((p) => couponIdOf(p) === id).length, ...couponItemView(itemsAll.find((it) => String(it._id) === id)) }))
+      .sort((a, b) => b.pct - a.pct);
     const nextDisc = Math.min(50, (perks.enhanceDiscount || 0) + enhanceCoupon);
     const enhanceNextCost = {
       chat: enh.chat.nextCost == null ? null : discountedCost(enh.chat.nextCost, nextDisc),
@@ -226,6 +233,7 @@ export async function GET() {
         // 강화 쿠폰 — 다음 1번에 쓰는 % · 가진 개수(enhanceNextCost 에 이미 들어 있다)
         enhanceCoupon,
         enhanceCoupons: couponRows.length,
+        enhanceCouponList,
         enhanceNextCost,
         // 단 프로필 배지(최대 3, 유저가 정한 순서) [{ itemId, name, icon, imageUrl, color, type }] · 카드 스킨 키("" 이면 기본)
         badges,
@@ -251,6 +259,8 @@ export async function GET() {
         relic,
         // 승급 화면을 마지막으로 본 등급 인덱스(null = 아직 안 적음) — app/level/PromoOverlay
         promoSeen: Number.isInteger(doc?.promoSeen) ? doc.promoSeen : null,
+        // 아직 안 연 선물 { key, badgeId } · 없으면 null — app/level/GiftScene(2026-12-25)
+        gift: giftOf(myPurchases, itemsAll, now.getTime()),
         // 지난 시즌 기록 — 최근 시즌부터 [{ season, name, level, tier, rank, total, at }] (등급 창 「지난 시즌」 탭)
         seasonHistory: seasonHistoryOf(doc),
         rolesSynced: heldRoles !== null,

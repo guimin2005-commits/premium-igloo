@@ -3,11 +3,10 @@
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAdminView } from "../components/AdminView";
-import { parseBirth, manAge, birthText } from "@/lib/birth";
 
 // 📌 구인 목록 — 화이트 & 블랙. 제목 줄 · 밑줄 탭 · 헤어라인 줄 목록.
 //    지원하는 것도 페이지(이동 규칙 1): 줄을 누르면 /recruit/[id] 로 간다. 목록 안 펼침·지원 모달은 없다.
-//    ?admin=1 은 지원자 대시보드 — 구조는 그대로 두고 색만 화이트 & 블랙.
+//    지원자는 관리 › 구인 지원자(app/admin/apply) — 옛 주소 ?admin=1 은 next.config.ts 가 그리로 넘긴다.
 
 interface RecruitPost {
   _id: string;
@@ -65,20 +64,15 @@ const getRecruitStatus = (post: RecruitPost) => {
 export default function RecruitPage() {
   const router = useRouter();
   const [isMounted, setIsMounted] = useState(false);
-  // 📌 관리자로 보는 중일 때만 — 「유저 화면으로 보기」 켜면 지원자 · 구인글 작성 · 수정 · 삭제 · ?admin=1 대시보드 없이 유저와 같게
+  // 📌 관리자로 보는 중일 때만 — 「유저 화면으로 보기」 켜면 지원자 · 구인글 작성 · 수정 · 삭제 없이 유저와 같게
   const { admin: isAdmin } = useAdminView();
 
-  const [viewMode, setViewMode] = useState<"user" | "admin">("user");
   const [posts, setPosts] = useState<RecruitPost[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   const [activeTab, setActiveTab] = useState<string>("all");
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const [applyDeleteConfirmId, setApplyDeleteConfirmId] = useState<string | null>(null);
   const [toast, setToast] = useState("");
-
-  const [applies, setApplies] = useState<any[]>([]);
-  const [isLoadingApplies, setIsLoadingApplies] = useState(false);
 
   useEffect(() => { setIsMounted(true); }, []);
 
@@ -92,21 +86,7 @@ export default function RecruitPage() {
     } catch { console.error("데이터 로드 실패"); } finally { setIsLoading(false); }
   };
 
-  const fetchApplies = async () => {
-    setIsLoadingApplies(true);
-    try {
-      const res = await fetch("/api/user/applies?admin=true", { cache: "no-store" });
-      if (res.ok) setApplies((await res.json()).data);
-    } catch (e) { console.error("지원자 로드 실패"); } finally { setIsLoadingApplies(false); }
-  };
-
   useEffect(() => { fetchRecruitPosts(); }, [isAdmin]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (viewMode === "admin" && isAdmin) fetchApplies(); }, [viewMode, isAdmin]);
-  useEffect(() => {
-    if (isAdmin && new URLSearchParams(window.location.search).get("admin") === "1") {
-      setViewMode("admin");
-    }
-  }, [isAdmin]);
 
   const executeDelete = async () => {
     if (!deleteConfirmId) return;
@@ -116,20 +96,6 @@ export default function RecruitPage() {
       else showToast("삭제하지 못했습니다");
     } catch { showToast("오류가 발생했습니다"); }
     finally { setDeleteConfirmId(null); }
-  };
-
-  const executeApplyDelete = async () => {
-    if (!applyDeleteConfirmId) return;
-    try {
-      const res = await fetch(`/api/user/applies?id=${applyDeleteConfirmId}`, { method: "DELETE" });
-      if (res.ok) fetchApplies();
-    } catch (e) { console.error(e); }
-    finally { setApplyDeleteConfirmId(null); }
-  };
-
-  const handleUpdateStatus = async (id: string, newStatus: string) => {
-    const res = await fetch("/api/user/applies", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, status: newStatus }) });
-    if (res.ok) fetchApplies();
   };
 
   const filteredPositions = posts.filter((p) => {
@@ -156,112 +122,16 @@ export default function RecruitPage() {
 
   if (!isMounted) return null;
 
-  /* ── 지원자 대시보드 ── */
-  if (viewMode === "admin" && isAdmin) {
-    return (
-      <main key={viewMode} className="flex-1 w-full max-w-5xl mx-auto px-5 md:px-8 pt-10 md:pt-12 pb-24 md:pb-16 text-[#131313]">
-        <div className="flex items-end justify-between gap-4 mb-5">
-          <h1 className="text-[30px] md:text-[34px] font-black tracking-tight leading-none">지원자</h1>
-          <button onClick={() => setViewMode("user")}
-            className="h-9 px-4 rounded-full bg-[#f2f2f2] hover:bg-[#e0e0e0] text-[#5a5a5a] text-[12px] font-extrabold transition-colors shrink-0">구인으로</button>
-        </div>
-
-        <div className="border-b border-[#ededed] mb-1">
-          <span className="inline-block py-3 text-[14px] font-extrabold text-[#131313] relative">
-            전체
-            <span className="ml-1.5 text-[11px] font-bold text-[#a3a3a3] tabular-nums">{applies.length}</span>
-            <span className="absolute left-0 right-0 -bottom-px h-[2px] bg-[#e91e3f]" />
-          </span>
-        </div>
-
-        {isLoadingApplies ? (
-          <p className="py-20 text-center text-sm text-[#8a8a8a]">불러오는 중...</p>
-        ) : applies.length === 0 ? (
-          <p className="py-20 text-center text-sm text-[#8a8a8a]">지원 내역이 없습니다.</p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mt-6">
-            {applies.map((app) => {
-              const st = app.status || "심사 중";
-              const stCls = st === "합격" ? "text-[#131313]" : (st === "불합격" || st === "취소" || st === "취소/반려") ? "text-[#a3a3a3]" : "text-[#e91e3f]";
-              return (
-                <div key={app._id} className="border border-[#ededed] rounded-2xl bg-white p-6 flex flex-col">
-                  <div className="flex items-center gap-3 pb-4 border-b border-[#ededed]">
-                    <span className="text-[11.5px] font-black tracking-[0.04em] text-[#131313]">{String(app.position || "").toUpperCase()}</span>
-                    <span className={`text-[11px] font-black ${stCls}`}>{st}</span>
-                    <span className="ml-auto text-[11px] font-bold text-[#a3a3a3] tabular-nums">{new Date(app.createdAt).toLocaleDateString("ko-KR")}</span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4 py-5">
-                    <div>
-                      <span className="block text-[11px] font-black text-[#8a8a8a] mb-1.5">지원자</span>
-                      <span className="text-[14px] font-extrabold text-[#131313]">{app.discordTag}</span>
-                    </div>
-                    <div>
-                      {/* 📌 2026-12-07 생년월일로 받은 지원서는 생년월일 + 지금 만 나이, 옛 지원서는 적어 낸 나이 그대로 */}
-                      {parseBirth(app.birthDate) ? (
-                        <>
-                          <span className="block text-[11px] font-black text-[#8a8a8a] mb-1.5">생년월일</span>
-                          <span className="text-[14px] font-extrabold text-[#5a5a5a] tabular-nums">{birthText(app.birthDate)} <span className="font-bold text-[#8a8a8a] whitespace-nowrap">(만 {manAge(parseBirth(app.birthDate)!)}세)</span></span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="block text-[11px] font-black text-[#8a8a8a] mb-1.5">나이</span>
-                          <span className="text-[14px] font-extrabold text-[#5a5a5a] tabular-nums">{app.age}세</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="space-y-5 pb-6">
-                    <div>
-                      <span className="block text-[11px] font-black text-[#8a8a8a] mb-2">자기소개 및 포부</span>
-                      <p className="text-[14px] text-[#5a5a5a] whitespace-pre-wrap leading-[1.8] break-keep">{app.intro}</p>
-                    </div>
-                    {app.experience && (
-                      <div>
-                        <span className="block text-[11px] font-black text-[#8a8a8a] mb-2">관련 경험</span>
-                        <p className="text-[14px] text-[#5a5a5a] whitespace-pre-wrap leading-[1.8] break-keep">{app.experience}</p>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="mt-auto flex gap-2 pt-5 border-t border-[#ededed]">
-                    <button onClick={() => handleUpdateStatus(app._id, "합격")} className="flex-1 h-10 rounded-full bg-[#131313] hover:bg-black text-white text-[12px] font-extrabold transition-colors">합격</button>
-                    <button onClick={() => handleUpdateStatus(app._id, "불합격")} className="flex-1 h-10 rounded-full bg-[#f2f2f2] hover:bg-[#e0e0e0] text-[#5a5a5a] text-[12px] font-extrabold transition-colors">불합격</button>
-                    <button onClick={() => setApplyDeleteConfirmId(app._id)} className="flex-1 h-10 rounded-full border border-[#ededed] text-[#e91e3f] hover:bg-[#e91e3f] hover:text-white hover:border-[#e91e3f] text-[12px] font-extrabold transition-colors">삭제</button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {applyDeleteConfirmId && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" onClick={() => setApplyDeleteConfirmId(null)}>
-            <div className="bg-white rounded-3xl w-full max-w-sm p-7 text-center border border-[#ededed] shadow-2xl" onClick={(e) => e.stopPropagation()}>
-              <h2 className="text-base font-black text-[#131313] mb-2">지원 내역을 삭제할까요?</h2>
-              <p className="text-[12px] text-[#8a8a8a] mb-6">되돌릴 수 없습니다.</p>
-              <div className="flex gap-2">
-                <button onClick={() => setApplyDeleteConfirmId(null)} className="flex-1 py-3 rounded-xl bg-[#f2f2f2] hover:bg-[#e0e0e0] text-[#5a5a5a] text-[13px] font-bold transition-colors">취소</button>
-                <button onClick={executeApplyDelete} className="flex-1 py-3 rounded-xl bg-[#e91e3f] hover:bg-[#d01634] text-white text-[13px] font-bold transition-colors">삭제</button>
-              </div>
-            </div>
-          </div>
-        )}
-      </main>
-    );
-  }
-
   /* ── 구인 목록 ── */
   return (
-    <main key={viewMode} className="w-full flex-1 flex flex-col text-[#131313]">
+    <main className="w-full flex-1 flex flex-col text-[#131313]">
       <section className="w-full max-w-5xl mx-auto px-5 md:px-8 pt-10 md:pt-12 pb-24 md:pb-16 flex-1">
         {/* 제목 줄 — 📌 관리자 단추 묶음(h-9)은 위쪽 음수 여백으로 제목 높이 안에 들인다 — 세션을 읽은 뒤 단추가 붙어도 줄 높이가 제목 그대로라 아래 탭 줄이 밀리지 않는다 */}
         <div className="flex items-end justify-between gap-4 mb-5">
           <h1 className="text-[30px] md:text-[34px] font-black tracking-tight leading-none">구인</h1>
           {isAdmin ? (
             <div className="flex items-center gap-2 shrink-0 -mt-1.5 md:-mt-0.5">
-              <button onClick={() => setViewMode("admin")}
+              <button onClick={() => router.push("/admin/apply")}
                 className="h-9 px-4 rounded-full bg-[#f2f2f2] hover:bg-[#e0e0e0] text-[#5a5a5a] text-[12px] font-extrabold transition-colors">지원자</button>
               <button onClick={() => router.push("/write?category=구인")}
                 className="h-9 px-4 rounded-full bg-[#131313] hover:bg-black text-white text-[12px] font-extrabold transition-colors">구인글 작성</button>

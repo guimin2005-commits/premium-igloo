@@ -15,8 +15,8 @@ export const frameSizeOf = (px, overlap = 0.92) => Math.round((px * overlap * FR
 //    할로윈(hwf_*) · A New World(nwf_*) 꾸미기 테두리는 scripts/gen-deco-frames.mjs 가 찍는 DECO_FRAME_REACH(같은 128칸 판 단위 — 그림 칸은 시안 그대로라 판 칸과 크기가 다르지만 잴 때 바꿔 둔다)
 export const FRAME_REACH = {
   // 2026-11-15 등급 테(사진을 두르는 얇은 테) · 흩어진 반짝이 뺌 — 위는 테까지만
-  bronze: [30, 34, 30, 30], silver: [30, 35, 31, 31], gold: [30, 35, 32, 32], platinum: [30, 37, 32, 32], diamond: [30, 37, 33, 33],
-  master: [30, 36, 35, 34], grandmaster: [31, 39, 35, 34], challenger: [31, 42, 36, 35], igloo: [31, 40, 38, 38],
+  bronze: [30, 34, 30, 30], silver: [30, 35, 31, 31], gold: [30, 35, 32, 32], platinum: [30, 37, 32, 32], diamond: [31, 37, 33, 33],
+  master: [30, 35, 34, 34], grandmaster: [31, 38, 34, 34], challenger: [31, 41, 35, 35], igloo: [31, 39, 38, 38], // 2026-12-25 빛무리 뺌
   hwf_pumpkin: [46, 32, 37, 37], hwf_crystal: [36, 41, 29, 29], hwf_ghost: [50, 42, 38, 38], hwf_candy: [46, 43, 41, 41], hwf_mummy: [34, 40, 38, 38],
   hwf_window: [49, 32, 36, 36], hwf_blackcat: [35, 33, 24, 24],
   // 2026-10-11 카드 짝 테두리 6종(운영자 "다 넣어") — scripts/gen-deco-frames.mjs 가 잰 값(DECO_FRAME_REACH)
@@ -34,6 +34,7 @@ export const FRAME_REACH = {
   ecf_glint: [33, 28, 40, 40], ecf_moons: [38, 28, 39, 39], ecf_ring: [29, 28, 41, 30], ecf_crystal: [41, 41, 43, 30], ecf_voyage: [37, 33, 35, 30], ecf_meteor: [41, 40, 38, 30], ecf_sunrise: [38, 33, 40, 30], // 넷째 값 — 이름 쪽(오른쪽)은 고리 끝 · 작은 파편뿐이라 이름 칸을 밀지 않는다(밀면 폰에서 「상위 %」 알약이 카드 테두리 결정에 닿았다)
   // 📌 2026-12-17 크리스마스 — scripts/gen-deco-frames.mjs 가 잰 값. 넷째 값은 이름 쪽(오른쪽) 몸만: 종소리는 고리 · 썰매는 초승달까지(별 빼고)
   xmf_bells: [37, 37, 44, 30], xmf_sleigh: [41, 38, 42, 37],
+  xmf_hat: [50, 36, 47, 32], // 2026-12-25 산타 모자 — 넷째 값은 이름 쪽 허리띠 고리 · 챙 끝까지(반짝이 빼고)
   // 📌 2026-12-25 상점 테마 「신화의 새해」 — scripts/gen-deco-frames.mjs 가 잰 값. 넷째 값은 이름 쪽(오른쪽) 고리 몸만(비늘 · 깃 끝은 이름 칸을 밀지 않는다)
   myf_gold: [38, 41, 41, 30], myf_aurora: [45, 41, 44, 30], myf_ice: [45, 41, 39, 30], myf_crimson: [42, 41, 45, 30],
 };
@@ -56,7 +57,7 @@ export function frameRoom(frame, px, { box, pad, gap }, overlap = 0.92) {
 }
 
 // 📌 움직이는 테두리(2026-12-25 상점 두 세트) — 움직임 그림 <키>.webp, 움직임 줄이기면 멈춘 <키>.svg. 원본 .claude/mockups/season-stage/_port_corona.mjs
-const LIVE_FRAMES = new Set(["ecf_moons", "ecf_sunrise", "myf_gold", "myf_aurora", "myf_ice", "myf_crimson"]);
+const LIVE_FRAMES = new Set(["ecf_moons", "ecf_sunrise", "myf_gold", "myf_aurora", "myf_ice", "myf_crimson", "xmf_hat"]);
 
 /** @param {{ frame?: string, px: number, overlap?: number, className?: string, style?: import("react").CSSProperties }} props */
 export default function AvatarFrame({ frame, px, overlap = 0.92, className = "", style }) {

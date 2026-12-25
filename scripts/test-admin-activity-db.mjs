@@ -166,11 +166,11 @@ try {
     assert.equal(a.length, c.length);
   });
 
-  await check("라우트가 읽는 모양(voiceScanPipeline → fromVoiceScan)도 DB 판과 같다", async () => {
+  await check("라우트가 읽는 모양(voiceScanPipeline → unpackVoiceScan)도 DB 판과 같다", async () => {
     guard();
     for (const days of [1, 7, 30]) {
       const since = kstDaysStart(days);
-      const scanned = (await XpLog.aggregate(A.voiceScanPipeline(since)).hint({ createdAt: 1 })).map(A.fromVoiceScan);
+      const scanned = A.unpackVoiceScan(await XpLog.aggregate(A.voiceScanPipeline(since)).hint({ createdAt: 1 }), since);
       const dbRows = await XpLog.aggregate(A.voicePipeline({ since, baseXp: 1000 }));
       sameRows(dbRows, A.voiceActivityRows(scanned, { since, baseXp: 1000 }));
     }
@@ -183,6 +183,9 @@ try {
     assert.ok(!/"stage":"SORT"/.test(text), "SORT 단계가 있음");
   });
 
+  // 기간 안 활동 없이 잠수 이동만 있는 유저 · 활동도 이동도 있는 유저
+  await UserXp.collection.insertOne({ userId: "um", displayName: "이동만", username: "moved_only", afkMoves: 6, afkSanctionMoves: 2, afkMovedAt: new Date(Date.now() - 3600e3) });
+  await UserXp.updateOne({ userId: users[0] }, { $set: { afkMoves: 2, voiceXpOff: true } }, { strict: false });
   // ── 라우트 끝까지(관리자 확인만 바꿔 끼움)
   const { GET } = await import("../app/api/admin/activity/route.js");
   for (const period of ["today", "7d", "30d"]) {
@@ -197,7 +200,13 @@ try {
       for (const r of j.data.rows) {
         for (const f of ["voiceN", "voiceSec", "dayMaxSec", "streakSec", "aloneRate", "mutedRate", "score"]) assert.ok(Number.isFinite(r[f]), `${r.userId}.${f}`);
         assert.ok(r.displayName, "이름 없음");
+        assert.ok(Number.isFinite(r.moves), "이동 수");
       }
+      const um = j.data.rows.filter((r) => r.userId === "um");
+      assert.deepEqual(um.map((r) => [r.displayName, r.moves, r.sanctionMoves, r.voiceSec]), [["이동만", 6, 2, 0]]);
+      assert.equal(new Set(j.data.rows.map((r) => r.userId)).size, j.data.rows.length, "유저가 겹침");
+      const u0 = j.data.rows.find((r) => r.userId === users[0]);
+      if (u0) assert.deepEqual([u0.moves, u0.voiceOff], [2, true]);
       // 채팅만 한 사람(u9)은 음성 0 으로 같이 나온다(예전과 같다)
       if (period !== "today") {
         const u9 = j.data.rows.find((r) => r.userId === "u9");

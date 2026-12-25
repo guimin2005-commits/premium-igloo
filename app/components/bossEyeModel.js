@@ -20,6 +20,19 @@ export const holeH = (x, open) => 0.3 * open * Math.pow(Math.max(0, 1 - Math.pow
 export function eyeMesh() {
   const parts = [];
   const add = (faces, mat, grp, cen, vn = null, one = 0) => parts.push({ faces, mat, grp, cen: cen || [0, 0, 0], vn, one });
+  // 12/23 돌림판 — (반지름, z) 선을 축 z 로 돌린 띠. 마디마다 꺾인 면이라 비친 빛이 층층이 갈라진다
+  const lathe = (pts, M, grp, id, sg = 1) => {
+    const f = [], nn = [], sn = pts.slice(1).map(([r1, z1], i) => { const [r0, z0] = pts[i], l = Math.hypot(r1 - r0, z1 - z0) || 1; return [(-(z1 - z0) / l) * sg, ((r1 - r0) / l) * sg]; });
+    const mixN = (i, j) => { const a = sn[i], b = sn[j] || a, x = a[0] + b[0] * 0.9, z = a[1] + b[1] * 0.9, l = Math.hypot(x, z) || 1; return [x / l, z / l]; }; // 이웃 면과 빛을 이어 네모 조각으로 끊기지 않게
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [r0, z0] = pts[i], [r1, z1] = pts[i + 1], n0 = mixN(i, i - 1), n1 = mixN(i, i + 1);
+      for (let k = 0; k < M; k++) {
+        const a0 = (k / M) * Math.PI * 2, a1 = ((k + 1) / M) * Math.PI * 2, P = (r, an, z) => [Math.cos(an) * r, Math.sin(an) * r, z], N = (an, q) => [Math.cos(an) * q[0], Math.sin(an) * q[0], q[1]];
+        f.push([P(r0, a0, z0), P(r0, a1, z0), P(r1, a1, z1)], [P(r0, a0, z0), P(r1, a1, z1), P(r1, a0, z1)]); nn.push([N(a0, n0), N(a1, n0), N(a1, n1)], [N(a0, n0), N(a1, n1), N(a0, n1)]);
+      }
+    }
+    add(f, 19, grp, [0, 0, 0], nn, id);
+  };
   // 눈알 — 반지름 0.62 구, 앞(+z) 홍채 자리는 비움(홍채 판이 막음)
   const RB = 0.62, IR = 0.4, zc = Math.sqrt(RB * RB - IR * IR), NT = 48, NP = 64, ball = [], ballN = [], th0 = Math.asin(IR / RB);
   const S = (th, ph) => [RB * Math.sin(th) * Math.cos(ph), RB * Math.sin(th) * Math.sin(ph), RB * Math.cos(th)];
@@ -33,16 +46,39 @@ export function eyeMesh() {
   const disc = []; for (let k = 0; k < 64; k++) { const an = (k / 64) * Math.PI * 2; disc.push([Math.cos(an) * IR, Math.sin(an) * IR, zc - 0.004]); }
   add([disc], 5, 21, [0, 0, zc - 1]);
   // 홍채 금테 — 구멍 둘레 두툼한 고리
-  { const M = 64, f = []; const r0 = IR - 0.005, r1 = IR + 0.07; for (let k = 0; k < M; k++) { const a0 = (k / M) * Math.PI * 2, a1 = ((k + 1) / M) * Math.PI * 2, P = (r, an, z) => [Math.cos(an) * r, Math.sin(an) * r, z]; f.push([P(r0, a0, zc + 0.04), P(r0, a1, zc + 0.04), P(r1, a1, zc - 0.03), P(r1, a0, zc - 0.03)]); f.push([P(r0, a0, zc + 0.04), P(r0, a1, zc + 0.04), P(r0, a1, zc - 0.02), P(r0, a0, zc - 0.02)]); } add(f, 19, 26, [0, 0, zc], null, 471); }
+  lathe([[IR - 0.005, zc - 0.02], [IR - 0.005, zc + 0.03], [IR + 0.008, zc + 0.044], [IR + 0.026, zc + 0.044], [IR + 0.034, zc + 0.026], [IR + 0.046, zc + 0.026], [IR + 0.054, zc + 0.034], [IR + 0.068, zc + 0.026], [IR + 0.092, zc - 0.06]], 72, 26, 471);
+  // 금테에서 눈알을 움켜쥔 발톱 12(긴 것 · 짧은 것 번갈아) — 가운데 등줄이 솟음
+  for (let k = 0; k < 12; k++) {
+    const ph = (k / 12) * Math.PI * 2 + Math.PI / 12, t0 = 0.86, len = k % 2 ? 0.24 : 0.44, wd = k % 2 ? 0.034 : 0.05, SG = 4, f = [];
+    const Q = (u, s, up) => { const th = t0 + len * u, r = RB + up, p2 = ph + (s * wd * (1 - u * u)) / Math.sin(th) / RB; return [r * Math.sin(th) * Math.cos(p2), r * Math.sin(th) * Math.sin(p2), r * Math.cos(th)]; };
+    for (let i = 0; i < SG; i++) { const u0 = i / SG, u1 = (i + 1) / SG, h0 = 0.03 * (1 - u0 * 0.8), h1 = 0.03 * (1 - u1 * 0.8); for (const s of [-1, 1]) f.push([Q(u0, s, 0), Q(u1, s, 0), Q(u1, 0, h1)], [Q(u0, s, 0), Q(u1, 0, h1), Q(u0, 0, h0)]); }
+    add(f, 19, 26, [0, 0, 0], null, 0);
+  }
   // 고리 셋 — XY 평면(축 z)에 만들고 VS 가 돌림. 납작한 앞뒤 면(재질 18 · 법랑) + 안 · 바깥 둘레(재질 19 · 금)
   const ring = (R, w, h, grp, id) => {
-    const M = 128, flat = [], flatN = [], rim = [], rimN = [];
+    const M = 128, flat = [], flatN = [], wi = w * 0.9;
     for (let k = 0; k < M; k++) {
-      const a0 = (k / M) * Math.PI * 2, a1 = ((k + 1) / M) * Math.PI * 2, P = (r, an, z) => [Math.cos(an) * r, Math.sin(an) * r, z], Nr = (an, sg) => [Math.cos(an) * sg, Math.sin(an) * sg, 0];
-      for (const z of [h, -h]) { const nz = [0, 0, Math.sign(z)]; flat.push([P(R - w, a0, z), P(R + w, a0, z), P(R + w, a1, z)], [P(R - w, a0, z), P(R + w, a1, z), P(R - w, a1, z)]); flatN.push([nz, nz, nz], [nz, nz, nz]); }
-      for (const [r, sg] of [[R + w, 1], [R - w, -1]]) { rim.push([P(r, a0, -h), P(r, a1, -h), P(r, a1, h)], [P(r, a0, -h), P(r, a1, h), P(r, a0, h)]); rimN.push([Nr(a0, sg), Nr(a1, sg), Nr(a1, sg)], [Nr(a0, sg), Nr(a1, sg), Nr(a0, sg)]); }
+      const a0 = (k / M) * Math.PI * 2, a1 = ((k + 1) / M) * Math.PI * 2, P = (r, an, z) => [Math.cos(an) * r, Math.sin(an) * r, z];
+      for (const z of [h, -h]) { const nz = [0, 0, Math.sign(z)]; flat.push([P(R - wi, a0, z), P(R + wi, a0, z), P(R + wi, a1, z)], [P(R - wi, a0, z), P(R + wi, a1, z), P(R - wi, a1, z)]); flatN.push([nz, nz, nz], [nz, nz, nz]); }
     }
-    add(flat, 18, grp, [0, 0, 0], flatN, id); add(rim, 19, grp, [0, 0, 0], rimN, id + 1);
+    add(flat, 18, grp, [0, 0, 0], flatN, id);
+    // 12/23 둘레 — 모서리를 깎고 가운데 홈을 팜(겉 치수 R ± w · ± h 는 그대로 = 맞는 판정 그대로)
+    const pf = [[wi, h], [w, h * 0.6], [w, h * 0.34], [w - 0.016, h * 0.2], [w - 0.016, -h * 0.2], [w, -h * 0.34], [w, -h * 0.6], [wi, -h]];
+    lathe(pf.map(([r, z]) => [R + r, z]), M, grp, id + 1, 1); lathe(pf.map(([r, z]) => [R - r, z]), M, grp, id + 1, -1);
+    // 죔쇠 — 작은 눈과 눈 사이마다 고리를 감싼 금 매듭 + 가운데 징
+    const N = grp === 28 ? 6 : grp === 29 ? 8 : 10;
+    for (let k = 0; k < N; k++) {
+      const an = ((k + 0.5) / N) * Math.PI * 2, cs = Math.cos(an), sn = Math.sin(an), W = w + 0.017, H = h + 0.013, bv = 0.02;
+      const Q = (r, z, s) => [cs * (R + r) - sn * s, sn * (R + r) + cs * s, z];
+      const oct = [[W - bv, H], [W, H - bv], [W, -H + bv], [W - bv, -H], [-W + bv, -H], [-W, -H + bv], [-W, H - bv], [-W + bv, H]];
+      for (const [s0, s1, g] of [[-0.036, -0.016, 1], [-0.016, 0.016, 0.93], [0.016, 0.036, 1]]) {
+        const f = [], O = oct.map(([r, z]) => [r * g, z * g]);
+        for (let i = 0; i < 8; i++) { const a = O[i], b = O[(i + 1) % 8]; f.push([Q(a[0], a[1], s0), Q(b[0], b[1], s0), Q(b[0], b[1], s1), Q(a[0], a[1], s1)]); }
+        if (g === 1) f.push(O.map(([r, z]) => Q(r, z, s0)), O.map(([r, z]) => Q(r, z, s1)));
+        add(f, 19, grp, [0, 0, 0]);
+      }
+      for (const z of [1, -1]) { const b = 0.03, zb = z * H * 0.92, tp = Q(0, z * (H + 0.016), 0), c4 = [Q(b, zb, 0), Q(0, zb, b), Q(-b, zb, 0), Q(0, zb, -b)]; add([0, 1, 2, 3].map((i) => [c4[i], c4[(i + 1) % 4], tp]), 19, grp, [0, 0, 0]); }
+    }
   };
   ring(1.0, 0.075, 0.045, 28, 480); ring(1.32, 0.07, 0.04, 29, 482); ring(1.64, 0.065, 0.035, 30, 484);
   // 뒤쪽 후광 — 결정 가시 12(눈알 뒤에서 바깥으로 · 길이 들쭉날쭉)
@@ -54,19 +90,19 @@ export function eyeMesh() {
     add(faces, 18, 22, base);
   };
   // 후광(11/22 운영자 B 후광 칼날 · "연결 되는 부분이 너무 어색함") — 눈알 뒤에 금빛 받침 고리를 끼우고(안쪽 테가 눈알에 딱 맞음) 칼날 16이 받침 고리 바깥 테에서 뻗음 · 묶음 31(고정)
-  { const zc0 = -0.42, rin = Math.sqrt(RB * RB - zc0 * zc0) - 0.004, rout = 0.7, th = 0.022, M = 64, f = [], P = (r, an, z) => [Math.cos(an) * r, Math.sin(an) * r, z];
-    for (let k = 0; k < M; k++) { const a0 = (k / M) * Math.PI * 2, a1 = ((k + 1) / M) * Math.PI * 2;
-      f.push([P(rin, a0, zc0 + th), P(rout, a0, zc0 + th - 0.02), P(rout, a1, zc0 + th - 0.02), P(rin, a1, zc0 + th)]);
-      f.push([P(rin, a1, zc0 - th), P(rout, a1, zc0 - th - 0.02), P(rout, a0, zc0 - th - 0.02), P(rin, a0, zc0 - th)]);
-      f.push([P(rout, a0, zc0 + th - 0.02), P(rout, a0, zc0 - th - 0.02), P(rout, a1, zc0 - th - 0.02), P(rout, a1, zc0 + th - 0.02)]); }
-    add(f, 19, 31, [0, 0, zc0], null, 490);
+  { const zc0 = -0.42, rin = Math.sqrt(RB * RB - zc0 * zc0) - 0.004, rout = 0.7;
+    lathe([[rin, zc0 + 0.022], [rin + 0.03, zc0 + 0.036], [rin + 0.06, zc0 + 0.036], [rin + 0.07, zc0 + 0.02], [rout - 0.07, zc0 + 0.012], [rout - 0.06, zc0 + 0.028], [rout - 0.02, zc0 + 0.024], [rout, zc0 + 0.004], [rout, zc0 - 0.044], [rout - 0.02, zc0 - 0.056], [rin, zc0 - 0.022]], 72, 31, 490);
+    // 12/23 칼날 16 — 등줄이 솟은 네모뿔 결정(허리가 굵고 끝이 빠짐) + 뿌리 물림쇠. 자리 · 길이는 그대로
     for (let k = 0; k < 16; k++) {
-      const an = (k / 16) * Math.PI * 2 + Math.PI / 16, L = k % 2 ? 0.98 : 1.26, w = k % 2 ? 0.042 : 0.06, t2 = 0.013, cs = Math.cos(an), sn = Math.sin(an), tx = -sn, ty = cs, r0 = rout - 0.06;
+      const an = (k / 16) * Math.PI * 2 + Math.PI / 16, L = k % 2 ? 0.98 : 1.26, w = k % 2 ? 0.046 : 0.064, cs = Math.cos(an), sn = Math.sin(an), tx = -sn, ty = cs, r0 = rout - 0.05;
       const Q = (r, s, dz) => [cs * r + tx * s, sn * r + ty * s, zc0 - 0.02 - (r - r0) * 0.2 + dz];
-      const pts = [[r0, -w], [r0 + (L - r0) * 0.25, -w * 1.05], [L, 0], [r0 + (L - r0) * 0.25, w * 1.05], [r0, w]];
-      const front = pts.map(([r, s]) => Q(r, s, t2)), back = pts.map(([r, s]) => Q(r, s, -t2)), faces = [front, back.slice().reverse()];
-      for (let i = 0; i < pts.length; i++) { const j = (i + 1) % pts.length; faces.push([front[i], front[j], back[j], back[i]]); }
-      add(faces, 19, 31, Q(r0, 0, 0));
+      const st = [[0, 0.62, 0.02], [0.2, 1.05, 0.034], [0.56, 0.6, 0.022], [1, 0, 0]].map(([u, a, t]) => [r0 + (L - r0) * u, w * a, t]);
+      const f = [];
+      for (let i = 0; i < 3; i++) { const [ra, wa, ta] = st[i], [rb, wb, tb] = st[i + 1]; for (const s of [-1, 1]) for (const z of [-1, 1]) f.push(i < 2 ? [Q(ra, s * wa, 0), Q(rb, s * wb, 0), Q(rb, 0, z * tb), Q(ra, 0, z * ta)] : [Q(ra, s * wa, 0), Q(rb, 0, 0), Q(ra, 0, z * ta)]); }
+      add(f, 19, 31, Q(r0, 0, 0));
+      const c = [], ww = w * 0.95, tt = 0.036, rr = [r0 - 0.02, r0 + 0.045], V8 = []; for (const r of rr) for (const s of [-1, 1]) for (const z of [-1, 1]) V8.push(Q(r, s * ww * (r === rr[1] ? 0.8 : 1), z * tt));
+      for (const q of [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]]) c.push(q.map((i) => V8[i]));
+      add(c, 19, 31, Q(r0, 0, 0));
     }
   }
   // 메시로

@@ -14,8 +14,8 @@ import { getSession } from "@/lib/apiAuth";
 import { isAdminViewer } from "@/lib/adminViewServer";
 import BotSetting from "@/models/BotSetting";
 import { fetchGuildMember } from "@/lib/discordMember";
-import { badgesOfUsers, framesOfUsers } from "@/lib/itemPerks";
-import { monthBoard as monthBoardOf, totalBoard as totalBoardOf, rankTotalSince, rankTotalOf } from "@/lib/rankBoards";
+import { badgesOfUsers, framesOfUsers, streakShieldHolders } from "@/lib/itemPerks";
+import { monthBoard as monthBoardOf, totalBoard as totalBoardOf, attendBoard as attendBoardOf, isAttendPeriod, rankToday, rankTotalSince, rankTotalOf } from "@/lib/rankBoards";
 import { serverMemberCount } from "@/lib/serverMembers";
 
 // 📌 디스코드 멤버 정보 — 프로필 사진과 표시 이름을 함께 가져온다.
@@ -128,6 +128,17 @@ async function totalBoard(since) {
   return board;
 }
 
+// 📌 출석(attend 누적 · streak 연속, 2026-12-25) — 규칙은 lib/rankBoards attendBoard. 누적 XP 처럼 전원을 세어 30초 기억(날짜가 바뀌면 새로)
+const attendCache = new Map(); // period → { at, day, board }
+async function attendBoard(period) {
+  const day = rankToday();
+  const hit = attendCache.get(period);
+  if (hit && hit.day === day && Date.now() - hit.at < TOTAL_TTL) return hit.board;
+  const board = (await attendBoardOf(RANK_MODELS, period, { today: day, shieldHolders: streakShieldHolders })).map((r) => (r.name ? r : { ...r, name: NO_NAME }));
+  attendCache.set(period, { at: Date.now(), day, board });
+  return board;
+}
+
 // 📌 내 순위 한 줄(me=1) — 로그인한 본인 것만(세션 기준, 남의 순위는 물을 수 없다). 그 기준에서 순위가 없으면 null.
 //    page = 이 limit 로 넘길 때 내가 있는 쪽(0 부터). 배지는 목록과 같은 판정(badgesOfUsers)
 async function withMyBadges(row) {
@@ -148,13 +159,13 @@ async function searchRanks(period, q, pageOf, ledgerSince) {
   ).limit(200).lean();
   if (!found.length) return [];
   const nameOf = (u) => u.displayName || u.username || NO_NAME;
-  if (period === "total" || period === "month") {
-    const board = period === "total" ? await totalBoard(totalSince(ledgerSince)) : await monthBoard(kstMonthStart());
+  if (period === "total" || period === "month" || isAttendPeriod(period)) {
+    const board = isAttendPeriod(period) ? await attendBoard(period) : period === "total" ? await totalBoard(totalSince(ledgerSince)) : await monthBoard(kstMonthStart());
     const want = new Map(found.map((u) => [u.userId, u]));
     const out = [];
     for (let i = 0; i < board.length && out.length < SEARCH_MAX; i++) {
       const u = want.get(board[i].userId);
-      if (u) out.push({ rank: i + 1, page: pageOf(i + 1), userId: u.userId, name: nameOf(u), level: u.level ?? 0, xp: board[i].xp || 0 });
+      if (u) out.push({ rank: i + 1, page: pageOf(i + 1), userId: u.userId, name: nameOf(u), level: u.level ?? 0, ...(isAttendPeriod(period) ? { days: board[i].days } : { xp: board[i].xp || 0 }) });
     }
     return out;
   }
@@ -178,6 +189,7 @@ async function searchRanks(period, q, pageOf, ledgerSince) {
 //   period=total 누적 XP        (이번 시즌 얻은 XP 전부 = 현재 + 이번 시즌에 쓴 XP — totalBoard)
 //   period=month 이번 달 획득   (이번 달 XpLog + 이번 달 지급된 XP − 관리자 회수 · 초기화 — monthBoard)
 //   period=voice 누적 음성 시간 (UserXp.voiceSeconds — 시즌 2 개시일부터 적립, 10/3부터 실제 접속 초 · 봇 features/voiceTime.js)
+//   period=attend 누적 출석 · streak 연속 출석 (일수 days — attendBoard)
 //   skip/limit 으로 페이지를 넘긴다. 순위는 skip 을 더해 이어진다.
 //   me=1 이면 로그인한 본인의 순위 · 값 · 쪽(me)을 함께 준다 — 목록에 없을 때 화면이 내 줄을 따로 그린다
 //   📌 2026-10-25 members = 순위의 전체 인원(서버 사람 수 포함 — rankTotalOf). 화면의 「N명」 · 「/ 전체」 · 「상위 N%」가 쓴다. total 은 목록에 오른 수(쪽 넘기기)
@@ -195,7 +207,7 @@ export async function GET(request) {
     const limit = Math.min(100, Math.max(1, parseInt(sp.get("limit") || "50", 10) || 50));
     const skip = Math.max(0, parseInt(sp.get("skip") || "0", 10) || 0);
     const raw = sp.get("period");
-    const period = raw === "month" || raw === "voice" || raw === "total" ? raw : "all";
+    const period = raw === "month" || raw === "voice" || raw === "total" || isAttendPeriod(raw) ? raw : "all";
     // 내 순위 — 세션의 본인 ID 만 쓴다(쿼리로 남의 ID 를 받지 않는다)
     const wantMe = sp.get("me") === "1";
     const session = wantMe ? await getSession() : null;
@@ -265,6 +277,18 @@ export async function GET(request) {
         });
       }
       return NextResponse.json({ success: true, period, monthStart, data: monthData, total: board.length, members: await membersOf(board.length), ...(wantMe ? { me } : {}) });
+    }
+
+    if (isAttendPeriod(period)) {
+      const board = await attendBoard(period);
+      const myIdx = myId ? board.findIndex((r) => r.userId === myId) : -1;
+      const attendData = await finish(board.slice(skip, skip + limit).map((r, i) => ({ rank: skip + i + 1, ...r })), skip);
+      let me = null;
+      if (myIdx >= 0) {
+        const r = board[myIdx];
+        me = await withMyBadges({ ...r, rank: myIdx + 1, page: pageOf(myIdx + 1), name: r.name === NO_NAME ? myName || NO_NAME : r.name });
+      }
+      return NextResponse.json({ success: true, period, data: attendData, total: board.length, members: await membersOf(board.length), ...(wantMe ? { me } : {}) });
     }
 
     // 현재 · 음성 — 내 문서 하나로 내 순위를 센다(정렬과 같은 규칙: 값 내림차순, 동점은 userId 오름차순)

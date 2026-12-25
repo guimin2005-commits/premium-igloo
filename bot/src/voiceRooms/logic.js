@@ -112,6 +112,39 @@ export function nextOwner(joined, present, exclude) {
   return list.map((id, i) => ({ id, i })).sort((a, b) => at(a.id) - at(b.id) || a.i - b.i)[0].id;
 }
 
+// ── 📌 2026-12-24 멤버 추가 — 방장이 고른 사람(room.allowed)은 잠기거나 숨긴 채널에도 들어온다 ──
+export const MEMBERS_MAX = 25; // 디스코드 고르기 한 번의 한도
+// 지금 명단 → 새로 고른 명단. 방장은 고를 필요가 없어 빼지만, 명단에 있던 사람이 방장이 된 거면 그대로 남긴다
+export function memberDiff(prev, picked, ownerId) {
+  const before = [...new Set(Array.isArray(prev) ? prev : [])];
+  const list = [...new Set(Array.isArray(picked) ? picked : [])].filter((id) => id && id !== ownerId).slice(0, MEMBERS_MAX);
+  const added = list.filter((id) => !before.includes(id));
+  const removed = before.filter((id) => id !== ownerId && !list.includes(id));
+  if (before.includes(ownerId)) list.push(ownerId);
+  return { list, added, removed };
+}
+// 지금 채널 권한 줄에서 그 사람들만 열기 · 되돌리기 — 전부 다시 계산하면 잠글 때 있던 사람(잠깐 나간 사람)의 줄이 사라진다
+const isUser = (x, id) => x.type === 1 && String(x.id) === String(id);
+export function grantUsers(cur, ids) {
+  const open = VIEW | CONNECT;
+  const out = [...cur];
+  for (const id of ids) {
+    const at = out.findIndex((x) => isUser(x, id));
+    const was = at < 0 ? { id, type: 1, allow: 0n, deny: 0n } : out[at];
+    const line = { ...was, allow: (was.allow | open) & ~SEND, deny: (was.deny & ~open) | SEND };
+    if (at < 0) out.push(line); else out[at] = line;
+  }
+  return out;
+}
+export function revokeUsers(cur, base, ids) {
+  const out = cur.filter((x) => !ids.some((id) => isUser(x, id)));
+  for (const id of ids) {
+    const b = base.find((x) => isUser(x, id)); // 카테고리에 따로 있던 줄
+    if (b) out.push({ ...b, allow: b.allow & ~SEND, deny: b.deny | SEND });
+  }
+  return out;
+}
+
 // 상태 글자 — 숨김이 잠금보다 앞
 export const roomState = (r) => (r?.hidden ? "숨김" : r?.locked ? "잠김" : "열림");
 

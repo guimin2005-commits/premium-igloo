@@ -8,6 +8,7 @@ import Payout from "@/models/Payout";
 import { addPoints } from "@/lib/points";
 import { parseTargetKeys, resolveTargets, unresolvedMessage, MAX_TARGETS } from "@/lib/adminTargets";
 import { currentSeason, passRolloverSet } from "@/lib/season";
+import { unsettledSeason } from "@/lib/seasonSettled";
 
 // 📌 대상 찾기 — 유저 ID 가 맞으면 그 한 명만. 아니면 사용자명 · 표시 이름으로 찾는다.
 //    표시 이름은 고유하지 않아(남의 사용자명과 같을 수도 있다) 여러 명이 걸리면 호출부가 아무에게도 적용하지 않는다.
@@ -49,7 +50,14 @@ export async function GET(request) {
       .sort({ createdAt: -1 })
       .limit(limit + 1)
       .lean();
-    return NextResponse.json({ success: true, data: got.slice(0, limit), hasMore: got.length > limit });
+    const rows = got.slice(0, limit);
+    // 📌 2026-12-23 한 번에 준 건은 시각이 같을 수 있다 — 쪽 끝이 그 묶음을 자르면 나머지까지 붙인다(다음 쪽은 before 로 그 시각을 건너뛴다)
+    if (got.length > limit) {
+      const have = new Set(rows.map((r) => String(r._id)));
+      const same = await Payout.find({ ...filter, createdAt: rows[rows.length - 1].createdAt }).lean();
+      rows.push(...same.filter((r) => !have.has(String(r._id))));
+    }
+    return NextResponse.json({ success: true, data: rows, hasMore: got.length > limit });
   } catch (e) {
     return NextResponse.json({ success: false, data: [] }, { status: 500 });
   }
@@ -88,6 +96,12 @@ export async function POST(request) {
       }
       if (!isAll && !(target || "").trim()) {
         return NextResponse.json({ success: false, message: "초기화할 대상을 입력해주세요." }, { status: 400 });
+      }
+
+      // 📌 시즌이 끝난 직후 — 봇이 결산(등급 테두리 · 지난 시즌 기록)을 적기 전에 지우면 모두 Lv.1 로 남는다
+      if (isAll) {
+        const s = await unsettledSeason();
+        if (s) return NextResponse.json({ success: false, message: `시즌 ${s.number} 결산이 아직 끝나지 않았습니다. 결산이 끝나면 봇이 자동으로 초기화합니다.` }, { status: 409 });
       }
 
       const proj = { userId: 1, username: 1, displayName: 1, xp: 1 };

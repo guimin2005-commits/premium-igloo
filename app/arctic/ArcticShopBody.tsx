@@ -31,7 +31,7 @@ import { priceBuckets, inBucket } from "./priceBuckets";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useArcticOrigin } from "./fromLevel";
 import { ownedIdsOf, bundlePickOf } from "./owned";
-import { InventoryPopup } from "../components/Inventory";
+import { InventoryPopup } from "../components/InventoryGate";
 import { openLogin, LOGIN_CTX } from "../components/LoginPrompt";
 import { CART_KEY, WISH_KEY, readShopList, writeShopList, useShopUid } from "./shopStore";
 import { onCartChange } from "./cardCart";

@@ -11,8 +11,11 @@ import { buildCard, cardSizeOf, CARD_FONT, CARD_TIERS, CARD_SKIN_KEYS, CARD_SCEN
 import { itemArtSvg } from "@/lib/itemArt";
 import { FRAME_OF } from "@/lib/itemEffects";
 import { FRAME_ART } from "@/lib/avatarFrameArt";
+import { badgesOfUsers } from "@/lib/itemPerks";
 // 카드 배경 그림(장면 PNG) — 서버 경로만 읽어 buildCard 에 넣는다(lib/botCards 는 그림을 끌어오지 않는다 — app/api/shop/skin-card 와 같은 방식)
 import { sceneLayer } from "@/lib/cardScenes/art";
+import { passCardArt } from "@/lib/passCardArt";
+import { currentSeason } from "@/lib/season";
 
 // 📌 관리자 '봇 메시지' 이미지 카드 미리보기 — 봇이 붙이는 PNG 와 같은 템플릿(lib/botCards.js)을 샘플 값으로 그린다
 //    GET ?key=levelUp|roleGrant|cmdLevel|cmdRank|cmdAttend|cmdQuest|cmdInventory|cmdPass|rankerAnnounce&tier=<0-9, 없으면 브론즈>
@@ -67,10 +70,21 @@ export async function GET(request) {
     const data = sampleCardData(key, tier, avatar, dressed ? skin : "", dressed ? scene : "");
     if (one && auth.name) data.name = auth.name;
     if (frame) data.frame = frame;
+    // 📌 /시즌패스 — 지금 시즌의 카드로(시즌 3부터 새 모습 — 봇과 같다)
+    if (key === "cmdPass") {
+      const season = currentSeason();
+      data.season = season.number;
+      data.seasonName = season.name;
+    }
+    // 📌 /레벨 — 보는 관리자가 단 배지(등급 아래). 못 읽으면 배지 없이
+    if (key === "cmdLevel" && auth.session?.user?.id) {
+      const id = String(auth.session.user.id);
+      data.badges = ((await badgesOfUsers([id]).catch(() => null))?.get(id) || []).filter((b) => !b.imageUrl);
+    }
     const { width, height } = cardSizeOf(key, data);
     // 도트 아이콘("art:<키>") — 봇과 같은 96px 그림
     const art = (k) => itemArtSvg(k, { size: 96 });
-    return new ImageResponse(buildCard(key, data, createElement, { has, art, scene: sceneLayer }), {
+    return new ImageResponse(buildCard(key, data, createElement, { has, art, scene: sceneLayer, pass: passCardArt }), {
       width,
       height,
       fonts,

@@ -32,7 +32,7 @@ const TOOL_NOTE_RE = /^역할 (이전|환불|정리)/;
 //    📌 쪽 끝에 걸친 한 사람분 지급(같은 orderId)은 나머지 건까지 같은 쪽에 붙인다 — next 는 붙이기 전 쪽 끝 기준이라 화면이 _id 로 겹친 건을 뺀다
 const PAGE = 300;
 const PAGE_MAX = 3000;
-const GRANT_FIELDS = { userId: 1, userName: 1, itemRef: 1, itemName: 1, itemType: 1, days: 1, expiresAt: 1, status: 1, createdAt: 1, adminNote: 1, error: 1, orderId: 1 };
+const GRANT_FIELDS = { userId: 1, userName: 1, itemRef: 1, itemName: 1, itemType: 1, days: 1, expiresAt: 1, status: 1, createdAt: 1, adminNote: 1, error: 1, orderId: 1, bundleName: 1, bundleRef: 1 };
 const parseCursor = (v) => {
   const m = /^(\d{1,15})_([a-f0-9]{24})$/i.exec(String(v || ""));
   return m ? { at: new Date(Number(m[1])), id: new mongoose.Types.ObjectId(m[2]) } : null;
@@ -245,7 +245,7 @@ export async function POST(request) {
 //    회수: 봇이 아직 안 붙인 대기 건은 취소, 보유 중인 건은 refunded(revokedAt · roleDetached false) — 봇 processRefunds 가
 //       다른 근거가 없을 때 역할을 떼고, 낸 값이 없어 환불 DM 은 보내지 않는다. 인벤토리 · 효과는 바로 빠진다(my-items · ownedItems 가 refunded 를 뺀다)
 //       📌 lib/itemRevoke.js revokeFreeRows — 이미 쓴 건(consumedAt)은 건너뛰고, 봇이 역할을 뗀 사이트 보유 건은 roleDetached 를 그대로 둔다
-const MAX_IDS = 99;
+const MAX_IDS = 1200; // 세트 하나가 가장 많을 때(구성 12 × 99개)까지 — 넘치면 일부만 회수된다
 export async function PATCH(request) {
   try {
     const { deny } = await requireAdmin();

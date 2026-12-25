@@ -569,3 +569,6 @@ export function createPouchStage(base, fx, { onCards, onDone } = {}) {
   function destroy() { dead = true; clearTimeout(timer); }
   return { layout, start: () => { if (!timer) loop(); }, play, resolve, skip, reset, destroy, get mode() { return mode; } };
 }
+
+// 📌 2026-12-25 그림 붓 — 크리스마스 선물 연출(./giftFx.js)이 같이 쓴다
+export { XM, colorOf, grid, each, over, obj, outlineAll, inPoly, inEll, dSeg, nearPath, bez, hash, hexRGB, spark };

@@ -5,9 +5,8 @@ import { useSearchParams, useRouter } from "next/navigation";
 import Dropdown from "../../components/Dropdown";
 import { RARITIES, rarityOf } from "@/lib/rarity";
 import { docKeyOf } from "@/lib/levelSessions";
-import { FollowSessionBtn, SessionPeriodLine, useSessionSpan } from "../sessionBits";
+import { FollowSessionBtn, SessionPeriodLine, useRoomChange, useSessionSpan, useShowsUse } from "../sessionBits";
 import GoedamModal from "../../level/GoedamModal";
-import PromoTab from "./PromoTab";
 import WatchCountPanel from "./WatchCountPanel";
 import {
   SCREENING_TICKETS,
@@ -64,7 +63,7 @@ import ItemPicker from "../ItemPicker";
 //    틀은 이벤트 패스 화면(app/admin/event-pass)과 같다 — 탭 셋:
 //      · 구성   — 기본 설정 + 요약, 회차 표, 상품 표, 바뀐 것이 있을 때만 뜨는 저장 줄(SaveBar). 줄을 누르면 오른쪽 편집 칸(폰은 아래 판)
 //      · 명단   — 회차를 고르면 머문 시간 · 비율 · 지급 여부, 줄마다 「지급」(완청 못 한 사람에게 손으로 — app/api/admin/goedam/grant) · 디스코드 ID 로 직접 지급
-//      · 추첨 기록 — 최근 300건. 지급이 실패한 결과는 「다시 지급」
+//      · 추첨 기록 — 2026-12-24 운영 › 내역 › 뽑기(app/admin/ledger/DrawTab.tsx)로 옮겼다. 「다시 지급」도 거기 있다(옛 주소 ?tab=draws 는 그리로 넘긴다)
 //      · 그룹 지원 — 게임 그룹 지원(2026-10-25 · 약속 문서 .claude/mockups/goedam-group/SPEC.md §6) — 설정 · 문화상품권 번호 · 그룹 심사(아래 GroupsTab)
 //    · 📌 2026-10-24 운영자 "디코 일정 시간한 것도 지급할 거고 상점에도 판매할 거라서 회차라는 개념이 좀 애매한데" — 추첨권을 받는 길은 셋:
 //      「상영」(회차 표 — 이름만 바꿈) · 「음성 활동」(하루 음성 N분 → N장, 기본 꺼짐 · 저장은 같은 PUT 의 voice) · 「상점」(추첨권 아이템을 파는 상품 — 상점 관리 몫, 여기서는 보기 · 바로가기만).
@@ -134,17 +133,14 @@ type ItemState = "live" | "draft" | "missing";
 type GuildRole = { id: string; name: string; color?: string; managed?: boolean };
 type RegItem = { _id: string; name: string; type?: string; icon?: string; imageUrl?: string; color?: string; _draft?: string; stackable?: boolean };
 type RosterRow = { userId: string; userName: string; seconds: number; pct: number; earned: boolean; grantedAt: string | null; granted: number; manual: boolean };
-type DrawRow = { id: string; at: string | null; userId: string; userName: string; pid: string; prizeName: string; kind: string; amount: number; code: string; granted: boolean; error: string };
-type Tab = "config" | "watch" | "draws" | "groups" | "promo";
+type Tab = "config" | "watch" | "groups";
 
 const TABS: { id: Tab; short: string }[] = [
   { id: "config", short: "구성" },
   { id: "watch", short: "명단" },
-  { id: "draws", short: "추첨 기록" },
   { id: "groups", short: "그룹 지원" },
-  { id: "promo", short: "홍보 DM" }, // 2026-11-01 단체 홍보 DM(./PromoTab.tsx)
 ];
-const tabOf = (v: string | null): Tab => (v === "watch" || v === "draws" || v === "groups" || v === "promo" ? v : "config");
+const tabOf = (v: string | null): Tab => (v === "watch" || v === "groups" ? v : "config");
 // 📌 연출 미리보기(2026-10-23 운영자 "애니메이션 보는 것 좀") — 고른 결과 등급 · 종류로 레벨 화면 추첨 창(GoedamModal demo)을 서버 없이 띄운다.
 //    추첨권 · 추첨 기록 · 지급은 그대로(읽기 · 쓰기 요청 없음). 이름 · 양은 그 종류의 첫 상품(없으면 예시 값)
 const DEMO_RARITY = [{ v: "none", l: "꽝" }, ...RARITIES.map((r) => ({ v: r.v, l: r.l }))];
@@ -339,20 +335,6 @@ const rosterFrom = (v: unknown): RosterRow[] =>
     grantedAt: r.grantedAt ? String(r.grantedAt) : null,
     granted: Math.max(0, Number(r.granted) || 0),
     manual: r.manual === true,
-  }));
-const drawsFrom = (v: unknown): DrawRow[] =>
-  rawList(v).map((r) => ({
-    id: String(r.id || ""),
-    at: r.at ? String(r.at) : null,
-    userId: String(r.userId || ""),
-    userName: String(r.userName || ""),
-    pid: String(r.pid || ""),
-    prizeName: String(r.prizeName || ""),
-    kind: String(r.kind || "none"),
-    amount: Math.max(0, Number(r.amount) || 0),
-    code: String(r.code || ""),
-    granted: r.granted === true,
-    error: String(r.error || ""),
   }));
 
 // ── 표시 ───────────────────────────────────────
@@ -1467,11 +1449,13 @@ export default function AdminGoedamPage() {
   const router = useRouter();
   const sp = useSearchParams();
   // 📌 세션(방) 문서 — 새 세션의 추첨이면 그 문서의 구성만 편집한다("" = 지금 괴담회, 옛 동작 그대로 · lib/levelSessions.js).
-  //    명단 · 추첨 기록 · 그룹 지원 · 홍보 DM 은 지금 괴담회 것이라 새 세션에는 탭을 내지 않는다
+  //    명단 · 그룹 지원은 지금 괴담회 것이라 새 세션에는 탭을 내지 않는다
   const docKey = docKeyOf("goedam", sp.get("session"));
   const goedamApi = docKey ? `/api/admin/goedam?key=${encodeURIComponent(docKey)}` : "/api/admin/goedam";
   const tab = docKey ? "config" : tabOf(sp.get("tab"));
   const tabList = docKey ? TABS.slice(0, 1) : TABS;
+  const movedDraws = !docKey && sp.get("tab") === "draws";
+  useEffect(() => { if (movedDraws) router.replace("/admin/ledger?tab=draws&kind=goedam"); }, [movedDraws, router]);
 
   const [isLoading, setIsLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -1494,6 +1478,7 @@ export default function AdminGoedamPage() {
   const span = useSessionSpan();
   const [ownPeriod, setOwnPeriod] = useState(false);
   const followsSession = !!span && !ownPeriod && cfg.drawOpensAt === span.s && cfg.drawClosesAt === span.e;
+  const showsUse = useShowsUse();
   // 연출 미리보기 — 결과 등급(none = 꽝) · 종류 · 창 열림
   const [demoRarity, setDemoRarity] = useState("legendary");
   const [demoKind, setDemoKind] = useState("code");
@@ -1617,6 +1602,7 @@ export default function AdminGoedamPage() {
     setIsLoading(true);
     load();
   };
+  useRoomChange(reloadAll);
 
   const snapshot = useMemo(() => (base ? sig(base) : ""), [base]);
   const isDirty = !isLoading && !!base && sig(cfg) !== snapshot;
@@ -1976,59 +1962,6 @@ export default function AdminGoedamPage() {
     }
   };
 
-  // ── 추첨 기록 ───────────────────────────────
-  const [draws, setDraws] = useState<{ rows: DrawRow[]; failed: boolean; nonce: number } | null>(null);
-  const [drawsNonce, setDrawsNonce] = useState(0);
-  const [drawQ, setDrawQ] = useState("");
-  const [drawFilter, setDrawFilter] = useState<"all" | "fail">("all");
-  const [regrantAsk, setRegrantAsk] = useState<DrawRow | null>(null);
-  const [regranting, setRegranting] = useState(false);
-  const drawsLoading = draws?.nonce !== drawsNonce;
-
-  useEffect(() => {
-    if (!isAdmin || tab !== "draws") return;
-    let live = true;
-    fetch("/api/admin/goedam?draws=1", { cache: "no-store" })
-      .then((r) => r.json())
-      .catch(() => null)
-      .then((d) => {
-        if (live) setDraws({ rows: d?.success === true ? drawsFrom(d.data) : [], failed: d?.success !== true, nonce: drawsNonce });
-      });
-    return () => {
-      live = false;
-    };
-  }, [isAdmin, tab, drawsNonce]);
-
-  const drawRows = useMemo(() => draws?.rows ?? [], [draws]);
-  const failCount = drawRows.filter((r) => !r.granted).length;
-  const drawShown = useMemo(() => {
-    const q = drawQ.trim().toLowerCase();
-    return drawRows.filter(
-      (r) =>
-        (drawFilter === "all" || !r.granted) &&
-        (!q || r.userName.toLowerCase().includes(q) || r.userId.includes(q) || r.prizeName.toLowerCase().includes(q) || r.code.toLowerCase().includes(q))
-    );
-  }, [drawRows, drawQ, drawFilter]);
-  const doRegrant = async () => {
-    if (!regrantAsk || regranting) return;
-    setRegranting(true);
-    const res = await fetch("/api/admin/goedam/grant", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ drawId: regrantAsk.id }),
-    }).catch(() => null);
-    const d = await res?.json().catch(() => null);
-    const id = regrantAsk.id;
-    setRegranting(false);
-    setRegrantAsk(null);
-    if (res?.ok && d?.success === true) {
-      setDraws((cur) => (cur ? { ...cur, rows: cur.rows.map((r) => (r.id === id ? { ...r, granted: true, error: "" } : r)) } : cur));
-      toast("지급했습니다.");
-    } else {
-      toast(d?.error || "지급에 실패했습니다.", true);
-    }
-  };
-
   // ── 연출 미리보기 — 고른 결과 + 지금 설정(제목 · 기간 · 회차 · 상품)으로 추첨 창 상태를 만든다(GET /api/goedam 모양). 추첨권은 99장으로 보인다 ──
   const demoNone = demoRarity === "none";
   const demoKindOn = demoNone ? "none" : demoKind;
@@ -2072,16 +2005,6 @@ export default function AdminGoedamPage() {
 
   // 로딩 · 권한 없음 화면은 공용 가드가 만든다
   if (gate) return gate;
-
-  // 📌 홍보 DM 탭(2026-11-01) — 제 틀(./PromoTab.tsx). 머리 · 탭 줄 · 토스트는 이 화면 것 그대로
-  if (tab === "promo") {
-    return (
-      <>
-        <PromoTab tabs={<AdminTabs tabs={TABS} current={tab} hrefOf={tabHref} />} desc="" toast={toast} />
-        {toastEl}
-      </>
-    );
-  }
 
   // 📌 그룹 지원 탭 — 제 틀(설정 저장 줄 · 상세 칸 · 확인 창)을 따로 그린다. 머리 · 탭 줄 · 토스트는 이 화면 것 그대로
   if (tab === "groups") {
@@ -2297,61 +2220,6 @@ export default function AdminGoedamPage() {
     },
   ];
 
-  const drawCols: Column<DrawRow>[] = [
-    { key: "at", label: "시각", className: "w-32", mobile: "meta", render: (r) => <span className="tabular-nums">{isoLabel(r.at)}</span> },
-    {
-      key: "user",
-      label: "유저",
-      mobile: "title",
-      render: (r) => (
-        <span className="min-w-0">
-          <span className="font-bold">{r.userName || "-"}</span>
-          <span className="ml-1.5 text-[11px] text-[#8a8a8a] tabular-nums">{r.userId}</span>
-        </span>
-      ),
-    },
-    {
-      key: "prize",
-      label: "상품",
-      render: (r) => (
-        <span className="break-keep">
-          {r.prizeName || "-"}
-          {(r.kind === "xp" || r.kind === "point") && r.amount > 0 && <span className="ml-1.5 text-[11px] text-[#8a8a8a] tabular-nums">{fmt(r.amount)}</span>}
-        </span>
-      ),
-    },
-    { key: "kind", label: "종류", className: "w-20", render: (r) => KIND_LABEL[r.kind] || r.kind },
-    { key: "code", label: "코드", className: "w-44", render: (r) => (r.code ? <span className="font-mono text-[12px] break-all">{r.code}</span> : <span className="text-[#a3a3a3]">-</span>) },
-    {
-      key: "state",
-      label: "지급",
-      className: "w-48",
-      render: (r) =>
-        r.granted ? (
-          <StatusChip tone="ok">완료</StatusChip>
-        ) : (
-          <span className="inline-flex flex-wrap items-center gap-1.5">
-            <StatusChip tone="bad">미지급</StatusChip>
-            {r.error && <span className="text-[11px] text-[#d01634] break-all">{r.error}</span>}
-          </span>
-        ),
-    },
-    {
-      key: "act",
-      label: "관리",
-      align: "right",
-      className: "w-28",
-      render: (r) =>
-        r.granted ? (
-          <span className="text-[#a3a3a3]">-</span>
-        ) : (
-          <Btn variant="secondary" size="sm" onClick={(e) => { e.stopPropagation(); setRegrantAsk(r); }}>
-            다시 지급
-          </Btn>
-        ),
-    },
-  ];
-
   // ── 편집 칸 본문 ─────────────────────────────
   const paneTitle = !pane ? "" : pane.type === "screening" ? (pane.isNew ? "회차 추가" : "회차 편집") : pane.isNew ? "상품 추가" : "상품 편집";
   const sd = pane?.type === "screening" ? pane.d : null;
@@ -2410,7 +2278,7 @@ export default function AdminGoedamPage() {
             {/* 기본 설정 + 요약 — 넓은 화면에서 두 열, 좁으면 위아래 */}
             <PanelGrid className="mb-5">
               <Panel title="기본 설정" flush>
-                {!docKey && (
+                {!docKey && !isLoading && showsUse(cfg.enabled, changed.enabled) && (
                   <FieldRow label="사용" changed={changed.enabled}>
                     {/* 📌 켜기 잠금 — 꺼져 있을 때만 스위치를 잠근다(켜져 있으면 끄기는 늘 된다) */}
                     <Inline>
@@ -2492,7 +2360,7 @@ export default function AdminGoedamPage() {
 
               {/* 구성 요약 — 옆 칸(xl 반 폭)에서는 네 칸이 좁아 2×2 로 */}
               <StatRow
-                className="xl:grid-cols-2"
+                twoOnXl
                 items={[
                   { label: "회차", value: fmt(cfg.screenings.length) },
                   { label: "상품", value: fmt(cfg.prizes.length) },
@@ -2775,39 +2643,6 @@ export default function AdminGoedamPage() {
           </>
         )}
 
-        {tab === "draws" && (
-          <>
-            <Toolbar
-              right={
-                <Btn variant="ghost" onClick={() => setDrawsNonce((n) => n + 1)}>
-                  새로고침
-                </Btn>
-              }
-            >
-              <Segmented
-                options={[
-                  { v: "all", l: "전체", n: drawRows.length },
-                  { v: "fail", l: "미지급", n: failCount },
-                ]}
-                value={drawFilter}
-                onChange={(v) => setDrawFilter(v === "fail" ? "fail" : "all")}
-              />
-              <SearchInput value={drawQ} onChange={setDrawQ} placeholder="이름 · 아이디 · 상품 · 코드" />
-            </Toolbar>
-            {draws?.failed && !drawsLoading && (
-              <div className="mb-4">
-                <NoteLine tone="bad" action={<Btn size="sm" variant="secondary" onClick={() => setDrawsNonce((n) => n + 1)}>다시 불러오기</Btn>}>
-                  추첨 기록을 불러오지 못했습니다.
-                </NoteLine>
-              </div>
-            )}
-            {drawsLoading && !drawRows.length ? (
-              <div className="py-10 text-center text-[13px] text-[#8a8a8a]">불러오는 중…</div>
-            ) : (
-              <DataTable columns={drawCols} rows={drawShown} rowKey={(r) => r.id} empty={drawQ.trim() || drawFilter !== "all" ? "검색 결과가 없습니다." : "기록이 없습니다."} />
-            )}
-          </>
-        )}
       </AdminPage>
 
       {/* ── 회차 · 상품 편집 — PC 오른쪽 칸 / 모바일 아래 판. [저장] · Enter 가 목록 반영 + 서버 저장을 한 번에 ── */}
@@ -3119,23 +2954,6 @@ export default function AdminGoedamPage() {
           grantAsk && watchOk ? (
             <>
               <strong className="text-[#131313]">{grantAsk.userName || grantAsk.userId}</strong> · {watchName} · 추첨권 {watchTickets}장
-            </>
-          ) : null
-        }
-      />
-
-      {/* ── 미지급 결과 다시 지급 확인 ── */}
-      <ConfirmDialog
-        open={regrantAsk !== null}
-        title="다시 지급"
-        confirmLabel="지급"
-        busy={regranting}
-        onCancel={() => setRegrantAsk(null)}
-        onConfirm={doRegrant}
-        body={
-          regrantAsk ? (
-            <>
-              <strong className="text-[#131313]">{regrantAsk.userName || regrantAsk.userId}</strong> · {regrantAsk.prizeName || "-"}
             </>
           ) : null
         }

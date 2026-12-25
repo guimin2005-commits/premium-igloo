@@ -3,15 +3,17 @@
 //    순위 기준은 사이트 랭킹 누적 탭(app/api/xp/leaderboard period=all)과 같다 — xp 내림차순 · userId 오름차순 (0 XP 는 순위 아님)
 //  · RANKER 역할(BotSetting.rankerRoleId)이 있으면 지난 보유자에게서 떼고 3인에게 붙인 뒤 레벨업 채널에 발표
 //  · 관리자가 나중에 요청한 지급(roleGrantRequested)도 같은 방식으로 처리한다. 명예의 전당 등재는 관리자가 수기로
+//  · 시즌 XP 초기화(resetEnded) — 테두리 · 지난 시즌 기록까지 적은 뒤 모두의 XP 를 0 으로(2026-12-24 운영자 「결산 뒤 자동으로」)
 //  · 시즌 티어 테두리(settleFrames) — 결산된 시즌마다 한 번, 모두의 「시즌 끝 순간 등급」을 UserXp.seasonFrame 에 적는다
 import mongoose from "mongoose";
 import { UserXp, BotSetting, SeasonResult, XpLog, Payout, Purchase, WalletLog, isDuplicateKeyError } from "../db.js";
-import { SEASONS, seasonEndMs, seasonStartMs, seasonPassKey, getLevelByXp } from "../leveling.js";
+import { SEASONS, currentSeason, seasonEndMs, seasonStartMs, seasonPassKey, getLevelByXp } from "../leveling.js";
 import { config } from "../config.js";
 import { buildMessageWithCard, cardAvatar, SITE_URL, tierOf } from "../botMessages.js";
 import { rankTotalOf, rankTotalSince, totalBoard } from "../rankBoards.js";
 import { getSettings } from "../botSettings.js";
-import { SeasonPass, normalizeTiers, seasonStartBaseXp } from "../views/pass.js";
+import { SeasonPass, normalizeTiers, seasonStartBaseXp, passXpFor } from "../views/pass.js";
+import { usesPassXp } from "../passXp.js";
 import { serverHumanCount } from "../serverMembers.js";
 
 const TICK_MS = 5 * 60 * 1000;
@@ -109,7 +111,7 @@ async function settleFrames(guild) {
   for (const r of rows) {
     const s = SEASONS.find((x) => x.number === r.season);
     if (!s) continue;
-    const docs = await UserXp.find({}, { userId: 1, level: 1, xp: 1, maxLevel: 1, passSeason: 1, passBaseXp: 1 }).sort({ xp: -1, userId: 1 }).lean();
+    const docs = await UserXp.find({}, { userId: 1, level: 1, xp: 1, maxLevel: 1, passSeason: 1, passBaseXp: 1, voiceSeconds: 1, attendCount: 1, passVoiceBase: 1, passAttendBase: 1, passBoostXp: 1, passUnlocked: 1, passFast: 1 }).sort({ xp: -1, userId: 1 }).lean();
     const at = new Date();
     const total = rankTotalOf(docs.length, humans);
     // 누적 XP · 누적 순위 — 못 읽으면 0(순위 없음)으로 두고 나머지는 그대로 적는다
@@ -132,8 +134,13 @@ async function settleFrames(guild) {
       ops.push({ updateOne: { filter: { _id: d._id }, update: { $set: { seasonFrame: { season: r.season, frame, at } } } } });
       let passTier = 0;
       if (passTiers.length) {
-        const base = (Number(d.passSeason) || 0) === r.season ? Number(d.passBaseXp) || 0 : await seasonStartBaseXp(d.userId, xp, s, d._id).catch(() => xp);
-        const progress = Math.max(0, xp - base);
+        let progress = 0;
+        // 📌 시즌 3 부터 패스 경험치. 정산 전에 새 시즌으로 넘어간 문서는 로그(100일)로만 되짚어 실제보다 적을 수 있다
+        if (usesPassXp(s)) progress = await passXpFor(d.userId, d, s, (Number(d.passSeason) || 0) === r.season && (!!d.passUnlocked || !!d.passFast)).catch(() => 0);
+        else {
+          const base = (Number(d.passSeason) || 0) === r.season ? Number(d.passBaseXp) || 0 : await seasonStartBaseXp(d.userId, xp, s, d._id).catch(() => xp);
+          progress = Math.max(0, xp - base);
+        }
         passTier = passTiers.filter((t) => progress >= t.need).length; // need 오름차순 — 넘은 칸 수 = 마지막으로 넘은 단계
       }
       const sv = seasonOf.get(d.userId);
@@ -152,6 +159,80 @@ async function settleFrames(guild) {
     const done = await SeasonResult.updateOne({ _id: r._id, framesAt: null }, { $set: { framesAt: at, frameCount: count } });
     if (done.modifiedCount) console.log(`🏆 시즌 ${r.season} 티어 테두리: ${count}명 (전체 ${docs.length})`);
   }
+}
+
+// ── 시즌 XP 초기화 ───────────────────────────
+//    📌 2026-12-24 운영자 「결산 뒤 자동으로」 — 새 시즌이 시작되고 지난 시즌 결산(테두리 · 기록)이 적힌 뒤 한 번, 모두의 XP 를 0 · Lv.1 로.
+//       사이트 관리자 전체 초기화(app/api/xp/grant mode reset)와 같은 칸을 쓴다. 빙옥 · 강화 · 패스 권 · 아이템은 건드리지 않는다
+//    ⚠️ 시즌 1 결산 기록에도 resetAt 이 없다 — RESET_FROM_SEASON 을 내리면 봇이 켜지는 순간 지금 시즌 XP 가 지워진다.
+//    ⚠️ 새 시즌이 시작되고 하루가 지났으면 하지 않는다(봇이 오래 꺼져 있었던 경우 — 그 사이 번 XP 까지 지워진다). 그때는 관리자가 직접
+//    사람마다 한 번 — UserXp.seasonReset.season 이 표시. 그 시즌에 지운 XP 도 같이 남긴다(되살릴 때 쓴다). 도중에 멈춰도 다시 돌면 남은 사람만 한다
+//    새 시즌에 처음 생긴 문서는 새 시즌 XP 뿐이라 빼 둔다(_id 의 시각)
+const RESET_FROM_SEASON = 2;
+const RESET_WINDOW_MS = 24 * 60 * 60 * 1000;
+let resetLateWarned = 0;
+async function resetEnded() {
+  const cur = currentSeason();
+  const now = Date.now();
+  const startMs = seasonStartMs(cur);
+  if (now < startMs || now > seasonEndMs(cur)) return; // 다음 시즌이 아직 없다
+  const prev = SEASONS.filter((s) => s.number < cur.number).at(-1);
+  if (!prev || prev.number < RESET_FROM_SEASON) return;
+  const r = await SeasonResult.findOne({ season: prev.number, framesAt: { $ne: null }, resetAt: null }).lean();
+  if (!r) return;
+  if (now - startMs > RESET_WINDOW_MS) {
+    if (resetLateWarned !== prev.number) console.error(`🏆 시즌 ${prev.number} XP 초기화를 건너뜁니다 — 새 시즌이 시작되고 하루가 지났습니다. 관리자가 직접 해야 합니다.`);
+    resetLateWarned = prev.number;
+    return;
+  }
+
+  const at = new Date();
+  const lit = (v) => ({ $literal: v });
+  await UserXp.updateMany(
+    { _id: { $lt: mongoose.Types.ObjectId.createFromTime(Math.floor(startMs / 1000)) }, "seasonReset.season": { $ne: prev.number } },
+    [
+      {
+        $set: {
+          seasonReset: { season: lit(prev.number), xp: { $ifNull: ["$xp", 0] }, at: lit(at) },
+          xp: lit(0),
+          level: lit(1),
+          maxLevel: lit(0),
+          // 새 시즌으로 이미 넘어간 문서만 — 지난 시즌 문서는 사이트가 넘길 때 다시 찍는다
+          passBaseXp: { $cond: [{ $eq: ["$passSeason", cur.number] }, 0, "$passBaseXp"] },
+          needsRoleSync: lit(true),
+          updatedAt: lit(at),
+        },
+      },
+    ]
+  );
+
+  // 초기화 기록 — 랭킹(rankBoards)이 이 시각부터 세고, 유저 내역에는 보이지 않는다(kind "reset")
+  const reason = `시즌 ${prev.number} 초기화`;
+  const done = await UserXp.find({ "seasonReset.season": prev.number, "seasonReset.xp": { $gt: 0 } }, { userId: 1, displayName: 1, username: 1, seasonReset: 1 }).lean();
+  if (done.length) {
+    await Payout.bulkWrite(
+      done.map((d) => ({
+        updateOne: {
+          filter: { userId: d.userId, kind: "reset", by: "bot", reason },
+          update: {
+            $setOnInsert: {
+              userName: d.displayName || d.username || d.userId,
+              amount: -d.seasonReset.xp,
+              source: "manual",
+              currency: "xp",
+              status: "paid",
+              createdAt: d.seasonReset.at,
+              paidAt: d.seasonReset.at,
+            },
+          },
+          upsert: true,
+        },
+      })),
+      { ordered: false }
+    );
+  }
+  const fin = await SeasonResult.updateOne({ _id: r._id, resetAt: null }, { $set: { resetAt: at, resetCount: done.length } });
+  if (fin.modifiedCount) console.log(`🏆 시즌 ${prev.number} XP 초기화: ${done.length}명`);
 }
 
 // ── RANKER 역할 지급 · 발표 ─────────────────────
@@ -290,6 +371,7 @@ async function run(client) {
     await settleEnded(guild);
     // 테두리 기록은 따로 — 실패해도(다음 주기에 framesAt 없는 시즌을 다시 한다) RANKER 지급 · 발표를 막지 않게
     await settleFrames(guild).catch((e) => console.error("시즌 티어 테두리 오류:", e.message));
+    await resetEnded().catch((e) => console.error("시즌 XP 초기화 오류:", e.message));
     await processGrants(guild);
   } catch (e) {
     console.error("시즌 결산 오류:", e.message);
@@ -301,7 +383,13 @@ async function run(client) {
 export function startSeasonSettle(client) {
   if (started) return;
   started = true;
-  run(client);
-  setInterval(() => run(client), TICK_MS);
+  // 시즌이 끝나는 순간에도 한 번 — 5분 주기만 두면 자정 뒤 몇 분 동안 번 XP 가 초기화에 같이 지워진다
+  const tick = () => {
+    run(client);
+    const left = seasonEndMs(currentSeason()) + 1000 - Date.now();
+    if (left > 0 && left <= TICK_MS) setTimeout(() => run(client), left);
+  };
+  tick();
+  setInterval(tick, TICK_MS);
   console.log("✅ 시즌 결산 시작 (5분 주기)");
 }

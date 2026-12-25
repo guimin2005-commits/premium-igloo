@@ -6,14 +6,14 @@
 //   relicLayers → { under, over, cells }: under = 카드 바탕 쪽(글자 뒤), over = 글자 위(사진 앞 그림 · 막대 · 테두리). 문자열은 SVG 조각 + <cells i/> 표식 — ./draw 가 캔버스에 그린다
 import { resetCells, cellsSvg, cellsOf } from "./grid.js";
 import { G, setGeo } from "./geo.js";
-import { CORES, colorsOf, hzBg, hzFrame, hzBorder, hzBarCells, PCX, PCY } from "./horizon.js";
+import { CORES, colorsOf, hzFrame, PCX, PCY } from "./horizon.js";
 import { vBg } from "./vhorizon.js";
-import { vDisk, vSlits, vBarFx } from "./hybrid.js";
-import { plainBg, vWell, vWarp, vDebris, vVortex, vLensFrame, encroach, vHelix, vBolt, vLink, levelUpState, NAMES2, syncPieces } from "./pieces.js";
+import { encroach, vDebris, vLink, levelUpState, NAMES2, syncPieces } from "./pieces.js";
+import { Q, dJets, dBar, dDisk, dLens, dNeb, dVortex, dLensFrame, dEncroach, dPlain, dWell, dWarp, dHelix, dHole } from "./detail.js";
 
-import { RELIC_KEY, RELIC_NAME, CORE_KEYS, normPick } from "./meta.js";
+import { RELIC_KEY, RELIC_NAME, CORE_KEYS, RELIC_CLOSET, normPick, normCloset, samePick } from "./meta.js";
 
-export { setGeo, levelUpState, NAMES2, RELIC_KEY, RELIC_NAME, CORE_KEYS, normPick };
+export { setGeo, levelUpState, NAMES2, RELIC_KEY, RELIC_NAME, CORE_KEYS, RELIC_CLOSET, normPick, normCloset, samePick };
 export const coreName = (k) => (CORES[k] || CORES.void).name;
 export const coreColors = (k) => colorsOf(CORE_KEYS.includes(k) ? k : "void");
 export const PIECES = [["frame", "프로필 테두리"], ["border", "카드 테두리"], ["bg", "배경"], ["bar", "레벨바"]];
@@ -37,27 +37,28 @@ export function relicLayers(core, t, f, ch) {
   const { W, H, CX, CY, PR } = G;
   const f2 = (n) => Math.round(n * 100) / 100;
   const L = ch.lv || null, tb = t + (L?.tb || 0), pct = L ? L.pct : Math.max(0.006, Math.min(1, ch.pct ?? 0.49)), sy = L ? L.sy : 1;
-  const C = coreColors(core), cs = PR / 28, rot = (t + (L?.tr || 0)) * 360, ox = CX - PCX * cs, oy = CY - PCY * cs;
+  const C = coreColors(core), cs = PR / 28, tf = t + (L?.tr || 0), ox = CX - PCX * cs, oy = CY - PCY * cs;
   const cellsAt = (g) => `<g>${cellsSvg(g, C, cs, ox, oy)}</g>`;
+  const fine = (o) => `<g>${cellsSvg(o.g, C, Q)}</g>${o.lines}`; // 고운 칸(1.5px) + 선
   // 배경 — 칸 판(카드 높이가 칸 정수배가 아니면 아래를 바탕색으로 잇는다) + 선
-  const bgCells = cellsSvg(ch.bg === 1 ? hzBg({ s: 1, t: tb, streaks: false, threads: false }) : plainBg(ch.bg), C);
-  const vbg = ch.bg === 1 ? vBg(C, { s: 1, t: tb, base: false, nStars: 200 }) : ch.bg === 2 ? vWell(C, { t: tb }) : vWarp(C, { t: tb });
+  const bgCells = cellsSvg(ch.bg === 1 ? dNeb({ t: tb }) : dPlain({ seed: ch.bg, glow: ch.bg === 2 ? 1 : 0.7 }), C);
+  const vbg = ch.bg === 1 ? vBg(C, { s: 1, t: tb, base: false, nStars: 200 }) : ch.bg === 2 ? dWell(C, { t: tb }) : dWarp(C, { t: tb });
   const base = `<rect x="0" y="0" width="${W}" height="${H}" fill="#06050a"/>`;
   // 프로필 — 사진 뒤(back) · 사진 앞(front)
   let back, front;
-  if (ch.frame === 1) { const disk = vDisk(C, { rot: rot * 2, s: 1 }), px = hzFrame({ rot: rot * 2, s: 1, disk: false, shadow: false }); back = disk.back + cellsAt(px.back); front = cellsAt(px.front) + disk.front; }
-  else { const v = ch.frame === 2 ? vDebris(C, { rot }) : vVortex(C, { rot }), px = hzFrame({ rot: rot * 2, s: 1, disk: false, shadow: false, lens: false }); back = v.back + cellsAt(px.back); front = cellsAt(px.front) + v.front; }
+  if (ch.frame === 1) { const d = dDisk(C, { t: tf }), l = dLens({ t: tf }); back = d.back + cellsAt(l.back); front = cellsAt(l.front) + d.front; }
+  // 2 「파편 고리」는 원래 그림 그대로 — 운영자 "투박한 맛으로 쓰는 건데 너무 디테일해졌다"(12/23)
+  else if (ch.frame === 2) { const d = vDebris(C, { rot: tf * 360 }), l = hzFrame({ rot: tf * 720, s: 1, disk: false, shadow: false, lens: false }); back = d.back + cellsAt(l.back); front = cellsAt(l.front) + d.front; }
+  else ({ back, front } = dVortex(C, { t: tf }));
   const photo = `<circle cx="${f2(CX)}" cy="${f2(CY)}" r="${f2(PR)}" fill="#3e3e46"/>`;
   // 레벨바
-  let bar;
-  if (ch.bar === 1) { const { g: b1, ox: bx, oy: by } = hzBarCells(pct, { spark: f % 8 }); bar = `<g>${cellsSvg(b1, C, 3, G.BX0 - bx * 3, G.BY - (4 + by) * 3)}</g>${vBarFx(C, { pct, spark: f % 8 })}`; }
-  else bar = ch.bar === 2 ? vHelix(C, { t, pct }) : vBolt(C, { t, pct });
+  let bar = fine((ch.bar === 1 ? dBar : ch.bar === 2 ? dHelix : dHole)(C, { t, pct }));
   bar = sy <= 0.02 ? "" : sy < 1 ? `<g transform="translate(0 ${f2(G.BY)}) scale(1 ${f2(sy)}) translate(0 ${f2(-G.BY)})">${bar}</g>` : bar;
   // 카드 테두리
   let border;
-  if (ch.border === 1) border = `<g>${cellsSvg(hzBorder({ pulse: 1 + 0.1 * Math.sin(Math.PI * 4 * t), tears: false }), C)}</g>${vSlits(C, { pulse: 1, t })}`;
-  else if (ch.border === 2) border = vLensFrame(C, { t });
-  else { const e = encroach(C, { t }); border = `<g>${cellsSvg(e.cells, C)}</g>${e.lines}`; }
+  if (ch.border === 1) border = fine(dJets(C, { t }));
+  else if (ch.border === 2) border = dLensFrame(C, { t });
+  else { const e = encroach(C, { t }); border = `<g>${cellsSvg(e.cells, C)}</g>${fine(dEncroach(C, e, { t }))}`; }
   // 고르기 칸 그림 — 그 조각만
   if (ch.only === "bg") return { under: base + bgCells + vbg, over: "", cells: cellsOf() };
   if (ch.only) return { under: "", over: { frame: back + photo + front, border, bar }[ch.only], cells: cellsOf() };

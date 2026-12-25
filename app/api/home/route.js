@@ -8,7 +8,7 @@ import UserXp from "@/models/UserXp";
 import BotSetting from "@/models/BotSetting";
 import ShopItem from "@/models/ShopItem";
 import { catalogFind } from "@/lib/catalogDraft";
-import { saleEnded } from "@/lib/saleWindow";
+import { inSaleWindow, releasedMs } from "@/lib/saleWindow";
 import { isAdminName } from "@/lib/admins";
 import { isAdminViewer } from "@/lib/adminViewServer";
 
@@ -34,8 +34,8 @@ async function loadPublic() {
   let arcticNew = null;
   if (shopOpen) {
     const since = Date.now() - NEW_DAYS * 86400000;
-    const list = await catalogFind(ShopItem, { active: true }, { select: { _id: 1, active: 1, createdAt: 1, saleUntil: 1 } });
-    arcticNew = list.filter((s) => !saleEnded(s) && new Date(s.createdAt || 0).getTime() >= since).length;
+    const list = await catalogFind(ShopItem, { active: true }, { select: { _id: 1, active: 1, createdAt: 1, saleFrom: 1, saleUntil: 1 } });
+    arcticNew = list.filter((s) => inSaleWindow(s) && releasedMs(s) >= since).length;
   }
   return { levelOpen, arcticNew, top };
 }

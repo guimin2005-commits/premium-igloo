@@ -9,6 +9,7 @@ const BotStatusSchema = new mongoose.Schema({
   version: { type: String, default: "" },
   lastError: { type: String, default: "" },
   lastErrorAt: { type: Date, default: null },
+  can: { type: [String], default: [] },       // 이 봇이 할 줄 아는 일 — 사이트가 옛 봇에 맡기지 않게("notice": 단체 알림)
 });
 
 export default mongoose.models.BotStatus || mongoose.model("BotStatus", BotStatusSchema);

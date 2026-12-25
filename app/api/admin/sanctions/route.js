@@ -1,35 +1,35 @@
 export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { requireAdmin } from "@/lib/apiAuth";
 import UserXp from "@/models/UserXp";
 import AfkLog from "@/models/AfkLog";
 import BotSetting from "@/models/BotSetting";
-import { afkFirstMin, SANCTIONED_QUERY, SANCTION_STEP_MIN, SANCTION_FLOOR_MIN } from "@/lib/afkCheck";
+import { afkFirstMin, SANCTION_STEP_MIN, SANCTION_FLOOR_MIN } from "@/lib/afkCheck";
 import { xpStopRecord } from "@/lib/xpStop";
+import { PAGE_SIZE, liveSanctions, pastSanctions, sanctionDocOf, sanctionRowOf, sanctionsOfUser } from "@/lib/sanctions";
+import { RECORD_KINDS, SANCTION_LABEL, VC_KINDS } from "@/lib/sanctionKinds";
+import { resolveAvatar } from "@/lib/supporterSanctions";
 import Sanction from "@/models/Sanction";
 import { fetchGuildMember } from "@/lib/discordMember";
 import { TIMEOUT_MAX_MIN, memberModState, modPreflight, timeoutMember, kickMember, banMember, unbanMember } from "@/lib/discordModeration";
 import { sendAdminNotice } from "@/lib/adminNotice";
 
-// 📌 관리 › 제재 · 잠수(app/admin/sanctions) — 2026-10-13 운영자 "제재 먹은 유저나 내보내진 유저 볼 수 있게 기록창"
-//    GET          → { rule, sanctioned: [제재 중], moved: [잠수 채널로 옮겨진 적 있는 유저] }
-//    GET ?userId= → { rule, user: 그 유저 줄(제재 · 이동 — 기록이 없으면 null), logs: [그 유저 이동 기록 최근 50줄] } — 상세 칸
-//      · 제재 중 = 봇 잠수 확인과 같은 조건(lib/afkCheck.js SANCTIONED_QUERY) — 음성 XP 정지 · XP 획득 중단(진행 · 예약 · 기간 끝남 · 해제 안 함)
-//        중단 상태 판정은 lib/xpStop.js xpStopRecord(유저 조회와 같은 판정)
-//      · 이동 = 봇이 잠수 확인에 응답하지 않은 사람을 서버 잠수 채널로 옮긴 것(UserXp.afkMoves · afkSanctionMoves · afkMovedAt, AfkLog)
-//    📌 2026-10-17 「이동 기록」 탭을 상세 칸으로 옮겼다 — 전체 최근 300줄 대신 고른 유저의 기록만 읽는다
-//    POST { userId, action: "resetAfk" } → 이동 횟수(전체 · 제재 중)를 0 으로. 기록(AfkLog)은 그대로 둔다.
-//      봇은 제재 목록을 5분마다 읽으므로 지운 횟수는 늦어도 5분 뒤부터 첫 확인 시간에 반영된다
-//    제재 해제는 유저 조회와 같은 API — 음성 XP 정지 ../users/voice-stop · XP 획득 중단 ../users/xp-stop
-//    📌 2026-11-14 디스코드 제재(.claude/notes/admin-sanctions-contract.md 「서버」) — 경고 · 타임아웃 · 추방 · 차단은 Sanction 에 한 줄씩
-//      GET 응답에 mod: 살아 있는 타임아웃(until > 지금 · 해제 안 함) · 차단(해제 안 함) / GET ?userId= 에 mod(최근 50) · discord(memberModState)
-//      POST { userId, action, reason?, minutes?, name?, notice?: { send, dm, title, content } }
-//        warn: 기록 → 알림 · timeout: 사전 확인 → 디스코드 + 다시 읽어 확인 → 기록 → 알림 · kick/ban: 사전 확인 → 알림 → 디스코드 → 기록
-//        untimeout/unban: 디스코드 해제(이미 풀려 있으면 성공) → 살아 있는 같은 종류 기록에 liftedAt · liftedBy(알림 없음)
-//        notice: 알림만(notice.send 무시, 기록 없음) — 음성 XP 정지 · XP 획득 중단을 건 뒤 화면이 부른다
-//        디스코드가 거절하면 기록하지 않는다. 응답 { success, data: { sanction, discord, notice } } / 실패 { success:false, error, code }
+// 📌 관리 › 제재(app/admin/sanctions) · 유저 조회의 제재 창(app/admin/sanctions/SanctionSheet.tsx)
+//    2026-12-24 흩어진 제재(제재 · 잠수 / 음성채널 / 서포터즈)를 한 곳으로 — 기록 읽기 · 상태는 lib/sanctions.js, 종류는 lib/sanctionKinds.js
+//    GET          → { live: [걸려 있는 것 전부], past: [지난 것 한 쪽], next } · GET ?before=<next> → { past, next }
+//    GET ?userId= → { rule, user(레벨 제재 · 잠수 이동 — XP 기록이 없으면 null), logs(이동 기록 최근 50), mod(제재 기록 최근 50), discord(memberModState) } — 상세 칸 · 제재 창
+//      · user 의 제재 중 = 봇 잠수 확인과 같은 조건(lib/afkCheck.js SANCTIONED_QUERY). 이동 = 잠수 확인에 응답하지 않아 잠수 채널로 옮긴 것(AfkLog)
+//    POST { userId, action: "resetAfk" } → 이동 횟수를 0 으로(기록은 그대로. 봇은 늦어도 5분 뒤 반영)
+//    POST { userId, action, reason?, minutes?, days?, name?, visible?, record?, from?, notice?: { send, dm, title, content } }
+//      warn: 기록 → 알림 · timeout: 사전 확인 → 디스코드 + 다시 읽어 확인 → 기록 → 알림 · kick/ban: 사전 확인 → 알림 → 디스코드 → 기록
+//      record: true(경고 · 타임아웃 · 추방 · 차단) → 디스코드에서 직접 건 것을 적기만 한다. from = 건 시각
+//      untimeout/unban · unvc*: 해제(이미 풀려 있으면 성공) → 살아 있는 같은 종류 기록에 liftedAt · liftedBy(알림 없음)
+//      notice: 알림만 — 레벨 제재(../users/xp-stop · voice-stop)를 건 뒤 창이 부른다. sanctionId 를 주면 그 기록의 알림 칸에 적는다
+//      디스코드가 거절하면 기록하지 않는다. 응답 { success, data: { sanction, discord, notice } } / 실패 { success:false, error, code }
+//    PATCH { id, visible } → 서포터즈에게 보이기 · DELETE ?id= → 기록만 남긴 줄 지우기(디스코드에는 손대지 않는다)
 const SNOWFLAKE = /^\d{5,25}$/;
 const USER_FIELDS = {
   userId: 1, displayName: 1, username: 1,
@@ -81,8 +81,6 @@ const sanctionRow = (u, cfg, now) => {
 const MOD_LIMIT = 50;
 // 📌 2026-11-15 음성채널 제재 넷(디스코드 조치 없음 — 봇 bot/src/features/voiceRooms.js 가 막는다, 관리 › 음성채널과 같은 기록) — 걸기 vc* · 풀기 unvc*
 //    vcban 생성 금지(방장도 못 됨) · vcpanel 조작판 금지 · vcjoin 입장 금지. 기간 days(0 = 기간 없음), 다시 걸면 새 기간으로 바뀐다
-const VC_KINDS = ["vcban", "vcpanel", "vcjoin"];
-const VC_LABEL = { vcban: "음성채널 생성 금지", vcpanel: "음성채널 조작판 금지", vcjoin: "음성채널 입장 금지" };
 const isVc = (k) => VC_KINDS.includes(k);
 const MOD_ACTIONS = new Set(["warn", "timeout", "untimeout", "kick", "ban", "unban", ...VC_KINDS, ...VC_KINDS.map((k) => `un${k}`), "notice"]);
 const NEEDS_REASON = new Set(["warn", "timeout", "kick", "ban", ...VC_KINDS]); // 사유 필수 · 알림 칸이 있는 「걸기」
@@ -92,33 +90,18 @@ const REASON_MAX = 1000; // 2026-12-14 운영자 "위반 사유 200자는 좀 �
 const NOTICE_TITLE_MAX = 100;
 const NOTICE_CONTENT_MAX = 2000;
 const LIFT_REASON = "관리자 해제";
+const RECORD_FROM_MIN = Date.UTC(2020, 0, 1); // 기록만 — 시작 시각의 앞쪽 끝
 const DONE = {
+  record: "기록을 남겼습니다.",
   warn: "경고를 기록했습니다.", timeout: "타임아웃을 적용했습니다.", kick: "추방했습니다.", ban: "차단했습니다.", untimeout: "타임아웃을 해제했습니다.", unban: "차단을 해제했습니다.", notice: "알림을 보냈습니다.",
-  ...Object.fromEntries(VC_KINDS.flatMap((k) => [[k, `${VC_LABEL[k]}를 걸었습니다.`], [`un${k}`, `${VC_LABEL[k]}를 해제했습니다.`]])),
+  ...Object.fromEntries(VC_KINDS.flatMap((k) => [[k, `${SANCTION_LABEL[k]}를 걸었습니다.`], [`un${k}`, `${SANCTION_LABEL[k]}를 해제했습니다.`]])),
 };
-// 살아 있는 제재 — 타임아웃(끝 전) · 차단 · 음성채널 제재(끝 없음이거나 끝 전)
-const activeModQuery = (now) => ({ liftedAt: null, $or: [{ kind: "timeout", until: { $gt: new Date(now) } }, { kind: "ban" }, { kind: { $in: VC_KINDS }, until: null }, { kind: { $in: VC_KINDS }, until: { $gt: new Date(now) } }] });
-const modActive = (s, now) => !s.liftedAt && (s.kind === "ban" || ((s.kind === "timeout" || isVc(s.kind)) && !!s.until && new Date(s.until).getTime() > now) || (isVc(s.kind) && !s.until));
-const modRow = (s, now) => ({
-  id: String(s._id),
-  userId: s.userId,
-  name: String(s.name || s.userId),
-  kind: s.kind,
-  from: iso(s.from),
-  until: iso(s.until),
-  reason: String(s.reason || ""),
-  by: String(s.by || ""),
-  createdAt: iso(s.createdAt),
-  liftedAt: iso(s.liftedAt),
-  active: modActive(s, now),
-  notice: { sent: !!s.notice?.sent, dmSent: !!s.notice?.dmSent },
-});
-
 export async function GET(request) {
   try {
     const auth = await requireAdmin();
     if (auth.deny) return auth.deny;
-    const userId = String(new URL(request?.url || "http://localhost/").searchParams.get("userId") || "").trim(); // 요청 없이 부르는 시험(scripts/test-sanctions-db.mjs)도 목록으로
+    const { searchParams } = new URL(request.url);
+    const userId = String(searchParams.get("userId") || "").trim();
     if (userId && !SNOWFLAKE.test(userId)) {
       return NextResponse.json({ success: false, error: "잘못된 요청입니다." }, { status: 400 });
     }
@@ -127,11 +110,12 @@ export async function GET(request) {
 
     // 상세 칸 — 한 유저
     if (userId) {
-      const [rule, u, logs, mods, discord] = await Promise.all([
+      const userP = UserXp.findOne({ userId }, USER_FIELDS).lean().exec(); // exec — 약속(promise)으로 받아 두 번 써도 조회는 한 번
+      const [rule, u, logs, mod, discord] = await Promise.all([
         ruleOf(),
-        UserXp.findOne({ userId }, USER_FIELDS).lean(),
+        userP,
         AfkLog.find({ userId }).sort({ createdAt: -1 }).limit(LOG_LIMIT).lean(),
-        Sanction.find({ userId }).sort({ createdAt: -1 }).limit(MOD_LIMIT).lean(), // 📌 2026-11-14 디스코드 제재 기록
+        userP.then((d) => sanctionsOfUser(userId, d, { limit: MOD_LIMIT, now })),
         memberModState(userId),
       ]);
       return NextResponse.json({
@@ -148,27 +132,17 @@ export async function GET(request) {
             sanctionMoves: num(l.sanctionMoves),
             at: iso(l.createdAt),
           })),
-          mod: mods.map((s) => modRow(s, now)),
+          mod,
           discord,
         },
       });
     }
 
-    const [rule, sanctionedDocs, movedDocs, modDocs] = await Promise.all([
-      ruleOf(),
-      UserXp.find(SANCTIONED_QUERY, USER_FIELDS).lean(),
-      UserXp.find({ afkMoves: { $gt: 0 } }, USER_FIELDS).sort({ afkMovedAt: -1 }).limit(300).lean(),
-      Sanction.find(activeModQuery(now)).sort({ createdAt: -1 }).lean(), // 📌 2026-11-14 살아 있는 타임아웃 · 차단
-    ]);
-    const sanctioned = sanctionedDocs
-      .map((u) => sanctionRow(u, rule.cfg, now))
-      .sort((a, b) => b.afkSanctionMoves - a.afkSanctionMoves || String(b.afkMovedAt || "").localeCompare(String(a.afkMovedAt || "")) || a.displayName.localeCompare(b.displayName, "ko"));
-    return NextResponse.json({
-      success: true,
-      data: { rule: publicRule(rule), sanctioned, moved: movedDocs.map(userRow), mod: modDocs.map((s) => modRow(s, now)) },
-    });
+    const before = String(searchParams.get("before") || "");
+    const [live, past] = await Promise.all([before ? null : liveSanctions(now), pastSanctions({ before, now, limit: PAGE_SIZE })]);
+    return NextResponse.json({ success: true, data: { ...(live ? { live } : {}), past: past.rows, next: past.next } });
   } catch (e) {
-    console.error("제재 · 잠수 기록 조회 오류:", e);
+    console.error("제재 기록 조회 오류:", e);
     return NextResponse.json({ success: false, error: "조회 중 오류가 발생했습니다." }, { status: 500 });
   }
 }
@@ -261,6 +235,11 @@ async function modAction(b, userId, by) {
     if (wantNotice && (!title || title.length > NOTICE_TITLE_MAX)) return badRequest(`알림 제목은 1~${NOTICE_TITLE_MAX}자로 입력해 주세요.`);
     if (wantNotice && (!content || content.length > NOTICE_CONTENT_MAX)) return badRequest(`알림 본문은 1~${NOTICE_CONTENT_MAX}자로 입력해 주세요.`);
     const fallbackName = String(b?.name || "").trim().slice(0, 64);
+    const visible = b?.visible === true;
+    const record = b?.record === true;
+    const start = record ? new Date(String(b?.from || "")) : null;
+    if (record && !RECORD_KINDS.includes(action)) return badRequest("기록만 남길 수 없는 종류입니다.");
+    if (record && !(start.getTime() > RECORD_FROM_MIN && start.getTime() <= Date.now() + 60000)) return badRequest("시작 시각을 확인해 주세요.");
     const notify = (who) => sendAdminNotice({ userId, name: who.handle, type: action === "warn" ? "경고" : "제재", title, content, dm });
 
     await connectToDatabase();
@@ -270,6 +249,7 @@ async function modAction(b, userId, by) {
     if (action === "notice") {
       const notice = await notify(await whoOf(userId, null, fallbackName));
       if (!notice.inboxId && !notice.dmSent) return modFail(502, "NOTICE", "알림을 보내지 못했습니다.");
+      if (mongoose.isValidObjectId(b?.sanctionId)) await Sanction.updateOne({ _id: b.sanctionId, userId }, { $set: { notice: noticeField(notice, dm, title) } });
       return NextResponse.json({ success: true, message: DONE.notice, data: { sanction: null, discord: null, notice } });
     }
 
@@ -289,7 +269,7 @@ async function modAction(b, userId, by) {
         success: true,
         message: DONE[action],
         data: {
-          sanction: latest ? modRow({ ...latest, liftedAt: now, liftedBy: by }, now.getTime()) : null,
+          sanction: latest ? sanctionRowOf({ ...latest, liftedAt: now, liftedBy: by }, now.getTime(), null) : null,
           discord: already ? { ok: true, code: r.code, message: r.message } : { ok: true },
           notice: null,
         },
@@ -303,11 +283,25 @@ async function modAction(b, userId, by) {
       const latest = await Sanction.findOne(filter).sort({ createdAt: -1 }).lean();
       if (!latest) return badRequest("이미 끝났거나 해제된 제재입니다.");
       await Sanction.updateMany(filter, { $set: { liftedAt: now, liftedBy: by } });
-      console.log(`⛔ ${VC_LABEL[kind]} 해제: ${userId} · ${by}`);
-      return NextResponse.json({ success: true, message: DONE[action], data: { sanction: modRow({ ...latest, liftedAt: now, liftedBy: by }, now.getTime()), discord: null, notice: null } });
+      console.log(`⛔ ${SANCTION_LABEL[kind]} 해제: ${userId} · ${by}`);
+      return NextResponse.json({ success: true, message: DONE[action], data: { sanction: sanctionRowOf({ ...latest, liftedAt: now, liftedBy: by }, now.getTime(), null), discord: null, notice: null } });
     }
 
-    // 4) 걸기 — 타임아웃 · 추방 · 차단은 사전 확인(서버에 있음 · 소유자 아님 · 봇 권한 · 봇 역할이 더 높음). 경고 · 음성채널 생성 금지는 디스코드 조치 없음
+    // 4) 기록만 — 디스코드에서 직접 건 것을 적는다(사전 확인 · 디스코드 조치 · 경고 누적 자동 금지 없음). 아직 걸려 있는 것이면 살아 있던 같은 종류 줄을 닫는다
+    if (record) {
+      const who = await whoOf(userId, null, fallbackName);
+      const until = action === "timeout" ? new Date(start.getTime() + minutes * 60000) : null;
+      const again = action === "ban" ? { userId, kind: "ban", liftedAt: null } : until && until > now ? { userId, kind: "timeout", liftedAt: null, until: { $gt: now } } : null;
+      if (again) await Sanction.updateMany(again, { $set: { liftedAt: now, liftedBy: by } });
+      const doc = await Sanction.create({ userId, name: who.name, kind: action, from: start, until, reason, by, record: true, visible, avatar: visible ? (await resolveAvatar(userId)) || "" : "" });
+      const notice = wantNotice ? await notify(who) : null;
+      const field = noticeField(notice, dm, title);
+      if (notice) await Sanction.updateOne({ _id: doc._id }, { $set: { notice: field } });
+      console.log(`⛔ 제재 기록만 ${action}: ${userId} · ${by}`);
+      return NextResponse.json({ success: true, message: DONE.record, data: { sanction: sanctionRowOf({ ...doc.toObject(), notice: field }, now.getTime(), null), discord: null, notice } });
+    }
+
+    // 5) 걸기 — 타임아웃 · 추방 · 차단은 사전 확인(서버에 있음 · 소유자 아님 · 봇 권한 · 봇 역할이 더 높음). 경고 · 음성채널 생성 금지는 디스코드 조치 없음
     let member = null;
     if (action !== "warn" && !isVc(action)) {
       const pre = await modPreflight(userId, action);
@@ -316,7 +310,7 @@ async function modAction(b, userId, by) {
     }
     // 추방 · 차단 뒤엔 봇이 UserXp 를 지우므로 이름은 조치 전에 읽는다
     const who = await whoOf(userId, member, fallbackName);
-    const base = { userId, name: who.name, kind: action, from: now, reason, by };
+    const base = { userId, name: who.name, kind: action, from: now, reason, by, visible, avatar: visible ? (await resolveAvatar(userId)) || "" : "" };
     let doc;
     let notice = null;
 
@@ -359,10 +353,48 @@ async function modAction(b, userId, by) {
     return NextResponse.json({
       success: true,
       message: DONE[action],
-      data: { sanction: modRow(row, Date.now()), discord: { ok: true }, notice },
+      data: { sanction: sanctionRowOf(row, Date.now(), null), discord: { ok: true }, notice },
     });
   } catch (e) {
     console.error("디스코드 제재 처리 오류:", e);
+    return modFail(500, "ERROR", "처리 중 오류가 발생했습니다.");
+  }
+}
+
+// ── 서포터즈에게 보이기 — 켤 때 서포터즈 목록에 쓸 사진을 한 번 받아 둔다(못 받으면 기본 사진) ──
+export async function PATCH(request) {
+  try {
+    const auth = await requireAdmin();
+    if (auth.deny) return auth.deny;
+    const b = await request.json().catch(() => ({}));
+    if (typeof b?.visible !== "boolean") return badRequest("잘못된 요청입니다.");
+    await connectToDatabase();
+    const doc = await sanctionDocOf(String(b.id || ""));
+    if (!doc) return modFail(404, "NOT_FOUND", "기록을 찾지 못했습니다.");
+    doc.visible = b.visible;
+    if (b.visible && !doc.avatar) doc.avatar = (await resolveAvatar(doc.userId)) || "";
+    await doc.save();
+    return NextResponse.json({ success: true, message: b.visible ? "서포터즈에게 보입니다." : "서포터즈에게 숨겼습니다.", data: { id: String(doc._id), visible: doc.visible } });
+  } catch (e) {
+    console.error("제재 보이기 오류:", e);
+    return modFail(500, "ERROR", "처리 중 오류가 발생했습니다.");
+  }
+}
+
+// ── 기록만 남긴 줄 지우기 — 사이트가 실제로 건 제재는 지울 수 없다(해제만) ──
+export async function DELETE(request) {
+  try {
+    const auth = await requireAdmin();
+    if (auth.deny) return auth.deny;
+    const id = new URL(request.url).searchParams.get("id") || "";
+    if (!mongoose.isValidObjectId(id)) return badRequest("잘못된 요청입니다.");
+    await connectToDatabase();
+    const doc = await Sanction.findOneAndDelete({ _id: id, record: true }).lean();
+    if (!doc) return modFail(404, "NOT_FOUND", "지울 수 있는 기록이 아닙니다.");
+    console.log(`⛔ 제재 기록 지움: ${doc.kind} ${doc.userId} · ${auth.name || "admin"}`);
+    return NextResponse.json({ success: true, message: "기록을 지웠습니다." });
+  } catch (e) {
+    console.error("제재 기록 지우기 오류:", e);
     return modFail(500, "ERROR", "처리 중 오류가 발생했습니다.");
   }
 }

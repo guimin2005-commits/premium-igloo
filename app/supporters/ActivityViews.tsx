@@ -74,7 +74,7 @@ export type ActivityDetail = {
 export type ScheduleKind = "sup" | "ev" | "hot" | "srv";
 export type ScheduleItem = { id: string; title: string; kind: ScheduleKind; start: string; end: string; time: string; memo: string };
 export type ScheduleData = { month: string; today: string; items: ScheduleItem[]; upcoming: ScheduleItem[] };
-export type SanctionAction = "warn" | "timeout" | "kick" | "ban";
+export type SanctionAction = "warn" | "timeout" | "kick" | "ban" | "xpstop" | "voice" | "vcban" | "vcpanel" | "vcjoin";
 export type SanctionItem = {
   id: string;
   name: string;
@@ -280,7 +280,7 @@ const periodOf = (s: SanctionItem, withTime: boolean) => {
   if (!b) return dateOf(a.key);
   return withTime ? `${dateOf(a.key)} ${a.hm} ~ ${dateOf(b.key)} ${b.hm}` : `${dateOf(a.key)} ~ ${dateOf(b.key)}`;
 };
-const actionColor = (a: SanctionAction) => (a === "timeout" || a === "ban" ? "#e91e3f" : "#5a5a5a");
+const actionColor = (a: SanctionAction) => (a === "warn" || a === "kick" ? "#5a5a5a" : "#e91e3f");
 const StatusText = ({ s, cls }: { s: SanctionItem; cls: string }) => (
   <span className={`whitespace-nowrap font-black ${cls}`} style={{ color: s.status === "on" ? BLUE : "#a3a3a3" }}>
     {s.status === "on" ? "진행 중" : "종료"}
@@ -494,7 +494,8 @@ const DayPanel = ({ day, today, items, failed, onRetry }: {
 const UpcomingRow = ({ e, today, onClick }: { e: ScheduleItem; today: string; onClick: () => void }) => {
   const k = kindOf(e.kind);
   const dd = e.start > today ? `D-${diffDays(today, e.start)}` : e.start === today ? "오늘" : "진행 중";
-  const sub = e.time || (e.start !== e.end ? `~ ${mdOf(e.end)}` : "");
+  // 여러 날 이어지는 시간대(핫타임 「18:00 ~ 24:00」)는 끝나는 날을 — 시간대는 날짜를 누르면 나온다
+  const sub = e.start !== e.end && (!e.time || e.time.includes("~")) ? `~ ${mdOf(e.end)}` : e.time;
   return (
     <button type="button" onClick={onClick} className="group w-full flex items-center gap-2.5 py-2.5 text-left tabular-nums outline-none text-[14.5px] md:text-[15px]">
       <span className="w-[68px] shrink-0 text-[13px] font-extrabold text-[#8a8a8a]">{dayName(e.start)}</span>
@@ -693,7 +694,7 @@ export function HomeView({
                     </span>
                     <span className="mt-1 flex gap-[9px] min-w-0 text-[12.5px] font-extrabold text-[#a3a3a3] tabular-nums">
                       <span className="shrink-0">{periodOf(s, false)}</span>
-                      <span className="min-w-0 truncate">{s.reason}</span>
+                      <span className="min-w-0 break-keep [overflow-wrap:anywhere]">{s.reason}</span>
                     </span>
                   </span>
                   <StatusText s={s} cls="pl-2 text-[12.5px]" />
@@ -724,7 +725,7 @@ export function SanctionsView({ items, failed, onRetry }: { items: SanctionItem[
           <div key={s.id} className="sp-sr text-[15px] tabular-nums">
             <b className="min-w-0 truncate font-black text-[#131313]">{s.name}</b>
             <span className="min-w-0 truncate font-extrabold" style={{ color: actionColor(s.action) }}>{s.label}</span>
-            <span className="min-w-0 truncate font-semibold text-[#5a5a5a]" title={s.reason}>{s.reason}</span>
+            <span className="min-w-0 font-semibold text-[#5a5a5a] break-keep [overflow-wrap:anywhere]">{s.reason}</span>
             <em className="not-italic text-right text-[13px] font-extrabold text-[#8a8a8a] whitespace-nowrap">{periodOf(s, true)}</em>
             <span className="text-right"><StatusText s={s} cls="text-[12px]" /></span>
           </div>

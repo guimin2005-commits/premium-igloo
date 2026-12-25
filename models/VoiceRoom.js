@@ -10,6 +10,7 @@ const VoiceRoomSchema = new mongoose.Schema({
   panelMessageId: { type: String, default: "" },
   locked: { type: Boolean, default: false },
   hidden: { type: Boolean, default: false },
+  allowed: { type: [String], default: [] }, // 방장이 추가한 사람 — 잠김 · 숨김이어도 들어온다
   renames: { type: [Date], default: [] },
   joined: { type: mongoose.Schema.Types.Mixed, default: {} },
   name: { type: String, default: "" },

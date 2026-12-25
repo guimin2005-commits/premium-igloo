@@ -30,7 +30,9 @@ import { cardIconArtOf } from "@/lib/cardIcons";
 import { ToastItems, toast as showToast, toastKindOf } from "../components/Toast";
 // 팝업 틀 · 인벤토리 팝업 · 효과음은 내 정보 · ARCTIC 도 같이 쓴다 (app/components/PopShell · Inventory, lib/sfx)
 import { PopShell, POP_THEME } from "../components/PopShell";
-import { BagOverlay, buildInvGroups, mergeMyItems, keepSavedSkin, keepSavedScene, keepSavedBar, keepSavedPet, keepSavedIcons, keepSavedBadges, keepSavedFrame, applyTrial, invTierOf, invIconType, invAccentOf } from "../components/Inventory";
+import { BagOverlay } from "../components/InventoryGate";
+import { useSeason3Look } from "../components/useSeason3Look";
+import { buildInvGroups, mergeMyItems, keepSavedSkin, keepSavedScene, keepSavedBar, keepSavedPet, keepSavedIcons, keepSavedBadges, keepSavedFrame, applyTrial, invTierOf, invIconType, invAccentOf } from "../components/Inventory";
 import PetPerch from "../components/PetPerch";
 import SkinFrame from "../components/SkinFrame";
 import dynamic from "next/dynamic";
@@ -44,10 +46,13 @@ import { SceneBack, barStyleOfKey, GhostTrailBar, CloverVineBar, EcBar } from ".
 import AvatarFrame, { frameRoom, frameSizeOf, FRAME_GRID, FRAME_REACH } from "../components/AvatarFrame";
 import { playTone, playRelicSfx } from "@/lib/sfx";
 import PassPreview, { passCosmeticOf, passKindOf, passShortName, passDays, PassClock } from "./PassPreview";
+import PassWindow from "./PassWindow";
+import EnhanceWindow from "./EnhanceWindow";
 import { CURRENCY_PIXEL } from "@/lib/currencyIcons";
 import { SEASON_BANNERS } from "@/lib/seasonBanners";
 import PromoOverlay from "./PromoOverlay";
 import AchievementsModal, { useAchievements, AchievementNotice } from "./AchievementsModal";
+import AchievementsOld, { AchievementNotice as AchievementNoticeOld } from "./AchievementsOld";
 import EventPassModal from "./EventPassModal";
 import GoedamModal from "./GoedamModal";
 import InviteModal from "./InviteModal";
@@ -56,6 +61,8 @@ import EventHub from "./EventTabs";
 import XmasCoinWindow, { loadCoinState } from "./XmasCoinWindow";
 import EventPopup from "./EventPopup";
 import { promosNow } from "@/lib/promos";
+// 📌 크리스마스 선물 연출(2026-12-25) — 받을 선물이 있을 때만 실어 온다
+const GiftScene = dynamic(() => import("./GiftScene"), { ssr: false });
 import { HotTimeStrip, HotTimeModal, hotShown } from "./HotTime";
 import { ACHIEVEMENTS_ON } from "@/lib/achievements";
 import { EXPLORE_ON, PETS_ON } from "@/lib/wip";
@@ -66,6 +73,19 @@ import { exploreSfx } from "@/lib/exploreSfx";
 import QuietBoundary from "../components/QuietBoundary";
 import RecordView, { GoalReach } from "./RecordView";
 import { usePresence, useHeld, useCountTo, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
+// 새 시즌 패스 창을 쓰는 첫 시즌(그 전 시즌은 예전 PassModal)
+const NEW_PASS_FROM = 3;
+// 📌 2026-12-21 테스트 사이트(localhost)의 새 패스 창은 다음 시즌 패스를 미리 띄운다(운영자 "시즌3 패스 만들고 테스트로 볼 수 있게만 해").
+//    보기만 — 서버(app/api/pass ?preview=)가 받기 · 해금을 잠그고, 이 화면도 받기 · 결제 요청을 보내지 않는다
+const PASS_PREVIEW_SEASON = 3;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// 미리보기 시즌 남은 날 — 아직 시작 전이면 시즌 길이 그대로(첫날처럼)
+const previewDdayOf = (s) => {
+  const st = Date.parse(`${s?.start}T00:00:00+09:00`);
+  const en = Date.parse(`${s?.end}T23:59:59+09:00`);
+  if (!Number.isFinite(st) || !Number.isFinite(en)) return { days: 0, ended: false };
+  return { days: Math.max(0, Math.ceil((en - Math.max(Date.now(), st)) / DAY_MS)), ended: Date.now() > en };
+};
 
 const DISCORD_URL = "https://discord.gg/V2uW2nUczU";
 
@@ -90,8 +110,17 @@ const RANK_MODES = [
   { id: "total", label: "누적" },
   { id: "month", label: "이번 달" },
   { id: "voice", label: "음성 시간" },
+  { id: "attend", label: "출석" },
 ];
+// 📌 출석(2026-12-25) — 탭은 하나, 안에서 누적(attend) · 연속(streak)을 고른다(운영자 "둘 다 있음 좋겠는데" — 탭 여섯은 폰 한 줄에 안 들어간다). 대시보드 TOP 10 은 누적
+const ATTEND_MODES = [
+  { id: "attend", label: "누적" },
+  { id: "streak", label: "연속" },
+];
+const isAttendMode = (k) => k === "attend" || k === "streak";
 const LB_MODES = RANK_MODES.map((m) => (m.id === "voice" ? { ...m, label: "음성" } : m));
+const noAttend = (list) => list.filter((m) => !isAttendMode(m.id)); // 「출석」은 시즌 3 부터(components/useSeason3Look)
+const RANK_MODES_S2 = noAttend(RANK_MODES), LB_MODES_S2 = noAttend(LB_MODES);
 const RANK_PAGE_SIZE = 20;
 
 // 📌 2026-11-05 주기 호출 줄임 — 11/4 Vercel 무료 CPU 한도(4시간)를 7시간 41분으로 넘겨 본 사이트가 멈췄다. 탭 하나가 1분에 17번, 숨겨 둬도 불렀다.
@@ -396,6 +425,11 @@ const fmtVoiceTimeMin = (sec) => {
   const h = Math.floor(min / 60).toLocaleString(), m = min % 60;
   return m ? `${h}시간 ${m}분` : `${h}시간`;
 };
+// 랭킹 값 글자 — 기준마다 음성 「12시간 30분」 · 출석 「85일」 · 나머지 「1,234 XP」
+const rankValueOf = (mode, r) =>
+  mode === "voice" ? fmtVoiceTimeMin(r?.voiceSeconds) : isAttendMode(mode) ? `${(Number(r?.days) || 0).toLocaleString()}일` : `${(r?.xp || 0).toLocaleString()} XP`;
+// 대시보드 TOP 10 줄 값 — XP 기준은 숫자만(null 이면 RankRows 가 그린다)
+const lbFmtOf = (mode) => (mode === "voice" || isAttendMode(mode) ? (r) => rankValueOf(mode, r) : null);
 
 // 음성 티어 경계·이름·색은 lib/voiceTiers.js 단일 소스 (봇 지급표와 1:1)
 
@@ -2834,6 +2868,8 @@ export default function LevelPage() {
     u.searchParams.delete("bag");
     window.history.replaceState(null, "", u.pathname + (u.search || "") + u.hash);
   }, [bagParam]);
+  // 📌 2026-12-25 인벤토리 · 강화 · 업적 창과 랭킹 「출석」은 본 사이트에서 시즌 3(1/1 0시)부터 새 화면 — true 새 것 · false 예전 · null 아직 모름
+  const look3 = useSeason3Look();
   const [rankMode, setRankMode] = useState("all");
   const [rankPage, setRankPage] = useState(0);
   const [rankRows, setRankRows] = useState([]);
@@ -3467,7 +3503,8 @@ export default function LevelPage() {
 
   // 📌 시즌 패스 모두 받기 — 무료 칸 + (프리미엄이면) 유료 칸 중 받을 수 있는 것 전부. 서버가 칸마다 한 칸 받기와 같은 처리를 한다.
   //    누르는 동안 "all" 로 잠그고(칸 받기 · 해금 단추도 같이), 재조회가 끝난 뒤에 푼다(한 칸 받기와 같은 이유)
-  const claimAllPass = useCallback(async () => {
+  const claimAllPass = useCallback(async (opts) => {
+    const auto = !!opts?.auto; // 📌 2026-12-20 패스 창을 열면 저절로 받는다(app/level/PassWindow)
     setPassBusy("all");
     try {
       const res = await fetch("/api/pass/claim", {
@@ -3477,9 +3514,10 @@ export default function LevelPage() {
       }).then((r) => r.json());
 
       if (res?.success) {
-        pushToast(res.message || "보상 수령", true);
+        const n = (res.cells || []).reduce((a, c) => a + (c.count || 0), 0);
+        pushToast(auto && n && res.message === `보상 ${n}개를 받았습니다.` ? `보상 ${n}개 수령` : res.message || "보상 수령", true);
         sfxLevelUp();
-      } else {
+      } else if (!(auto && res?.message === "지금 받을 보상이 없습니다.")) {
         pushToast(res?.message || "수령하지 못했습니다.");
         sfxNo();
       }
@@ -3549,11 +3587,56 @@ export default function LevelPage() {
     setPassBusy((k) => (k === "unlock" ? "" : k));
   }, [pass?.unlockPoint, pass?.unlockPrice, me?.point, askConfirm, pushToast, loadMe]);
 
+  // 📌 2026-12-20 시즌 패스 업그레이드 — 확인(큰 그림 결제창 · 약관 동의)은 PassWindow 가 한다. 성공이면 true(결제창을 닫는다).
+  //    expectedPoint = 결제창에서 본 금액(그 사이 바뀌면 서버 409 PRICE_CHANGED). 새 상태는 뒤에서 다시 읽는다(창이 먼저 닫히고 자물쇠가 풀린다)
+  const [passPreviewNew, setPassPreviewNew] = useState(false);
+  useEffect(() => { setPassPreviewNew(/^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)); }, []);
+  const buyPass = useCallback(async (price) => {
+    setPassBusy("unlock");
+    let ok = false;
+    try {
+      const res = await fetch("/api/pass/unlock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ payMethod: "point", expectedPoint: price }),
+      }).then((r) => r.json());
+      if (res?.success) {
+        ok = true;
+        pushToast("업그레이드 완료", true);
+        sfxLevelUp();
+      } else {
+        pushToast(res?.message || "업그레이드하지 못했습니다.");
+        sfxNo();
+      }
+    } catch {
+      pushToast("네트워크 오류로 업그레이드하지 못했습니다.");
+      sfxNo();
+    }
+    loadMe().finally(() => setPassBusy((k) => (k === "unlock" ? "" : k)));
+    return ok;
+  }, [pushToast, loadMe]);
+
   // 강화 — 비용·단계는 서버가 정책으로 다시 계산한다(실패 없음·영구).
   //    응답의 단계·잔액을 바로 반영하고, 레벨·순위는 /api/xp/me 재조회로 맞춘다.
   const [enhBusy, setEnhBusy] = useState("");
   const [enhModal, setEnhModal] = useState(false);
   const [passOpen, setPassOpen] = useState(false); // 시즌 패스 창
+  // 테스트 사이트 미리보기 패스(위 PASS_PREVIEW_SEASON) — 창을 열 때마다 새로 읽는다
+  const [passPreview, setPassPreview] = useState(null);
+  useEffect(() => {
+    if (!passOpen || !passPreviewNew) return undefined;
+    let live = true;
+    fetch(`/api/pass?preview=${PASS_PREVIEW_SEASON}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => { if (live && d?.success && d.preview) setPassPreview(d); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [passOpen, passPreviewNew]);
+  const previewBuy = useCallback(async () => {
+    pushToast("미리보기는 구매할 수 없습니다");
+    sfxNo();
+    return false;
+  }, [pushToast]);
   // 📌 옛 주소(?tab=pass) — 시즌 패스는 이제 탭이 아니라 대시보드 위 창이다.
   //    주소 정리는 replaceState 로(router.replace 는 정적 프리렌더 첫 주소로 되돌아간다 — 위 setActiveMainTab)
   useEffect(() => {
@@ -3573,7 +3656,7 @@ export default function LevelPage() {
     window.history.replaceState(null, "", u.pathname + u.search + u.hash);
     setEnhFromUrl(true);
   }, [tabParam]);
-  const enhance = useCallback(async (kind, payMethod, expectedCost) => {
+  const enhance = useCallback(async (kind, payMethod, expectedCost, couponId) => {
     const key = `${kind}:${payMethod}`;
     // 📌 토스트 · 효과음도 어느 쪽 강화였는지 말한다 — "채팅 강화 +3", "음성 강화 · 보유 XP가 부족합니다."
     const label = `${ENH_KIND[kind]?.label || ""} 강화`;
@@ -3582,7 +3665,7 @@ export default function LevelPage() {
       const res = await fetch("/api/xp/enhance", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, payMethod, ...(Number.isFinite(expectedCost) ? { expectedCost } : {}) }),
+        body: JSON.stringify({ kind, payMethod, ...(Number.isFinite(expectedCost) ? { expectedCost } : {}), ...(typeof couponId === "string" ? { coupon: couponId } : {}) }),
       }).then((r) => r.json());
 
       if (res?.success) {
@@ -3592,9 +3675,11 @@ export default function LevelPage() {
           point: res.balance?.point ?? m.point,
           chatEnhance: res.view?.chat?.level ?? m.chatEnhance,
           voiceEnhance: res.view?.voice?.level ?? m.voiceEnhance,
+          // 쓴 강화 쿠폰을 바로 뺀다 — 남은 개수가 단계와 같이 바뀌게(재조회를 기다리지 않는다)
+          ...(res.view?.coupons ? { enhanceCouponList: res.view.coupons } : {}),
         } : m));
         const lv = res.view?.[kind]?.level;
-        pushToast(`${Number.isFinite(lv) ? `${label} +${lv}` : `${label} 완료`}${res.couponPct ? ", 강화 쿠폰 사용" : ""}`, true);
+        pushToast(`${Number.isFinite(lv) ? `${label} +${lv}` : `${label} 완료`}${res.couponPct ? `, ${res.couponName || "강화 쿠폰"} 사용` : ""}`, true);
         sfxEnhance(kind);
       } else {
         pushToast(res?.message ? `${label} · ${res.message}` : `${label} 실패`);
@@ -3641,7 +3726,7 @@ export default function LevelPage() {
 
   // ── 리더보드 (공개 데이터) — 첫 화면에 네 기준을 다 읽고(탭을 눌러도 기다리지 않게), 그다음은 보는 탭만 60초마다.
   //    다른 탭은 고를 때 60초가 지났으면 다시 읽는다. 「누적」은 시즌 요약(lb.total)도 쓰니 5분마다 같이(2026-11-05 — 예전엔 60초마다 넷 다)
-  const [lb, setLb] = useState({ all: null, total: null, month: null, voice: null });
+  const [lb, setLb] = useState({ all: null, total: null, month: null, voice: null, attend: null });
   // 📌 2026-11-14 기준마다 못 읽음 — 받은 목록이 없을 때만 실패 칸(이미 그린 목록은 잠깐의 실패로 지우지 않는다)
   const [lbErr, setLbErr] = useState({});
   const [lbTab, setLbTab] = useState("all");
@@ -3666,7 +3751,8 @@ export default function LevelPage() {
     setLbErr((e) => ({ ...e, [period]: false }));
     loadLb(period);
   };
-  useEffect(() => { LB_MODES.forEach(({ id }) => loadLb(id)); }, [loadLb]);
+  useEffect(() => { LB_MODES_S2.forEach(({ id }) => loadLb(id)); }, [loadLb]);
+  useEffect(() => { if (look3) loadLb("attend"); }, [look3, loadLb]);
   useEffect(() => { if (Date.now() - (lbAtRef.current[lbTab] || 0) >= 60 * 1000) loadLb(lbTab); }, [lbTab, loadLb]);
   useVisiblePoll(() => {
     loadLb(lbTab);
@@ -3705,6 +3791,7 @@ export default function LevelPage() {
     total: useCountTo(lbRankOf("total")),
     month: useCountTo(lbRankOf("month")),
     voice: useCountTo(lbRankOf("voice")),
+    attend: useCountTo(lbRankOf("attend")),
   };
   const attendedToday = !!me && me.lastAttendDate === kstTodayStr();
   const todayTotal = myLogs?.today?.total ?? 0;
@@ -4018,7 +4105,7 @@ export default function LevelPage() {
 
       {/* 값 */}
       <span className="shrink-0 text-[13px] font-black text-[#131313] tabular-nums">
-        {rankMode === "voice" ? fmtVoiceTimeMin(r.voiceSeconds) : `${(r.xp || 0).toLocaleString()} XP`}
+        {rankValueOf(rankMode, r)}
       </span>
     </div>
     );
@@ -4325,9 +4412,10 @@ export default function LevelPage() {
   const P_chatBase = chatRange(P, 0);
   // 📌 강화 비용 할인(아이템 효과) — 화면 비용을 서버(api/xp/enhance)가 실제로 빼는 값과 같게
   const enhDisc = Number(me?.enhanceDiscount) || 0;
-  // 📌 2026-12-20 강화 쿠폰(소모형) — 다음 1번에만 더한다(상시 할인과 합해 50% 까지, 서버 lib/enhanceCoupon 과 같은 식)
-  const enhCoupon = Number(me?.enhanceCoupon) || 0;
-  const enhNextDisc = Math.min(50, enhDisc + enhCoupon);
+  //    강화 쿠폰(소모형)은 강화 창에서 고른 것만 더 빼므로 여기 넣지 않는다(app/level/EnhanceWindow).
+  //    시즌 2 까지 보이는 예전 창(EnhanceModal)은 고르기가 없어 가장 큰 쿠폰이 저절로 쓰인다 — 다음 1번 비용에 더한다(서버 lib/enhanceCoupon pickCoupon 과 같게, 합해 50% 까지)
+  const enhCoupon = look3 === false ? Number(me?.enhanceCoupon) || 0 : 0;
+  const enhNextDisc = enhCoupon ? Math.min(50, enhDisc + enhCoupon) : enhDisc;
   const enh = (() => {
     const v = buildEnhanceView(P, me);
     if (!enhNextDisc) return v;
@@ -4424,6 +4512,10 @@ export default function LevelPage() {
     const to = VOICE_TIERS.findIndex((t) => t.key === k);
     if (to >= 0) setPromo({ from: to - 1, to, preview: true });
   }, [isAdminUser]);
+  // 📌 2026-12-25 선물 연출 — 아직 안 연 선물(me.gift — lib/levelGift)이 있으면 들어올 때 한 번. 승급 화면 다음, 이벤트 팝업 앞. 관리자는 /level?gift=1 로 미리 본다
+  const [giftDone, setGiftDone] = useState(false);
+  const giftTest = isAdminUser && searchParams.get("gift") === "1";
+  const giftOn = !giftDone && !guest && levelOpen && !!me && (!!me.gift || giftTest);
   const closePromo = useCallback(() => {
     if (promo && !promo.preview) savePromoSeen(promo.to);
     setPromo(null);
@@ -4449,6 +4541,8 @@ export default function LevelPage() {
     pushToast,
     onBalance: onAchBalance,
   });
+  const AchWindow = look3 === false ? AchievementsOld : AchievementsModal; // 시즌 2 까지는 예전 창(look3)
+  const AchToast = look3 === false ? AchievementNoticeOld : AchievementNotice;
   const achReload = ach.reload;
   const achDismiss = ach.dismiss;
   // 업적 창 여닫는 소리 — 가방 · 강화 · 패스와 겹치지 않게 B → F# 삼각파
@@ -4675,17 +4769,17 @@ export default function LevelPage() {
                   결과는 줄 밖(이 relative 칸 기준)에 뜬 흰 창 — 줄은 가로 스크롤 칸이라 안에 두면 잘린다. z-30: 시상대 붉은 빛무리가 창 위로 번지지 않게 */}
             <div data-rank-find className="relative z-30 mb-6">
             <div className="flex items-center gap-3 overflow-x-auto no-bar">
-              <div role="tablist" aria-label="랭킹 기준" className={`flex items-center gap-3.5 sm:gap-5 ${findOpen ? "max-md:hidden" : ""}`}>
-                {RANK_MODES.map((m) => {
-                  const on = rankMode === m.id;
+              <div role="tablist" aria-label="랭킹 기준" className={`flex items-center gap-3.5 max-[359px]:gap-2.5 max-[343px]:gap-1.5 sm:gap-5 ${findOpen ? "max-md:hidden" : ""}`}>
+                {(look3 ? RANK_MODES : RANK_MODES_S2).map((m) => {
+                  const on = rankMode === m.id || (m.id === "attend" && rankMode === "streak");
                   return (
                     <button
                       key={m.id}
                       type="button"
                       role="tab"
                       aria-selected={on}
-                      onClick={() => { setRankMode(m.id); setRankPage(0); setRankTarget(""); setFindShow(!!findQ.trim()); playTone(620, 0.04, "sine", 0.025); }}
-                      className={`shrink-0 whitespace-nowrap h-8 text-[15px] sm:text-[16px] font-black leading-8 transition-colors outline-none focus-visible:underline ${
+                      onClick={() => { if (!(on && isAttendMode(m.id))) setRankMode(m.id); setRankPage(0); setRankTarget(""); setFindShow(!!findQ.trim()); playTone(620, 0.04, "sine", 0.025); }}
+                      className={`shrink-0 whitespace-nowrap h-8 text-[15px] max-[343px]:text-[14px] sm:text-[16px] font-black leading-8 transition-colors outline-none focus-visible:underline ${
                         on ? "text-[#131313]" : "text-[#b5b5b5] hover:text-[#5a5a5a]"
                       }`}
                     >
@@ -4791,14 +4885,41 @@ export default function LevelPage() {
                   ))
                 ) : (
                   <p className="h-11 px-3 flex items-center text-[12px] font-bold text-[#a3a3a3]">
-                    {RANK_MODES.find((m) => m.id === rankMode)?.label} 순위에 없는 이름입니다
+                    {isAttendMode(rankMode) ? `${ATTEND_MODES.find((m) => m.id === rankMode).label} 출석` : RANK_MODES.find((m) => m.id === rankMode)?.label} 순위에 없는 이름입니다
                   </p>
                 )}
               </div>
             )}
             </div>
 
-            <div ref={rankBoxRef} style={rankLoading && rankBoxH ? { minHeight: rankBoxH } : undefined}>
+            {/* 출석 안의 누적 · 연속 — 시상대 위 왼쪽 빈자리에 띄운다(탭 줄 · 시상대가 안 밀린다). 시상대가 없는 쪽은 그 높이만큼 목록을 내린다 */}
+            <div className="relative">
+            {isAttendMode(rankMode) && (
+              <div role="tablist" aria-label="출석 기준" className="absolute left-0 -top-1.5 z-10 flex items-center gap-3">
+                {ATTEND_MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={rankMode === m.id}
+                    onClick={() => {
+                      if (rankMode === m.id) return;
+                      setRankMode(m.id);
+                      setRankPage(0);
+                      setRankTarget("");
+                      setFindShow(!!findQ.trim());
+                      playTone(620, 0.04, "sine", 0.025);
+                    }}
+                    className="group h-8 flex items-center outline-none"
+                  >
+                    <span className={`whitespace-nowrap text-[13px] font-black transition-colors pb-0.5 border-b-2 rounded-sm group-focus-visible:ring-2 group-focus-visible:ring-[#131313]/25 ${rankMode === m.id ? "text-[#131313] border-[#e91e3f]" : "text-[#a3a3a3] group-hover:text-[#5a5a5a] border-transparent"}`}>
+                      {m.label}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div ref={rankBoxRef} className={isAttendMode(rankMode) && !(rankPage === 0 && (rankLoading || rankRows.length >= 3)) ? "pt-9" : undefined} style={rankLoading && rankBoxH ? { minHeight: rankBoxH } : undefined}>
             {rankLoading ? (
               // 로딩 뼈대 — 첫 쪽은 시상대까지, 다른 쪽은 순위 줄만(./LevelSkeletons.js, 2026-10-31)
               <RankListSkeleton podium={rankPage === 0} rows={7} />
@@ -4865,7 +4986,7 @@ export default function LevelPage() {
                               <span className="shrink-0 text-[11.5px] font-extrabold text-[#6b6b76] tabular-nums">Lv.{r.level ?? 0}</span>
                             </span>
                             <p className="font-black text-[#131313] tabular-nums mt-2 whitespace-nowrap text-[15px]">
-                              {rankMode === "voice" ? fmtVoiceTimeMin(r.voiceSeconds) : `${(r.xp || 0).toLocaleString()} XP`}
+                              {rankValueOf(rankMode, r)}
                             </p>
                             {/* 📌 단상 막대는 뺐다(운영자 "아니 바 없애라고") — 순위 숫자만 순위색으로 남긴다 */}
                             <span className="mt-3 font-black leading-none tracking-[-0.04em] tabular-nums text-[40px]" style={{ color: c }} aria-label={`${r.rank}위`}>{r.rank}</span>
@@ -4931,7 +5052,7 @@ export default function LevelPage() {
                             </span>
 
                             <p className={`font-black text-[#131313] tabular-nums mt-2 whitespace-nowrap ${first ? "text-[12px] sm:text-[15px]" : "text-[12px]"}`}>
-                              {rankMode === "voice" ? fmtVoiceTimeMin(r.voiceSeconds) : `${(r.xp || 0).toLocaleString()} XP`}
+                              {rankValueOf(rankMode, r)}
                             </p>
 
                             {/* 단상 — 📌 2026-11-13 순위 숫자를 단상 가운데에 박는다(운영자 "시상대에 1 2 3 숫자를 박아 넣으라고"). 순위색 · 단상 높이에 맞춘 크기 */}
@@ -5022,6 +5143,7 @@ export default function LevelPage() {
                 })()}
               </>
             )}
+            </div>
             </div>
           </Reveal>
           </>
@@ -5179,7 +5301,12 @@ export default function LevelPage() {
       `}} />
 
       <TierModal open={tierOpen} onClose={() => setTierOpen(false)} level={me?.level || 0} intervalMin={P_voiceMin} />
-      <EnhanceModal open={enhModal} onClose={closeEnh} enh={enh} discount={enhDisc} nextDiscount={enhNextDisc} balance={me} busy={!!enhBusy} onEnhance={enhance} gain={gain} voiceMin={P_voiceMin} policy={P} onTone={(k) => playTone(ENH_KIND[k]?.tone || 620, 0.04, "sine", 0.025)} />
+      {/* 📌 2026-12-21 강화 창 리뉴얼(app/level/EnhanceWindow — 시안 5 장비가 바뀌는 진화). 본 사이트는 시즌 3 부터, 그 전은 예전 EnhanceModal(look3) */}
+      {look3 === false && <EnhanceModal open={enhModal} onClose={closeEnh} enh={enh} discount={enhDisc} nextDiscount={enhNextDisc} balance={me} busy={!!enhBusy} onEnhance={enhance} voiceMin={P_voiceMin} policy={P} onTone={(k) => playTone(ENH_KIND[k]?.tone || 620, 0.04, "sine", 0.025)} />}
+      {look3 && <EnhanceWindow open={enhModal} onClose={closeEnh} enh={enh} discount={enhDisc} coupons={me?.enhanceCouponList} balance={me} busy={!!enhBusy} onEnhance={enhance} voiceMin={P_voiceMin} policy={P} onTone={(k) => playTone(ENH_KIND[k]?.tone || 620, 0.04, "sine", 0.025)} onFanfare={() => [659.25, 783.99, 987.77, 1318.51].forEach((f, i) => setTimeout(() => playTone(f, 0.2, "triangle", 0.045), 420 + i * 120))} />}
+      {/* 📌 2026-12-20 시즌 패스 창 리뉴얼(app/level/PassWindow)은 시즌 3부터(운영자 "새 시즌 패스는 시즌 3부터"). 시즌 2 까지는 예전 PassModal.
+           테스트 사이트(localhost)에서만 지금 시즌에도 새 창을 미리 띄운다 */}
+      {(pass?.season?.number ?? 0) < NEW_PASS_FROM && !passPreviewNew ? (
       <PassModal
         open={passOpen}
         onClose={closePass}
@@ -5199,6 +5326,20 @@ export default function LevelPage() {
         onViewTone={() => playTone(660, 0.06, "sine", 0.03)}
         user={session?.user}
       />
+      ) : (
+      <PassWindow
+        open={passOpen}
+        onClose={closePass}
+        pass={passPreviewNew ? passPreview : pass}
+        busyKey={passBusy}
+        onClaimAll={passPreviewNew ? () => {} : claimAllPass}
+        onBuy={passPreviewNew ? previewBuy : buyPass}
+        balance={me}
+        dday={passPreviewNew ? previewDdayOf(passPreview?.season) : seasonDday}
+        onTone={() => playTone(620, 0.04, "sine", 0.025)}
+        user={session?.user}
+      />
+      )}
       <ConfirmDialog state={confirmState} onDone={closeConfirm} />
       <BagOverlay
         // 📌 인벤토리 「꾸미기」 무대 카드 글자(시안 A — 레벨 페이지 카드와 같은 값)
@@ -5280,8 +5421,8 @@ export default function LevelPage() {
       {/* PC — 항해가 곧 LEVEL 바탕(평소 어둡게 · 「항해」를 누르면 화면 전체 게임). 위 voyage 설명. 터져도 LEVEL 은 살아 있게 QuietBoundary */}
       {spaceOn && <QuietBoundary name="explore-stage"><ExploreWindow stage open active={voyage === "go" || voyage === "on"} onClose={endVoyage} onBalance={loadMe} /></QuietBoundary>}
 
-      {ACHIEVEMENTS_ON && (
-        <AchievementsModal
+      {ACHIEVEMENTS_ON && look3 != null && (
+        <AchWindow
           open={achOpen && !!session?.user}
           onClose={closeAch}
           data={ach.data}
@@ -5317,11 +5458,12 @@ export default function LevelPage() {
       <HotTimeModal open={hotOpen && hotShown(me?.hotTime)} onClose={closeHot} hot={me?.hotTime} />
 
       {promo && <PromoOverlay from={promo.from} to={promo.to} onClose={closePromo} />}
+      {giftOn && !promo && <GiftScene gift={me.gift} preview={!me.gift} photo={session?.user?.image || ""} name={me.displayName || nickOf(session?.user)} pushToast={pushToast} onWorn={loadMe} onClose={() => setGiftDone(true)} />}
 
       {/* 📌 2026-12-20 LEVEL 이벤트 팝업 — 승급 화면 · 이벤트 창이 닫혀 있을 때(./EventPopup 규칙) */}
       <EventPopup
         pops={[...promosNow().map((p) => ({ key: p.key, src: p.src, alt: p.title, href: p.href })), ...(coinOn ? [{ key: "holy-night", src: "/notices/xmas-coin-2026-12.gif", alt: "크리스마스 코인 이벤트", tab: "xq" }] : [])]}
-        ready={levelOpen && coinMeta != null && (!!me || guest) && !promo && !evTab}
+        ready={levelOpen && coinMeta != null && (!!me || guest) && !promo && !giftOn && !evTab}
         skip={evPopSkip}
         onGo={(x) => (x.href ? router.push(x.href) : openEventKey(x.tab))}
         tone={playTone}
@@ -5983,7 +6125,7 @@ export default function LevelPage() {
                         </div>
                         <span className="flex items-center gap-3 shrink-0">
                           <span role="tablist" aria-label="TOP 10 기준" className="flex items-center gap-3">
-                            {LB_MODES.map((m) => (
+                            {(look3 ? LB_MODES : LB_MODES_S2).map((m) => (
                               <button
                                 key={m.id}
                                 type="button"
@@ -6023,7 +6165,7 @@ export default function LevelPage() {
                         //    2026-10-04 동점 규칙 하나 — XP 내림차순, 동점은 userId 오름차순(글자 비교 — 가입 순서 아님. 목록 · 내 정보 · 봇이 모두 같다)
                         guest ? (
                           // 로그인 전 — 공개 TOP 10 만(내 순위 판 없음 — 맨 윗줄을 굵은 선으로)
-                          <RankRows rows={lb[lbTab].data} strongTop fmt={lbTab === "voice" ? (r) => fmtVoiceTimeMin(r.voiceSeconds) : null} />
+                          <RankRows rows={lb[lbTab].data} strongTop fmt={lbFmtOf(lbTab)} />
                         ) : (() => {
                           // 📌 2026-10-24 「내 순위」 판(운영자 고른 시안 — "아까 넣었던 바 디자인 넣어") — 목록 아래 ··· 내 줄 대신 목록 위에 한 판.
                           //    #순위 / 전체 · 막대 = 전체 중 내 자리(위에서부터 — 상위 N% 와 같은 뜻, 최소 2%) · LV · XP · 상위 N%(프로필 카드 「상위 N%」와 같은 계산).
@@ -6052,12 +6194,12 @@ export default function LevelPage() {
                                   </div>
                                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-[9px]">
                                     <span className="text-[10.5px] font-extrabold text-[#5a5a5a] whitespace-nowrap">LV <b className="font-black text-[#131313] tabular-nums">{Number(mine.level ?? me?.level ?? 0).toLocaleString()}</b></span>
-                                    <span className="text-[10.5px] font-extrabold text-[#5a5a5a] whitespace-nowrap">{lbTab === "voice" ? <b className="font-black text-[#131313] tabular-nums">{fmtVoiceTimeMin(mine?.voiceSeconds)}</b> : <><b className="font-black text-[#131313] tabular-nums">{myXp.toLocaleString()}</b> XP</>}</span>
+                                    <span className="text-[10.5px] font-extrabold text-[#5a5a5a] whitespace-nowrap">{lbTab === "voice" || isAttendMode(lbTab) ? <b className="font-black text-[#131313] tabular-nums">{rankValueOf(lbTab, mine)}</b> : <><b className="font-black text-[#131313] tabular-nums">{myXp.toLocaleString()}</b> XP</>}</span>
                                     {topPct != null && <span className="text-[10.5px] font-extrabold text-[#5a5a5a] whitespace-nowrap">상위 <b className="font-black text-[#e91e3f] tabular-nums">{topPct}%</b></span>}
                                   </div>
                                 </div>
                               )}
-                              <RankRows rows={rows} myId={session.user.id} meRow={false} strongTop={!(mine?.rank > 0)} fmt={lbTab === "voice" ? (r) => fmtVoiceTimeMin(r.voiceSeconds) : null} />
+                              <RankRows rows={rows} myId={session.user.id} meRow={false} strongTop={!(mine?.rank > 0)} fmt={lbFmtOf(lbTab)} />
                             </>
                           );
                         })()
@@ -6220,7 +6362,7 @@ export default function LevelPage() {
         {/* 📌 업적 달성 알림 — 토스트 줄 바로 위(absolute 라 토스트 폭을 넓히지 않는다). 누르면 업적 창. 업적 창이 열려 있으면 숨긴다(창 위에 겹쳐 목록을 가렸다) */}
         {ACHIEVEMENTS_ON && ach.notice && !achOpen && (
           <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2">
-            <AchievementNotice notice={ach.notice} onOpen={openAch} />
+            <AchToast notice={ach.notice} onOpen={openAch} />
           </div>
         )}
         <div role="status" aria-live="polite" className="flex flex-col items-center">

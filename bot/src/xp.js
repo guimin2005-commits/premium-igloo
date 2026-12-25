@@ -1,6 +1,7 @@
 // ── XP 지급 · 레벨업 감지 · 보상 역할 지급 · 로그 기록 ──────
 import { UserXp, XpLog, isDuplicateKeyError } from "./db.js";
-import { getLevelByXp, getCumulativeXpByLevel, kstToday } from "./leveling.js";
+import { getLevelByXp, getCumulativeXpByLevel, kstToday, currentSeason } from "./leveling.js";
+import { usesPassXp, passBoostOf } from "./passXp.js";
 import { isXpStopped, notStopped, noteXpStop, stopUntilOf } from "./xpStop.js";
 import { getRoleConfigs } from "./roleConfigs.js";
 import { heldEffects, levelUpEffectXp, effectTimeOk, claimDaily, kstNow, perksOf } from "./itemEffects.js";
@@ -187,6 +188,13 @@ export async function grantXp(member, amount, meta = {}) {
   const hotLog = hotXp > 0 ? hotXp + (passBoost > 0 ? Math.floor((passBoost * hotXp) / amount) : 0) : 0;
   const inc = { xp: amount };
   if (passBoost > 0) inc.passBaseXp = -passBoost;
+  // 📌 시즌 3 부터 패스는 XP 가 아니라 패스 경험치로 오른다(passXp.js) — 음성 · 출석 지급이면 같은 가속 %만큼 패스 경험치도 더 쌓는다.
+  //    로그에도 남긴다(시즌 첫날 출발점을 찍기 전 몫은 로그로 되짚는다). 퀘스트 몫은 사이트가 받을 때 적는다(QuestClaim.passPct)
+  const passXp =
+    amount > 0 && (meta.reason === "voice" || meta.reason === "attend") && usesPassXp(currentSeason())
+      ? passBoostOf({ voiceSec: meta.reason === "voice" ? meta.logSec : 0, attend: meta.reason === "attend" ? 1 : 0 }, perksOf(member).passBoost)
+      : 0;
+  if (passXp > 0) inc.passBoostXp = passXp;
   // 📌 펫 키우기(2026-11-07 사이트 lib/pets.js) — 번 XP 누적(늘기만 한다). 회수(음수)는 빼지 않는다. 지급 대기열(grantQueue)은 세지 않는다
   if (amount > 0) inc.earnedXp = amount;
   const update = {
@@ -222,6 +230,7 @@ export async function grantXp(member, amount, meta = {}) {
     // 📌 스레드에서 받은 채팅이면 부모 채널 — 퀘스트가 채널을 부모 기준으로 맞춘다
     ...(meta.pt ? { pt: meta.pt } : {}),
     ...(passBoost > 0 ? { passBoost } : {}),
+    ...(passXp > 0 ? { passXp } : {}),
     ...(hotLog > 0 ? { hot: hotLog } : {}),
     // 📌 음성 상황 — 음성 지급(features/voiceXp.js)만 넘긴다. 다른 지급 줄에는 칸 자체가 없다
     ...(meta.ctx ? { ctx: meta.ctx } : {}),

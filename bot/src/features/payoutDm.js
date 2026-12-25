@@ -1,5 +1,5 @@
 // ── 운영진 XP · 빙옥 지급 DM (2026-11-15) ──────────────────
-//  📌 운영자 「이대로 만들어」(관리 › 레벨 설정 › 지급·내역 지급 칸 ③) — 지급 칸에서 XP · 빙옥을 주며 「받은 사람에게 DM」을 켠 지급
+//  📌 운영자 「이대로 만들어」(관리 › 지급의 지급 칸 ③) — 지급 칸에서 XP · 빙옥을 주며 「받은 사람에게 DM」을 켠 지급
 //     (Payout grantDm true — app/api/xp/grant)마다 받은 사람에게 「운영진 XP 빙옥 지급」(botMessages xpGrantNotice) DM 한 통.
 //  📌 지급이 반영된 뒤(status paid)에만 — XP 는 봇 지급 큐(grantQueue.js)가 반영한 뒤, 빙옥은 사이트가 바로 paid 로 남긴다
 //  📌 아이템 지급 DM(features/grantDm.js)과 같은 속도 · 같은 집기: 20초마다 10건, 한 통씩 1.5초 간격, { grantDmAt: null } 조건부로 먼저 세운 뒤 보낸다

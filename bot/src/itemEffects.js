@@ -25,7 +25,7 @@
 //               봇: passBoost(xp.js grantXp) · cooldownCut(chatXp) · muteRelief(voiceXp) / 사이트만: enhanceDiscount · shopCashback · questBonus
 //      소모형  — streakShield(attend.js) — 구매 하나를 consumeStreakShield 로 소모(Purchase.consumedAt)
 //      꾸미기형 — cardSkin(이미지 카드 스킨 — perksOf().cardSkins 중 유저가 고른 것, pickCardSkin) · cardScene(카드 배경 — perksOf().cardScenes, pickCardScene) · cardBar(레벨 막대 — perksOf().cardBars, pickCardBar)
-//               / 사이트만: profileBadge · avatarFrame(perksOf().avatarFrames, pickAvatarFrame)
+//               / 프로필 배지 profileBadge(/레벨 카드) · avatarFrame(perksOf().avatarFrames, pickAvatarFrame)
 //
 //    📌 보유 판정 (사이트 lib/ownedItems.js · app/api/shop/my-items (A)/(B) 와 같은 규칙)
 //      (A) 구매 건 — status pending(결제 끝, 지급 대기) · completed 이고 기간이 안 지났고 소모되지 않은 것(consumedAt 없음)
@@ -86,7 +86,7 @@ const EFFECT_TRIGGERS = {
   cardScene: { kind: "cosmetic", modes: ["add"], needs: "scene", noAmount: true }, // 카드 배경(2026-10-15 — 카드 테두리와 따로 고르고 함께 입는다)
   cardBar: { kind: "cosmetic", modes: ["add"], needs: "bar", noAmount: true }, // 레벨 막대(2026-10-31 — 배경 · 테두리와 따로 고르고 함께 입는다)
   cardSkin: { kind: "cosmetic", modes: ["add"], needs: "skin", noAmount: true }, // 이미지 카드 스킨
-  profileBadge: { kind: "cosmetic", modes: ["add"], noAmount: true },            // 사이트 — 프로필 배지
+  profileBadge: { kind: "cosmetic", modes: ["add"], noAmount: true },            // 프로필 배지 — 사이트 카드 · 랭킹, 봇 /레벨 카드
   avatarFrame: { kind: "cosmetic", modes: ["add"], needs: "frame", noAmount: true }, // 사이트 — 아바타 테두리
   relic: { kind: "cosmetic", modes: ["add"], needs: "relic", noAmount: true }, // 유물(2026-11-02 「사건의 지평선」 — 입으면 /레벨 · 레벨업 카드를 통째로 그린다 · src/relic)
 };
@@ -139,7 +139,21 @@ export function pickCardBar(bars, pick) {
 // 📌 아바타 테두리 키(등급 키) — 사이트 lib/itemEffects.js FRAMES 와 같아야 한다(모르는 키는 저장 때처럼 버린다)
 //    앞 9개는 등급 키(시즌 티어 보상), 뒤는 꾸미기 테두리(할로윈 hwf_* · A New World nwf_* · 이벤트 evf_* · 서버 부스터 bsf_*)
 const TIER_FRAME_KEYS = ["bronze", "silver", "gold", "platinum", "diamond", "master", "grandmaster", "challenger", "igloo"];
-const FRAME_KEYS = new Set([...TIER_FRAME_KEYS, "hwf_pumpkin", "hwf_crystal", "hwf_ghost", "hwf_candy", "hwf_mummy", "hwf_window", "hwf_blackcat", "hwf_patch", "hwf_party", "hwf_witch", "hwf_shop", "hwf_grave", "nwf_world", "nwf_chart", "nwf_airship", "evf_ghost", "evf_clover", "bsf_aura", "evf_rec", "ecf_glint", "ecf_moons", "ecf_ring", "ecf_crystal", "ecf_voyage", "ecf_meteor", "ecf_sunrise", "xmf_bells", "xmf_sleigh", "myf_gold", "myf_aurora", "myf_ice", "myf_crimson"]); // 📌 2026-12-17 크리스마스 xmf_*
+const FRAME_KEYS = new Set([...TIER_FRAME_KEYS, "hwf_pumpkin", "hwf_crystal", "hwf_ghost", "hwf_candy", "hwf_mummy", "hwf_window", "hwf_blackcat", "hwf_patch", "hwf_party", "hwf_witch", "hwf_shop", "hwf_grave", "nwf_world", "nwf_chart", "nwf_airship", "evf_ghost", "evf_clover", "bsf_aura", "evf_rec", "ecf_glint", "ecf_moons", "ecf_ring", "ecf_crystal", "ecf_voyage", "ecf_meteor", "ecf_sunrise", "xmf_bells", "xmf_sleigh", "xmf_hat", "myf_gold", "myf_aurora", "myf_ice", "myf_crimson"]); // 📌 2026-12-17 크리스마스 xmf_*
+// 📌 단 배지 id — 사이트 lib/itemEffects.js pickBadges 와 같은 규칙(유저가 정한 순서 · 가진 것만 · 중복 없이 · 최대 3, 안 골랐으면 없음).
+//    owned: 가진 배지 아이템 id, pick: UserXp.badgePick. /인벤토리 착용 표시(views/inventory) · /레벨 카드(botMessages withSkin)가 쓴다
+export const MAX_BADGES = 3;
+export function pickBadgeIds(owned, pick) {
+  if (!Array.isArray(pick)) return [];
+  const have = new Set(owned);
+  const out = [];
+  for (const raw of pick) {
+    const id = String(raw);
+    if (have.has(id) && !out.includes(id)) out.push(id);
+    if (out.length >= MAX_BADGES) break;
+  }
+  return out;
+}
 // 📌 유저가 고른 테두리(UserXp.avatarFramePick) — 사이트 pickAvatarFrame 과 같은 규칙(카드 스킨과 같다: "" 안 고름 · "none" 끔)
 export const pickAvatarFrame = (frames, pick) => pickCardSkin(frames, pick);
 // 📌 "all" — 테두리 9종 전부(관리자 테스트 아이템, 사이트 FRAME_ALL 과 같다). 효과의 frame 값 → 가진 것으로 치는 키들
@@ -778,11 +792,12 @@ export function wispHuntXp(member, { channel = null, kst = kstNow() } = {}) {
  *    avatarFrames: 가진 아바타 테두리 전부(관리자 순서 · 중복 없음) — 고른 것은 pickAvatarFrame (사이트 perksOfItems 와 같다)
  *    오류가 나도 0 · "" 을 돌려준다.
  *    relics: 가진 유물 키(2026-11-02) — 고른 값은 UserXp.relicPick (botMessages withSkin)
+ *    badgeIds: 가진 배지 아이템 id(2026-12-25) — 단 것은 pickBadgeIds(UserXp.badgePick) 로 (botMessages withSkin)
  *    access: 가진 음성 방 권한 키(2026-11-15 — voiceRoomName · voiceRoomLimit · voiceRoomLock · voiceRoomHide, features/voiceRooms.js)
- * @returns {{ cooldownCut: number, muteRelief: number, passBoost: number, cardSkin: string, cardSkins: string[], cardScenes: string[], cardBars: string[], avatarFrames: string[], relics: string[], access: string[] }}
+ * @returns {{ cooldownCut: number, muteRelief: number, passBoost: number, cardSkin: string, cardSkins: string[], cardScenes: string[], cardBars: string[], avatarFrames: string[], relics: string[], access: string[], badgeIds: string[] }}
  */
 export function perksOf(member) {
-  const out = { cooldownCut: 0, muteRelief: 0, passBoost: 0, cardSkin: "", cardSkins: [], cardScenes: [], cardBars: [], avatarFrames: [], relics: [], access: [] };
+  const out = { cooldownCut: 0, muteRelief: 0, passBoost: 0, cardSkin: "", cardSkins: [], cardScenes: [], cardBars: [], avatarFrames: [], relics: [], access: [], badgeIds: [] };
   try {
     if (!state.effectsById.size) return out;
     const owned = ownedItemIds(member);
@@ -795,6 +810,7 @@ export function perksOf(member) {
     const bars = [];
     const frames = [];
     const relics = [];
+    const badgeIds = []; // 가진 배지 아이템 id(2026-12-25 — /레벨 카드)
     const access = []; // 가진 음성 방 권한 키(2026-11-15 — 권한형)
     for (const [itemId, list] of state.effectsById) {
       if (!owned.has(itemId)) continue;
@@ -807,6 +823,7 @@ export function perksOf(member) {
         else if (e.on === "cardBar") for (const b of barsOf(e.bar)) { if (!bars.includes(b)) bars.push(b); }
         else if (e.on === "avatarFrame") for (const fk of framesOf(e.frame)) { if (!frames.includes(fk)) frames.push(fk); }
         else if (e.on === "relic") { if (e.relic && !relics.includes(e.relic)) relics.push(e.relic); }
+        else if (e.on === "profileBadge") { if (!badgeIds.includes(itemId)) badgeIds.push(itemId); }
         else if (EFFECT_TRIGGERS[e.on]?.kind === "access") { if (!access.includes(e.on)) access.push(e.on); }
       }
     }
@@ -822,6 +839,7 @@ export function perksOf(member) {
     out.avatarFrames = frames;
     out.relics = relics;
     out.access = access;
+    out.badgeIds = badgeIds;
   } catch (e) {
     console.error("아이템 효과 계산 오류 (perks):", e.message);
   }
@@ -870,6 +888,13 @@ export async function consumeOne(member, effectKey) {
 
 // 보호막 하나 소모 — attend.js 가 부른다(옛 이름 그대로)
 export const consumeStreakShield = (member) => consumeOne(member, "streakShield");
+
+// 📌 그중 연속 출석 보호막을 가진 사람 Set — /랭크 연속 출석(rankBoards attendBoard shieldHolders)용. 캐시만 본다(consumeOne 과 같은 후보: 역할 없는 건 · 기간 남음 · 안 쓴 것)
+export function streakShieldHolders(userIds, now = Date.now()) {
+  const targets = new Set();
+  for (const [itemId, list] of state.effectsById) if (list.some((e) => e.on === "streakShield")) targets.add(itemId);
+  return new Set(targets.size ? userIds.filter((id) => (state.byUser.get(id) || []).some((r) => !r.roleId && targets.has(r.itemId) && !(r.exp && r.exp <= now) && !consumedPids.has(r.pid))) : []);
+}
 
 // 📌 "하루 1번" 자물쇠 — effectDaily.<key> 가 오늘이 아닐 때만 오늘로 바꾸는 조건부 갱신.
 //    키는 "<itemId>:<effectId>". 틱 · 메시지가 겹쳐도 한 번만 통과한다. 통과하면 true.

@@ -23,7 +23,7 @@ import { config } from "../config.js";
 import { dmAndLog } from "../inbox.js";
 import { formatUntil } from "../botMessages.js";
 import {
-  BASE_NAME, pickNumber, roomName, parseRoomNumber, nextOwner, layoutHubs, accessOverwrites, renameWaitMs, RENAME_WINDOW_MS, hubsOf, parseLimit, chatOff, nameForLock,
+  BASE_NAME, pickNumber, roomName, parseRoomNumber, nextOwner, layoutHubs, accessOverwrites, renameWaitMs, RENAME_WINDOW_MS, hubsOf, parseLimit, chatOff, nameForLock, memberDiff, grantUsers, revokeUsers,
 } from "../voiceRooms/logic.js";
 import { panelPayload, panelLocks, handlePanelInteraction } from "./voiceRoomPanel.js";
 
@@ -207,14 +207,32 @@ const noChat = (list) => chatOff(list, { everyoneId: guildRef.id, adminRoleIds: 
 //    (서포터즈가 조작판 네 권한을 아이템 없이 쓰는 건 voiceRoomPanel.js STAFF_ROLE_IDS 로 따로, 그대로)
 const KEEP_ROLE_IDS = ["1066677214977986590", "1067502985057407056"];
 
-// 잠금 · 숨김 적용 — 위 역할 · 관리자 역할 · 지금 채널 사람 · 방장은 그대로 들어온다(채팅은 늘 막힘)
+// 잠금 · 숨김 적용 — 위 역할 · 관리자 역할 · 지금 채널 사람 · 방장 · 방장이 추가한 사람(allowed)은 그대로 들어온다(채팅은 늘 막힘)
 async function applyAccess(room, ch) {
   const keepRoleIds = [...guildRef.roles.cache.values()]
     .filter((r) => r.id !== guildRef.id && (r.permissions.has(PermissionFlagsBits.Administrator) || KEEP_ROLE_IDS.includes(r.id)))
     .map((r) => r.id);
-  const keepUserIds = [...new Set([...humanIds(ch.id), room.ownerId].filter(Boolean))];
+  const keepUserIds = [...new Set([...humanIds(ch.id), room.ownerId, ...(room.allowed || [])].filter(Boolean))];
   const list = noChat(accessOverwrites(baseOverwrites(ch), { locked: room.locked, hidden: room.hidden, everyoneId: guildRef.id, keepRoleIds, keepUserIds }));
   await ch.permissionOverwrites.set(list.map((o) => ({ id: o.id, type: o.type, allow: o.allow, deny: o.deny })));
+}
+
+// 📌 2026-12-24 멤버 추가(조작판) — picked: [{ id, name }]. 잠김 · 숨김이면 바뀐 사람의 권한 줄만 고치고(먼저), 열려 있으면 명단만 적어 두어 잠글 때 쓴다.
+//    뺀 사람이 채널 안에 있으면 그대로 있고, 나가면 다시 못 들어온다
+async function setMembers(room, ch, picked, by) {
+  const diff = memberDiff(room.allowed, picked.map((m) => m.id), room.ownerId);
+  if (!diff.added.length && !diff.removed.length) return diff;
+  if (room.locked || room.hidden) {
+    const cur = [...ch.permissionOverwrites.cache.values()].map((o) => ({ id: o.id, type: o.type, allow: o.allow.bitfield, deny: o.deny.bitfield }));
+    const list = grantUsers(revokeUsers(cur, baseOverwrites(ch), diff.removed), diff.added);
+    await ch.permissionOverwrites.set(list.map((o) => ({ id: o.id, type: o.type, allow: o.allow, deny: o.deny })));
+  }
+  await save(room, { allowed: diff.list });
+  const label = (id) => picked.find((m) => m.id === id)?.name || nameOf(id, room) || id;
+  const who = { by: "owner", userId: by?.id || "", userName: by?.displayName || "" };
+  if (diff.added.length) log(room, "memberAdd", { ...who, detail: diff.added.map(label).join(", ") });
+  if (diff.removed.length) log(room, "memberRemove", { ...who, detail: diff.removed.map(label).join(", ") });
+  return diff;
 }
 
 const voiceIn = (parentId) => [...guildRef.channels.cache.values()].filter((c) => c.parentId === parentId && c.type === ChannelType.GuildVoice);
@@ -306,7 +324,7 @@ async function createRoomFor(member, hub) {
   });
   const ownerId = member.id; // 생성 금지인 사람은 위에서 막혀 여기까지 오지 않는다
   const room = {
-    channelId: ch.id, guildId: guildRef.id, hubId: hub.hubId, num, ownerId, panelMessageId: "", locked: false, hidden: false, renames: [],
+    channelId: ch.id, guildId: guildRef.id, hubId: hub.hubId, num, ownerId, panelMessageId: "", locked: false, hidden: false, allowed: [], renames: [],
     joined: { [member.id]: Date.now() }, name: ch.name, ownerName: ownerId ? member.displayName : "", names: { [member.id]: member.displayName }, limit: hub.limit, createdAt: new Date(),
   };
   rooms.set(ch.id, room);
@@ -422,7 +440,7 @@ async function adopt() {
       const joined = Object.fromEntries(here.map((id) => [id, now]));
       const ownerId = pickOwner(joined, here);
       const room = {
-        channelId: c.id, guildId: guildRef.id, hubId: hub.hubId, num, ownerId, panelMessageId: "", locked: false, hidden: false, renames: [], joined,
+        channelId: c.id, guildId: guildRef.id, hubId: hub.hubId, num, ownerId, panelMessageId: "", locked: false, hidden: false, allowed: [], renames: [], joined,
         name: c.name, ownerName: nameOf(ownerId), names: Object.fromEntries(here.map((id) => [id, nameOf(id)])), limit: Number(c.userLimit) || 0, createdAt: new Date(),
       };
       try { await VoiceRoom.create(room); } catch (e) { console.error(`음성채널 넘겨받기 오류 (${c.id}):`, e?.message || e); continue; }
@@ -561,7 +579,7 @@ const tick10 = () => refreshVcSettings().catch((e) => console.error("음성채�
 async function loadRooms() {
   const docs = await VoiceRoom.find({}).lean();
   rooms.clear();
-  for (const d of docs) rooms.set(d.channelId, { ...d, joined: d.joined || {}, names: d.names || {}, renames: d.renames || [] });
+  for (const d of docs) rooms.set(d.channelId, { ...d, joined: d.joined || {}, names: d.names || {}, allowed: d.allowed || [], renames: d.renames || [] });
   loaded = true;
 }
 
@@ -599,10 +617,10 @@ export async function startVoiceRooms(client) {
     });
   });
   client.on(Events.InteractionCreate, (i) => {
-    if (!(i.isButton?.() || i.isModalSubmit?.() || i.isStringSelectMenu?.())) return;
+    if (!(i.isButton?.() || i.isModalSubmit?.() || i.isStringSelectMenu?.() || i.isUserSelectMenu?.())) return;
     if (!String(i.customId || "").startsWith("vr:")) return;
     handlePanelInteraction(i, {
-      getRoom: (id) => rooms.get(id), save, refresh: refreshPanel, applyAccess, serial, log, syncLockName,
+      getRoom: (id) => rooms.get(id), save, refresh: refreshPanel, applyAccess, serial, log, syncLockName, setMembers,
       naming: (room) => ({ base: baseOfRoom(room), banned: bannedWords() }),
       sanctionOf: vcSanctionOf,
       onBannedName: (member) => serial("금칙어 시도", () => onBannedName(member)),

@@ -211,7 +211,7 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame, relic, c
         background: `${glow}, linear-gradient(180deg, #1b1b1b 0%, #131313 55%)`,
       }}
     >
-      {relic ? <RelicLayers pick={relic} pct={max ? 1 : pct / 100} /> : sceneOn ? <SceneBack scene={scene} glow={glow} /> : <div className="absolute inset-0 opacity-70 pointer-events-none" style={GRID_DARK}></div>}
+      {relic ? <RelicLayers pick={relic} pct={max ? 1 : pct / 100} flat /> : sceneOn ? <SceneBack scene={scene} glow={glow} /> : <div className="absolute inset-0 opacity-70 pointer-events-none" style={GRID_DARK}></div>}
       {skin && !relic && <SkinFrame skin={skin} scene={scene} />}
       {/* 레벨 페이지 카드와 같이 — 배경을 끼우면 뒤 큰 레벨 숫자는 뺀다(2026-11-15) */}
       {!sceneOn && !relic && <span className="absolute -right-3 -bottom-10 text-[150px] font-black text-white/[0.035] leading-none tracking-tighter tabular-nums select-none pointer-events-none">{who.level}</span>}

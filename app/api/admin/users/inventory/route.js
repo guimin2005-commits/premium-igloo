@@ -8,6 +8,7 @@ import { buildInventory } from "@/lib/inventory";
 import { revokeFreeRows } from "@/lib/itemRevoke";
 import { settleOrders } from "@/lib/orderRefund";
 import { TOOL_RE } from "@/lib/roleMigrationTerms";
+import { FREE_ITEM_IDS } from "@/lib/purchaseSource";
 import UserXp from "@/models/UserXp";
 
 // 📌 관리 › 유저 조회 › 인벤토리 — 한 사람의 보유 아이템을 유저 인벤토리와 같은 판정(lib/inventory.js)으로 보고, 카드 단위로 회수한다(관리자 전용).
@@ -104,7 +105,7 @@ export async function POST(request) {
     const alive = { userId, itemType: { $ne: "physical" }, $or: [{ expiresAt: null }, { expiresAt: { $gt: at } }] };
     // 📌 2026-10-17 이벤트 패스 보상("event-pass")도 낸 값 없는 건 — 시즌 패스처럼 회수(돌려줄 값 없음)
     //    📌 2026-10-23 괴담회 추첨권("goedam-ticket") · 추첨 상품("goedam")도 같다 · 2026-10-25 친구 초대 누적 보상("invite")도
-    const FREE_IDS = ["grant", "season-pass", "event-pass", "goedam", "goedam-ticket", "invite", "explore"];
+    const FREE_IDS = FREE_ITEM_IDS; // lib/purchaseSource.js
     const isShop = (p) => !FREE_IDS.includes(p.itemId);
 
     // 낸 값 없는 건 — 운영진 지급 · 시즌 패스. 역할 이전 · 환불 도구의 기록은 조건으로도 한 번 더 막는다

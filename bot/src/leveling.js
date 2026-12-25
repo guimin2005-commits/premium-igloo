@@ -47,6 +47,7 @@ export const kstToday = () =>
 export const SEASONS = [
   { number: 1, name: "UP!", start: "2026-05-01", end: "2026-09-30" },
   { number: 2, name: "A new world", start: "2026-10-01", end: "2026-12-31" },
+  { number: 3, name: "TOTALITY", start: "2027-01-01", end: "2027-06-30" }, // 2026-12-23 운영자 "3시즌은 6개월 간"
 ];
 const SEASONS_ORDERED = [...SEASONS].sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
 

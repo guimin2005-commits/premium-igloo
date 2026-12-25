@@ -9,8 +9,8 @@
 import mongoose from "mongoose";
 import { EmbedBuilder } from "discord.js";
 import { getSettings } from "./botSettings.js";
-import { perksOf, pickCardSkin, pickCardScene, pickCardBar, pickAvatarFrame, withSeasonFrame, withSeasonSkin } from "./itemEffects.js";
-import { UserXp } from "./db.js";
+import { perksOf, pickBadgeIds, pickCardSkin, pickCardScene, pickCardBar, pickAvatarFrame, withSeasonFrame, withSeasonSkin } from "./itemEffects.js";
+import { Item, UserXp } from "./db.js";
 import { config } from "./config.js";
 
 // ⚠️ 사이트 lib/voiceTiers.js 의 VOICE_TIERS(이름 · 시작 레벨 · 색)를 옮긴 사본 — 한쪽만 고치지 말 것
@@ -418,31 +418,6 @@ export const MESSAGE_DEFS = {
       }),
     },
   },
-  // 📌 2026-11-01 운영자 "문화상품권 16개가 추가 됐거든 그거 홍보성 dm 보낼 거니까" — 관리 › 괴담회 「홍보 DM」 탭에서 보내면 고른 사람에게 한 통씩(봇 features/dmBlast.js · 1.5초 간격).
-  //    아래 「뽑기 하러 가기」 단추는 봇이 붙인다(이 틀은 임베드만). prize · count — 보낼 때 관리자가 넣는다 · until — 추첨 마감(마감 1분 전 시각)
-  goedamPromo: {
-    group: "dm",
-    label: "괴담회 홍보",
-    desc: "관리 › 괴담회 「홍보 DM」에서 보내면 고른 사람에게 DM 으로 보냅니다.",
-    vars: [
-      { name: "prize", label: "상품 이름", sample: "문화상품권" },
-      { name: "count", label: "늘어난 수", sample: 16 },
-      { name: "until", label: "추첨 마감", sample: "2026.11.05 23:59" },
-    ],
-    defaults: {
-      enabled: true,
-      content: "",
-      embed: embed({
-        authorName: "방구석 심야 괴담회",
-        title: "{prize} {count}장 추가!",
-        url: "{site}/level?event=goedam",
-        description: "괴담회 추첨에 **{prize} {count}장**이 더 들어왔습니다.\n추첨권이 있다면 지금 뽑아 보세요.",
-        fields: [f("추첨 마감", "{until}")],
-        footerText: FOOTER_LEVEL,
-        timestamp: true,
-      }),
-    },
-  },
   // 📌 2026-10-28 운영자 "모든 유저한테 추첨권 30장 · 그에 맞는 봇 메시지 · 전체 지급은 있는데 봇 메시지가 안 가니까" — 봇 features/grantDm.js.
   //    관리 아이템 지급 창 「DM 알림」을 켠 지급만(한 사람분 주문에 한 통). qty — 「30장」 · 「3개」(1개면 「1개」), reason — 지급 사유(비면 「관리자 지급」).
   //    괴담회 추첨권이면 봇이 아래에 뽑는 법 그림 임베드와 「뽑기 하러 가기」 단추를 붙인다(이 틀은 첫 임베드만)
@@ -471,10 +446,11 @@ export const MESSAGE_DEFS = {
   },
   // 📌 2026-11-15 운영자 「이대로 만들어」(관리 지급 칸 ③) — 지급 칸에서 XP · 빙옥을 주며 「받은 사람에게 DM」을 켠 지급마다 한 통. 봇 features/payoutDm.js.
   //    지급이 반영된 뒤(XP 는 봇 지급 큐가 반영한 뒤, 빙옥은 사이트가 바로) 보낸다. amount 「50,000 XP」 · 「빙옥 30개」, unit 「XP」 · 「빙옥」, reason 지급 사유
+  //    📌 2026-12-23 쿠폰 · 이벤트 코인 지급도 이 틀로(봇 features/giftDm.js) — amount 「30% 할인 쿠폰」 · 「홀리 코인 500개」, unit 「쿠폰」 · 「홀리 코인」
   xpGrantNotice: {
     group: "dm",
     label: "운영진 XP 빙옥 지급",
-    desc: "관리자가 지급 칸에서 XP나 빙옥을 주며 DM 을 켜면 DM 으로 보냅니다.",
+    desc: "관리자가 지급 칸에서 XP, 빙옥, 쿠폰, 이벤트 코인을 주며 DM 을 켜면 DM 으로 보냅니다.",
     vars: [
       { name: "amount", label: "받은 양", sample: "50,000 XP" },
       { name: "unit", label: "재화", sample: "XP" },
@@ -1435,6 +1411,20 @@ const FRAME_KEYS = new Set(["cmdLevel", "levelUp"]);
 // 📌 레벨 막대(2026-10-31 — 카드 배경에서 떼어 따로 끼운다) — 막대를 그리는 /레벨 · 레벨업 카드만. 고른 막대(UserXp.cardBarPick — pickCardBar),
 //    안 골랐으면 입은 배경의 짝 막대 · "none" 이면 기본. data.bar 에 막대 키("" = 기본)를 넣는다(botCards cardBarStyleOf 가 모양으로)
 const BAR_KEYS = new Set(["cmdLevel", "levelUp"]);
+// 📌 프로필 배지(2026-12-25 운영자 「등급 아래에 넣으면」) — /레벨 카드만. 유저가 단 것(UserXp.badgePick — pickBadgeIds) 중 지금 가진 것 최대 셋을
+//    data.badges 로(그림은 도트 "art:키", 올린 그림은 data URI). 못 읽으면 배지 없이 그린다
+async function badgePins(ids, m) {
+  if (!ids.length) return [];
+  const rows = await Item.find({ _id: { $in: ids } }, { name: 1, type: 1, icon: 1, imageUrl: 1, color: 1 }).lean();
+  const by = new Map(rows.map((r) => [String(r._id), r]));
+  return Promise.all(
+    ids.filter((id) => by.has(id)).map(async (id) => {
+      const it = by.get(id);
+      const image = it.imageUrl && m?.fetchImageDataUri ? await m.fetchImageDataUri(it.imageUrl).catch(() => null) : null;
+      return { name: it.name || "", type: it.type || "cosmetic", color: it.color || "", icon: it.imageUrl && !image ? "" : it.icon || "", image };
+    })
+  );
+}
 function withSkin(key, vars, cardData) {
   const member = vars?.[VARS_MEMBER];
   if (!SKIN_KEYS.has(key) || !member) return cardData;
@@ -1446,16 +1436,17 @@ function withSkin(key, vars, cardData) {
     const wantBar = BAR_KEYS.has(key) && data.bar === undefined;
     // 📌 유물(2026-11-02 「사건의 지평선」) — /레벨 · 레벨업 카드만(테두리와 같은 카드). 고른 값(UserXp.relicPick) 중 가진 유물만 data.relic 으로
     const wantRelic = FRAME_KEYS.has(key) && data.relic === undefined;
-    if (!wantSkin && !wantScene && !wantFrame && !wantBar && !wantRelic) return data;
-    const { cardSkins, cardScenes = [], cardBars = [], avatarFrames = [], relics = [] } = perksOf(member);
+    const wantBadges = key === "cmdLevel" && data.badges === undefined;
+    if (!wantSkin && !wantScene && !wantFrame && !wantBar && !wantRelic && !wantBadges) return data;
+    const { cardSkins, cardScenes = [], cardBars = [], avatarFrames = [], relics = [], badgeIds = [] } = perksOf(member);
     // 📌 스킨 · 테두리는 아이템이 없어도 시즌 보상(UserXp.seasonFrame — 등급 카드 스킨 · 티어 테두리)이 있을 수 있어 고른 값과 함께 읽는다.
     //    카드 배경은 시즌 보상이 없어 가진 배경이 없으면 읽지 않는다
-    const needSkin = wantSkin, needScene = wantScene && cardScenes.length > 0, needFrame = wantFrame, needBar = wantBar && cardBars.length > 0, needRelic = wantRelic && relics.length > 0;
-    if (!needSkin && !needScene && !needFrame && !needBar && !needRelic) return data;
+    const needSkin = wantSkin, needScene = wantScene && cardScenes.length > 0, needFrame = wantFrame, needBar = wantBar && cardBars.length > 0, needRelic = wantRelic && relics.length > 0, needBadges = wantBadges && badgeIds.length > 0;
+    if (!needSkin && !needScene && !needFrame && !needBar && !needRelic && !needBadges) return data;
     let picks = null;
     try {
       const uid = member.id || member.user?.id;
-      if (uid) picks = await UserXp.findOne({ userId: uid }, { cardSkinPick: 1, cardScenePick: 1, cardBarPick: 1, avatarFramePick: 1, seasonFrame: 1, relicPick: 1 }).lean();
+      if (uid) picks = await UserXp.findOne({ userId: uid }, { cardSkinPick: 1, cardScenePick: 1, cardBarPick: 1, avatarFramePick: 1, seasonFrame: 1, relicPick: 1, badgePick: 1 }).lean();
     } catch {}
     const out = { ...data };
     if (needSkin) { const skin = pickCardSkin(withSeasonSkin(cardSkins, picks), picks?.cardSkinPick || ""); if (skin) out.skin = skin; }
@@ -1465,6 +1456,7 @@ function withSkin(key, vars, cardData) {
     if (needBar) out.bar = pickCardBar(cardBars, picks?.cardBarPick || ""); // 배경과 따로(안 골랐으면 기본 막대)
     // 유물 — 입었으면 카드가 배경 · 테두리 · 막대 · 사진 고리를 통째로 유물로 그린다(botCards buildCard)
     if (needRelic && picks?.relicPick?.key && relics.includes(picks.relicPick.key)) out.relic = { ...picks.relicPick };
+    if (needBadges) { const pins = await badgePins(pickBadgeIds(badgeIds, picks?.badgePick), m).catch(() => []); if (pins.length) out.badges = pins; }
     return out;
   };
 }

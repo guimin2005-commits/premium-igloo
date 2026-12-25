@@ -24,6 +24,9 @@ const SeasonResultSchema = new mongoose.Schema({
   // 📌 시즌 티어 테두리를 적은 시각 · 받은 사람 수(아이언 제외) — 봇 settleFrames 가 끝난 시즌마다 한 번(bot/src/db.js 와 같은 칸)
   framesAt: { type: Date, default: null },
   frameCount: { type: Number, default: 0 },
+  // 📌 결산 뒤 전체 XP 초기화를 마친 시각 · 지운 사람 수 — 봇 resetEnded(2026-12-24, 시즌 2 부터)
+  resetAt: { type: Date, default: null },
+  resetCount: { type: Number, default: 0 },
   error: { type: String, default: "" },
 });
 

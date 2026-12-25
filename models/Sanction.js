@@ -1,19 +1,22 @@
 import mongoose from "mongoose";
 
-// 📌 2026-11-14 디스코드 제재 기록 — 관리 › 유저 조회 제재 창에서 건 경고 · 타임아웃 · 추방 · 차단 한 건마다 한 줄(app/api/admin/sanctions POST).
-//    추방 · 차단 때 봇이 UserXp 를 지우므로 기록을 따로 둔다. 실제로 걸린 것만 남긴다(디스코드가 거절한 조치는 기록하지 않음).
-//    「제재 · 잠수」 › 「제재 중」은 살아 있는 타임아웃(until > 지금 · 해제 안 함) · 차단(해제 안 함)을 읽는다. 봇은 이 모델을 쓰지 않는다
+// 📌 제재 기록 — 건 것 하나마다 한 줄(관리 › 제재 · 유저 조회의 제재 창, app/api/admin/sanctions). 봇은 음성채널 제재(vc*)만 읽는다(bot/src/db.js)
+//    추방 · 차단 때 봇이 UserXp 를 지우므로 기록을 따로 둔다. 디스코드가 거절한 조치는 남기지 않는다.
+//    📌 2026-12-24 종류를 한 곳으로 — XP 획득 중단(xpstop) · 음성 XP 정지(voice)도 여기 남는다. 지금 걸려 있는지는 UserXp 가 원본(lib/sanctions.js stateOf).
+//       서포터즈가 보던 따로 적는 기록(SupporterSanction)은 없앴다 — visible 을 켠 줄만 서포터즈 「제재」에 보인다
 const SanctionSchema = new mongoose.Schema(
   {
     userId: { type: String, required: true, index: true },
     name: { type: String, default: "" },                                              // 걸 때의 표시 이름(서버 별명 등)
-    // 경고 · 타임아웃 · 추방 · 차단 · 📌 2026-11-15 음성채널 생성 금지(vcban — 디스코드 조치 없음, 봇 features/voiceRooms.js 가 만들기 채널에서 막는다)
-    //    음성채널 제재 셋 — vcban 생성 금지(방장도 못 됨) · vcpanel 조작판 금지 · vcjoin 입장 금지(봇이 만든 채널 · 만들기 채널)
-    kind: { type: String, required: true, enum: ["warn", "timeout", "kick", "ban", "vcban", "vcpanel", "vcjoin"] },
+    // 종류 · 이름은 lib/sanctionKinds.js. 음성채널 제재 셋(vcban 생성 · vcpanel 조작판 · vcjoin 입장)은 디스코드 조치 없이 봇이 막는다(bot features/voiceRooms.js)
+    kind: { type: String, required: true, enum: ["warn", "timeout", "kick", "ban", "xpstop", "voice", "vcban", "vcpanel", "vcjoin"] },
     from: { type: Date, required: true },
-    until: { type: Date, default: null },                                             // 타임아웃(디스코드가 돌려준 끝 시각) · 음성채널 생성 금지(null = 기간 없음)
-    reason: { type: String, default: "" },                                            // 1~1000자(2026-12-14 200 → 1000) — 디스코드 감사 로그에는 512 바이트까지 잘라 보낸다
+    until: { type: Date, default: null },                                             // 타임아웃 · XP 획득 중단 · 음성채널 제재(null = 기간 없음)
+    reason: { type: String, default: "" },                                            // 1~1000자 — 디스코드 감사 로그에는 512 바이트까지 잘라 보낸다
     by: { type: String, default: "" },                                                // 건 관리자 계정 이름
+    record: { type: Boolean, default: false },                                        // 기록만 — 디스코드에서 직접 건 것을 적은 줄(사이트는 디스코드에 손대지 않았다)
+    visible: { type: Boolean, default: false },                                       // 서포터즈 「제재」에 보이기
+    avatar: { type: String, default: "" },                                            // 서포터즈 목록의 사진 — 보이기를 켤 때 한 번 받아 둔다(목록마다 디스코드에 묻지 않게)
     discord: {
       ok: { type: Boolean, default: false },
       code: { type: String, default: "" },
@@ -27,7 +30,7 @@ const SanctionSchema = new mongoose.Schema(
       dmSent: { type: Boolean, default: false },
       title: { type: String, default: "" },
     },
-    liftedAt: { type: Date, default: null },                                          // 관리 화면에서 해제한 시각(타임아웃 · 차단)
+    liftedAt: { type: Date, default: null },                                          // 관리 화면에서 해제한 시각
     liftedBy: { type: String, default: "" },
   },
   { timestamps: true }

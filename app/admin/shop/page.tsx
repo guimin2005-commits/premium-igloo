@@ -4,12 +4,13 @@ import React, { useState, useEffect, useCallback, useRef, useMemo, useLayoutEffe
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { discountPctOf, discountUntilLabel, priceText, applyDiscount, COUPON_SCOPES, couponScopeTail } from "@/lib/shopPricing";
-import { saleEnded, saleUntilLabel } from "@/lib/saleWindow";
+import { saleEnded, saleNotStarted, saleFromLabel, saleUntilLabel, bannerEnded, bannerNotStarted, bannerFromLabel, bannerUntilLabel } from "@/lib/saleWindow";
 import { POINT_RATE, pointToXp, xpToPoint } from "@/lib/pointRate";
 import Dropdown, { type DropdownOption } from "../../components/Dropdown";
 import ItemIcon, { ArtIcon } from "../../components/ItemIcon";
 import IconPicker from "../../components/IconPicker";
 import ItemPicker from "../ItemPicker";
+import GrantSheet from "../grant/GrantSheet";
 import { artOfSkin, artOfScene, artOfBar, artOfFrame, frameImageOf, cosmeticAutoOf, legacyFrameArtOf, cosmeticIconOf, cosmeticKeysOf } from "@/lib/cosmeticArt";
 import BackdropPicker from "../../components/BackdropPicker";
 import ProductCard from "../../arctic/ProductCard";
@@ -18,7 +19,7 @@ import { itemIndexOf, productGroupOf, anchorItemOf, productRowsOf, normalizeProd
 import { InventoryItemPreview } from "../../components/Inventory";
 import EffectTemplatesSheet, { useEffectTemplates } from "./EffectTemplatesSheet";
 import { useSession } from "next-auth/react";
-import { FitBox, ProfileCardPreview, whoOf, useTodayXp } from "../../arctic/CosmeticPreview";
+import { FitBox, ProfileCardPreview, badgeQuery, whoOf, useTodayXp } from "../../arctic/CosmeticPreview";
 import { BACKDROP_OF } from "@/lib/itemBackdrops";
 import { ITEM_TYPE_OPTIONS, STORE_TYPE_OPTIONS, itemTypeLabel, itemTypeColor, normalizeItemGroup, ITEM_GROUP_MAX, ITEM_NAME_MAX, DESCRIPTION_MAX, copyNameOf } from "@/lib/items";
 import { CATEGORY_OPTIONS, CATEGORY_MAX, normalizeCategory, resolveCategory, shortNameOf } from "@/lib/itemCategory";
@@ -40,7 +41,7 @@ import {
   PRODUCT_TYPE_OPTIONS, isBundleForm, newBundleRow, bundleError, bundleValueSum, bundleBlankValues, canStackInBundle, BUNDLE_VALUE_ERROR,
 } from "../../arctic/productForm";
 import { isUnitSale, maxPerOrderOf, MAX_PER_ORDER, unitSaleAllowed } from "@/lib/unitSale";
-import { groupOrders, orderSummary } from "@/lib/orderGroups";
+import { downloadCsv, ymd } from "../csv";
 import { BUNDLE_TYPE, BUNDLE_MAX, BUNDLE_QTY_MAX, BUNDLE_DAYS_MAX, isBundle } from "@/lib/bundle";
 import { groupList, moveUnit, moveInGroup, moveToGroup, groupUnitKey, itemUnitKey, nestParents, orderParentBlocks, parentList, orderGroupsNested } from "@/lib/itemOrder";
 import type { ProductForm, BundleRow, SaleMode } from "../../arctic/productForm";
@@ -54,7 +55,6 @@ import {
   DataTable,
   DetailPane,
   PaneSection,
-  DefRow,
   StatusChip,
   FieldRow,
   BatchBar,
@@ -96,14 +96,13 @@ import {
   backdropClose,
 } from "../ui";
 import type { Column, TableRowDrop, SortState, ViewMode, ActiveFilter, MenuItem } from "../ui";
-import { ADMIN_COUNTS_EVENT } from "../adminIndex";
 import { THEME_NAME_MAX, THEME_ON_MAX, THEME_ON_LIMIT_MESSAGE, DEFAULT_THEMES, BUILTIN_BANNER_THEME, themeNameOf, themePickOptions, normalizeThemeName, themeNameError } from "@/lib/shopThemes";
 
 // 📌 탭 구성 — '아이템'은 인벤토리 · 상품 · 시즌 패스 표기의 원천이라 맨 앞(상품을 만들기 전에 먼저 등록한다).
 //    📌 2026-09 개편 — 목록 화면 틀 하나: 머리(ARCTIC · 상점 관리 · 탭 한 줄) → 도구 줄 → 전체 폭 표 → 줄을 누르면 상세 칸(새로 만들기 · 수정 같은 폼).
 //    📌 2026-10-17 — 탭 아래 설명 줄(TAB_META.desc)은 걷었다(설명문 금지). 모든 탭이 도구 줄부터 같은 자리에서 시작한다.
 //       아이템 탭: 고르기 칸 + 아래 띠(일괄 편집) · 거르기 · 「표 | 카드」 · 열 고르기 · 넓은 화면(1280 이상) 붙는 편집기
-//    📌 2026-10-17 관리 화면 정리 — 탭 다섯(아이템 · 상품 · 배너 · 쿠폰 · 구매 내역).
+//    📌 2026-10-17 관리 화면 정리 — 탭 넷(아이템 · 상품 · 배너 · 쿠폰). 「구매 내역」은 2026-12-24 운영 › 내역(app/admin/ledger)으로 옮겼다 — 옛 주소 ?tab=orders 는 그리로 넘긴다.
 //       옛 「시즌 전환」 탭(디스코드 역할 떼기)은 SYSTEM : LEVEL › 시즌 전환(/admin/role-migration?tab=detach)으로 옮겼다 — 옛 주소 ?tab=season 은 그리로 넘긴다.
 //       옛 「설정」 탭(결제 캐시백)은 머리 「설정」 단추 → 창(ShopSettingsSheet — ARCTIC 상점 공개 · 캐시백 합 상한 · 빙옥 결제분).
 //       그 창을 여는 주소: ?open=settings(기능 검색 · 레벨 설정 옛 sec=mute) · ?settings=1 · 옛 ?tab=settings — 연 뒤 주소에서 걷는다(지금 탭은 그대로)
@@ -112,11 +111,10 @@ const TAB_ORDER = [
   { id: "products", short: "상품" },
   { id: "banners", short: "배너" },
   { id: "coupons", short: "쿠폰" },
-  { id: "orders", short: "구매 내역" },
 ];
 const TAB_IDS = new Set(TAB_ORDER.map((t) => t.id));
 // 옮긴 탭의 옛 주소 → 새 자리(다른 화면)
-const MOVED_TAB: Record<string, string> = { season: "/admin/role-migration?tab=detach" };
+const MOVED_TAB: Record<string, string> = { season: "/admin/role-migration?tab=detach", orders: "/admin/ledger" };
 // 상점 설정 창을 여는 주소인가(?open=settings · ?settings=1 · 옛 ?tab=settings)
 const isSettingsLink = (sp: { get: (k: string) => string | null }) =>
   sp.get("open") === "settings" || sp.get("settings") === "1" || sp.get("tab") === "settings";
@@ -131,10 +129,6 @@ const tabOfParams = (sp: { get: (k: string) => string | null }, cur: string) => 
 const DEEP_KEYS = ["new", "item", "edit"];
 const DEEP_OPENS = new Set(["preset", "groups", "themes", "fxtext"]);
 const hasDeepMark = (sp: { get: (k: string) => string | null }) => DEEP_KEYS.some((k) => sp.get(k) != null) || DEEP_OPENS.has(sp.get("open") || "");
-
-// expired — 기간제가 끝나 봇이 회수한 건 (bot/src/features/grantQueue.js)
-const STATUS_LABEL: Record<string, string> = { pending: "처리 대기", completed: "완료", cancelled: "취소", refunded: "환불", expired: "만료" };
-const STATUS_TONE: Record<string, "warn" | "ok" | "bad" | "neutral"> = { pending: "warn", completed: "ok", cancelled: "bad", refunded: "bad", expired: "neutral" };
 
 // 상품 유형 — 라벨·색은 lib/items.js 가 단일 원천 (상점 카드와 같은 값). 세트(lib/bundle.js)는 상품에만 있는 유형이라 여기서 붙인다
 const typeLabel = (t: string) => (t === BUNDLE_TYPE ? "세트" : itemTypeLabel(t));
@@ -548,35 +542,9 @@ const fmtDateTime = (v: string | Date) => {
   return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
-// 📌 주문 묶기 — 세트 구성 건(bundleName — lib/bundle.js)은 구성 아이템마다 한 줄("세트 이름 · 아이템 이름").
-//    한 결제의 구성 건은 orderId · 상품(세트) id 가 모두 같아 groupOrders 가 세트 전체를 한 줄로 묶어 버린다 —
-//    묶는 열쇠에만 구성 아이템(itemRef)을 붙이고 묶은 뒤 orderId 를 되돌린다. 같은 구성 여러 개(qty)는 한 줄 "×N". 세트가 아닌 건은 그대로
-//    📌 이름은 짧은 이름(2026-10-17 — API shortName: 산 때 이름에서 옛 분류 머리말만 뗀 것)
-type OrderRow = { orderId?: string; itemRef?: string; bundleName?: string; itemName?: string; shortName?: string };
-const groupOrderRows = (rows: OrderRow[]) =>
-  groupOrders(rows.map((r) => (r?.bundleName && r.orderId ? { ...r, orderId: `${r.orderId}#${r.itemRef || ""}`, bundleOrderId: r.orderId } : r)))
-    .map((g) => (g.bundleOrderId ? { ...g, orderId: g.bundleOrderId } : g));
-const orderItemName = (o: OrderRow | null | undefined) => (o?.shortName || shortNameOf(o?.itemName || ""));
-const orderName = (o: OrderRow | null | undefined) => (o?.bundleName ? `${o.bundleName} · ${orderItemName(o)}` : orderItemName(o));
-// 주문 금액 — 정가 × 개수(빙옥 전용은 빙옥으로 올림). 빙옥 전용 세트의 구성 건은 나눠 적은 값이 1 빙옥의 배수가 아니라
-//    올림하면 합이 낸 값보다 커지므로 낸 빙옥(paidPoint 합 — lib/orderGroups)을 그대로 쓴다
-type OrderMoney = { bundleName?: string; pointOnly?: boolean; billed?: boolean; paidPoint?: number; price?: number; paidQty?: number; qty?: number };
-const orderAmount = (o: OrderMoney) =>
-  o.bundleName && o.pointOnly && o.billed ? `${(Number(o.paidPoint) || 0).toLocaleString()} 빙옥` : priceText(o, (o.price || 0) * (o.paidQty || o.qty || 1));
 // 세트 구성 한 칸 표기(상품 목록) — "이름 ×N 30일"
 const bundleCompLabel = (c: { name?: string; shortName?: string; qty?: number; days?: number }) =>
   `${c?.shortName || shortNameOf(c?.name || "") || "알 수 없음"}${(Number(c?.qty) || 1) > 1 ? ` ×${c.qty}` : ""}${Number(c?.days) > 0 ? ` ${c.days}일` : ""}`;
-
-// 같은 건(_id)은 한 번만 — 앞의 것을 남긴다(구매 내역 더 보기의 겹친 건)
-const uniqById = <T extends { _id?: unknown }>(rows: T[]) => {
-  const seen = new Set<string>();
-  return rows.filter((r) => {
-    const k = String(r?._id);
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-};
 
 // 📌 상품 그룹 바꾸기(2026-10-17 — 상품 줄 끌어 다른 그룹에 놓기 · 상세 칸 「그룹」) — 상품 그룹 = 연결 아이템 그룹(lib/productOrder.js productGroupOf)이라 그 아이템의 그룹을 바꾼다(아이템 탭에서도 옮겨진다).
 //    못 바꾸는 상품이면 짧은 이유, 되면 "". 세트 — 첫 구성 아이템 그룹을 따른다(그 아이템 · 그 아이템 상품까지 딸려 옮겨지므로 막는다) · 직접 설정(연결 아이템 없음) — 그룹 없음 그대로
@@ -671,7 +639,7 @@ function WearPreview({ skin, scene, bar, frame }: { skin: string; scene: string;
   const today = useTodayXp(!!user && !!me);
   const who = whoOf(user, me, today);
   const src = skin || scene || bar
-    ? `/api/shop/skin-card?skin=${encodeURIComponent(skin)}${scene ? `&scene=${encodeURIComponent(scene)}` : ""}${bar ? `&bar=${encodeURIComponent(bar)}` : ""}${frame ? `&frame=${encodeURIComponent(frame)}` : ""}${user ? "&me=1" : ""}`
+    ? `/api/shop/skin-card?skin=${encodeURIComponent(skin)}${scene ? `&scene=${encodeURIComponent(scene)}` : ""}${bar ? `&bar=${encodeURIComponent(bar)}` : ""}${frame ? `&frame=${encodeURIComponent(frame)}` : ""}${badgeQuery(who.badges)}${user ? "&me=1" : ""}`
     : "";
   const [failed, setFailed] = useState("");
   const discord = !!src && failed !== src;
@@ -898,19 +866,22 @@ const FRAME_GROUPS: { l: string; all?: boolean; has: (f: { v: string }) => boole
   { l: "친구 초대", has: (f) => INVITE_FRAMES.includes(f.v) },
   { l: "서버 부스터", has: (f) => f.v.startsWith("bsf_") },
   { l: "시즌 3", has: (f) => f.v.startsWith("ecf_") },
+  { l: "신화의 새해", has: (f) => f.v.startsWith("myf_") }, // 📌 2026-12-25
   { l: "크리스마스", has: (f) => f.v.startsWith("xmf_") }, // 📌 2026-12-17 황금 종소리 · 한밤의 썰매
 ];
 // 📌 카드 배경(2026-10-15) — 이벤트마다 늘어난다. 묶음에 없는 새 배경은 「기타」에(목록에서 빠지지 않게)
 const SCENE_HALLOWEEN = ["sc_ghost"];
 const SCENE_INVITE = ["sc_clover"]; // 친구 초대 「네잎클로버 덩굴」 한 벌(2026-10-25)
-const SCENE_EC = ["sc_eclipse", "sc_ecdawn", "sc_ecrogue", "sc_eccave"]; // 시즌 3 일식(2026-11-07)
+const SCENE_EC = ["sc_eclipse", "sc_ecdawn", "sc_ecrogue", "sc_eccave", "sc_ecwhale"]; // 시즌 3 일식(2026-11-07)
+const SCENE_MYTH = ["sc_gold", "sc_aurora", "sc_ice", "sc_crimson"]; // 상점 테마 「신화의 새해」(2026-12-25)
 const SCENE_XMAS = ["sc_holynight"]; // 크리스마스 「홀리 나이트」(2026-12-17)
 const SCENE_GROUPS: { l: string; has: (s: { v: string }) => boolean }[] = [
   { l: "할로윈", has: (s) => SCENE_HALLOWEEN.includes(s.v) },
   { l: "친구 초대", has: (s) => SCENE_INVITE.includes(s.v) },
   { l: "시즌 3", has: (s) => SCENE_EC.includes(s.v) },
+  { l: "신화의 새해", has: (s) => SCENE_MYTH.includes(s.v) },
   { l: "크리스마스", has: (s) => SCENE_XMAS.includes(s.v) },
-  { l: "기타", has: (s) => !SCENE_HALLOWEEN.includes(s.v) && !SCENE_INVITE.includes(s.v) && !SCENE_EC.includes(s.v) && !SCENE_XMAS.includes(s.v) },
+  { l: "기타", has: (s) => !SCENE_HALLOWEEN.includes(s.v) && !SCENE_INVITE.includes(s.v) && !SCENE_EC.includes(s.v) && !SCENE_XMAS.includes(s.v) && !SCENE_MYTH.includes(s.v) },
 ];
 const subLabel = "mb-1.5 text-[12px] font-bold text-[#5a5a5a]";
 
@@ -2299,7 +2270,7 @@ function ThemeManager({
   );
 }
 
-type PaneKind = "" | "reg" | "product" | "banner" | "coupon" | "order";
+type PaneKind = "" | "reg" | "product" | "banner" | "coupon";
 
 // 📌 배너 노출 위치 — 홈(ARCTIC 홈 맨 위) · 시즌 탭 · 테마마다 「<이름> 탭」(스토어 그 탭 맨 위 — 꺼진 테마 포함, lib/shopThemes.js). API(app/api/shop/banners)와 같은 값.
 //    값이 없는 옛 배너는 홈. 지운 테마의 배너는 「지운 테마」 칸(있을 때만 — 순서는 못 바꾸고 위치를 골라 옮기거나 지운다). 탭 · 폼이 같은 목록을 쓴다
@@ -2575,18 +2546,30 @@ function RenameSheet({ mode, items, allItems, busy, onClose, onSubmit }: {
 // 미리보기 표 열 — 지금 · → · 바뀐 이름 · 표시(임의 grid-template 클래스가 안 먹는 빌드라 인라인. 폰은 위아래로)
 const RENAME_GRID: React.CSSProperties = { gridTemplateColumns: "minmax(0,1fr) 14px minmax(0,1fr) 88px" };
 
-// ══ 상점 관리 › 상품 · 배너 · 쿠폰 · 구매 내역 — 여러 개 고르기 · 거르기 · 카드 보기 · 붙는 편집기 · 줄 스위치(2026-10-17) ══
+// ══ 상점 관리 › 상품 · 배너 · 쿠폰 — 여러 개 고르기 · 거르기 · 카드 보기 · 붙는 편집기 · 줄 스위치(2026-10-17) ══
 
 // 목록 줄(API 그대로 받은 문서) — 이 화면의 다른 목록과 같은 느슨한 모양
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRow = any;
 
-// 📌 상품 판매 상태 — 숨김(판매 꺼짐) · 판매 종료(판매 중인데 종료 시각이 지남 — lib/saleWindow) · 판매 중. 알약 개수와 줄 표시가 같은 셈이다
+// 📌 상품 판매 상태 — 숨김(판매 꺼짐) · 판매 예정(판매 중인데 시작 시각 전) · 판매 종료(종료 시각이 지남 — lib/saleWindow) · 판매 중. 알약 개수와 줄 표시가 같은 셈이다
 //    (예전 「판매 중」 개수는 종료 시각이 지난 상품까지 셌다)
-const prodStatusOf = (it: AnyRow) => (!it?.active ? "off" : saleEnded(it) ? "ended" : "on");
-const PROD_STATUS_OPTIONS = [{ v: "on", l: "판매 중" }, { v: "ended", l: "판매 종료" }, { v: "off", l: "숨김" }];
+const prodStatusOf = (it: AnyRow) => (!it?.active ? "off" : saleEnded(it) ? "ended" : saleNotStarted(it) ? "soon" : "on");
+const PROD_STATUS_OPTIONS = [{ v: "on", l: "판매 중" }, { v: "soon", l: "판매 예정" }, { v: "ended", l: "판매 종료" }, { v: "off", l: "숨김" }];
+// 배너 노출 상태 — 상품과 같은 셈(노출 시작 · 노출 종료 — lib/saleWindow)
+const bannerStatusOf = (b: AnyRow) => (!b?.active ? "off" : bannerEnded(b) ? "ended" : bannerNotStarted(b) ? "soon" : "on");
+// 📌 상태 칸 — 스위치 한 줄, 그 아래 작은 줄(시작 전이면 시작 시각 · 끝났으면 「판매 종료」 · 아니면 끝나는 시각). 옆으로 늘어놓으면 이름 칸이 밀려 잘린다
+function StatusCell({ st, from, until, endedText, children }: { st: string; from: string; until: string; endedText: string; children: React.ReactNode }) {
+  const note = st === "soon" && from ? `${from}부터` : st === "on" && until ? `${until}까지` : "";
+  return (
+    <span className="inline-flex flex-col items-start gap-1 whitespace-nowrap">
+      {children}
+      {st === "ended" ? <StatusChip tone="warn">{endedText}</StatusChip> : note ? <span className="text-[11px] font-bold text-[#8a8a8a] tabular-nums">{note}</span> : null}
+    </span>
+  );
+}
 // 배너 거르기 › 노출 — 하나만(다시 누르면 전체)
-const BANNER_VIS = [{ v: "on", l: "노출 중" }, { v: "off", l: "숨김" }];
+const BANNER_VIS = [{ v: "on", l: "노출 중" }, { v: "soon", l: "노출 예정" }, { v: "ended", l: "노출 종료" }, { v: "off", l: "숨김" }];
 const COUPON_STATES = ["사용 가능", "중지", "만료", "소진"];
 // 📌 상품 거르기 — 묶음 안은 「또는」, 묶음끼리는 「그리고」(아이템 거르기와 같다). 지운 테마를 가리키는 상품은 「테마 없음」
 type ProdFilters = { theme: string[]; disc: string[]; pay: string[]; src: string[] };
@@ -2624,6 +2607,12 @@ const priceLineOf = (f: ProductForm) => {
 const kstLabel = (v: string) => (v ? v.replace("T", " ").replace(/-/g, ".") : "");
 // 보내는 값 — 그 1분이 끝날 때까지(상품 폼 toPayload 와 같다). 비우면 "" (서버가 지운다)
 const kstSend = (v: string) => (v ? `${v}:59+09:00` : "");
+// 시작 시각 — 그 1분이 시작될 때부터
+const kstFrom = (v: string) => (v ? `${v}:00+09:00` : "");
+// 기간이 거꾸로인가(둘 다 적었을 때만) · 지난 시각인가
+const kstBackward = (from: string, until: string) => !!from && !!until && kstFrom(from) >= kstSend(until);
+const kstPast = (v: string) => !!v && new Date(kstFrom(v)).getTime() <= Date.now();
+const redNote = (s: string) => <span className="font-bold text-[#d01634]">{s}</span>;
 
 // 📌 일괄 미리보기 — 줄마다 이름 · 「지금 → 바뀐 값」. 빨강(보내지 않음) · 회색 「그대로」. 폰에서도 두 줄로 같은 모양
 //    tag — 이름 옆 옅은 글(설명 · 분류 바꾸기: 연결 상품이 바꾸는 곳 「아이템」)
@@ -2650,15 +2639,15 @@ function BatchPreview({ rows }: { rows: PreviewRow[] }) {
   );
 }
 
-// 📌 상품 일괄 편집 창(아래 띠 「할인 · 판매 종료 · 가격 · 재고」) — 고른 상품마다 바꿀 값을 셈하고 미리보기(지금 → 바뀐 값)를 보인 뒤 「N개 적용」.
+// 📌 상품 일괄 편집 창(아래 띠 「할인 · 판매 시작 · 판매 종료 · 가격 · 재고」) — 고른 상품마다 바꿀 값을 셈하고 미리보기(지금 → 바뀐 값)를 보인 뒤 「N개 적용」.
 //    서버(PATCH /api/shop/items { batch })가 상품 저장과 같은 규칙으로 다시 검사한다. 가격은 상품 폼 규칙(app/arctic/productForm — 판매 방식 · 기준가 · 빙옥 환산) 그대로
 //      할인 — 할인율(0 = 할인 없음) · 할인 종료(비우면 계속)
-//      판매 종료 — 시각(비우면 끝 없음)
+//      판매 시작 — 시각(비우면 바로) · 판매 종료 — 시각(비우면 끝 없음)
 //      가격 — 바꿀 칸(정가 · 7일 · 30일 · 무제한 — 값이 있는 칸만) · 비율(±%, 반올림 단위) 또는 같은 값(XP · 빙옥 — 다른 단위 상품은 환산)
 //      재고 — 같은 값(무제한 포함) 또는 더하기(±, 0 아래로 안 내림 · 무제한 재고는 그대로)
-type ProdSheetMode = "discount" | "saleEnd" | "price" | "stock";
+type ProdSheetMode = "discount" | "saleStart" | "saleEnd" | "price" | "stock";
 type ProdEntry = { id: string; set: Record<string, unknown> };
-const PROD_SHEET_TITLE: Record<ProdSheetMode, string> = { discount: "할인", saleEnd: "판매 종료", price: "가격", stock: "재고" };
+const PROD_SHEET_TITLE: Record<ProdSheetMode, string> = { discount: "할인", saleStart: "판매 시작", saleEnd: "판매 종료", price: "가격", stock: "재고" };
 const ROUND_OPTIONS = [{ v: "1", l: "1" }, { v: "100", l: "100" }, { v: "1000", l: "1,000" }, { v: "10000", l: "10,000" }];
 function ProdBatchSheet({ mode, items, busy, at, onClose, onSubmit }: {
   mode: ProdSheetMode;
@@ -2697,14 +2686,15 @@ function ProdBatchSheet({ mode, items, busy, at, onClose, onSubmit }: {
         entry: inputOk && !same ? { id: String(it._id), set: { discountPct: n, discountUntil: n > 0 ? kstSend(until) : "" } } : null,
       });
     }
-  } else if (mode === "saleEnd") {
-    untilPast = !!until && new Date(`${until}:00+09:00`).getTime() <= at;
+  } else if (mode === "saleStart" || mode === "saleEnd") {
+    const start = mode === "saleStart";
+    untilPast = !start && !!until && new Date(`${until}:00+09:00`).getTime() <= at;
     for (const it of items) {
-      const cur = toKstInput(it.saleUntil);
+      const cur = toKstInput(start ? it.saleFrom : it.saleUntil);
       const same = cur === until;
       rows.push({
-        preview: { id: String(it._id), name: shortOfRow(it), from: cur ? kstLabel(cur) : "없음", to: until ? kstLabel(until) : "없음", flag: same ? { l: "그대로", bad: false } : null },
-        entry: same ? null : { id: String(it._id), set: { saleUntil: kstSend(until) } },
+        preview: { id: String(it._id), name: shortOfRow(it), from: cur ? kstLabel(cur) : start ? "바로" : "없음", to: until ? kstLabel(until) : start ? "바로" : "없음", flag: same ? { l: "그대로", bad: false } : null },
+        entry: same ? null : { id: String(it._id), set: start ? { saleFrom: kstFrom(until) } : { saleUntil: kstSend(until) } },
       });
     }
   } else if (mode === "price") {
@@ -2787,6 +2777,7 @@ function ProdBatchSheet({ mode, items, busy, at, onClose, onSubmit }: {
           {dateRow("할인 종료")}
         </div>
       )}
+      {mode === "saleStart" && dateRow("판매 시작")}
       {mode === "saleEnd" && dateRow("판매 종료")}
       {mode === "price" && (
         <>
@@ -2983,10 +2974,12 @@ function ProductTile({ it, busy, locked, onToggle, draftMark }: { it: AnyRow; bu
       <div inert className="pointer-events-none select-none">
         <ProductCard it={it} href="#" wished={false} onWish={() => {}}
           // 숨김 · 판매 종료는 그림 왼쪽 아래(왼쪽 위는 고르기 칸 자리) — 비어 있어도 자리 표시를 넘겨 NEW 딱지가 고르기 칸 밑에 깔리지 않게
-          overlay={st !== "on" ? <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-black bg-white/95 text-[#131313]">{st === "off" ? "숨김" : "판매 종료"}</span> : <span hidden />} />
+          overlay={st !== "on" ? <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-black bg-white/95 text-[#131313]">{PROD_STATUS_OPTIONS.find((o) => o.v === st)?.l}</span> : <span hidden />} />
       </div>
       <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 min-h-5">
-        <VisSwitch on={!!it.active} busy={busy} disabled={locked} onToggle={onToggle} label="판매" onText="판매 중" offText="숨김" />
+        <StatusCell st={st === "ended" ? "" : st} from={saleFromLabel(it)} until={saleUntilLabel(it)} endedText="판매 종료">
+          <VisSwitch on={!!it.active} busy={busy} disabled={locked} onToggle={onToggle} label="판매" onText={st === "soon" ? "판매 예정" : "판매 중"} offText="숨김" />
+        </StatusCell>
         {draftMark}
       </div>
     </div>
@@ -3004,33 +2997,15 @@ function BannerTile({ b, busy, locked, onToggle, draftMark }: { b: AnyRow; busy:
         <p className="truncate text-[13px] font-black text-[#131313]">{b.title || "(제목 없음)"}</p>
         <p className="mt-0.5 truncate text-[12px] text-[#5a5a5a] h-[18px]">{b.subtitle || (b.link ? `→ ${b.link}` : "")}</p>
         <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 min-h-5">
-          <VisSwitch on={!!b.active} busy={busy} disabled={locked} onToggle={onToggle} label="노출" onText="노출 중" offText="숨김" />
+          <StatusCell st={bannerStatusOf(b)} from={bannerFromLabel(b)} until={bannerUntilLabel(b)} endedText="노출 종료">
+            <VisSwitch on={!!b.active} busy={busy} disabled={locked} onToggle={onToggle} label="노출" onText={bannerStatusOf(b) === "soon" ? "노출 예정" : "노출 중"} offText="숨김" />
+          </StatusCell>
           {draftMark}
         </div>
       </div>
     </>
   );
 }
-
-// 📌 CSV 내려받기 — 엑셀이 한글을 읽게 BOM, 수식으로 읽히지 않게 = + - @ 로 시작하는 글은 앞에 '
-const csvCell = (v: unknown) => {
-  if (typeof v === "number") return String(v);
-  let t = String(v ?? "");
-  if (/^[=+\-@]/.test(t)) t = `'${t}`;
-  return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
-};
-const downloadCsv = (name: string, rows: unknown[][]) => {
-  const text = `﻿${rows.map((r) => r.map(csvCell).join(",")).join("\r\n")}`;
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
-const ymd = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
 
 // 📌 쿠폰 여러 장 — 만든 코드 창(복사 · CSV). 코드는 서버가 만든다(app/api/shop/coupons bulk)
 function CouponCodesSheet({ name, codes, onClose, onCopy, onCsv }: { name: string; codes: string[]; onClose: () => void; onCopy: () => void; onCsv: () => void }) {
@@ -3058,12 +3033,6 @@ const couponFormOf = (c: AnyRow) => ({ id: c._id, code: c.code, name: c.name || 
 // 새 쿠폰 폼(빈 값) — 「고친 채 넘어가나」 견줄 바탕이기도 하다
 const EMPTY_COUPON = { id: "", code: "", name: "", kind: "discount", reward: "", rewardRoleId: "", rewardRoleName: "", rewardXp: "", rewardItemId: "", rewardItemName: "", rewardItemDays: "", requiredRoleId: "", requiredRoleName: "", type: "percent", value: "", maxDiscount: "", payScope: "both", minTotal: "", maxUses: "", perUserLimit: "1", active: true, expiresAt: "" };
 
-// 📌 구매 내역 기간 — 오늘 · 7일 · 30일 · 전체 · 직접(날짜 두 칸). 시작 시각은 고를 때 정한다(화면을 그릴 때마다 지금 시각을 읽지 않게)
-const ORDER_PERIODS = [{ v: "today", l: "오늘" }, { v: "7d", l: "7일" }, { v: "30d", l: "30일" }, { v: "all", l: "전체" }, { v: "custom", l: "직접" }];
-type OrderPeriod = { v: string; from: number };
-const ORDER_TYPE_FILTERS = [...ITEM_TYPE_OPTIONS.map((o) => ({ v: o.v, l: o.l })), { v: BUNDLE_TYPE, l: "세트" }];
-const orderTypeOf = (o: AnyRow) => (o?.bundleName ? BUNDLE_TYPE : String(o?.itemType || ""));
-const dayStart = (v: string) => (v ? new Date(`${v}T00:00:00`).getTime() : NaN);
 
 // 📌 뒤로 가기 표지(2026-10-11 「한 번에 수정」에서 되살림 — 10/17 전체 수정) — 고친 게 생기면 지금 기록 자리를 「아래」로 적고 같은 주소로 「위」 자리를 하나 더 쌓는다.
 //    뒤로 가기 한 번은 「위」 → 「아래」(같은 주소 — 화면 그대로)라 그때 묻는다. 주소를 안 넘기고 쌓아 Next 라우터는 아무것도 다시 그리지 않는다
@@ -3103,7 +3072,7 @@ export default function AdminShopPage() {
   const tab = tabOfParams(searchParams, lastTab);
   if (tab !== lastTab) setLastTab(tab);
   // 옮긴 탭의 옛 주소(?tab=season — 역할 떼기) → 그 화면으로 넘긴다
-  const movedTo = MOVED_TAB[rawTab] || "";
+  const movedTo = rawTab === "orders" && searchParams.get("view") === "draws" ? "/admin/ledger?tab=draws" : MOVED_TAB[rawTab] || "";
   useEffect(() => { if (movedTo) router.replace(movedTo); }, [movedTo, router]);
   // 📌 붙는 편집기(DetailPane docked — 1280 이상). 넓은 화면은 처음 폭을 넓혀 편집기 안이 두 열(PaneColumns)로 — 끌어 바꾼 폭은 ui 가 기억한다
   const wideDock = useMedia("(min-width: 1280px)");
@@ -3115,25 +3084,12 @@ export default function AdminShopPage() {
   const regPaneW = paneXxl ? 1040 : paneXl ? 880 : 452; // 1440 아래는 시안 폭(452) — 목록 칸 도구 줄이 한 줄에 들어가게
 
   const [items, setItems] = useState<any[]>([]);
-  const [orders, setOrders] = useState<any[]>([]);
-  // 📌 구매 내역 더 보기 — 한 번에 500건(app/api/shop/orders 쪽 넘김). ordersNext: 다음 쪽 커서("" 이면 끝).
-  //    ordersDepth: 펼친 건 수 — 처리 뒤 다시 읽을 때 그만큼 읽어, 더 보기로 찾은 옛 주문이 목록에서 사라지지 않게
-  const [ordersNext, setOrdersNext] = useState("");
-  const [ordersBusy, setOrdersBusy] = useState(false);
-  const ordersDepth = useRef(0);
   const [guildRoles, setGuildRoles] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<{ kind: "item" | "banner" | "coupon" | "reg"; id: string } | null>(null);
-  const [orderFilter, setOrderFilter] = useState("");
-  const [noteTarget, setNoteTarget] = useState<any>(null);
-  const [noteText, setNoteText] = useState("");
-  // 취소 · 환불 확인 — 주문 묶음 하나(1개 단위면 여러 건). pool: 돌려줄 수 있는 건(안 쓴 것, 최근 것부터) · cancelCount: 그중 몇 개
-  const [cancelTarget, setCancelTarget] = useState<any>(null);
-  const [cancelCount, setCancelCount] = useState("");
 
   // 📌 상세 칸 — 한 번에 하나만 연다. 폼 탭은 그 탭의 폼 상태(id 유무)가 새로 만들기 / 수정을 가른다
   const [pane, setPane] = useState<PaneKind>("");
-  const [orderSelId, setOrderSelId] = useState<string | null>(null);
   // 목록 한 줄 도구 — 검색어는 탭마다 새로, 상태 토글은 탭별로 따로 둔다
   const [q, setQ] = useState("");
   const [regType, setRegType] = useState("");
@@ -3178,11 +3134,6 @@ export default function AdminShopPage() {
   const [couponBulk, setCouponBulk] = useState<CouponBulk>(EMPTY_BULK);
   const [couponCodes, setCouponCodes] = useState<{ name: string; codes: string[] } | null>(null);
   const [couponSaving, setCouponSaving] = useState(false);
-  // 📌 구매 내역 — 기간(시작 시각은 고를 때 정한다) · 직접 기간(날짜 두 칸) · 상품 유형 거르기
-  const [orderPeriod, setOrderPeriod] = useState<OrderPeriod>({ v: "all", from: 0 });
-  const [orderFrom, setOrderFrom] = useState("");
-  const [orderTo, setOrderTo] = useState("");
-  const [orderTypes, setOrderTypes] = useState<string[]>([]);
   // 📌 순서 — 아이템 · 상품 목록은 늘 줄 앞 손잡이로 끌어 옮기고, 놓으면 바로 저장한다(2026-10-11 운영자 — '순서 바꾸기' 모드 · 단추를 걷었다).
   //    savingOrder: 저장 중인 목록(그동안 끌기만 잠근다)
   const [savingOrder, setSavingOrder] = useState<"" | "reg" | "product" | "banner">("");
@@ -3264,7 +3215,7 @@ export default function AdminShopPage() {
       if (m && typeof m === "object") setDraft((s) => (s.loaded ? s : { ...s, draftMode: !!m.draftMode, liveLocked: !!m.liveLocked }));
     } catch {}
   }, []);
-  // 실사이트 읽기 전용 — 아이템 · 상품 · 배너의 저장 · 새로 만들기 · 삭제 · 끌기 · 표시 토글을 자리를 지킨 채 잠근다(쿠폰 · 구매 내역 · 상점 설정 창은 그대로)
+  // 실사이트 읽기 전용 — 아이템 · 상품 · 배너의 저장 · 새로 만들기 · 삭제 · 끌기 · 표시 토글을 자리를 지킨 채 잠근다(쿠폰 · 상점 설정 창은 그대로)
   const liveLocked = draft.liveLocked;
   // "" | "publish" | "discard" — 머리 단추의 확인 창 · revertAsk: 되돌릴 초안 한 건 · draftBusy: 처리 중인 요청
   const [draftAsk, setDraftAsk] = useState<"" | "publish" | "discard">("");
@@ -3566,25 +3517,18 @@ export default function AdminShopPage() {
   };
 
   const fetchAll = useCallback(() => {
-    // 더 보기로 펼친 만큼(최대 5,000건 — 서버 한도) 다시 읽는다. 처음엔 한 쪽(500건)
-    const depth = ordersDepth.current;
     Promise.all([
       // groups=1 — 같은 그룹 상품이 떨어져 있으면 서버가 맞춰 쓰고 그 순서로 준다(상품 정리 B안)
       fetch("/api/shop/items?all=1&groups=1", { cache: "no-store" }).then((r) => r.json()).catch(() => ({ data: [] })),
       fetch("/api/discord-roles", { cache: "no-store" }).then((r) => r.json()).catch(() => ({ data: [] })),
-      fetch(`/api/shop/orders${depth > 500 ? `?limit=${Math.min(5000, depth)}` : ""}`, { cache: "no-store" }).then((r) => r.json()).catch(() => ({ data: [] })),
       // 배너는 노출 위치(홈 · 시즌 탭 · 테마 탭) 구분 없이 전부 — 위치를 안 붙이면 홈 배너만 온다
       fetch("/api/shop/banners?all=1&placement=any", { cache: "no-store" }).then((r) => r.json()).catch(() => ({ data: [] })),
       fetch("/api/shop/coupons", { cache: "no-store" }).then((r) => r.json()).catch(() => ({ data: [] })),
       // 이벤트 테마 — 꺼진 것까지 전부(상품 폼 고르기 · 배너 위치 · 테마 관리). 못 받으면 null(지금 목록 그대로)
       fetch("/api/shop/themes?all=1", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
-    ]).then(([it, roles, ord, ban, cou, thm]) => {
+    ]).then(([it, roles, ban, cou, thm]) => {
       setItems(Array.isArray(it?.data) ? it.data : []);
       setGuildRoles(Array.isArray(roles?.data) ? roles.data : []);
-      const ordRows = Array.isArray(ord?.data) ? uniqById(ord.data) : [];
-      setOrders(ordRows);
-      ordersDepth.current = ordRows.length;
-      setOrdersNext(ord?.hasMore && ord?.next ? String(ord.next) : "");
       setBanners(Array.isArray(ban?.data) ? ban.data : []);
       setCoupons(Array.isArray(cou?.data) ? cou.data : []);
       if (thm?.success && Array.isArray(thm.data)) setThemes(thm.data);
@@ -3595,24 +3539,9 @@ export default function AdminShopPage() {
     });
   }, [fetchDraft]);
 
-  // 구매 내역 다음 쪽 — 쪽 끝에 걸친 주문은 서버가 나머지 건까지 붙여 주므로 다음 쪽과 겹칠 수 있다(_id 로 뺀다)
-  const loadMoreOrders = async () => {
-    if (ordersBusy || !ordersNext) return;
-    setOrdersBusy(true);
-    const d = await fetch(`/api/shop/orders?before=${encodeURIComponent(ordersNext)}`, { cache: "no-store" }).then((r) => r.json()).catch(() => null);
-    setOrdersBusy(false);
-    if (!d?.success || !Array.isArray(d.data)) return fail("구매 내역을 더 불러오지 못했습니다.");
-    setOrders((prev) => {
-      const next = uniqById([...prev, ...d.data]);
-      ordersDepth.current = next.length;
-      return next;
-    });
-    setOrdersNext(d.hasMore && d.next ? String(d.next) : "");
-  };
-
   // ── 이미지 배너 ──────────────────────────────
   // 📌 placement — 노출 위치. home: ARCTIC 홈 맨 위 · season: 스토어 시즌 탭 맨 위 · 테마 키: 스토어 그 테마 탭 맨 위 (값이 없는 옛 배너는 홈 — bannerPlaceOf)
-  const EMPTY_BANNER = { id: "", imageUrl: "", mobileImageUrl: "", title: "", subtitle: "", link: "", placement: "home", sortOrder: "", active: true };
+  const EMPTY_BANNER = { id: "", imageUrl: "", mobileImageUrl: "", title: "", subtitle: "", link: "", placement: "home", sortOrder: "", active: true, showFrom: "", showUntil: "" };
   const [banners, setBanners] = useState<any[]>([]);
   const [bannerForm, setBannerForm] = useState<any>(EMPTY_BANNER);
   const bannerSize = useImageSize(bannerForm.imageUrl);
@@ -3643,7 +3572,7 @@ export default function AdminShopPage() {
   const bannersAt = (place: string) => (place === GONE_PLACE ? goneBanners : banners.filter((b) => bannerPlaceOf(b) === place));
 
   // 목록 줄 → 배너 폼 (예전 '수정' 단추 안의 값 그대로)
-  const bannerFormOf = (b: any) => ({ id: b._id, imageUrl: b.imageUrl, mobileImageUrl: b.mobileImageUrl || "", title: b.title || "", subtitle: b.subtitle || "", link: b.link || "", placement: bannerPlaceOf(b), sortOrder: String(b.sortOrder || 0), active: b.active });
+  const bannerFormOf = (b: any) => ({ id: b._id, imageUrl: b.imageUrl, mobileImageUrl: b.mobileImageUrl || "", title: b.title || "", subtitle: b.subtitle || "", link: b.link || "", placement: bannerPlaceOf(b), sortOrder: String(b.sortOrder || 0), active: b.active, showFrom: toKstInput(b.showFrom), showUntil: toKstInput(b.showUntil) });
   const fillBannerForm = (b: any) => setBannerForm(bannerFormOf(b));
   // 📌 지금 열린 폼의 id(상품 · 배너 · 쿠폰) — 저장 응답이 오는 사이 다른 줄로 넘어갔는지 본다(그 폼을 덮거나 칸을 닫지 않게 — 아이템 regFormIdRef 와 같다)
   const openFormIds = useRef({ product: "", banner: "", coupon: "" });
@@ -3659,7 +3588,7 @@ export default function AdminShopPage() {
     setSavingBanner(true);
     // 순서는 보내지 않는다 — 새 배너 · 위치를 바꾼 배너는 서버가 그 위치 맨 뒤에, 그 밖은 저장된 순서 그대로(폼을 연 뒤 끌어서 바꾼 순서를 덮지 않게)
     const res = await fetch("/api/shop/banners", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...bannerForm, sortOrder: undefined }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...bannerForm, sortOrder: undefined, showFrom: kstFrom(bannerForm.showFrom), showUntil: kstSend(bannerForm.showUntil) }),
     }).catch(() => null);
     const d = await res?.json().catch(() => null);
     setSavingBanner(false);
@@ -4066,25 +3995,8 @@ export default function AdminShopPage() {
 
   // ── 쿠폰 ────────────────────────────────────
 
-  // 쿠폰을 유저 지갑에 지급
+  // 쿠폰 지급 창 — 관리 › 지급과 같은 칸(../grant/GrantSheet)을 이 쿠폰을 고른 채 연다
   const [issueTarget, setIssueTarget] = useState<any>(null);
-  const [issueInput, setIssueInput] = useState("");
-  const [isIssuing, setIsIssuing] = useState(false);
-  // 전체 지급은 한 번 누르면 서버 전원의 지갑에 들어간다 — 확인을 한 단계 세운다
-  const [issueAllConfirm, setIssueAllConfirm] = useState(false);
-
-  const issueCoupon = async (target: string) => {
-    if (!issueTarget || isIssuing) return;
-    setIsIssuing(true);
-    const res = await fetch("/api/shop/coupons/issue", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ couponId: issueTarget._id, target }),
-    }).catch(() => null);
-    const d = await res?.json().catch(() => null);
-    if (res?.ok && d?.success) { notify(d.message || "지급했습니다."); setIssueAllConfirm(false); setIssueTarget(null); setIssueInput(""); }
-    else fail(d?.message || "지급에 실패했습니다.");
-    setIsIssuing(false);
-  };
 
   // 📌 2026-10-17 「예전 코드 가져오기」(옛 코드 → 보상형 쿠폰 이관 단추)와 쿠폰 탭을 열 때마다 돌던 예전 기록 조회를 걷었다(이관은 끝난 일 — 운영자 결정)
 
@@ -4313,7 +4225,6 @@ export default function AdminShopPage() {
     setBannerForm((f: any) => (f.id ? EMPTY_BANNER : f));
     setCouponForm((f: AnyRow) => (f.id ? EMPTY_COUPON : f));
     setPane("");
-    setOrderSelId(null);
     setQ("");
   }
 
@@ -4383,41 +4294,6 @@ export default function AdminShopPage() {
     setDeleteTarget(null);
   };
 
-  // 📌 주문 처리 — 건 id 여러 개를 한 번에(1개 단위 주문 한 줄의 N건). 서버가 건마다 조건부로 처리하고 처리 · 건너뜀 수를 준다
-  const processOrder = async (ids: string[], newStatus: "completed" | "cancelled" | "refunded", note = "") => {
-    const res = await fetch("/api/shop/orders", {
-      method: "PATCH", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids, status: newStatus, adminNote: note }),
-    }).catch(() => null);
-    const d = await res?.json().catch(() => null);
-    if (res?.ok && d?.success) {
-      fetchAll();
-      // 왼쪽 메뉴 「상점 관리」 처리 대기 숫자도 다시 센다(app/admin/adminIndex.ts)
-      try { window.dispatchEvent(new Event(ADMIN_COUNTS_EVENT)); } catch {}
-      const n = Number(d.done) || 1;
-      const many = n > 1 ? `${n}개를 ` : "";
-      const msg = newStatus === "completed" ? "발송 처리했습니다." : newStatus === "refunded" ? `${many}환불했습니다.` : `${many}취소하고 환불했습니다.`;
-      // 건너뛴 건이 있으면 놓치지 않게 알림 창, 아니면 토스트(둘 다 효과음)
-      if (Number(d.skipped) > 0) notify(`${msg}\n이미 처리했거나 사용한 ${d.skipped}개는 건너뛰었습니다.`);
-      else toast(msg);
-    }
-    else fail(d?.message || "처리에 실패했습니다.");
-    setNoteTarget(null); setNoteText(""); setCancelTarget(null);
-  };
-  // 돌려줄 수 있는 건 — 대기는 취소, 완료는 환불(기프트카드 제외). 이미 쓴 건은 빼고, 최근 것부터
-  const cancelPoolOf = (g: any) => {
-    const want = g.status === "pending" ? "pending" : "completed";
-    return (g.rows || [])
-      .filter((r: any) => r.status === want && !r.consumedAt && (want === "pending" || r.itemType !== "physical"))
-      .sort((a: any, b: any) => String(b._id).localeCompare(String(a._id)));
-  };
-  const openCancel = (g: any) => {
-    const pool = cancelPoolOf(g);
-    if (!pool.length) return fail("돌려줄 수 있는 건이 없습니다. 이미 사용했거나 처리한 건입니다.");
-    setCancelCount(String(pool.length));
-    setCancelTarget({ ...g, pool });
-  };
-
   // ── 상품 일괄 편집(PATCH /api/shop/items { batch } · { duplicate } · DELETE ?ids= — 서버가 상품 저장과 같은 규칙 · 초안 규칙으로 쓴다) ──
   const patchProducts = async (body: Record<string, unknown>) => {
     const res = await fetch("/api/shop/items", {
@@ -4434,6 +4310,7 @@ export default function AdminShopPage() {
     if ("discountPct" in set) { out.discountPct = Number(set.discountPct) || 0; if (!out.discountPct) out.discountUntil = null; }
     if ("discountUntil" in set) out.discountUntil = set.discountUntil || null;
     if ("saleUntil" in set) out.saleUntil = set.saleUntil || null;
+    if ("saleFrom" in set) out.saleFrom = set.saleFrom || null;
     if ("price" in set) out.price = Number(set.price) || 0;
     if ("durations" in set) out.durations = set.durations;
     if ("stock" in set) out.stock = Number(set.stock);
@@ -5201,19 +5078,6 @@ export default function AdminShopPage() {
   // ⚠️ 훅을 모두 부른 뒤에 가린다. 이건 화면을 가리는 장치일 뿐이고 실제 방어는 서버(API)에서 한다.
   if (gate) return gate;
 
-  // 📌 주문은 묶음(orderId + 상품 — lib/orderGroups.js)으로 센다 · 보인다. 1개 단위 상품 3개를 한 번에 샀으면 한 줄 "×3"
-  //    탭 줄 빨간 숫자(처리 대기)는 기간 · 유형과 상관없이 전부. 상태 알약 숫자 · 목록은 고른 기간 · 상품 유형 안에서(불러온 주문 안 — 더 오래된 주문은 「더 보기」)
-  const pendingCount = groupOrderRows(orders.filter((o) => o.status === "pending")).length;
-  const periodFrom = orderPeriod.v === "custom" ? dayStart(orderFrom) : orderPeriod.v === "all" ? NaN : orderPeriod.from;
-  const periodTo = orderPeriod.v === "custom" && orderTo ? dayStart(orderTo) + 86400e3 : NaN;
-  const orderInView = (o: AnyRow) => {
-    const t = new Date(o?.createdAt || 0).getTime();
-    return (!Number.isFinite(periodFrom) || t >= periodFrom) && (!Number.isFinite(periodTo) || t < periodTo) && (!orderTypes.length || orderTypes.includes(orderTypeOf(o)));
-  };
-  const viewOrders = orders.filter(orderInView);
-  const groupCount = (s: string) => groupOrderRows(viewOrders.filter((o) => o.status === s)).length;
-  const shownOrdersByStatus = groupOrderRows(orderFilter ? viewOrders.filter((o) => o.status === orderFilter) : viewOrders);
-
   const discountPct = Math.min(100, Math.max(0, Number(form.discountPct) || 0));
   // 입력칸 단위 그대로(빙옥 전용이면 빙옥 — XP 로 할인한 뒤 올림, 상점 · 결제와 같은 계산)
   const salePreview = formSalePrice(form, form.price, discountPct);
@@ -5286,18 +5150,15 @@ export default function AdminShopPage() {
   ];
   // 배너 — 고른 위치(값이 없는 옛 배너는 홈 — bannerPlaceOf)만, 실제 노출 차례(서버 sortOrder → 최근 등록) 그대로
   const placeBanners = bannersAt(placeNow);
-  const shownBanners = placeBanners.filter((b) => (!bannerView || (bannerView === "on" ? !!b.active : !b.active)) && hit(b.title, b.subtitle, b.link));
+  const shownBanners = placeBanners.filter((b) => (!bannerView || bannerStatusOf(b) === bannerView) && hit(b.title, b.subtitle, b.link));
   const couponState = (c: any) => {
     const expired = c.expiresAt && new Date(c.expiresAt) < new Date();
     const exhausted = c.maxUses > 0 && c.usedCount >= c.maxUses;
     return !c.active ? "중지" : expired ? "만료" : exhausted ? "소진" : "사용 가능";
   };
   const shownCoupons = coupons.filter((c) => (!couponView || couponState(c) === couponView) && hit(c.code, c.name));
-  const shownOrders = shownOrdersByStatus.filter((o) => hit(o.itemName, o.bundleName, o.categoryLabel, o.bundleCategoryLabel, o.userName, o.contact, o.adminNote));
-  const orderTypeLabel = (o: AnyRow) => (o?.bundleName ? o.bundleCategoryLabel || "세트" : o?.categoryLabel || typeLabel(o?.itemType));
 
   const noResult = "검색 결과가 없습니다.";
-  const orderSel = orderSelId ? shownOrdersByStatus.find((o) => o._id === orderSelId) || null : null;
   const couponSel = couponForm.id ? coupons.find((c) => c._id === couponForm.id) : null;
 
   // 📌 아이템 등록 — 인벤토리 미리보기는 폼 값을 그대로 따라간다. 효과 줄은 서버(/api/shop/my-items)와 같은 규칙
@@ -5501,7 +5362,7 @@ export default function AdminShopPage() {
     onPrev: () => { if (regNavIdx > 0) openRegRow(regNavList[regNavIdx - 1]); },
     onNext: () => { if (regNavIdx >= 0 && regNavIdx < regNavList.length - 1) openRegRow(regNavList[regNavIdx + 1]); },
   };
-  // 목록에서 ↑ ↓ — 포커스를 옆 줄(카드)로. 편집기가 열려 있으면 그 줄을 연다(고쳤으면 한 번 묻는다). 아이템 · 상품 · 배너 · 쿠폰 · 구매 내역 목록이 같이 쓴다
+  // 목록에서 ↑ ↓ — 포커스를 옆 줄(카드)로. 편집기가 열려 있으면 그 줄을 연다(고쳤으면 한 번 묻는다). 아이템 · 상품 · 배너 · 쿠폰 목록이 같이 쓴다
   const listKeyNav = (openNow: boolean) => (e: React.KeyboardEvent<HTMLDivElement>) => {
     if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const rowSel = 'tr[tabindex="0"], div[role="button"][tabindex="0"]';
@@ -5585,7 +5446,7 @@ export default function AdminShopPage() {
 
   // ── 상품 표 · 카드 ─────────────────────────────
   //    이름 칸이 남는 폭을 다 쓴다(아이템 표와 같다). 판매 칸 = 줄에서 바로 켜고 끄는 스위치(그 칸만 저장 · 실패하면 되돌림)
-  const PROD_STATUS_RANK: Record<string, number> = { on: 0, ended: 1, off: 2 };
+  const PROD_STATUS_RANK: Record<string, number> = { on: 0, soon: 1, ended: 2, off: 3 };
   const productCols: Column<AnyRow>[] = [
     {
       // 최소 폭 — 붙는 편집기로 표가 좁아져도 이름이 사라지지 않게(넘치면 표 안에서 옆으로 민다)
@@ -5596,22 +5457,22 @@ export default function AdminShopPage() {
         <span className="flex items-center gap-3 min-w-0">
           <Thumb it={withCosmeticIcon(it, regById.get(String(it.itemId || "")))} />
           <span className="block min-w-0 flex-1">
-            {/* 이름 줄 — 아이템 목록처럼 한 줄 flex(초안 칩이 붙어도 줄 높이 그대로) */}
-            <span className="flex items-center gap-2 min-w-0">
-              <span className="truncate font-bold" title={it.name}>{shortOfRow(it)}</span>
+            {/* 이름 줄 — 칸이 좁으면(붙는 편집기 · 폰) 딱지가 다음 줄로 내려간다. 이름은 자르지 않는다 */}
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 whitespace-normal">
+              <span className="min-w-0 font-bold break-keep" title={it.name}>{shortOfRow(it)}</span>
               {editedDot("product", it._id)}
               <TypeBadge type={it.type} label={categoryOfRow(it)} className="shrink-0 px-2 py-0.5 text-[10px]" />
               {it._draft && <DraftMark onRevert={() => askRevertRow("shopItem", it, it.name || "이름 없음")} disabled={!!draftBusy} />}
             </span>
             {/* 등록 아이템 · 1개 단위(1회 최대) — 목록에서 판매 방식이 보이게 */}
             {(it.itemId || isUnitSale(it)) && (
-              <span className="block mt-0.5 text-[12px] font-normal text-[#5a5a5a] tabular-nums truncate">
+              <span className="block mt-0.5 text-[12px] font-normal text-[#5a5a5a] tabular-nums whitespace-normal break-keep">
                 {[it.itemId && "등록 아이템", isUnitSale(it) && `1개 단위 · 1회 최대 ${maxPerOrderOf(it)}개`].filter(Boolean).join(" · ")}
               </span>
             )}
             {/* 세트 — 구성 아이템(GET /api/shop/items 의 bundleItems) */}
             {isBundle(it) && (
-              <span className="block mt-0.5 text-[12px] font-normal text-[#5a5a5a] tabular-nums truncate">
+              <span className="block mt-0.5 text-[12px] font-normal text-[#5a5a5a] tabular-nums whitespace-normal break-keep">
                 {(Array.isArray(it.bundleItems) ? it.bundleItems : []).map(bundleCompLabel).join(" · ")}
               </span>
             )}
@@ -5625,12 +5486,9 @@ export default function AdminShopPage() {
       key: "status", label: "판매", mobile: "meta",
       sortValue: (it) => PROD_STATUS_RANK[prodStatusOf(it)],
       render: (it) => (
-        <span className="inline-flex items-center gap-2 whitespace-nowrap">
-          <VisSwitch on={!!it.active} busy={prodSwitchBusy === String(it._id)} disabled={liveLocked} onToggle={() => { void toggleProductActive(it); }} label="판매" onText="판매 중" offText="숨김" />
-          {prodStatusOf(it) === "ended"
-            ? <StatusChip tone="warn">판매 종료</StatusChip>
-            : it.active && saleUntilLabel(it) ? <span className="text-[11px] font-bold text-[#8a8a8a] tabular-nums">~{saleUntilLabel(it)}</span> : null}
-        </span>
+        <StatusCell st={prodStatusOf(it)} from={saleFromLabel(it)} until={saleUntilLabel(it)} endedText="판매 종료">
+          <VisSwitch on={!!it.active} busy={prodSwitchBusy === String(it._id)} disabled={liveLocked} onToggle={() => { void toggleProductActive(it); }} label="판매" onText={prodStatusOf(it) === "soon" ? "판매 예정" : "판매 중"} offText="숨김" />
+        </StatusCell>
       ),
     },
     {
@@ -5745,7 +5603,11 @@ export default function AdminShopPage() {
     },
     {
       key: "status", label: "노출", mobile: "meta",
-      render: (b) => <VisSwitch on={!!b.active} busy={bannerSwitchBusy === String(b._id)} disabled={liveLocked} onToggle={() => { void toggleBannerActive(b); }} label="노출" onText="노출 중" offText="숨김" />,
+      render: (b) => (
+        <StatusCell st={bannerStatusOf(b)} from={bannerFromLabel(b)} until={bannerUntilLabel(b)} endedText="노출 종료">
+          <VisSwitch on={!!b.active} busy={bannerSwitchBusy === String(b._id)} disabled={liveLocked} onToggle={() => { void toggleBannerActive(b); }} label="노출" onText={bannerStatusOf(b) === "soon" ? "노출 예정" : "노출 중"} offText="숨김" />
+        </StatusCell>
+      ),
     },
     { key: "link", label: "이동", render: (b) => (b.link ? <span className="block max-w-[240px] truncate font-bold text-[#5a5a5a]" title={b.link}>→ {b.link}</span> : null) },
   ];
@@ -5822,68 +5684,6 @@ export default function AdminShopPage() {
   const couponActive: ActiveFilter[] = couponSort
     ? [{ key: "sort", label: `정렬 · ${COUPON_SORT_LABEL[couponSort.key] || couponSort.key} ${couponSort.dir === "asc" ? "↑" : "↓"}`, onRemove: () => { sfxTick(); setCouponSort(null); } }]
     : [];
-
-  // ── 구매 내역 표 ─────────────────────────────────
-  const orderCols: Column<AnyRow>[] = [
-    { key: "status", label: "상태", mobile: "title", render: (o) => <StatusChip tone={STATUS_TONE[o.status] || "neutral"}>{STATUS_LABEL[o.status]}</StatusChip> },
-    {
-      key: "item", label: "상품", mobile: "title", className: "w-full max-w-0 min-w-[180px]",
-      render: (o) => (
-        <span className="block min-w-0">
-          <span className="block truncate font-bold">{orderName(o)}{o.qty > 1 && <span className="tabular-nums"> ×{o.qty}</span>}</span>
-          {orderSummary(o) && <span className="block mt-0.5 text-[12px] font-normal text-[#5a5a5a] truncate tabular-nums">{orderSummary(o)}</span>}
-        </span>
-      ),
-    },
-    { key: "type", label: "분류", render: (o) => <span className="text-[#5a5a5a]">{orderTypeLabel(o)}</span> },
-    { key: "user", label: "구매자", render: (o) => <span className="font-bold text-[#5a5a5a]">{o.userName}</span> },
-    // 빙옥 전용 상품을 산 건은 빙옥으로 (o.pointOnly — 구매 시점 스냅샷). 여러 개는 돌려주지 않은 개수만큼(paidQty — lib/orderGroups.js)
-    { key: "price", label: "금액", align: "right", render: (o) => <span className="font-bold tabular-nums whitespace-nowrap">{orderAmount(o)}</span> },
-    { key: "at", label: "일시", render: (o) => <span className="text-[#8a8a8a] tabular-nums whitespace-nowrap">{fmtDateTime(o.createdAt)}</span> },
-    {
-      key: "memo", label: "메모",
-      render: (o) =>
-        o.error || o.adminNote ? (
-          <span className="block min-w-0 max-w-[260px]">
-            {o.error && <span className="block truncate font-bold text-[#d01634]">지급 실패: {o.error}</span>}
-            {o.adminNote && <span className="block truncate text-[#5a5a5a]">{o.adminNote}</span>}
-          </span>
-        ) : null,
-    },
-  ];
-  const orderNavIdx = orderSelId ? shownOrders.findIndex((o) => o._id === orderSelId) : -1;
-  const orderNav = {
-    index: orderNavIdx,
-    total: shownOrders.length,
-    onPrev: () => { if (orderNavIdx > 0) setOrderSelId(shownOrders[orderNavIdx - 1]._id); },
-    onNext: () => { if (orderNavIdx >= 0 && orderNavIdx < shownOrders.length - 1) setOrderSelId(shownOrders[orderNavIdx + 1]._id); },
-  };
-  const onOrderListKey = listKeyNav(pane === "order" && !!orderSelId);
-  // 기간 고르기 — 시작 시각은 고를 때 정한다(오늘 0시부터 · 7일 · 30일은 오늘 포함). 직접은 날짜 두 칸(처음엔 최근 7일)
-  const pickOrderPeriod = (v: string) => {
-    sfxTick();
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    const today = d.getTime();
-    const back = v === "7d" ? 6 : v === "30d" ? 29 : 0;
-    if (v === "custom" && !orderFrom && !orderTo) {
-      const from = new Date(today - 6 * 86400e3);
-      const iso = (x: Date) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
-      setOrderFrom(iso(from));
-      setOrderTo(iso(d));
-    }
-    setOrderPeriod({ v, from: today - back * 86400e3 });
-  };
-  const toggleOrderType = (v: string) => { sfxTick(); setOrderTypes((l) => (l.includes(v) ? l.filter((x) => x !== v) : [...l, v])); };
-  // 「CSV」 — 지금 거른 주문(상태 · 기간 · 유형 · 검색)을 표 차례 그대로
-  const exportOrders = () => {
-    if (!shownOrders.length) return fail("내보낼 주문이 없습니다.");
-    downloadCsv(`orders-${ymd(new Date())}.csv`, [
-      ["상태", "상품", "분류", "구매자", "수량", "금액", "일시", "메모", "지급 실패"],
-      ...shownOrders.map((o) => [STATUS_LABEL[o.status] || o.status, orderName(o), orderTypeLabel(o), o.userName || "", Number(o.qty) || 1, orderAmount(o), fmtDateTime(o.createdAt), o.adminNote || "", o.error || ""]),
-    ]);
-    toast(`${shownOrders.length.toLocaleString()}건 내보냈습니다.`);
-  };
 
   // ── 쿠폰 종류 카드 — 설명을 함께 읽어야 고를 수 있어 알약 대신 카드로 둔다 ──
   const COUPON_KINDS = [
@@ -6026,7 +5826,8 @@ export default function AdminShopPage() {
         items={[
           { key: "on", label: "판매 중", onSelect: () => { void prodBatchSet({ active: true }); } },
           { key: "off", label: "숨김", onSelect: () => { void prodBatchSet({ active: false }); } },
-          { key: "saleEnd", label: "판매 종료", divider: true, onSelect: () => { sfxTick(); openProdSheet("saleEnd"); } },
+          { key: "saleStart", label: "판매 시작", divider: true, onSelect: () => { sfxTick(); openProdSheet("saleStart"); } },
+          { key: "saleEnd", label: "판매 종료", onSelect: () => { sfxTick(); openProdSheet("saleEnd"); } },
         ]} />
       <BarBtn onClick={() => { sfxTick(); openProdSheet("discount"); }} disabled={prodBatchOff}>할인</BarBtn>
       <BarBtn onClick={() => { sfxTick(); openProdSheet("price"); }} disabled={prodBatchOff}>가격</BarBtn>
@@ -6093,7 +5894,7 @@ export default function AdminShopPage() {
         actions={headerActions}
         tabs={
           <AdminTabs
-            tabs={TAB_ORDER.map((t) => (t.id === "orders" ? { ...t, n: pendingCount } : t))}
+            tabs={TAB_ORDER}
             current={tab}
             hrefOf={(id) => `/admin/shop?tab=${id}`}
           />
@@ -6540,6 +6341,7 @@ export default function AdminShopPage() {
                       const m = /^\d{4}-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(s || "");
                       return m ? `~ ${Number(m[1])}. ${Number(m[2])}. ${m[3]}` : "";
                     };
+                    const fromOf = (s: string) => { const u = untilOf(s); return u ? `${u.slice(2)}부터` : ""; };
                     const themeName = form.theme ? themeNameOf(themes, form.theme) : "";
                     const linkedGroup = linkedItem ? normalizeItemGroup(groupOfItem(linkedItem)) : "";
                     // 📌 분류(2026-10-17) — 연결 상품은 연결 아이템의 분류(아이템을 따른다 — 고치는 곳은 아이템), 직접 설정 · 세트는 이 폼의 분류 칸
@@ -6754,6 +6556,12 @@ export default function AdminShopPage() {
                               <input type="number" min={1} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} placeholder={form.pointOnly ? "예: 500" : "예: 500000"} className={inputClass} />
                             </Field>
                           )}
+                          {/* 📌 빙옥 값 — XP 값과 따로 매길 때만 적는다(둘 중 하나로만 전부 낸다). 비우면 1 빙옥 = 10,000 XP */}
+                          {!form.timed && !form.pointOnly && (
+                            <Field label="정가 (빙옥)" hint={Number(form.pointPrice) > 0 ? "XP와 빙옥 중 하나로만 냅니다" : "비우면 XP 값대로"}>
+                              <input type="number" min={0} value={form.pointPrice} onChange={(e) => setForm({ ...form, pointPrice: e.target.value })} placeholder="예: 130" className={inputClass} />
+                            </Field>
+                          )}
                           {/* 기간제 — 7일 · 30일(+ 무제한). 비운 기간은 팔지 않는다 */}
                           {form.timed && ([
                             { k: "price7", l: "7일", ex: form.pointOnly ? "예: 30" : "예: 30000" },
@@ -6870,12 +6678,19 @@ export default function AdminShopPage() {
 
                       {/* 📌 판매 상태 — 마지막 판(판매 중 · 판매 종료 · 이벤트 테마) */}
                       <PaneSection title="판매 상태" {...foldOf(editing, "shop:prod:sale")}
-                        summary={[form.active ? "판매 중" : "숨김", untilOf(form.saleUntil) || "종료 없음", themeName].filter(Boolean).join(" · ")}>
+                        summary={[form.active ? "판매 중" : "숨김", fromOf(form.saleFrom), untilOf(form.saleUntil) || (form.saleFrom ? "" : "종료 없음"), themeName].filter(Boolean).join(" · ")}>
                         <div className="mb-4">
                           <Toggle on={form.active} onClick={() => setForm({ ...form, active: !form.active })} onLabel="판매 중" offLabel="숨김" />
                         </div>
+                        {/* 📌 판매 시작 — 그 시각(KST) 전에는 유저에게 없는 상품이고 살 수 없다. 비우면 바로 */}
+                        <Field label="판매 시작" hint="비우면 바로">
+                          <div className="flex items-center gap-2">
+                            <DateTimeInput value={form.saleFrom} onChange={(e) => setForm({ ...form, saleFrom: e.target.value })} className={inputClass} />
+                            {form.saleFrom && <Btn variant="ghost" size="sm" onClick={() => setForm({ ...form, saleFrom: "" })}>지우기</Btn>}
+                          </div>
+                        </Field>
                         {/* 📌 판매 종료 — 그 시각(KST)이 지나면 상점에서 빠지고 구매가 막힌다(할인 종료와 같은 칸). 비우면 계속 */}
-                        <Field label="판매 종료" hint={form.saleUntil && new Date(`${form.saleUntil}:00+09:00`).getTime() <= Date.now() ? <span className="font-bold text-[#d01634]">이미 지난 시각입니다</span> : "비우면 계속"}>
+                        <Field label="판매 종료" hint={kstBackward(form.saleFrom, form.saleUntil) ? redNote("판매 시작보다 빠릅니다") : kstPast(form.saleUntil) ? redNote("이미 지난 시각입니다") : "비우면 계속"}>
                           <div className="flex items-center gap-2">
                             <DateTimeInput value={form.saleUntil} onChange={(e) => setForm({ ...form, saleUntil: e.target.value })} className={inputClass} />
                             {form.saleUntil && <Btn variant="ghost" size="sm" onClick={() => setForm({ ...form, saleUntil: "" })}>지우기</Btn>}
@@ -7024,6 +6839,19 @@ export default function AdminShopPage() {
                     <Toggle on={bannerForm.active} onClick={() => setBannerForm({ ...bannerForm, active: !bannerForm.active })}
                       onLabel="노출 중" offLabel="숨김" />
                   </Field>
+                  {/* 📌 노출 기간 — 상품의 판매 시작 · 판매 종료와 같은 칸(lib/saleWindow inBannerWindow) */}
+                  <Field label="노출 시작" hint="비우면 바로">
+                    <div className="flex items-center gap-2">
+                      <DateTimeInput value={bannerForm.showFrom} onChange={(e) => setBannerForm({ ...bannerForm, showFrom: e.target.value })} className={inputClass} />
+                      {bannerForm.showFrom && <Btn variant="ghost" size="sm" onClick={() => setBannerForm({ ...bannerForm, showFrom: "" })}>지우기</Btn>}
+                    </div>
+                  </Field>
+                  <Field label="노출 종료" hint={kstBackward(bannerForm.showFrom, bannerForm.showUntil) ? redNote("노출 시작보다 빠릅니다") : kstPast(bannerForm.showUntil) ? redNote("이미 지난 시각입니다") : "비우면 계속"}>
+                    <div className="flex items-center gap-2">
+                      <DateTimeInput value={bannerForm.showUntil} onChange={(e) => setBannerForm({ ...bannerForm, showUntil: e.target.value })} className={inputClass} />
+                      {bannerForm.showUntil && <Btn variant="ghost" size="sm" onClick={() => setBannerForm({ ...bannerForm, showUntil: "" })}>지우기</Btn>}
+                    </div>
+                  </Field>
                 </PaneSection>
 
                 {/* ── 이미지 ── PC(필수) · 모바일 */}
@@ -7152,7 +6980,7 @@ export default function AdminShopPage() {
                   </Btn>
                   {couponForm.id && <Btn variant="secondary" onClick={openCouponCopy}>복제</Btn>}
                   {couponSel && couponSel.kind !== "reward" && (
-                    <Btn variant="secondary" onClick={() => { setIssueTarget(couponSel); setIssueInput(""); }}>지급</Btn>
+                    <Btn variant="secondary" onClick={() => setIssueTarget(couponSel)}>지급</Btn>
                   )}
                   {couponForm.id && <Btn variant="ghost" className={DEL_BTN} onClick={() => setDeleteTarget({ kind: "coupon", id: couponForm.id })}>삭제</Btn>}
                 </>
@@ -7328,109 +7156,6 @@ export default function AdminShopPage() {
                 </PaneSection>
                 <HiddenSubmit />
               </form>
-            </DetailPane>
-          </>
-        )}
-
-        {/* ═══ 구매 내역 ═══ */}
-        {tab === "orders" && (
-          <>
-            {/* 📌 도구 줄 한 줄 — 검색 · 상태 ▾ · 기간 ▾(오늘 · 7일 · 30일 · 전체 · 직접) · 거르기(상품 유형) | CSV(지금 거른 주문).
-                「직접」 날짜 두 칸은 도구 줄 아래 줄에(도구 줄 단추가 밀리지 않게) */}
-            <Toolbar right={<Btn variant="secondary" onClick={exportOrders} disabled={isLoading || !shownOrders.length}>CSV</Btn>}>
-              <SearchInput value={q} onChange={setQ} placeholder="상품 · 구매자 · 메모" className={SEARCH_GROW} />
-              <MenuBtn size="md" width={200}
-                {...pickMenu("상태", [
-                  { v: "", l: "전체", n: groupOrderRows(viewOrders).length },
-                  { v: "pending", l: "대기", n: groupCount("pending") },
-                  { v: "completed", l: "완료", n: groupCount("completed") },
-                  { v: "cancelled", l: "취소", n: groupCount("cancelled") },
-                  { v: "refunded", l: "환불", n: groupCount("refunded") },
-                  { v: "expired", l: "만료", n: groupCount("expired") },
-                ], orderFilter, setOrderFilter)} />
-              <MenuBtn size="md" width={180} active={orderPeriod.v !== "all"}
-                label={pickLabel("기간", labelOf(ORDER_PERIODS, orderPeriod.v))}
-                reserve={ORDER_PERIODS.map((o) => pickLabel("기간", o.l))}
-                items={ORDER_PERIODS.map((o) => ({ key: o.v, label: o.l, on: orderPeriod.v === o.v, onSelect: () => pickOrderPeriod(o.v) }))} />
-              <FilterButton count={orderTypes.length} onClear={() => { sfxTick(); setOrderTypes([]); }}>
-                <FilterSection label="상품 유형">
-                  {ORDER_TYPE_FILTERS.map((t) => (
-                    <ChoiceChip key={t.v} on={orderTypes.includes(t.v)} onClick={() => toggleOrderType(t.v)} n={groupOrderRows(orders.filter((o) => orderTypeOf(o) === t.v)).length}>{t.l}</ChoiceChip>
-                  ))}
-                </FilterSection>
-              </FilterButton>
-            </Toolbar>
-            {orderPeriod.v === "custom" && (
-              <div className="flex items-center gap-2 mb-4 max-w-full sm:max-w-[420px]">
-                <input type="date" aria-label="시작일" value={orderFrom} max={orderTo || undefined} onChange={(e) => setOrderFrom(e.target.value)} className={`${inputClass} !w-auto min-w-0 flex-1`} />
-                <span aria-hidden className="text-[#8a8a8a]">~</span>
-                <input type="date" aria-label="종료일" value={orderTo} min={orderFrom || undefined} onChange={(e) => setOrderTo(e.target.value)} className={`${inputClass} !w-auto min-w-0 flex-1`} />
-              </div>
-            )}
-            <ActiveFilters
-              items={orderTypes.map((v) => ({ key: v, label: `유형 · ${labelOf(ORDER_TYPE_FILTERS, v)}`, onRemove: () => toggleOrderType(v) }))}
-              onClear={() => { sfxTick(); setOrderTypes([]); }}
-            />
-            <div onKeyDown={onOrderListKey}>
-              {isLoading ? <EmptyRow>불러오는 중...</EmptyRow> : (
-                <DataTable
-                  columns={orderCols}
-                  rows={shownOrders}
-                  rowKey={(o) => o._id}
-                  onRowClick={(o) => { setOrderSelId(o._id); setPane("order"); }}
-                  selectedKey={pane === "order" ? orderSelId : null}
-                  empty={orders.length === 0 || !qq ? "구매 내역이 없습니다." : noResult}
-                />
-              )}
-            </div>
-            {/* 📌 더 보기 — 2026-10-04 추천대로: 오래된 주문도 이 목록에서 찾아 환불할 수 있게(한 번에 500건) */}
-            {!isLoading && ordersNext && (
-              <div className="mt-4 flex justify-center">
-                <Btn variant="secondary" className="w-[116px]" onClick={loadMoreOrders} disabled={ordersBusy}>더 보기</Btn>
-              </div>
-            )}
-
-            {/* 📌 줄을 누르면 수령 정보 · 메모 · 처리 단추가 상세 칸에 모인다 (예전엔 줄마다 펼쳐 놓아 목록이 길어졌다). 넓은 화면은 목록 옆에 붙는다 */}
-            <DetailPane
-              open={pane === "order" && !!orderSel}
-              onClose={closePane}
-              width={480}
-              docked
-              dockKey="shop-orders"
-              nav={orderSel ? orderNav : undefined}
-              title={orderSel ? `${orderName(orderSel)}${orderSel.qty > 1 ? ` ×${orderSel.qty}` : ""}` : ""}
-              sub={orderSel ? `${orderSel.userName} · ${fmtDateTime(orderSel.createdAt)}` : undefined}
-              badge={orderSel ? <StatusChip tone={STATUS_TONE[orderSel.status] || "neutral"}>{STATUS_LABEL[orderSel.status]}</StatusChip> : undefined}
-              footer={
-                orderSel && (orderSel.status === "pending" || (orderSel.status === "completed" && orderSel.itemType !== "physical")) ? (
-                  <>
-                    {orderSel.status === "pending" && orderSel.itemType === "physical" && (
-                      <Btn onClick={() => { setNoteTarget(orderSel); setNoteText(""); }}>발송 처리</Btn>
-                    )}
-                    {orderSel.status === "pending" && (
-                      <Btn variant="secondary" onClick={() => openCancel(orderSel)}>취소·환불</Btn>
-                    )}
-                    {orderSel.status === "completed" && orderSel.itemType !== "physical" && (
-                      <Btn variant="secondary" onClick={() => openCancel(orderSel)}>환불</Btn>
-                    )}
-                  </>
-                ) : undefined
-              }
-            >
-              {orderSel && (
-                <dl>
-                  <DefRow k="분류">{orderTypeLabel(orderSel)}</DefRow>
-                  <DefRow k="구매자">{orderSel.userName}</DefRow>
-                  {/* 1개 단위 주문 — 수량과 쓴 · 돌려준 개수 */}
-                  {orderSel.qty > 1 && <DefRow k="수량"><span className="tabular-nums">{orderSel.qty}개{orderSummary(orderSel) ? ` · ${orderSummary(orderSel)}` : ""}</span></DefRow>}
-                  {orderSel.qty === 1 && orderSel.consumedAt && <DefRow k="사용"><span className="tabular-nums">{fmtDateTime(orderSel.consumedAt)}</span></DefRow>}
-                  <DefRow k="금액"><span className="tabular-nums">{orderAmount(orderSel)}</span></DefRow>
-                  <DefRow k="일시"><span className="tabular-nums">{fmtDateTime(orderSel.createdAt)}</span></DefRow>
-                  {orderSel.error && <DefRow k="지급 실패"><span className="text-[#d01634]">{orderSel.error}</span></DefRow>}
-                  {orderSel.contact && <DefRow k="수령 정보"><span className="font-normal whitespace-pre-wrap break-words">{orderSel.contact}</span></DefRow>}
-                  {orderSel.adminNote && <DefRow k="메모"><span className="font-normal">{orderSel.adminNote}</span></DefRow>}
-                </dl>
-              )}
             </DetailPane>
           </>
         )}
@@ -7702,124 +7427,7 @@ export default function AdminShopPage() {
         onCancel={() => setRevertAsk(null)}
       />
 
-      {/* ── 구매 취소·환불 확인 — XP를 되돌려 주는 조작이라 한 번 묻는다 ── */}
-      <ConfirmDialog
-        open={!!cancelTarget}
-        danger
-        title={cancelTarget?.status === "completed" ? "환불" : "구매 취소 · 환불"}
-        confirmLabel={cancelTarget?.status === "completed" ? "환불" : "취소하고 환불"}
-        body={cancelTarget ? (() => {
-          // 📌 1개 단위 주문은 개수를 고른다(기본 전부) — 안 쓴 건 중 최근 것부터 그만큼. 금액 · 캐시백은 고른 건들의 합
-          const pool: any[] = cancelTarget.pool || [];
-          const n = Math.min(pool.length, Math.max(1, Math.floor(Number(cancelCount) || 0)));
-          const picked = pool.slice(0, n);
-          // 서버(orders)는 billed 면 몫이 0 이어도 그 몫을 돌려준다 — 확인창도 같은 값을 보여야 한다
-          const split = (r: any) => !!r.billed || (r.paidXp || 0) > 0 || (r.paidPoint || 0) > 0;
-          const xp = picked.reduce((s, r) => s + (split(r) ? r.paidXp || 0 : r.price || 0), 0);
-          const pt = picked.reduce((s, r) => s + (split(r) ? r.paidPoint || 0 : 0), 0);
-          const cb = picked.reduce((s, r) => s + (r.cashbackXp || 0), 0);
-          return (
-            <>
-              <span className="block font-bold text-[#131313]">{orderName(cancelTarget)}{cancelTarget.qty > 1 ? ` ×${cancelTarget.qty}` : ""}</span>
-              <span className="block mb-3">
-                {cancelTarget.userName} · {[xp > 0 && `${xp.toLocaleString()} XP`, pt > 0 && `${pt.toLocaleString()} 빙옥`].filter(Boolean).join(" + ") || (cancelTarget.pointOnly ? "0 빙옥" : "0 XP")} 환불
-                {/* 결제 때 돌려준 캐시백은 환불에서 뺀다(app/api/shop/orders) */}
-                {cb > 0 && ` · 캐시백 ${cb.toLocaleString()} XP 회수`}
-              </span>
-              {pool.length > 1 && (
-                <span className="flex items-center gap-2 mb-3">
-                  {/* 칸의 값 = 실제로 돌려줄 개수 — 1 ~ 돌려줄 수 있는 개수로 자른다(지우는 중인 빈칸은 두고, 칸을 떠나면 채운다) */}
-                  <input type="number" min={1} max={pool.length} value={cancelCount}
-                    onChange={(e) => setCancelCount(e.target.value === "" ? "" : String(Math.min(pool.length, Math.max(1, Math.floor(Number(e.target.value) || 0)))))}
-                    onBlur={() => setCancelCount(String(n))} className={numClass} aria-label="개수" />
-                  <span className="tabular-nums">/ {pool.length}개</span>
-                </span>
-              )}
-              {cancelTarget.status === "completed"
-                ? "결제한 XP·빙옥을 돌려주고 디스코드 역할은 봇이 회수합니다."
-                : "결제한 XP·빙옥을 돌려주고 재고를 되돌립니다."}
-            </>
-          );
-        })() : null}
-        onConfirm={() => {
-          if (!cancelTarget) return;
-          const pool: any[] = cancelTarget.pool || [];
-          const n = Math.min(pool.length, Math.max(1, Math.floor(Number(cancelCount) || 0)));
-          processOrder(pool.slice(0, n).map((r) => String(r._id)), cancelTarget.status === "completed" ? "refunded" : "cancelled");
-        }}
-        onCancel={() => setCancelTarget(null)}
-      />
-
-      {/* ── 쿠폰 지급 ── 모바일 상세 판(z-120) 위에 뜨도록 z-125, 확인 모달(z-130)보다는 아래 */}
-      {issueTarget && (
-        <div className="fixed inset-0 z-[125] flex items-center justify-center bg-black/40 p-4 overlay-in">
-          <div role="dialog" aria-modal="true" aria-label="쿠폰 지급" className="bg-white border border-[#ededed] rounded-2xl w-full max-w-sm p-6 shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] text-[#131313]">
-            <h2 className="text-[17px] font-black tracking-tight">쿠폰 지급</h2>
-            <p className="mt-1 text-[13px] text-[#5a5a5a] break-keep">
-              <span className="font-black text-[#131313]">{issueTarget.code}</span>
-              {issueTarget.name ? ` · ${issueTarget.name}` : ""}
-            </p>
-
-            <div className="mt-5">
-              <div className={labelClass}>지급 대상</div>
-              <input type="text" value={issueInput} onChange={(e) => setIssueInput(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter" && issueInput.trim()) issueCoupon(issueInput.trim()); }}
-                placeholder="디스코드 닉네임 또는 유저 ID" className={inputClass} />
-              <p className={fieldNote}>이미 보유 중이면 건너뜁니다.</p>
-            </div>
-
-            <div className="mt-6 flex justify-end gap-2">
-              <Btn variant="ghost" onClick={() => setIssueTarget(null)}>닫기</Btn>
-              <Btn onClick={() => issueCoupon(issueInput.trim())} disabled={!issueInput.trim() || isIssuing}>
-                {isIssuing ? "지급 중..." : "지급"}
-              </Btn>
-            </div>
-            {/* 바로 실행하지 않는다 — 확인 모달을 거친다 */}
-            <div className="mt-4 pt-4 border-t border-[#ededed]">
-              <Btn variant="secondary" onClick={() => setIssueAllConfirm(true)} disabled={isIssuing} className="w-full">
-                전체 유저에게 지급
-              </Btn>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── 전체 지급 확인 — 한 번에 전 유저 지갑에 들어가고 회수할 방법이 없다 ── */}
-      <ConfirmDialog
-        open={issueAllConfirm}
-        danger
-        busy={isIssuing}
-        title="전체 유저에게 지급"
-        confirmLabel="지급"
-        body={issueTarget ? (
-          <>
-            <span className="block font-black text-[#131313]">{issueTarget.code}</span>
-            {issueTarget.name && <span className="block mb-3">{issueTarget.name}</span>}
-            서버 멤버 전원과 XP 기록이 있는 유저의 지갑에 들어가며, 지급 후에는 되돌릴 수 없습니다.
-          </>
-        ) : null}
-        onConfirm={() => issueCoupon("all")}
-        onCancel={() => setIssueAllConfirm(false)}
-      />
-
-      {/* ── 기프트카드 발송 처리 ── (z-125: 모바일 상세 판 위) */}
-      {noteTarget && (
-        <div className="fixed inset-0 z-[125] flex items-center justify-center bg-black/40 p-4 overlay-in">
-          <div role="dialog" aria-modal="true" aria-label="발송 처리" className="bg-white border border-[#ededed] rounded-2xl w-full max-w-sm p-6 shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] text-[#131313]">
-            <h2 className="text-[17px] font-black tracking-tight">발송 처리</h2>
-            <p className="mt-1 text-[13px] text-[#5a5a5a] break-keep">{noteTarget.userName} · {orderName(noteTarget)}</p>
-            {noteTarget.contact && (
-              <div className="mt-4 pl-3 border-l-2 border-[#ededed] text-[13px] text-[#5a5a5a] whitespace-pre-wrap break-words">{noteTarget.contact}</div>
-            )}
-            <input type="text" value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="운송장 번호 등 메모 (선택)"
-              className={`${inputClass} mt-4`} />
-            <div className="mt-6 flex justify-end gap-2">
-              <Btn variant="ghost" onClick={() => setNoteTarget(null)}>닫기</Btn>
-              <Btn onClick={() => processOrder(noteTarget.ids || [noteTarget._id], "completed", noteText)}>완료 처리</Btn>
-            </div>
-          </div>
-        </div>
-      )}
+      {issueTarget && <GrantSheet kind="coupon" couponId={String(issueTarget._id)} toast={toast} onClose={() => setIssueTarget(null)} />}
 
       {/* ── 상점 설정(머리 「설정」) — ARCTIC 상점 공개 · 결제 캐시백. 바뀐 칸만 저장(Enter · Ctrl+S) ── (z-125: 확인 · 알림 모달(z-130) 아래) */}
       <FormSheet

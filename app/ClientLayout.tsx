@@ -152,7 +152,7 @@ const ADMIN_SURFACE_PATHS = ["/write"];
 // 모바일 독이 쓰는 공개 여부(LEVEL · ARCTIC) 마지막 값 — 새로고침 첫 그림부터 맞는 칸을 그리려고
 const DOCK_POLICY_KEY = "igloo:dock-policy";
 // ?admin=1 일 때만 관리자 화면이 되는 페이지
-const ADMIN_QUERY_PATHS = ["/support", "/recruit", "/auction"];
+const ADMIN_QUERY_PATHS = ["/auction"];
 
 // 관리자 패널(좌측)을 붙일 화면인지 — 관리자 전용 화면에서만
 //    📌 관리 콘솔(/admin · /write)은 「유저 화면으로 보기」와 상관없이 관리자 틀(realAdmin). ?admin=1 화면은 관리자로 보는 중(admin)일 때만 —

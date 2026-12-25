@@ -5,27 +5,18 @@ import { randomUUID } from "crypto";
 import { connectToDatabase } from "@/lib/mongodb";
 import { requireAdmin } from "@/lib/apiAuth";
 import BotSetting from "@/models/BotSetting";
-import { hotTimeEntries, hotTimeOverlap, hotDayStart, hotDayEnd, hotDayOf, HOT_TIME_MAX_MULT } from "@/lib/hotTime";
+import { hotTimeEntries, hotTimeOverlap, hotDayStart, hotDayEnd, HOT_TIME_MAX_MULT } from "@/lib/hotTime";
+import { hotView as toView } from "@/lib/adminSchedule";
 
 // 📌 2026-11-14 핫타임 일정(관리 › 일정 — 운영자 「ㄱ」 .claude/mockups/admin-level/step2) — BotSetting(key main).hotTimes 목록을 다룬다. 관리자 전용.
-//    GET              목록 { data: [줄], migrated } — 줄 = { id, name, on, from, until(끝나는 날, KST 날짜 글자 · 없으면 ""), weekdayMult, weekendMult, time }
-//                     목록이 아직 없는 옛 문서는 hotTime* 칸 하나를 id "legacy" 줄로 보여 준다(쓰지 않는다 — 처음 저장할 때 목록으로 옮긴다)
+//    조회는 /api/admin/schedule(lib/adminSchedule.js) — 줄 = { id, name, on, from, until(끝나는 날, KST 날짜 글자 · 없으면 ""), weekdayMult, weekendMult, time }
+//    목록이 아직 없는 옛 문서는 hotTime* 칸 하나를 id "legacy" 줄로 읽는다(처음 저장할 때 목록으로 옮긴다)
 //    POST { entry }   한 줄 더하기 · 고치기(id 가 있으면 고침). 다른 줄과 기간 · 시간대가 둘 다 겹치면 409(그 줄 이름). 응답은 새 목록
 //    DELETE ?id=      한 줄 지우기(되돌리기는 화면이 지운 줄을 다시 POST)
 //    봇은 1분마다 설정 문서를 새로 읽어(bot/src/botSettings.js) 같은 공용 블록(lib/hotTime.js ↔ bot/src/hotTime.js)으로 지금 핫타임을 고른다
 const MAX_ENTRIES = 60;
 const fail = (status, message) => NextResponse.json({ success: false, message, error: message }, { status });
 
-const toView = (e) => ({
-  id: e.id,
-  name: e.name,
-  on: e.on,
-  from: hotDayOf(e.from),
-  until: hotDayOf(e.until, true),
-  weekdayMult: e.weekdayMult,
-  weekendMult: e.weekendMult,
-  time: e.time,
-});
 // 저장 모양 — 기간은 ISO(시작일 0시 · 끝나는 날 다음 날 0시, KST), 배수는 1~5 · 0.1 단위
 const toStore = (e) => ({
   id: e.id,
@@ -45,22 +36,9 @@ const mult = (v, d) => {
 
 async function loadList() {
   const doc = await BotSetting.findOne({ key: "main" }).lean();
-  return { list: hotTimeEntries(doc), migrated: Array.isArray(doc?.hotTimes) };
+  return { list: hotTimeEntries(doc) };
 }
 const saveList = (list) => BotSetting.updateOne({ key: "main" }, { $set: { hotTimes: list.map(toStore) } }, { upsert: true });
-
-export async function GET() {
-  try {
-    const auth = await requireAdmin();
-    if (auth.deny) return auth.deny;
-    await connectToDatabase();
-    const { list, migrated } = await loadList();
-    return NextResponse.json({ success: true, data: list.map(toView), migrated });
-  } catch (e) {
-    console.error("[admin/hot-times GET]", e);
-    return fail(500, "핫타임 일정을 불러오지 못했습니다.");
-  }
-}
 
 export async function POST(request) {
   try {

@@ -2,22 +2,21 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { ICON_PATHS } from "../components/Icons";
-import { ArtIcon } from "../components/ItemIcon";
-import { isArtKey } from "@/lib/itemArt";
+import { useInvFit, INV_WINDOW_CSS } from "../components/InventoryWindow";
+import { isArtKey, itemArtBody, artGridOf } from "@/lib/itemArt";
 import { playTone } from "@/lib/sfx";
 import { ACHIEVEMENTS_ON, ACH_DIFF_LABEL } from "@/lib/achievements";
-import { usePresence, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
+import { usePresence, useFocusTrap } from "../components/usePresence";
 
 // 📌 업적 — 레벨 대시보드 프로필 카드의 「업적」 칸으로 여는 창 + 달성 알림 + 데이터 훅.
 //    서버는 app/api/xp/achievements (GET 목록 · POST claim / seen). 화면은 그 응답 모양만 믿는다.
-//    · 테스트 사이트(localhost)는 서버가 아무것도 적지 않는다 — claimLocked 이면 받기를 잠그고,
+//    · 테스트 사이트(localhost)는 서버가 아무것도 적지 않는다 — claimLocked 이면 받기를 막고(누르면 토스트),
 //      "새로 달성" 은 서버 newly 대신 이 브라우저의 localStorage("ach-seen")와 비교한다.
-//    · 창의 줄 순서는 열 때 한 번 정한다(받을 것 → 최근 달성 → 진행 많이 된 것). 받기를 눌러도 줄이 제자리에서 "받음" 으로만 바뀐다
+//    · 메달 차례는 서버 목록(코드 표) 그대로. 받기를 눌러도 줄이 제자리에서 "받음" 으로만 바뀐다
 //    📌 ACHIEVEMENTS_ON(lib/achievements) 이 false 면 — 훅은 아무것도 부르지 않고(조회 · 본 표시 · 받기 없음), 창 · 알림은 그리지 않는다(운영자 "업적은 추후에")
 
 const API = "/api/xp/achievements";
 const SEEN_KEY = "ach-seen"; // { [userId]: string[] } — 테스트 사이트 전용
-const RARE_PCT = 10; // 이 % 미만이면 희귀 — 깬 것의 달성률 글자만 금빛(#b7791f)
 
 const fmt = (n) => (Number(n) || 0).toLocaleString();
 // "art:xp-potion" · "xp-potion" 둘 다 받는다 — 목록에 없는 그림이면 ""
@@ -41,7 +40,7 @@ const rewardOf = (it) => ({ xp: Math.max(0, Number(it?.reward?.xp) || 0), point:
 const isClaimable = (it) => !!it?.claimable && !it?.claimed;
 // 모두 받기를 멈추는 거절 — 업적마다가 아니라 계정 · 사이트 단위(app/api/xp/achievements 의 code)
 const STOP_ALL = new Set(["LOCAL", "UNAUTHORIZED", "MAINTENANCE", "LEVEL_CLOSED", "XP_STOPPED"]);
-const gotText = (xp, point) => [xp > 0 && `+${fmt(xp)} XP`, point > 0 && `+${fmt(point)} 빙옥`].filter(Boolean).join(" · ");
+const gotText = (xp, point) => [xp > 0 && `+${fmt(xp)} XP`, point > 0 && `+${fmt(point)} 빙옥`].filter(Boolean).join(", ");
 
 // ── 효과음 — 같은 playTone 어휘. 달성은 맑게 올라가는 셋, 받기는 짧은 동전 둘 ──
 export const sfxAchieve = () => {
@@ -213,7 +212,8 @@ export function useAchievements({ userId, enabled: enabledIn, hold = false, push
 
   // 모두 받기 — 받을 수 있는 업적을 하나씩 차례로(서버는 한 건 받기와 같은 처리). 합계 토스트 하나, 못 받은 게 있으면 한 줄 더
   const claimAll = useCallback(async () => {
-    if (busyRef.current || !data || data.claimLocked) return;
+    if (busyRef.current || !data) return;
+    if (data.claimLocked) { toastRef.current?.("테스트 사이트에서는 받을 수 없습니다."); return; }
     const keys = data.items.filter((i) => isClaimable(i) && !claimingRef.current.has(i.key)).map((i) => i.key);
     if (!keys.length) return;
     setBusyBoth("all");
@@ -255,53 +255,82 @@ export function useAchievements({ userId, enabled: enabledIn, hold = false, push
   return { data, status, busy, claimable, notice, dismiss, claim, claimAll, reload: load };
 }
 
-// ── 그림 칸 — 메달 도트 아이콘(24칸 · 판 = 난이도). 잠긴 것은 흑백 · 흐리게, 숨겨진 것은 자물쇠 메달. dot = 받을 보상 빨간 점 ──
-//    📌 2026-12-20 업적 전용 아이콘(ach-*)은 24칸 — 48px(2배) · 96px(4배)로 그려 칸이 고르게. 회색 네모 바탕은 뺐다(메달 모양이 그대로 보이게)
-const LineIcon = ({ name, className = "w-6 h-6" }) => (
-  <svg aria-hidden viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" stroke="currentColor" strokeWidth="1.8">
+// ── 메달 도트(24칸 · 판 = 난이도) ─────────────────────────────────────────────
+//    📌 2026-12-24 남색 창 — 딴 것만 제 색. 잠긴 것은 밝기만 남긴 남색 실루엣(off), 줄마다 다음에 딸 것은 한 단 밝게(next). 숨겨진 것은 도트 자물쇠
+const LineIcon = ({ name, size = 24 }) => (
+  <svg aria-hidden viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.8">
     <path d={ICON_PATHS[name]} strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
-const LOCKED = { filter: "grayscale(1)", opacity: 0.38 };
-const AchArt = ({ it, size = 48, dot = false }) => {
+const SHADE = { off: ["#162240", "#566a9a"], next: ["#1c2947", "#8fa3cf"] };
+const rgbOf = (h) => {
+  const s = h.length === 4 ? h.slice(1).split("").map((c) => c + c).join("") : h.slice(1);
+  return [0, 2, 4].map((i) => parseInt(s.slice(i, i + 2), 16));
+};
+const shaded = new Map();
+function shadeBody(key, mode) {
+  const id = `${key}|${mode}`;
+  if (!shaded.has(id)) {
+    const [lo, hi] = SHADE[mode].map(rgbOf);
+    shaded.set(id, itemArtBody(key).replace(/#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b/g, (h) => {
+      const [r, g, b] = rgbOf(h);
+      const t = Math.pow((r * 0.3 + g * 0.59 + b * 0.11) / 255, 0.9);
+      return `#${lo.map((v, i) => Math.round(v + (hi[i] - v) * t).toString(16).padStart(2, "0")).join("")}`;
+    }));
+  }
+  return shaded.get(id);
+}
+const LOCK_BODY = (() => {
+  let s = "";
+  const px = (x, y, w, h, c) => { s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`; };
+  const disc = (r, c) => {
+    for (let y = 0; y < 24; y++) {
+      const d = r * r - (y - 11.5) ** 2;
+      const x = d > 0 ? Math.round(12 - Math.sqrt(d)) : 12;
+      if (x < 12) px(x, y, 24 - 2 * x, 1, c);
+    }
+  };
+  disc(11, "#2c3c62");
+  disc(9, "#16213c");
+  px(9, 6, 6, 2, "#6478a8"); px(8, 7, 2, 4, "#6478a8"); px(14, 7, 2, 4, "#6478a8");
+  px(7, 11, 10, 7, "#6478a8"); px(7, 17, 10, 1, "#4a5c8a"); px(11, 13, 2, 3, "#16213c");
+  return s;
+})();
+// mode: "color" 제 색 · "off" · "next" — 두 배 넘는 자리는 정수 배율로만
+const Medal = ({ it, size = 48, mode }) => {
   const masked = it.hidden && !it.unlocked;
   const art = masked ? "" : artOf(it.icon);
-  const inner = Math.round(size * 0.76);
+  const m = mode || (it.unlocked ? "color" : "off");
+  const html = useMemo(() => ({ __html: masked ? LOCK_BODY : !art ? "" : m === "color" ? itemArtBody(art) : shadeBody(art, m) }), [masked, art, m]);
+  const grid = masked ? 24 : art ? artGridOf(art) : 24;
+  const px = size >= grid * 2 ? Math.floor(size / grid) * grid : size;
   return (
-    <span aria-hidden className="relative inline-flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
-      {masked ? (
-        <span className="rounded-full border-2 border-[#d0d0d0] bg-[#f2f2f2] text-[#a3a3a3] flex items-center justify-center" style={{ width: inner, height: inner }}>
-          <LineIcon name="lock" className={size >= 72 ? "w-8 h-8" : "w-4 h-4"} />
-        </span>
-      ) : art ? (
-        <ArtIcon k={art} size={size} style={it.unlocked ? undefined : LOCKED} />
-      ) : (
-        <span className={it.unlocked ? "text-[#131313]" : "text-[#a3a3a3]"}><LineIcon name="trophy" className={size >= 72 ? "w-10 h-10" : "w-6 h-6"} /></span>
-      )}
-      {dot && <span className="absolute right-0 top-0 w-[9px] h-[9px] rounded-full bg-[#e91e3f]" style={{ boxShadow: "0 0 0 2px #ffffff" }}></span>}
+    <span aria-hidden className="ac-md" style={{ width: size, height: size }}>
+      {masked || art
+        ? <svg viewBox={`0 0 ${grid} ${grid}`} width={px} height={px} shapeRendering="crispEdges" dangerouslySetInnerHTML={html} />
+        : <span style={{ color: m === "color" ? "#ffd35a" : "#566a9a" }}><LineIcon name="trophy" size={Math.round(size * 0.6)} /></span>}
     </span>
   );
 };
 
 const rarityText = (r) => (r == null ? "—" : `${Number(r).toFixed(1)}%`);
-// 희귀(금빛) — 깬 것만
-const isRare = (it) => !!it.unlocked && it.rarity != null && Number(it.rarity) < RARE_PCT;
 // 진행 막대가 있는 업적 — 잠김 · 안 숨김 · 목표 숫자 있음
 const isNumeric = (it) => !it.unlocked && !it.hidden && Number(it.goal) > 0 && it.progress != null;
-const progText = (it, sep) => `${fmt(Math.min(Number(it.progress) || 0, Number(it.goal)))}${sep}${fmt(it.goal)}${it.unit || ""}`;
+const nowOf = (it) => fmt(Math.min(Number(it.progress) || 0, Number(it.goal)));
 const Bar = ({ it, className = "" }) => (
-  <span aria-hidden className={`block h-1 bg-[#ededed] overflow-hidden ${className}`}>
-    <span className="block h-full bg-[#131313]" style={{ width: `${Math.round(pctOf(it) * 1000) / 10}%` }}></span>
-  </span>
+  <span aria-hidden className={`ac-bar ${className}`}><i style={{ width: `${Math.round(pctOf(it) * 1000) / 10}%` }}></i></span>
 );
-// 난이도 알약 — 판 색(lib/achievements ACH_DIFF_LABEL · 아이콘 판과 같은 값)
-const DIFF_C = ["", "#a0582a", "#5f6982", "#a8620f", "#2a66c4", "#b01e34", "#7450cc"];
-const DiffPill = ({ d }) =>
-  d > 0 ? (
-    <span className="inline-flex h-[22px] px-2.5 rounded-full border text-[11px] font-black leading-[20px] whitespace-nowrap" style={{ borderColor: DIFF_C[d], color: DIFF_C[d] }}>
-      {ACH_DIFF_LABEL[d]}
-    </span>
-  ) : null;
+// 난이도 색 — 낱말 · 아래 줄 c, 그림 바탕 계단 r(남색에서 난이도 색으로 · 인벤토리 희귀도 계단과 같은 결)
+const TONES = [
+  { c: "#b4c2e0", r: ["#1a2439", "#222e47", "#2b3957"] },
+  { c: "#d9925a", r: ["#1f2036", "#33263a", "#4d3038"] },
+  { c: "#b4c2e0", r: ["#1a2439", "#222e47", "#2b3957"] },
+  { c: "#ffb020", r: ["#1f203b", "#33263f", "#523342"] },
+  { c: "#4aa8ff", r: ["#142a4c", "#17375f", "#1a4a78"] },
+  { c: "#ff5d73", r: ["#1f1b3d", "#381c49", "#561f55"] },
+  { c: "#b48cff", r: ["#1c1f4a", "#281f60", "#382979"] },
+];
+const toneOf = (it) => TONES[Number(it?.diff) || 0] || TONES[0];
 
 // ── 진열장 줄 — 분야마다 메달을 쉬움 → 극악 차례로(코드 표 차례). 출석 · 채팅 · 강화는 사다리가 둘이라 줄을 나눈다 ──
 const ROWS = [
@@ -316,138 +345,102 @@ const rowIdOf = (it) => {
   return it.group;
 };
 const rowsOf = (items) => ROWS.map(([id, label]) => ({ id, label, items: items.filter((i) => rowIdOf(i) === id) })).filter((r) => r.items.length);
-// 분야 대표 메달(폰 첫 화면) — 딴 것 중 가장 높은 단계(코드 표 차례의 마지막). 하나도 없으면 첫 단계를 흐리게
+// 분야 대표 메달(폰 첫 화면) — 딴 것 중 가장 높은 단계(코드 표 차례의 마지막). 하나도 없으면 첫 단계
 const bestOf = (r) => [...r.items].reverse().find((i) => i.unlocked) || r.items[0];
+// 다음에 딸 메달 — 마지막으로 딴 것 바로 뒤의 잠긴 것(숨은 것 빼고)
+const nextOf = (r) => r.items.slice(r.items.reduce((a, i, k) => (i.unlocked ? k + 1 : a), 0)).find((i) => !i.unlocked && !i.hidden) || null;
+const cntOf = (r) => `${r.items.filter((i) => i.unlocked).length}/${r.items.length}`;
 // 처음 고를 메달 — 받을 것 → 가장 많이 진행된 잠긴 것 → 첫 줄 첫 메달
 const firstPick = (items) => items.find(isClaimable) || [...items].filter((i) => !i.unlocked && !i.hidden).sort((a, b) => pctOf(b) - pctOf(a))[0] || items[0];
 
-// ── 받기 단추 · 받음 표시(상세 칸 · 폰 줄 공용) — 테스트 사이트도 눌린다(훅이 "받을 수 없음" 토스트로 답한다) ──
-const ClaimBtn = ({ it, claimLocked, busy, onClaim, wide = false }) => {
-  if (isClaimable(it)) {
-    const going = busy === it.key || busy === "all";
-    return (
-      <button
-        type="button"
-        onClick={() => onClaim?.(it.key)}
-        disabled={going}
-        aria-label={claimLocked ? `${it.title} 테스트 사이트` : `${it.title} 보상 받기`}
-        className={`${wide ? "w-full h-10 text-[13px]" : "h-7 px-3 text-[11.5px]"} rounded-full inline-flex items-center justify-center font-black whitespace-nowrap transition-colors ${RING} focus-visible:ring-offset-2 ${
-          claimLocked ? "border border-[#a3a3a3] text-[#a3a3a3]" : "bg-[#131313] text-white enabled:hover:bg-[#2a2a2a]"
-        }`}
-      >
-        {going ? "…" : claimLocked ? (wide ? "테스트 사이트" : "테스트") : wide ? "보상 받기" : "받기"}
-      </button>
-    );
-  }
-  if (it.claimed) {
-    return (
-      <span className={`${wide ? "h-10 text-[13px]" : "h-7 text-[11px]"} inline-flex items-center justify-center gap-1 font-black text-[#a3a3a3] whitespace-nowrap`}>
-        <svg aria-hidden viewBox="0 0 24 24" className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="3"><path d={ICON_PATHS.check} strokeLinecap="round" strokeLinejoin="round" /></svg>
-        받음
-      </span>
-    );
-  }
-  return null;
-};
-
-// ── PC 상세 칸 — 큰 메달(96 · 4배) · 난이도 · 이름 · 조건 · 진행 또는 달성일 · 달성률 · 보상 · 받기 ──
-const Detail = ({ it, claimLocked, busy, onClaim }) => {
-  if (!it) return null;
-  const masked = it.hidden && !it.unlocked;
+const CHECK = <svg aria-hidden width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M2 6.3l2.6 2.6L10 3.4" /></svg>;
+const XMARK = <svg aria-hidden width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><path d="M4 4l12 12M16 4L4 16" /></svg>;
+const BACK = <svg aria-hidden width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>;
+const Reward = ({ it }) => {
   const r = rewardOf(it);
-  const date = it.unlocked ? dateOf(it.unlockedAt) : "";
   return (
-    <div key={it.key} className="ach-detail flex flex-col items-center text-center">
-      <AchArt it={it} size={96} />
-      <div className="mt-3 h-[22px]">{masked ? null : <DiffPill d={Number(it.diff) || 0} />}</div>
-      <p className="mt-2.5 text-[19px] font-black tracking-tight leading-[24px] text-[#131313] break-keep">{it.title}</p>
-      <p className="mt-1 min-h-[18px] text-[13px] font-bold text-[#5a5a5a] leading-[18px] break-keep">{masked ? "조건은 깨면 드러납니다" : it.desc}</p>
-      <div className="mt-5 w-full">
-        {isNumeric(it) ? (
-          <>
-            <Bar it={it} className="w-full !h-1.5" />
-            <p className="mt-2 text-[12px] font-extrabold text-[#5a5a5a] tabular-nums">{progText(it, " / ")}</p>
-          </>
-        ) : it.unlocked ? (
-          <p className="text-[12px] font-extrabold text-[#5a5a5a] tabular-nums">{date ? `${date} 달성` : "달성"}</p>
-        ) : null}
-        <p className={`mt-1 text-[12px] font-extrabold tabular-nums ${isRare(it) ? "text-[#b7791f]" : "text-[#8a8a8a]"}`}>
-          {it.rarity == null ? "달성률 —" : `달성률 ${rarityText(it.rarity)}`}
-        </p>
-      </div>
-      {!masked && (r.xp > 0 || r.point > 0) && (
-        <div className="mt-5 w-full border-t border-[#ededed] pt-4 flex items-center justify-center gap-3">
-          {r.xp > 0 && <span className={`text-[15px] font-black tabular-nums ${it.claimed ? "text-[#a3a3a3]" : "text-[#131313]"}`}>+{fmt(r.xp)} XP</span>}
-          {r.point > 0 && <span className={`text-[15px] font-black tabular-nums ${it.claimed ? "text-[#a3a3a3]" : "text-[#2b8c80]"}`}>+{fmt(r.point)} 빙옥</span>}
-        </div>
-      )}
-      <div className="mt-4 w-full h-10 flex items-center justify-center">
-        <ClaimBtn it={it} claimLocked={claimLocked} busy={busy} onClaim={onClaim} wide />
-      </div>
-    </div>
+    <>
+      {r.xp > 0 && <b>+{fmt(r.xp)} XP</b>}
+      {r.point > 0 && <b className="ice">+{fmt(r.point)} 빙옥</b>}
+    </>
   );
 };
+// 누르는 중에는 글자 자리를 그대로 두고 점만 — 단추 폭이 안 변한다. 테스트 사이트도 눌린다(훅이 "받을 수 없음" 토스트로 답한다)
+const Going = ({ on, children }) => (
+  <>
+    <span className={on ? "ac-hide" : undefined}>{children}</span>
+    {on && <span className="ac-going">…</span>}
+  </>
+);
 
-// ── 폰 한 줄 — 메달 · 이름 / 진행(잠김) 또는 조건 · 보상 + 받기 ──
-const PhoneRow = ({ it, claimLocked, busy, onClaim, rowH = 64, medal = 48 }) => {
+// ── PC 왼쪽 상세 — 큰 메달(누른 것은 잠겨 있어도 제 색) · 난이도 · 이름 · 조건 · 진행 · 보상 · 달성률 · 달성일 · 받기 ──
+const Detail = ({ it, stageH, busy, onClaim }) => {
   const masked = it.hidden && !it.unlocked;
-  const dense = rowH < 60;
-  const r = rewardOf(it);
+  const t = toneOf(it), r = rewardOf(it), date = it.unlocked ? dateOf(it.unlockedAt) : "";
+  const going = busy === it.key || busy === "all";
   return (
-    <div className="flex items-center gap-3 border-t border-[#ededed] first:border-t-0" style={{ height: rowH }}>
-      <span className="shrink-0 w-12 flex justify-center"><AchArt it={it} size={medal} dot={isClaimable(it)} /></span>
-      <div className="min-w-0 flex-1">
-        {/* 📌 12/20 운영자 "모바일에서는 안 깬 것들에 대해서 깨는 방법을 확인하지 못하는 문제" — 잠긴 것도 조건 줄(desc)을 늘 보이고, 진행 막대는 그 아래 한 줄 더.
-            줄 높이가 낮으면(60 미만) 글자 · 줄 간격을 한 단 줄여 세 줄이 들어가게 */}
-        <p className={`${dense ? "text-[13px] leading-[16px]" : "text-[13.5px] leading-[17px]"} font-black tracking-tight break-keep ${it.unlocked ? "text-[#131313]" : "text-[#5a5a5a]"}`}>{it.title}</p>
-        <p className={`${dense ? "text-[11px] leading-[14px]" : "mt-0.5 text-[11.5px] leading-[15px]"} font-bold text-[#8a8a8a] break-keep`}>{masked ? "조건은 깨면 드러납니다" : it.desc}</p>
+    <>
+      <div className="ac-st" style={{ height: stageH, background: it.unlocked ? `linear-gradient(to top, ${t.r[2]} 0%, ${t.r[0]} 58%, #17223b 92%)` : "#131d33" }}>
+        <span key={it.key} className="iv-bob"><Medal it={it} size={stageH >= 260 ? 168 : 144} mode="color" /></span>
+        <i aria-hidden style={{ background: it.unlocked ? t.c : "#31436b" }}></i>
+      </div>
+      <div key={it.key} className="ac-tx">
+        {!masked && it.diff > 0 && <p className="df" style={{ color: t.c }}>{ACH_DIFF_LABEL[it.diff]}</p>}
+        <p className="nm">{it.title}</p>
+        {!masked && <p className="ds">{it.desc}</p>}
         {isNumeric(it) && (
-          <div className={`${dense ? "mt-[3px]" : "mt-1.5"} flex items-center gap-2`}>
-            <Bar it={it} className="flex-1 max-w-[110px]" />
-            <span className={`shrink-0 ${dense ? "text-[10.5px] leading-[13px]" : "text-[11px] leading-[14px]"} font-extrabold text-[#8a8a8a] tabular-nums`}>{progText(it, "/")}</span>
-          </div>
+          <>
+            <Bar it={it} className="big" />
+            <p className="pg"><b>{nowOf(it)}</b> / {fmt(it.goal)}{it.unit || ""}</p>
+          </>
         )}
+        <div className="kv">
+          {!masked && (r.xp > 0 || r.point > 0) && <p className={it.claimed ? "done" : undefined}><span>보상</span><em><Reward it={it} /></em></p>}
+          <p><span>달성률</span><em><b>{rarityText(it.rarity)}</b></em></p>
+          {date && <p><span>달성일</span><em><b>{date}</b></em></p>}
+        </div>
       </div>
-      <div className="shrink-0 flex flex-col items-end">
-        {!masked && r.xp > 0 && <span className={`text-[11.5px] font-black tabular-nums leading-[15px] ${it.claimed ? "text-[#a3a3a3]" : "text-[#131313]"}`}>+{fmt(r.xp)} XP</span>}
-        {!masked && r.point > 0 && <span className={`text-[11px] font-black tabular-nums leading-[14px] ${it.claimed ? "text-[#a3a3a3]" : "text-[#2b8c80]"}`}>+{fmt(r.point)} 빙옥</span>}
+      {isClaimable(it) && <button type="button" className="ac-go" disabled={going} aria-label={`${it.title} 보상 받기`} onClick={() => onClaim?.(it.key)}><Going on={going}>보상 받기</Going></button>}
+      {/* 받은 업적 — 단추가 있던 자리에 동그란 체크만(12/24 운영자) */}
+      {it.claimed && <span role="img" aria-label="받음" className="ac-ok">{CHECK}</span>}
+    </>
+  );
+};
+
+// ── 폰 한 줄 — 메달 · 이름 / 조건(잠긴 것도 늘 보인다 · 12/20 운영자) / 진행 · 보상 · 받기 또는 받음 표시 ──
+const PhoneRow = ({ it, next, busy, onClaim, medal }) => {
+  const masked = it.hidden && !it.unlocked;
+  const going = busy === it.key || busy === "all";
+  return (
+    <div className="ac-li">
+      <Medal it={it} size={medal} mode={next ? "next" : undefined} />
+      <div className="mid">
+        <p className={it.unlocked ? "t" : "t off"}>{it.title}</p>
+        {!masked && <p className="d">{it.desc}</p>}
+        {isNumeric(it) && <p className="pr"><Bar it={it} />{nowOf(it)}/{fmt(it.goal)}</p>}
       </div>
-      {(isClaimable(it) || it.claimed) && <span className="shrink-0 w-[52px] flex justify-end"><ClaimBtn it={it} claimLocked={claimLocked} busy={busy} onClaim={onClaim} /></span>}
+      {!masked && <div className={it.claimed ? "rr done" : "rr"}><Reward it={it} /></div>}
+      {isClaimable(it) && <span className="ac"><button type="button" className="ac-gt" disabled={going} aria-label={`${it.title} 보상 받기`} onClick={() => onClaim?.(it.key)}><Going on={going}>받기</Going></button></span>}
+      {it.claimed && <span className="ac"><em role="img" aria-label="받음">{CHECK}</em></span>}
     </div>
   );
 };
 
-const RING = "outline-none focus-visible:ring-2 focus-visible:ring-[#131313]";
-const Skel = ({ className = "" }) => <span aria-hidden className={`block bg-[#f2f2f2] animate-pulse ${className}`}></span>;
-// 화면 크기 — 진열장 줄 높이 · 메달 크기를 정한다(창 안 스크롤 없이 12줄이 다 들어가게)
-const useView = () => {
-  const [v, setV] = useState({ w: 1440, h: 900 });
-  useEffect(() => {
-    const on = () => setV({ w: window.innerWidth, h: window.innerHeight });
-    on();
-    window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
-  }, []);
-  return v;
-};
-// 📌 12/20 운영자 "간격이 너무 좁다" — 줄 높이 = (창 최대 높이 − 머리 − 위아래 여백) ÷ 줄 수(40~64).
-//    메달 = 48 · 40 · 32 중 줄 위아래 틈 8 이상 · 창 폭(라벨 96 + 메달 칸 + 틈 10 + 상세 290)에 맞는 가장 큰 것
-const SHOW_GAP = 10, SHOW_LABEL = 96, SHOW_ASIDE = 290;
-const showcaseSize = (view, nRows, maxN) => {
-  const compact = view.h < 760;
-  const winH = Math.min(view.h - 24, view.h * 0.96);
-  const rowH = Math.max(40, Math.min(64, Math.floor((winH - (compact ? 51 : 69) - (compact ? 12 : 28)) / Math.max(1, nRows))));
-  const winW = Math.min(view.w - 48, 1040);
-  const fitsW = (m) => SHOW_LABEL + maxN * (m + 8) + (maxN - 1) * SHOW_GAP + 52 + SHOW_ASIDE <= winW;
-  const medal = [48, 40, 32].find((m) => rowH - m >= 8 && fitsW(m)) || 32;
-  return { compact, rowH, medal };
+// ── PC 진열장 치수 — 줄 높이는 판 높이 ÷ 줄 수(60 까지), 메달은 48 · 40 · 32 · 24 중 위아래 틈 8 이상 · 폭에 맞는 가장 큰 것 ──
+const LEFT_W = 348;
+const showcaseSize = (W, H, nRows, maxN) => {
+  const low = H < 760, top = low ? 88 : 100, labelW = low ? 110 : 118;
+  const rowH = Math.max(32, Math.min(60, Math.floor((H - top - 8) / Math.max(1, nRows))));
+  const room = W - LEFT_W - 30 - labelW - 14; // 메달 줄이 쓸 폭(왼쪽 여백 30 · 이름표 · 오른쪽 여백 14)
+  const medal = [48, 40, 32, 24].find((m) => rowH - m >= 8 && maxN * (m + 16) <= room) || 24;
+  // 메달 사이 — 시안 값 8, 낮은 창은 메달이 작으니 남는 폭을 고르게(8~16)
+  const gap = !low ? 8 : Math.max(8, Math.min(16, Math.floor(room / maxN) - medal - 8));
+  return { top, rowH, medal, gap, labelW, stageH: low ? 220 : 284 };
 };
 
-// 📌 업적 창 — 2026-12-20 운영자 "겸사겸사 업적 UI도 바꾸자" → 「진열장으로 가」. 흰 판, 창 안 스크롤 없음.
-//    PC(lg 이상): 머리(업적 · N / M · 모두 받기 · 닫기) → 왼쪽 진열장(분야 줄마다 메달 48px, 쉬움 → 극악) + 오른쪽 상세 칸(누른 메달).
-//    폰 · 태블릿(lg 미만, sm 이상은 가운데 560 판): 아래 시트 — 머리 → 첫 화면(분야 12칸, 칸마다 내가 딴 가장 높은 단계 메달 · 하나도 없으면 첫 단계 흐리게)
-//    → 칸을 누르면 그 분야 단계 목록(‹ 뒤로 · 오른쪽으로 밀면 뒤로). 두 화면 높이는 같다(시트가 안 들썩이게). 낮은 화면은 줄을 줄인다
-//    📌 12/20 운영자 "가장 얻기 힘든 메달 모아져 있는 화면에서 누르면 세부 화면으로" → 분야 쪽 넘기기(‹ 레벨 5/9 › · 점 줄)에서 바꿈
+// 📌 업적 창 — 2026-12-24 운영자 「이대로 만들어」(시안 .claude/mockups/ach-dark). 인벤토리 · 강화 · 패스와 같은 남색 창 · 같은 크기(InventoryWindow 의 useInvFit · iv- 틀), 창 안 스크롤 없음.
+//    PC: 머리(업적 · N / M · 모두 받기 · 닫기) → 왼쪽 상세(누른 메달) + 오른쪽 진열장(분야 줄마다 메달, 쉬움 → 극악. 다음에 딸 것은 밝게 + 진행 막대)
+//    폰: 아래에서 올라오는 판 — 첫 화면(분야 12칸, 칸마다 내가 딴 가장 높은 단계 메달) → 누르면 그 분야 단계 목록(뒤로 단추 · 오른쪽으로 밀면 뒤로)
 //    줄 차례 · 메달 차례는 서버 목록(코드 표) 그대로 — 받기를 눌러도 자리가 안 움직인다
 export default function AchievementsModal({ open, onClose, data, status = "idle", busy = "", onClaim, onClaimAll, onRetry, onTone }) {
   const items = useMemo(() => (Array.isArray(data?.items) ? data.items : []), [data]);
@@ -455,8 +448,7 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
   const [sel, setSel] = useState("");
   const [cat, setCat] = useState(""); // 폰: "" = 첫 화면(분야 12칸) · 분야 id = 그 분야 단계 목록
   const [wasOpen, setWasOpen] = useState(open);
-  const view = useView();
-  const { compact, rowH, medal } = showcaseSize(view, rows.length || 12, Math.max(7, ...rows.map((r) => r.items.length)));
+  const { pc, full, z, W, H, winW, winH } = useInvFit();
   // 열 때마다 — PC 는 처음 볼 메달(받을 것 → 가장 많이 진행된 것), 폰은 첫 화면
   if (open !== wasOpen) {
     setWasOpen(open);
@@ -482,198 +474,133 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
 
   const total = Number(data?.total) || items.length;
   const unlocked = Number(data?.unlocked) || items.filter((i) => i.unlocked).length;
-  const claimLocked = !!data?.claimLocked;
   const claimableN = items.filter(isClaimable).length;
-  const allOn = !claimLocked && !!onClaimAll && (busy === "all" || claimableN >= 2);
+  const allOn = !!onClaimAll && (busy === "all" || claimableN >= 2);
   const failed = !data && status === "fail";
-  const cur = items.find((i) => i.key === sel) || null;
+  const cur = items.find((i) => i.key === sel) || items[0] || null;
   const row = rows.find((r) => r.id === cat) || null;
   const pick = (k) => { if (k === sel) return; setSel(k); onTone?.(); };
   const enter = (id) => { setCat(id); onTone?.(); };
   const back = () => { setCat(""); onTone?.(); };
-  // 폰 본문 높이 — 첫 화면 · 분야 목록이 같은 높이(시트가 들썩이지 않게): 뒤로 줄 48 + 가장 긴 분야 줄 수 × 줄 높이 + 아래 12
-  // 📌 12/20 운영자 "간격 늘려라"(폰 단계 목록) — 줄 높이 = 시트가 쓸 수 있는 높이 ÷ 가장 긴 분야 줄 수(48~68), 메달은 위아래 틈 12 이상 남는 48 · 40 · 32
-  const isSm = view.w >= 640;
-  const winMax = isSm ? Math.min(view.h * 0.96, view.h - 24) : view.h * 0.92;
-  const headH = isSm ? (compact ? 51 : 69) : 73;
-  const pMaxN = Math.max(6, ...rows.map((r) => r.items.length));
-  const pRowH = Math.max(48, Math.min(68, Math.floor((winMax - headH - 8 - 48 - 12) / pMaxN)));
-  const pMedal = [48, 40, 32].find((m) => pRowH - m >= 12) || 32;
-  const bodyH = 48 + pMaxN * pRowH + 12;
-  const tileMedal = (bodyH - 24) / 4 >= 118 ? 72 : 48;
-  const cntOf = (r) => `${r.items.filter((i) => i.unlocked).length}/${r.items.length}`;
+  const maxN = Math.max(9, ...rows.map((r) => r.items.length));
+  const { top, rowH, medal, gap, labelW, stageH } = showcaseSize(W, H, rows.length || 12, maxN);
+  // 폰 — 낮은 화면은 칸 · 줄이 낮아지니 메달도 한 단 작게
+  const tileMedal = (H - 143) / 4 >= 122 ? 72 : 48;
+  const listH = Math.min(68, (H - 144) / maxN);
+  const listMedal = listH - 48 >= 8 ? 48 : 40;
 
   return (
     <div
-      className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-6${leaving ? " pointer-events-none" : ""}`}
-      style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)", animation: leaving ? "lvBgOut .22s ease-in forwards" : undefined }}
-      onClick={onClose}
+      className={`fixed inset-0 z-[120] flex justify-center ${pc ? "items-center" : "items-end"}${leaving ? " ux-out-bg" : ""}`}
+      style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}
+      onClick={leaving ? undefined : onClose}
     >
+      <style dangerouslySetInnerHTML={WINDOW_STYLE} />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label="업적"
-        data-fit-big=""
+        data-no-fit
         onClick={(e) => e.stopPropagation()}
-        className="ach-pop relative w-full sm:w-[560px] lg:w-auto fold:w-auto sm:max-w-[1040px] max-h-[92dvh] sm:max-h-[min(96dvh,calc(100dvh-24px))] overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white text-[#131313] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] flex flex-col"
-        style={{ animation: leaving ? (typeof window !== "undefined" && window.matchMedia?.("(max-width: 639.98px)").matches ? OUT_DOWN : OUT_ANIM) : "achIn .32s cubic-bezier(0.16,1,0.3,1)" }}
+        className={`iv-win ${pc ? "pc" : "m"}${full ? " full" : ""}${leaving ? " out" : ""}`}
+        style={{ width: winW, height: winH }}
       >
-        <style>{ACH_CSS}</style>
-
-        {/* 모바일 바텀시트 손잡이 */}
-        <div aria-hidden className="sm:hidden shrink-0 flex justify-center pt-2.5"><span className="w-10 h-1 rounded-full bg-[#d0d0d0]"></span></div>
-
-        {/* 머리 — 업적 · N / M · 모두 받기 · 닫기 */}
-        <div className={`shrink-0 flex items-center gap-2.5 px-[18px] sm:px-[22px] pt-3 pb-3 border-b border-[#131313] ${compact ? "sm:pt-2 sm:pb-2" : "sm:pt-[18px] sm:pb-4"}`}>
-          <h3 className="text-[18px] font-black tracking-tight leading-none">업적</h3>
-          <span className="text-[14px] font-extrabold text-[#a3a3a3] tabular-nums whitespace-nowrap">{data ? `${fmt(unlocked)} / ${fmt(total)}` : "— / —"}</span>
-          <span className="ml-auto"></span>
-          {allOn && (
-            <button
-              type="button"
-              onClick={onClaimAll}
-              disabled={!!busy}
-              className="relative h-8 px-3.5 rounded-full bg-[#e91e3f] enabled:hover:bg-[#d01634] text-white text-[12px] font-black whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f] focus-visible:ring-offset-2 disabled:opacity-60"
-            >
-              <span className={busy === "all" ? "invisible" : undefined}>모두 받기 <b className="tabular-nums">{claimableN}</b></span>
-              {busy === "all" && <span className="absolute inset-0 flex items-center justify-center">…</span>}
-            </button>
-          )}
-          <button
-            ref={closeRef}
-            type="button"
-            onClick={onClose}
-            aria-label="닫기"
-            className={`shrink-0 w-[34px] h-[34px] rounded-full border border-[#a3a3a3] text-[#131313] hover:bg-[#f2f2f2] transition-colors flex items-center justify-center ${RING}`}
-          >
-            <svg aria-hidden viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.2"><path d={ICON_PATHS.close} strokeLinecap="round" /></svg>
-          </button>
-        </div>
-
-        {failed ? (
-          <div className="h-[360px] flex flex-col items-center justify-center">
-            <p className="text-[13px] font-bold text-[#5a5a5a]">불러오지 못했습니다</p>
-            <button
-              type="button"
-              onClick={() => { onTone?.(); onRetry?.(); }}
-              className={`mt-4 h-8 px-4 rounded-full border border-[#a3a3a3] text-[12px] font-extrabold text-[#131313] hover:bg-[#f2f2f2] transition-colors ${RING}`}
-            >
-              다시
-            </button>
+        <div className={`iv ${pc ? "pc" : "m"}${pc && top < 100 ? " low" : ""}`} style={{ width: pc ? W : "100%", height: H, zoom: z === 1 ? undefined : String(z) }}>
+          {!pc && <i aria-hidden className="iv-grip"></i>}
+          <div className="ac-hd">
+            <h3>업적</h3>
+            <p>{data ? fmt(unlocked) : "—"}<i>/ {data ? fmt(total) : "—"}</i></p>
           </div>
-        ) : (
-          <>
-            {/* ═══ PC — 진열장 + 상세 칸 ═══ */}
-            <div className="hidden lg:flex fold:flex fold:flex-1 fold:justify-center">
-              <div className={`px-[26px] ${compact ? "py-1.5" : "py-3.5"}`}>
+          {allOn && <button type="button" className="ac-all" disabled={!!busy} onClick={onClaimAll}><Going on={busy === "all"}>모두 받기 {claimableN}</Going></button>}
+          <button ref={closeRef} type="button" className="iv-x" aria-label="닫기" onClick={onClose}>{XMARK}</button>
+
+          {failed ? (
+            <div className="ac-fail">
+              <p>불러오지 못했습니다</p>
+              <button type="button" onClick={() => { onTone?.(); onRetry?.(); }}>다시</button>
+            </div>
+          ) : pc ? (
+            <>
+              <div className="ac-dt" style={{ top, width: LEFT_W }}>
+                {cur ? <Detail it={cur} stageH={stageH} busy={busy} onClaim={onClaim} /> : <div aria-hidden className="ac-st" style={{ height: stageH, background: "#131d33" }}><span className="ac-sk" style={{ width: 144, height: 144 }}></span></div>}
+              </div>
+              <div className="ac-pn" style={{ top, left: LEFT_W }}>
                 {!data
                   ? Array.from({ length: 12 }, (_, r) => (
-                      <div key={r} className="flex items-center" style={{ height: rowH }}>
-                        <Skel className="w-14 h-3.5 mr-8" />
-                        <div className="flex" style={{ gap: SHOW_GAP }}>{Array.from({ length: 7 }, (_, i) => <span key={i} className="rounded-full bg-[#f2f2f2]" style={{ width: medal, height: medal, margin: 4 }}></span>)}</div>
+                      <div key={r} aria-hidden className="ac-rw" style={{ height: rowH, gap }}>
+                        <span className="lb" style={{ width: labelW }}></span>
+                        {Array.from({ length: 6 }, (_, i) => <span key={i} className="ac-sk" style={{ width: medal - 4, height: medal - 4, margin: "0 6px" }}></span>)}
                       </div>
                     ))
-                  : rows.map((r) => (
-                      <div key={r.id} className="flex items-center" style={{ height: rowH }}>
-                        <div className="shrink-0 flex items-baseline gap-1.5 whitespace-nowrap" style={{ width: SHOW_LABEL }}>
-                          <span className="text-[13px] font-black text-[#131313]">{r.label}</span>
-                          <span className="text-[11px] font-extrabold text-[#a3a3a3] tabular-nums">{cntOf(r)}</span>
+                  : rows.map((r) => {
+                      const next = nextOf(r);
+                      return (
+                        <div key={r.id} className="ac-rw" style={{ height: rowH, gap }}>
+                          <p className="lb" style={{ width: labelW }}><b>{r.label}</b><i>{cntOf(r)}</i></p>
+                          {r.items.map((it) => (
+                            <button
+                              key={it.key}
+                              type="button"
+                              aria-pressed={it.key === cur?.key}
+                              aria-label={it.title}
+                              onClick={() => pick(it.key)}
+                              className="ac-sl"
+                              style={{ width: medal + 8, height: Math.min(medal + 5, rowH - 3) }}
+                            >
+                              <Medal it={it} size={medal} mode={it === next ? "next" : undefined} />
+                              {isClaimable(it) && <i aria-hidden className="ac-dot"></i>}
+                              {it === next && isNumeric(it) && <Bar it={it} />}
+                            </button>
+                          ))}
                         </div>
-                        <div className="flex items-center" style={{ gap: SHOW_GAP }}>
-                          {r.items.map((it) => {
-                            const on = it.key === sel;
-                            return (
-                              <button
-                                key={it.key}
-                                type="button"
-                                aria-pressed={on}
-                                aria-label={it.title}
-                                onClick={() => pick(it.key)}
-                                className={`ach-slot rounded-lg flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#131313] ${on ? "bg-[#ececec]" : "hover:bg-[#f5f5f5]"}`}
-                                style={{ width: medal + 8, height: Math.min(medal + 8, rowH) }}
-                              >
-                                <AchArt it={it} size={medal} dot={isClaimable(it)} />
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
               </div>
-              <aside className={`shrink-0 border-l border-[#ededed] px-[26px] ${compact ? "pt-5 pb-4" : "pt-8 pb-6"}`} style={{ width: SHOW_ASIDE }}>
-                {data ? <Detail it={cur} claimLocked={claimLocked} busy={busy} onClaim={onClaim} /> : (
-                  <div aria-hidden className="flex flex-col items-center">
-                    <span className="w-[76px] h-[76px] rounded-full bg-[#f2f2f2] animate-pulse"></span>
-                    <Skel className="mt-6 h-5 w-32" />
-                    <Skel className="mt-3 h-3.5 w-40" />
-                  </div>
-                )}
-              </aside>
+            </>
+          ) : !row ? (
+            <div key="home" className="ac-tg">
+              {!data
+                ? Array.from({ length: 12 }, (_, i) => <span key={i} aria-hidden className="ac-tl"><span className="ac-sk" style={{ width: tileMedal - 8, height: tileMedal - 8 }}></span></span>)
+                : rows.map((r) => {
+                    const b = bestOf(r), t = toneOf(b), has = b.unlocked;
+                    return (
+                      <button key={r.id} type="button" className="ac-tl" onClick={() => enter(r.id)} aria-label={`${r.label} ${cntOf(r)}`} style={has ? { background: `linear-gradient(to top, ${t.r[1]} 0%, ${t.r[0]} 40%, #17223b 78%)` } : undefined}>
+                        <Medal it={b} size={tileMedal} />
+                        <b className={has ? undefined : "off"}>{r.label}</b>
+                        <i>{cntOf(r)}</i>
+                        {has && <span aria-hidden className="ln" style={{ color: t.c }}></span>}
+                        {r.items.some(isClaimable) && <span aria-hidden className="ac-dot"></span>}
+                      </button>
+                    );
+                  })}
             </div>
-
-            {/* ═══ 폰 · 태블릿 — 첫 화면(분야 12칸 · 내 최고 메달) → 누르면 그 분야 단계 목록 ═══ */}
+          ) : (
             <div
-              className="lg:hidden fold:hidden"
-              style={{ height: bodyH, paddingBottom: "env(safe-area-inset-bottom)", boxSizing: "content-box" }}
+              key={row.id}
+              className="ac-pg"
               onTouchStart={(e) => { const t = e.touches[0]; touch.current = { x: t.clientX, y: t.clientY }; }}
               onTouchEnd={(e) => {
-                const st = touch.current; touch.current = null;
-                if (!st || !row) return;
+                const st = touch.current;
+                touch.current = null;
+                if (!st) return;
                 const t = e.changedTouches[0], dx = t.clientX - st.x, dy = t.clientY - st.y;
                 if (dx > 56 && dx > Math.abs(dy) * 1.4) back();
               }}
             >
-              {!row ? (
-                <div key="home" className="ach-home h-full grid grid-cols-3 grid-rows-4 px-[12px] py-3">
-                  {!data
-                    ? Array.from({ length: 12 }, (_, i) => (
-                        <div key={i} aria-hidden className="flex flex-col items-center justify-center">
-                          <span className="rounded-full bg-[#f2f2f2] animate-pulse" style={{ width: tileMedal - 12, height: tileMedal - 12 }}></span>
-                          <Skel className="mt-3 h-3 w-12" />
-                        </div>
-                      ))
-                    : rows.map((r) => {
-                        const b = bestOf(r);
-                        const has = r.items.some((i) => i.unlocked);
-                        return (
-                          <button
-                            key={r.id}
-                            type="button"
-                            onClick={() => enter(r.id)}
-                            aria-label={`${r.label} ${cntOf(r)}`}
-                            className={`rounded-2xl flex flex-col items-center justify-center active:bg-[#f5f5f5] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#131313]`}
-                          >
-                            <AchArt it={b} size={tileMedal} dot={r.items.some(isClaimable)} />
-                            <span className={`mt-2 text-[13px] font-black leading-[17px] whitespace-nowrap ${has ? "text-[#131313]" : "text-[#a3a3a3]"}`}>{r.label}</span>
-                            <span className="mt-0.5 text-[11px] font-extrabold leading-[14px] text-[#a3a3a3] tabular-nums">{cntOf(r)}</span>
-                          </button>
-                        );
-                      })}
-                </div>
-              ) : (
-                <div key={row.id} className="ach-page h-full flex flex-col">
-                  <div className="shrink-0 h-12 flex items-center gap-1 px-[8px]">
-                    <button type="button" aria-label="뒤로" onClick={back} className={`w-10 h-10 rounded-full flex items-center justify-center text-[#131313] active:bg-[#f2f2f2] ${RING}`}>
-                      <svg aria-hidden viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M15 5l-7 7 7 7" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                    </button>
-                    <span className="text-[15px] font-black text-[#131313] whitespace-nowrap">{row.label}</span>
-                    <span className="text-[12px] font-extrabold text-[#a3a3a3] tabular-nums">{cntOf(row)}</span>
-                  </div>
-                  <div className="px-[18px]">
-                    {row.items.map((it) => <PhoneRow key={it.key} it={it} claimLocked={claimLocked} busy={busy} onClaim={onClaim} rowH={pRowH} medal={pMedal} />)}
-                  </div>
-                </div>
-              )}
+              <button type="button" className="ac-bk" aria-label={`${row.label} 뒤로`} onClick={back}>{BACK}<b>{row.label}</b><i>{cntOf(row)}</i></button>
+              <div className={listH < 68 ? "ac-ls tight" : "ac-ls"}>
+                {row.items.map((it) => <PhoneRow key={it.key} it={it} next={it === nextOf(row)} busy={busy} onClaim={onClaim} medal={listMedal} />)}
+              </div>
             </div>
-          </>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-// 📌 달성 알림 — 토스트 자리(오른쪽 아래, 레벨 페이지 흰 바탕 위)에 흰 카드 하나. 누르면 업적 창. 6초 뒤 저절로 사라진다(훅)
+// 📌 달성 알림 — 토스트 자리(오른쪽 아래, 레벨 페이지 흰 바탕 위)에 흰 카드 하나. 누르면 업적 창. 6초 뒤 저절로 사라진다(훅). 긴 이름은 자르지 않고 줄을 바꾼다
 export function AchievementNotice({ notice, onOpen }) {
   if (!notice || !ACHIEVEMENTS_ON) return null;
   const it = { unlocked: true, hidden: false, icon: notice.icon };
@@ -684,15 +611,15 @@ export function AchievementNotice({ notice, onOpen }) {
       key={notice.id}
       type="button"
       onClick={onOpen}
-      aria-label={`업적 달성 · ${notice.title}`}
-      className={`pointer-events-auto w-[300px] max-w-[calc(100vw-32px)] flex items-center gap-3 p-3 pr-4 rounded-2xl bg-white border border-[#ededed] text-left text-[#131313] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] hover:border-[#a3a3a3] transition-colors ${RING}`}
+      aria-label={`업적 달성 ${notice.title}`}
+      className="pointer-events-auto w-[300px] max-w-[calc(100vw-32px)] flex items-center gap-3 p-3 pr-4 rounded-2xl bg-white border border-[#ededed] text-left text-[#131313] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] hover:border-[#a3a3a3] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]"
       style={{ animation: "achNoteIn .45s cubic-bezier(0.16,1,0.3,1)" }}
     >
-      <AchArt it={it} size={48} />
+      <Medal it={it} size={48} />
       <span className="min-w-0 flex-1">
-        <span className="block text-[10px] font-black tracking-[0.06em] text-[#e91e3f]">업적 달성</span>
-        <span className="mt-1 flex items-baseline gap-1.5 min-w-0">
-          <span className="min-w-0 truncate text-[13px] font-black text-[#131313]">{notice.title}</span>
+        <span className="block text-[11px] font-black text-[#e91e3f]">업적 달성</span>
+        <span className="mt-0.5 flex items-baseline gap-1.5 min-w-0">
+          <span className="min-w-0 text-[13px] font-black leading-[17px] text-[#131313] break-keep [overflow-wrap:anywhere]">{notice.title}</span>
           {notice.more > 0 && <span className="shrink-0 text-[11px] font-bold text-[#8a8a8a] tabular-nums">외 {notice.more}개</span>}
         </span>
       </span>
@@ -701,18 +628,88 @@ export function AchievementNotice({ notice, onOpen }) {
   );
 }
 
+// ── 모양 — 바닥 · 닫기 · 떠다님은 InventoryWindow 의 iv- 묶음을 그대로 쓴다. 색: 크림 #fff4dc · 보조 글자 #9fb0d0 · 줄 #1f2d4c ──
 const ACH_CSS = `
-@keyframes achIn { from { opacity: 0; transform: translateY(16px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
-@keyframes lvBgOut { to { background-color: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }
-@keyframes achFade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-@keyframes achSlide { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
-@keyframes achBack { from { opacity: 0; transform: translateX(-20px); } to { opacity: 1; transform: none; } }
-.ach-detail { animation: achFade .22s cubic-bezier(0.16,1,0.3,1); }
-.ach-page { animation: achSlide .26s cubic-bezier(0.16,1,0.3,1); }
-.ach-home { animation: achBack .24s cubic-bezier(0.16,1,0.3,1); }
-@media (prefers-reduced-motion: reduce) { .ach-pop, .ach-detail, .ach-page, .ach-home { animation: none !important; } }
+.iv p,.iv h3{margin:0}.iv i,.iv em{font-style:normal}
+.ac-md{flex:none;display:grid;place-items:center}
+.ac-hide{visibility:hidden}.ac-going{position:absolute;inset:0;display:grid;place-items:center}
+.ac-hd{position:absolute;z-index:6}
+.iv.pc .ac-hd{left:36px;top:22px}.iv.pc.low .ac-hd{top:15px}.iv.m .ac-hd{left:16px;top:22px}
+.ac-hd h3{font-size:14px;line-height:17px;font-weight:900;color:#9fb0d0}.iv.m .ac-hd h3{font-size:12px;line-height:15px}
+.ac-hd p{margin-top:6px;font-size:30px;line-height:36px;font-weight:900;letter-spacing:-.02em;white-space:nowrap}.iv.pc.low .ac-hd p{margin-top:4px}
+.iv.m .ac-hd p{margin-top:4px;font-size:24px;line-height:28px}
+.ac-hd p i{margin-left:7px;font-size:18px;letter-spacing:0;color:#7f8fb4}.iv.m .ac-hd p i{margin-left:5px;font-size:15px}
+.iv .ac-all{position:absolute;z-index:8;right:24px;top:48px;height:36px;padding:0 18px;border-radius:18px;background:#fff4dc;color:#0e1630;font-size:13.5px;line-height:36px;font-weight:900;white-space:nowrap;transition:background .15s,transform .12s}
+.iv.pc.low .ac-all{top:44px}
+.iv.m .ac-all{right:16px;top:50px;height:32px;padding:0 14px;border-radius:16px;font-size:12.5px;line-height:32px}
+.iv .ac-all:enabled:hover,.iv .ac-go:enabled:hover,.iv .ac-gt:enabled:hover{background:#fff}
+.iv .ac-all:active,.iv .ac-go:active,.iv .ac-gt:active{transform:scale(.96)}
+.ac-fail{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-size:14px;font-weight:800;color:#8ea3cf}
+.iv .ac-fail button{height:38px;padding:0 22px;border-radius:19px;background:#24345a;color:#fff4dc;font-size:13.5px;font-weight:900}
+.ac-sk{flex:none;border-radius:50%;background:#1b2947;animation:acPulse 1.4s ease-in-out infinite}
+@keyframes acPulse{50%{opacity:.45}}
+.ac-bar{display:block;overflow:hidden;background:#22304f}.ac-bar i{display:block;height:100%;background:#fff4dc}
+/* 왼쪽 상세 */
+.ac-dt{position:absolute;left:0;bottom:0}
+.ac-st{position:relative;display:grid;place-items:center}.ac-st>i{position:absolute;left:0;right:0;bottom:0;height:3px}
+.ac-tx{padding:22px 36px 0;animation:acIn .22s cubic-bezier(.16,1,.3,1)}.low .ac-tx{padding-top:16px}
+@keyframes acIn{from{opacity:0;transform:translateY(4px)}}
+.ac-tx .df{font-size:13px;line-height:16px;font-weight:900}
+.ac-tx .nm{margin-top:4px;font-size:26px;line-height:32px;font-weight:900;letter-spacing:-.02em;word-break:keep-all;overflow-wrap:anywhere}.low .ac-tx .nm{font-size:23px;line-height:28px}
+.ac-tx .ds{margin-top:6px;font-size:13.5px;line-height:19px;font-weight:700;color:#b4c2e0;word-break:keep-all;overflow-wrap:anywhere}
+.ac-bar.big{margin-top:18px;height:8px;border-radius:2px}.low .ac-bar.big{margin-top:12px}
+.ac-tx .pg{margin-top:7px;font-size:13px;line-height:17px;font-weight:800;color:#9fb0d0}.ac-tx .pg b{font-weight:900;color:#fff4dc}
+.ac-tx .kv{margin-top:18px;border-top:1px solid #1f2d4c}.low .ac-tx .kv{margin-top:12px}
+.ac-tx .kv p{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:38px;border-bottom:1px solid #1f2d4c;font-size:13px;font-weight:900;white-space:nowrap}.low .ac-tx .kv p{min-height:32px}
+.ac-tx .kv span{color:#9fb0d0}.ac-tx .kv em{display:flex;gap:10px}.ac-tx .kv b{font-weight:900}
+.iv .ice{color:#5fe0c4}
+.iv .done b,.iv .done .ice{color:#62739b}
+.iv .ac-go{position:absolute;left:36px;right:36px;bottom:36px;height:44px;border-radius:22px;font-size:14.5px;font-weight:900}
+.iv.low .ac-go{bottom:18px;height:40px}
+.ac-ok{position:absolute;left:50%;bottom:36px;width:44px;height:44px;margin-left:-22px;display:grid;place-items:center;border-radius:50%;background:#1b2947;color:#9fb0d0;animation:acPop .26s cubic-bezier(.3,1.5,.5,1)}.ac-ok svg{width:20px;height:20px}
+.low .ac-ok{bottom:18px;width:40px;height:40px;margin-left:-20px}
+.iv .ac-go{background:#fff4dc;color:#0e1630;transition:background .15s,transform .12s}
+@keyframes acPop{from{transform:scale(.94)}}
+/* 오른쪽 진열장 */
+.ac-pn{position:absolute;right:0;bottom:0;padding:8px 0 0 30px;background:#0a1120;box-shadow:inset 1px 0 0 #1c2a46}.low .ac-pn{padding-top:4px}
+.ac-rw{display:flex;align-items:center}
+.ac-rw .lb{flex:none;display:flex;align-items:baseline;gap:7px;white-space:nowrap}
+.ac-rw .lb b{font-size:14px;font-weight:900}.ac-rw .lb i{font-size:12px;font-weight:800;color:#7f8fb4}
+.ac-sl{position:relative;flex:none;display:flex;align-items:center;justify-content:center;border-radius:9px;transition:background .15s,transform .12s}
+.iv .ac-sl:hover{background:#14203a}.iv .ac-sl:active{transform:scale(.95)}
+.iv .ac-sl[aria-pressed="true"]{background:#1b2947;box-shadow:0 0 0 2px #fff4dc}
+.ac-sl .ac-bar{position:absolute;left:10px;right:10px;bottom:0;height:3px}.ac-sl[aria-pressed="true"] .ac-bar{bottom:3px}
+.ac-dot{position:absolute;right:3px;top:2px;width:10px;height:10px;border-radius:50%;background:#ff3f5b;box-shadow:0 0 0 2px #0a1120}
+/* 폰 첫 화면 — 인벤토리 칸과 같은 모양 */
+.ac-tg{position:absolute;left:16px;right:16px;top:96px;bottom:calc(20px + env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(4,minmax(0,1fr));gap:9px;animation:acBack .24s cubic-bezier(.16,1,.3,1)}
+.iv .ac-tl{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:11px;background:#111b30;transition:transform .12s;-webkit-tap-highlight-color:transparent}
+.iv button.ac-tl:active{transform:scale(.96)}
+.ac-tl b{margin-top:8px;font-size:13.5px;line-height:17px;font-weight:900;white-space:nowrap}.ac-tl b.off{color:#8c9cc0}
+.ac-tl>i{margin-top:1px;font-size:11.5px;line-height:15px;font-weight:800;color:#9fb0d0}
+.ac-tl .ln{position:absolute;left:0;right:0;bottom:0;height:22px;box-sizing:border-box;border-bottom:3px solid currentColor;border-radius:0 0 11px 11px;pointer-events:none}
+.ac-tl .ac-dot{right:9px;top:9px;box-shadow:none}
+@keyframes acBack{from{opacity:0;transform:translateX(-20px)}}
+/* 폰 단계 목록 */
+.ac-pg{position:absolute;inset:0;animation:acSlide .26s cubic-bezier(.16,1,.3,1)}
+@keyframes acSlide{from{opacity:0;transform:translateX(28px)}}
+.iv .ac-bk{position:absolute;left:8px;top:86px;height:44px;padding:0 14px 0 2px;display:flex;align-items:center;gap:8px}
+.ac-bk b{font-size:16px;font-weight:900}.ac-bk i{font-size:12.5px;font-weight:800;color:#7f8fb4}
+.ac-ls{position:absolute;left:16px;right:16px;top:130px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;flex-direction:column}
+.ac-li{flex:1 1 0;min-height:0;max-height:68px;display:flex;align-items:center;gap:12px;border-top:1px solid #18243f}.ac-li:first-child{border-top:0}
+.ac-li .mid{flex:1;min-width:0}
+.ac-li .t{font-size:14px;line-height:18px;font-weight:900;word-break:keep-all;overflow-wrap:anywhere}.ac-li .t.off{color:#c0cde8}
+.ac-li .d{font-size:12px;line-height:16px;font-weight:700;color:#8c9cc0;word-break:keep-all;overflow-wrap:anywhere}
+.ac-li .pr{display:flex;align-items:center;gap:8px;margin-top:4px;font-size:11px;line-height:14px;font-weight:800;color:#9fb0d0;white-space:nowrap}.ac-li .pr .ac-bar{width:84px;height:4px}
+.tight .ac-li .d{line-height:15px}.tight .ac-li .pr{margin-top:3px;line-height:13px}
+.ac-li .rr{flex:none;display:flex;flex-direction:column;align-items:flex-end;font-size:12px;line-height:16px;white-space:nowrap}.ac-li .rr b{font-weight:900}
+.ac-li .ac{flex:none;width:50px;display:flex;justify-content:flex-end}
+.ac-li .ac em{width:24px;height:24px;display:grid;place-items:center;border-radius:50%;background:#1b2947;color:#7f8fb4;animation:acPop .26s cubic-bezier(.3,1.5,.5,1)}
+.iv .ac-gt{position:relative;width:50px;height:30px;border-radius:15px;background:#fff4dc;color:#0e1630;font-size:12.5px;line-height:30px;font-weight:900;transition:background .15s,transform .12s}
+@media (prefers-reduced-motion: reduce){.ac-tx,.ac-tg,.ac-pg,.ac-ok,.ac-li .ac em,.ac-sk{animation:none!important}.ac-sl,.iv .ac-all,.iv .ac-go,.iv .ac-gt,.iv .ac-tl{transition:none}}
 `;
+const WINDOW_STYLE = { __html: INV_WINDOW_CSS + ACH_CSS };
 const NOTE_CSS = `
+.ac-md{flex:none;display:grid;place-items:center}
 @keyframes achNoteIn { 0% { opacity: 0; transform: translateY(-14px) scale(0.96); } 60% { opacity: 1; } 100% { opacity: 1; transform: translateY(0) scale(1); } }
 @media (prefers-reduced-motion: reduce) { [aria-label^="업적 달성"] { animation: none !important; } }
 `;

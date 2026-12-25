@@ -15,6 +15,7 @@ import { currentSeason, seasonEndMs, seasonPassKey } from "../leveling.js";
 import { isLevelOpen } from "../botSettings.js";
 import { buildMessage, commonVars, formatUntil, SITE_URL } from "../botMessages.js";
 import { passView, normalizeTiers, SeasonPass } from "../views/pass.js";
+import { usesPassXp } from "../passXp.js";
 import { dmAndLog } from "../inbox.js";
 
 const TICK_MS = 10 * 60 * 1000;
@@ -114,7 +115,8 @@ async function sweep(guild, season, { stage, closeAt }) {
     if (!userId || marked.has(userId)) continue;
     // 📌 거르기 — 이번 시즌 기준선이 이미 찍힌 문서는 passView 와 같은 진행도(xp − passBaseXp)를 바로 셀 수 있다.
     //    가장 낮은 티어에도 못 닿으면 받을 칸이 있을 수 없다(멤버 조회 · 계산을 아낀다). 그 밖은 passView 가 정한다
-    if ((u.passSeason || 0) === season.number && Math.max(0, (u.xp || 0) - (u.passBaseXp || 0)) < minNeed) continue;
+    //    시즌 3 부터는 패스 경험치라 여기서 셀 수 없다 — passView 가 정한다
+    if (!usesPassXp(season) && (u.passSeason || 0) === season.number && Math.max(0, (u.xp || 0) - (u.passBaseXp || 0)) < minNeed) continue;
 
     try {
       const member = await fetchMember(guild, userId);

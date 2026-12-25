@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { parseIds, useDiscordProfiles } from "../components/DiscordIds";
 import { useAdminView } from "../components/AdminView";
-import { groupOf, rankLabelOf } from "@/lib/honors";
+import { dateOf, groupOf, rankLabelOf, yearsOf } from "@/lib/honors";
 import { statusOf } from "@/lib/tournamentPhase";
 
 /* 📌 명예의 전당 — 가로 연대기 배치(왼쪽 연도 · 금 선 · 오른쪽 본문). 모든 기록을 같은 크기로 세운다.
@@ -68,22 +68,6 @@ const Chars = ({ text, from = 0, gold = false }: { text: string; from?: number; 
     ))}
   </>
 );
-
-const yearsOf = (c: any): number[] => {
-  const ys = Array.from(new Set<string>((c.dateLabel || "").match(/20\d{2}/g) || [])).map(Number).sort();
-  return ys.length ? ys : [new Date(c.createdAt).getFullYear()];
-};
-
-// 「2026.05.01 ~ 2026.09.30」 → 「05.01 – 09.30」, 하루짜리는 「08.23」, 해를 넘기면 연도까지. 날짜를 못 읽으면 적힌 그대로
-const dateOf = (label: string): string => {
-  const ds = Array.from(String(label || "").matchAll(/(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})/g)).map((m) => ({
-    y: m[1], md: `${m[2].padStart(2, "0")}.${m[3].padStart(2, "0")}`,
-  }));
-  if (!ds.length) return label;
-  const a = ds[0], b = ds[ds.length - 1];
-  if (ds.length === 1 || (a.y === b.y && a.md === b.md)) return a.md;
-  return a.y === b.y ? `${a.md} – ${b.md}` : `${a.y}.${a.md} – ${b.y}.${b.md}`;
-};
 
 export default function HallOfFamePage() {
   // 📌 「기록 관리」 링크는 관리자로 볼 때만 — 「유저 화면으로 보기」를 켜면 유저와 같다

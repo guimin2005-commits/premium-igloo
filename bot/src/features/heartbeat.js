@@ -21,13 +21,14 @@ try {
 //    다른 곳에서 본 봇이 꺼져 있는데 재촉 전용 봇이 "main" 을 찍으면 대시보드가 지급 큐가 도는 줄 안다
 const statusKey = nudgeOnly ? "nudge" : "main";
 const bootAt = new Date(); // 이번 구동 시작 — 모듈을 읽은 때(프로세스 시작 직후)
+const CAN = ["notice"]; // 이 봇이 할 줄 아는 일 — 사이트(app/api/admin/notices)가 옛 봇에 단체 알림을 맡기지 않게
 let started = false;
 
 async function beat() {
   // startedAt 은 매번 같은 값(부팅 시각)을 쓴다 — 첫 신호가 실패해도 다음 신호에서 채워진다
   await BotStatus.updateOne(
     { key: statusKey },
-    { $set: { lastSeen: new Date(), startedAt: bootAt, version } },
+    { $set: { lastSeen: new Date(), startedAt: bootAt, version, can: nudgeOnly ? [] : CAN } },
     { upsert: true }
   );
 }

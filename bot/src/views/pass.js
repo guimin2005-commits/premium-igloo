@@ -7,8 +7,10 @@
 import mongoose from "mongoose";
 import { isBoosterMember } from "../booster.js";
 import { UserXp, XpLog, Payout, Item } from "../db.js";
-import { currentSeason, seasonPassKey } from "../leveling.js";
+import { currentSeason, seasonPassKey, seasonStartMs, seasonEndMs } from "../leveling.js";
+import { rarityRank } from "../rarity.js";
 import { progressBar } from "../botMessages.js";
+import { usesPassXp, passXpLogPipeline, passXpQuestPipeline, questCountsOf, passXpOf } from "../passXp.js";
 
 // 📌 읽기 전용 모델 — 사이트 models/SeasonPass.js 와 같은 컬렉션(seasonpasses). 인덱스 · 컬렉션을 봇이 만들지 않는다
 export const SeasonPass =
@@ -155,6 +157,23 @@ export async function seasonStartBaseXp(userId, xp, season, docId) {
   return Math.min(xp, xp - earned);
 }
 
+// 📌 패스 경험치(시즌 3 부터 — ../passXp.js) — 사이트 lib/seasonPass.js passXpFor 와 같은 계산(봇은 출발점을 찍지 않고 읽기만).
+//    doc: UserXp(_id · voiceSeconds · attendCount · passSeason · passVoiceBase · passAttendBase · passBoostXp). 아직 이번 시즌으로 안 넘어온 문서면 로그로 되짚는다
+export async function passXpFor(userId, doc, season, premium) {
+  if (!doc) return 0;
+  const start = new Date(`${season.start}T00:00:00+09:00`).getTime();
+  const since = new Date(Math.max(start, doc._id?.getTimestamp?.()?.getTime?.() || 0));
+  const stamped = (doc.passSeason || 0) === season.number && doc.passVoiceBase != null && doc.passAttendBase != null;
+  const [rows, logs] = await Promise.all([
+    mongoose.connection.collection("questclaims").aggregate(passXpQuestPipeline({ userId, createdAt: { $gte: since } })).toArray(),
+    stamped ? null : XpLog.aggregate(passXpLogPipeline(userId, since)),
+  ]);
+  const voiceSec = stamped ? (doc.voiceSeconds || 0) - doc.passVoiceBase : logs[0]?.v || 0;
+  const attend = stamped ? (doc.attendCount || 0) - doc.passAttendBase : logs[0]?.a || 0;
+  const boost = stamped ? doc.passBoostXp : logs[0]?.b;
+  return passXpOf({ voiceSec, attend, boost, quests: questCountsOf(rows) }, premium);
+}
+
 /**
  * @param {string} userId
  * @param {import("discord.js").GuildMember | object | null} [member] 명령을 쓴 멤버(interaction.member) — 서버 부스터 자동 해금 판정용.
@@ -170,7 +189,7 @@ export async function passView(userId, member = null) {
     UserXp.findOne(
       { userId },
       // _id — 문서가 생긴 시각을 기준선 계산에 쓴다(사이트 getPassState 와 같다)
-      { _id: 1, xp: 1, passSeason: 1, passBaseXp: 1, passUnlocked: 1, passClaimedFree: 1, passClaimedPaid: 1 }
+      { _id: 1, xp: 1, passSeason: 1, passBaseXp: 1, passUnlocked: 1, passClaimedFree: 1, passClaimedPaid: 1, voiceSeconds: 1, attendCount: 1, passVoiceBase: 1, passAttendBase: 1, passBoostXp: 1, passFast: 1 }
     ).lean(),
   ]);
   if (!cfg?.enabled) return { enabled: false };
@@ -183,7 +202,7 @@ export async function passView(userId, member = null) {
   let claimedPaid = Array.isArray(user?.passClaimedPaid) ? user.passClaimedPaid : [];
   // 새 시즌인데 사이트가 아직 다시 찍지 않은 문서 — 사이트가 찍을 값으로 본다
   if (user && (user.passSeason || 0) !== season.number) {
-    baseXp = await seasonStartBaseXp(userId, xp, season, user._id);
+    if (!usesPassXp(season)) baseXp = await seasonStartBaseXp(userId, xp, season, user._id);
     unlocked = false;
     claimedFree = [];
     claimedPaid = [];
@@ -192,7 +211,8 @@ export async function passView(userId, member = null) {
   // 프리미엄 — 산 사람은 부스트와 무관하게 유지, 아니면 지금 부스팅 중인 서버 부스터(사이트 getPassState 와 같다)
   const premiumBy = unlocked ? "purchase" : isBoosterMember(member) ? "booster" : null;
 
-  const progress = Math.max(0, xp - baseXp);
+  const fast = !!premiumBy || ((user?.passSeason || 0) === season.number && !!user?.passFast);
+  const progress = usesPassXp(season) ? await passXpFor(userId, user, season, fast) : Math.max(0, xp - baseXp);
   const freeSet = new Set(claimedFree.map(String));
   const paidSet = new Set(claimedPaid.map(String));
   // 받을 게 남은 칸 — 칸 전체 수령(tid)이 없고, 부분 수령 표시(rewardKeys)로 다 덮이지 않은 보상이 있으면
@@ -259,7 +279,74 @@ export async function passView(userId, member = null) {
     claimPaid,
     nextTier: nextTier ? nextTier.level : 0, // 다음 보상 티어 — 다 넘었으면 0
     upcoming,
+    // 시즌 3부터의 카드(passWindowCard) — 단계 목록 · 수령 기록 · 이번 단계 경험치
+    tiers,
+    freeSet,
+    paidSet,
+    progress,
+    cur: nextTier ? Math.max(0, progress - prevNeed) : 0,
+    span: nextTier ? Math.max(1, nextTier.need - prevNeed) : 0,
+    // 남은 날 — 사이트 app/level/page.js 의 seasonDday 와 같은 식
+    dday: Math.max(0, Math.ceil((seasonEndMs(season) - Math.max(Date.now(), seasonStartMs(season))) / 86400000)),
+    ended: Date.now() > seasonEndMs(season),
   };
+}
+
+// 📌 보상 분류 이름 — 사이트 lib/itemCategory.js resolveCategory 와 같은 순서(직접 정한 분류 > 효과 > 유형). 유물 한 벌은 패스 창처럼 「유물」(PassWindow kindOf). 옛 이름 머리말은 시즌 3 아이템에 없어 보지 않는다
+const COSMETIC_LABEL = [["relic", "유물"], ["pet", "펫"], ["cardScene", "카드 배경"], ["cardSkin", "카드 테두리"], ["cardBar", "레벨바"], ["cardIcon", "아이콘"], ["avatarFrame", "프로필 테두리"], ["profileBadge", "프로필 배지"]];
+const TYPE_LABEL = { role: "역할", perk: "권한", cosmetic: "꾸미기", physical: "기프트카드" }; // 사이트 lib/items.js ITEM_TYPE_LABEL
+const effectList = (it) => (Array.isArray(it?.effects) ? it.effects : []);
+const cosmeticLabel = (it) => (it?.type === "physical" ? "" : COSMETIC_LABEL.find(([on]) => effectList(it).some((e) => e?.on === on))?.[1] || "");
+const categoryOf = (it) => (effectList(it).some((e) => e?.on === "relic") ? "유물" : "") || String(it?.category || "").trim() || cosmeticLabel(it) || (it?.type !== "physical" && effectList(it).some((e) => /^voiceRoom/.test(String(e?.on || ""))) ? "권한" : TYPE_LABEL[it?.type] || "아이템");
+
+// 📌 시즌 3부터의 카드 자료 — 사이트 시즌 패스 창(app/level/PassWindow.js)과 같은 규칙
+//    steps: 지금 단계부터 앞으로 STEP_CELLS 칸, 자리가 남으면 지난 단계로 채운다. hero: 앞으로 받을 가장 좋은 보상(꾸미기 → 아이템 → 역할 → 재화, 같으면 높은 등급)
+const STEP_CELLS = 6; // botCards.js PASS_CELLS 와 같다
+async function passSteps(v, cards) {
+  const all = v.tiers
+    .map((t) => {
+      const track = (list, set, free) => {
+        const keys = rewardKeys(t.tid, list);
+        return list.map((r, i) => ({ ...r, free, claimed: set.has(t.tid) || set.has(keys[i]) }));
+      };
+      return { level: t.level, reached: v.progress >= t.need, rewards: [...track(t.free, v.freeSet, true), ...track(t.paid, v.paidSet, false)] };
+    })
+    .filter((s) => s.rewards.length);
+  if (!all.length) return { steps: [], hero: null };
+
+  const ids = [...new Set(all.flatMap((s) => s.rewards).filter((r) => r.kind === "item" && mongoose.isValidObjectId(r.itemId)).map((r) => r.itemId))];
+  const docs = ids.length ? await Item.find({ _id: { $in: ids } }, { name: 1, type: 1, icon: 1, imageUrl: 1, color: 1, rarity: 1, category: 1, effects: 1 }).lean() : [];
+  const byId = new Map(docs.map((d) => [String(d._id), d]));
+
+  const rankOf = (r) => (r.kind === "item" ? (cosmeticLabel(byId.get(r.itemId)) ? 0 : 1) : r.kind === "role" ? 2 : 3);
+  const rarOf = (r) => (r.kind === "item" && byId.get(r.itemId)?.rarity ? rarityRank(byId.get(r.itemId).rarity) || 0 : 0);
+  const best = (list) => list.reduce((b, r) => (!b || (rankOf(r) - rankOf(b) || rarOf(b) - rarOf(r)) < 0 ? r : b), null);
+  const hero = best(all.filter((s) => !s.reached).flatMap((s) => s.rewards.filter((r) => !r.claimed))) || best(all.flatMap((s) => s.rewards));
+
+  const found = all.findIndex((s) => s.level >= Math.max(1, v.passTier));
+  const from = found < 0 ? all.length - 1 : found;
+  const picked = [];
+  let n = 0;
+  const room = (s) => !picked.length || n + s.rewards.length <= STEP_CELLS;
+  for (let i = from; i < all.length && room(all[i]); i++) {
+    picked.push(all[i]);
+    n += all[i].rewards.length;
+  }
+  for (let i = from - 1; i >= 0 && room(all[i]); i--) {
+    picked.unshift(all[i]);
+    n += all[i].rewards.length;
+  }
+
+  const view = async (r) => {
+    const base = { kind: r.kind, amount: r.amount, days: r.days, free: r.free, claimed: r.claimed };
+    if (r.kind === "role") return { ...base, label: r.roleName };
+    if (r.kind !== "item") return base;
+    const it = byId.get(r.itemId);
+    const image = it?.imageUrl && cards?.fetchImageDataUri ? await cards.fetchImageDataUri(it.imageUrl).catch(() => null) : null;
+    return { ...base, label: r.itemName || it?.name || "", cat: categoryOf(it), type: it?.type || "item", color: it?.color || "", rarity: it?.rarity || "", icon: it?.imageUrl && !image ? "" : it?.icon || "", image };
+  };
+  const [steps, heroView] = await Promise.all([Promise.all(picked.map(async (s) => ({ level: s.level, reached: s.reached, rewards: await Promise.all(s.rewards.map(view)) }))), view(hero)]);
+  return { steps, hero: heroView };
 }
 
 /**
@@ -269,6 +356,23 @@ export async function passView(userId, member = null) {
  * @param {object} cards 그림 모듈(botCards.js) — buildMessageWithCard 가 넘겨준다
  */
 export async function passCardData(v, cards) {
+  if (v.season >= (cards?.PASS_NEW_FROM || 3)) {
+    return {
+      season: v.season,
+      seasonName: v.seasonName,
+      tier: v.passTier,
+      maxTier: v.passMax,
+      progress: v.ratio,
+      cur: v.cur,
+      span: v.span,
+      dday: v.dday,
+      ended: v.ended,
+      claimFree: v.claimFree,
+      claimPaid: v.claimPaid,
+      premium: !!v.premiumBy,
+      ...(await passSteps(v, cards)),
+    };
+  }
   const ids = [...new Set(v.upcoming.filter((r) => r.kind === "item" && mongoose.isValidObjectId(r.itemId)).map((r) => r.itemId))];
   const docs = ids.length ? await Item.find({ _id: { $in: ids } }, { name: 1, type: 1, icon: 1, imageUrl: 1, color: 1 }).lean() : [];
   const byId = new Map(docs.map((d) => [String(d._id), d]));

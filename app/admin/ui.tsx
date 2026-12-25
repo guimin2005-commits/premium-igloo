@@ -31,7 +31,8 @@ import { createPortal } from "react-dom";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useRoomCrumbs } from "./useAdminRoom";
+import { useRoomState } from "./useAdminRoom";
+import RoomHead from "./RoomHead";
 import { ADMIN_USERS } from "@/lib/admins";
 import { pickRowTarget, rowTargets, isNoopTarget, dropOf } from "@/lib/groupedDrop";
 import type { DropLine, DropTarget } from "@/lib/groupedDrop";
@@ -98,7 +99,8 @@ export function useStoredState<T>(key: string | null | undefined, initial: T): [
 
 // 덮개(확인 · 알림 · 창 · 거르기 판)가 떠 있나 — 상세 칸의 Esc · 단축키가 그 창 차례로 양보한다.
 //    📌 새 부품(FormSheet · FilterButton 판)은 data-admin-layer 를 단다 — 상세 칸 안에 그려져도 덮개로 친다
-const isShown = (el: Element) => el.getClientRects().length > 0;
+// visibility 도 본다 — 닫힌 위쪽 메뉴의 흐림 판(gnb-dim)은 자리는 있어도 안 보인다. 열린 창으로 세어 옆 칸 Esc · Ctrl+S 가 안 듣던 것(2026-12-24)
+const isShown = (el: Element) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
 function overlayOpen() {
   if (typeof document === "undefined") return false;
   return (
@@ -192,6 +194,13 @@ export async function adminNavigate(router: PushRouter, href: string, options?: 
   return true;
 }
 
+// 📌 2026-12-23 저장 줄(SaveBar)이 떠 있는가 — 방 머리(RoomHead)가 다른 탭으로 가거나 공개 · 기간을 바꾸기 전에 묻는다
+const dirtyBars = new Set<object>();
+export const hasUnsaved = () => dirtyBars.size > 0;
+
+// 방(시즌/이벤트) 안인가 — 화면의 탭이 머리 대신 본문 첫 줄로 내려가 두 번째 단 모양으로 그려진다
+const InnerTabsCtx = React.createContext(false);
+
 // 붙는 상세 칸(DetailPane docked)이 들어갈 자리 — AdminPage 가 본문 오른쪽에 둔다
 const DockCtx = React.createContext<HTMLElement | null>(null);
 
@@ -227,38 +236,41 @@ export function AdminPage({
 }) {
   // 📌 붙는 상세 칸 자리 — 본문(+ 아래 띠) 오른쪽 열. 비어 있으면 폭 0 이라 예전 화면 그대로, 1280 미만은 아예 숨는다
   const [dock, setDock] = useState<HTMLDivElement | null>(null);
-  // 📌 세션(방) 안이면 구역명 자리에 경로 줄(세션 › 세션 이름) — 2026-11-14 왼쪽 메뉴는 바꾸지 않는다
-  const crumbs = useRoomCrumbs();
-  const sectionLabel = crumbs ? "" : section;
+  // 📌 2026-12-23 시즌/이벤트(방) 안이면 머리는 그 방 것 하나(RoomHead — 이름 · 기간 · 공개 · 든 것 탭). 화면의 제목 · 설명은 내지 않고(고른 탭이 말한다), 화면 탭 · 동작은 본문 첫 줄로
+  const { room, pending } = useRoomState();
+  const inRoom = !!room || pending;
   return (
     <DockCtx.Provider value={dock}>
     <div className="flex-1 min-w-0 flex flex-col bg-white text-[#131313]">
-      <header className={`px-5 md:px-8 pt-6 ${tabs ? "" : "pb-5"} border-b border-[#ededed]`}>
+      <header className={`px-5 md:px-8 pt-6 ${tabs || inRoom ? "" : "pb-5"} border-b border-[#ededed]`}>
+        {inRoom ? <RoomHead room={room} pending={pending} /> : (
+        <>
         <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
           <div className="min-w-0">
-            {crumbs ? (
-              <nav aria-label="경로" className="flex flex-wrap items-center gap-x-1.5 text-[12px] font-bold text-[#8a8a8a]">
-                {crumbs.map((c, i) => (
-                  <React.Fragment key={c.href}>
-                    {i > 0 && <span aria-hidden className="text-[#c4c4c4]">›</span>}
-                    <Link href={c.href} className="hover:text-[#131313] hover:underline underline-offset-2 outline-none focus-visible:underline">{c.label}</Link>
-                  </React.Fragment>
-                ))}
-              </nav>
-            ) : sectionLabel ? <p className="text-[12px] font-bold text-[#8a8a8a]">{sectionLabel}</p> : null}
-            <h1 className={`${crumbs || sectionLabel ? "mt-1" : ""} text-[22px] md:text-[24px] font-black tracking-tight leading-tight`}>{title}</h1>
+            {section ? <p className="text-[12px] font-bold text-[#8a8a8a]">{section}</p> : null}
+            <h1 className={`${section ? "mt-1" : ""} text-[22px] md:text-[24px] font-black tracking-tight leading-tight`}>{title}</h1>
             {desc && <p className="mt-1.5 text-[13px] text-[#5a5a5a] break-keep">{desc}</p>}
           </div>
           {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
         </div>
         {tabs}
+        </>
+        )}
       </header>
       {/* 상세 칸(DetailPane)이 열려 있으면 PC 에서 그 폭만큼 오른쪽을 비운다 — 칸이 표 오른쪽 열을 덮지 않게 */}
       <style>{`@media (min-width: 768px) { .admin-body { padding-right: calc(2rem + var(--admin-pane, 0px)); transition: padding-right .2s ease; } }`}</style>
       <div className="flex-1 min-w-0 flex">
         {/* 왼쪽 — 본문 + 아래 띠(SaveBar · ActionBar · BatchBar 는 이 열 폭만 덮는다 — 붙는 상세 칸의 아래 단추를 가리지 않게) */}
         <div className="flex-1 min-w-0 flex flex-col">
-          <div className={`admin-body flex-1 px-5 md:px-8 py-6 ${bodyClass}`}>{children}</div>
+          <div className={`admin-body flex-1 px-5 md:px-8 py-6 ${bodyClass}`}>
+            {inRoom && (tabs || actions) && (
+              <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2">
+                {tabs && <InnerTabsCtx.Provider value={true}>{tabs}</InnerTabsCtx.Provider>}
+                {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
+              </div>
+            )}
+            {children}
+          </div>
           {footer}
         </div>
         <div ref={setDock} className="hidden xl:block shrink-0 min-w-0" />
@@ -285,20 +297,22 @@ export function AdminTabs({
 }) {
   // 📌 세션(방) 안에서는 탭을 옮겨도 그 방에 머문다 — 주소의 session 을 탭 주소에 이어 붙인다(2026-11-07)
   const session = useSearchParams().get("session");
+  // 📌 2026-12-23 방 안에서는 두 번째 단 — 머리 탭(빨간 밑줄 · 가로 끝까지 선)과 겹쳐 보이지 않게 검은 밑줄 · 회색 글자
+  const inner2 = useContext(InnerTabsCtx);
   const linkOf = (id: string) => {
     const href = hrefOf ? hrefOf(id) : "";
     return session ? `${href}${href.includes("?") ? "&" : "?"}session=${encodeURIComponent(session)}` : href;
   };
   return (
-    <nav className="mt-4 -mb-px flex gap-5 md:gap-6 overflow-x-auto no-bar">
+    <nav className={inner2 ? "min-w-0 max-w-full flex gap-5 md:gap-6 overflow-x-auto no-bar" : "mt-4 -mb-px flex gap-5 md:gap-6 overflow-x-auto no-bar"}>
       {tabs.map((t) => {
         const active = current === t.id;
-        const cls = `relative shrink-0 pb-3 text-[14px] font-bold whitespace-nowrap transition-colors outline-none focus-visible:underline ${active ? "text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`;
+        const cls = `relative shrink-0 ${inner2 ? "pb-2 text-[15px] font-extrabold" : "pb-3 text-[14px] font-bold"} whitespace-nowrap transition-colors outline-none focus-visible:underline ${active ? "text-[#131313]" : inner2 ? "text-[#8a8a8a] hover:text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`;
         const inner = (
           <>
             {t.short}
-            {t.n != null && t.n > 0 && <span className="ml-1.5 text-[12px] font-black text-[#e91e3f] tabular-nums">{t.n}</span>}
-            {active && <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-[#e91e3f]" />}
+            {t.n != null && t.n > 0 && <span className={`ml-1.5 text-[12px] font-black tabular-nums ${inner2 ? "text-[#a3a3a3]" : "text-[#e91e3f]"}`}>{t.n}</span>}
+            {active && <span className={`absolute left-0 right-0 bottom-0 h-[2px] ${inner2 ? "bg-[#131313]" : "bg-[#e91e3f]"}`} />}
           </>
         );
         return hrefOf ? (
@@ -715,17 +729,6 @@ export function Stepper({ value, onChange, step = 1, min = 0, max, unit = "", pr
   );
 }
 
-// 어긋남 띠 — 「기간이 끝났는데 켜져 있음」처럼 바로잡을 것 한 줄 + 바로잡는 단추 하나. 현황 맨 위와 그 화면 머리 아래에 같은 띠
-export function AlertStrip({ children, action, className = "" }: { children: React.ReactNode; action?: React.ReactNode; className?: string }) {
-  return (
-    <div role="status" className={`flex items-center gap-2.5 rounded-xl bg-[#fdf3dc] pl-3.5 pr-2 py-2 min-h-11 text-[12px] md:text-[13px] font-bold text-[#7a5200] break-keep ${className}`}>
-      <span aria-hidden>⚠</span>
-      <span className="min-w-0 flex-1">{children}</span>
-      {action && <span className="shrink-0">{action}</span>}
-    </div>
-  );
-}
-
 // 불러오는 중 — 판 자리에 회색 줄이 숨 쉬듯(「불러오는 중…」 글자 대신)
 export function Skeleton({ lines = [40, 75, 60, 68], className = "" }: { lines?: number[]; className?: string }) {
   return (
@@ -779,6 +782,8 @@ export function DateRangePicker({
   label = "기간",
   placeholder = "기간 고르기",
   inline = false,
+  openEnd = false,
+  field = false,
 }: {
   value: DayRange | null;
   onChange: (v: DayRange) => void;
@@ -790,9 +795,28 @@ export function DateRangePicker({
   placeholder?: string;
   // 📌 2026-11-14 inline — 단추 · 작은 판 없이 달력을 그 자리에 펼친다(오른쪽 시트 안 — 운영자 "오른쪽이 작아서 공간 낭비")
   inline?: boolean;
+  // 📌 2026-12-23 openEnd — 끝 없는 기간: 시작하는 날 하나만 고른다(누르면 바로 정해지고 「10.26(월) ~」로 보인다)
+  openEnd?: boolean;
+  // 📌 2026-12-24 field — 창(FormSheet) 안의 입력칸 꼴: 폭을 꽉 채우고, 달력은 창에 갇히지 않게 화면 위에 띄운다. 끝나는 날까지 고르면 닫힌다
+  field?: boolean;
 }) {
   const wide = useMedia("(min-width: 768px)");
   const [open, setOpen] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const floating = field && wide;
+  // 띄운 달력 자리 — 칸 바로 아래, 화면을 넘으면 그만큼 올린다
+  useLayoutEffect(() => {
+    if (!open || !floating) return;
+    const fit = () => {
+      const b = wrap.current?.getBoundingClientRect(), p = panelRef.current;
+      if (!b || !p) return;
+      setAt({ left: Math.max(16, Math.min(b.left, window.innerWidth - p.offsetWidth - 16)), top: Math.max(16, Math.min(b.bottom + 8, window.innerHeight - p.offsetHeight - 16)) });
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [open, floating]);
   const today = kstToday();
   const base = value?.from || today;
   const [view, setView] = useState(() => ({ y: Number(base.slice(0, 4)), m: Number(base.slice(5, 7)) - 1 }));
@@ -800,11 +824,12 @@ export function DateRangePicker({
   const wrap = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open || !wide) return;
-    const onDown = (e: PointerEvent) => { if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const onDown = (e: PointerEvent) => { if (wrap.current && !wrap.current.contains(e.target as Node) && !panelRef.current?.contains(e.target as Node)) setOpen(false); };
+    // 캡처로 먼저 받는다 — 같은 Esc 에 달력을 품은 창까지 닫히지 않게
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); setOpen(false); } };
     document.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("pointerdown", onDown); window.removeEventListener("keydown", onKey); };
+    window.addEventListener("keydown", onKey, true);
+    return () => { document.removeEventListener("pointerdown", onDown); window.removeEventListener("keydown", onKey, true); };
   }, [open, wide]);
   const sheetBackdrop = useBackdrop(() => setOpen(false));
   const first = new Date(Date.UTC(view.y, view.m, 1)).getUTCDay();
@@ -814,9 +839,11 @@ export function DateRangePicker({
   const selTo = pending ? pending : value?.until || value?.from || null;
   const pickDay = (d: string) => {
     sfxTick();
+    if (openEnd) { setPending(null); onChange({ from: d, until: d }); return; }
     if (!pending || dayNum(d) < dayNum(pending)) { setPending(d); return; }
     onChange({ from: pending, until: d });
     setPending(null);
+    if (floating) setOpen(false);
   };
   const move = (k: number) => setView((v) => { const m = v.m + k; return { y: v.y + Math.floor(m / 12), m: ((m % 12) + 12) % 12 }; });
   const panel = (
@@ -858,7 +885,7 @@ export function DateRangePicker({
         })}
       </div>
       <div className="mt-2 min-h-[40px]">
-        {pending ? <p className="text-[12px] font-bold text-[#8a8a8a]">끝나는 날을 고르세요</p> : value ? <PeriodText from={value.from} until={value.until} /> : null}
+        {pending && !openEnd ? <p className="text-[12px] font-bold text-[#8a8a8a]">끝나는 날을 고르세요</p> : value ? <PeriodText from={value.from} until={openEnd ? null : value.until} open={openEnd} /> : null}
         {conflict && !pending && <p className="mt-0.5 text-[12px] font-bold text-[#d01634] break-keep">{conflict}</p>}
       </div>
       {onTimeChange && (
@@ -894,19 +921,27 @@ export function DateRangePicker({
     );
   }
   return (
-    <div ref={wrap} className="relative inline-block max-w-full">
+    <div ref={wrap} className={field ? "relative" : "relative inline-block max-w-full"}>
       <button
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={label}
-        onClick={() => { setPending(null); setOpen((o) => !o); }}
-        className={`inline-flex items-center gap-2 min-h-10 max-w-full px-3 rounded-lg border bg-white text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/10 ${open ? "border-[#131313]" : conflict ? "border-[#e91e3f]" : "border-[#a3a3a3] hover:border-[#131313]"}`}
+        onClick={() => { setPending(null); if (field) setView({ y: Number(base.slice(0, 4)), m: Number(base.slice(5, 7)) - 1 }); setOpen((o) => !o); }}
+        className={field ? `w-full flex items-center justify-between gap-2 min-h-11 md:[@media(max-height:760px)]:min-h-9 px-3.5 rounded-[10px] border bg-white text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/10 ${open ? "border-[#131313]" : conflict ? "border-[#e91e3f]" : "border-[#c4c4c4] hover:border-[#131313]"}` : `inline-flex items-center gap-2 min-h-10 max-w-full px-3 rounded-lg border bg-white text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/10 ${open ? "border-[#131313]" : conflict ? "border-[#e91e3f]" : "border-[#a3a3a3] hover:border-[#131313]"}`}
       >
-        {value ? <PeriodText from={value.from} until={value.until} time={time} /> : <span className="text-[13px] font-bold text-[#a3a3a3]">{placeholder}</span>}
-        <span aria-hidden className="text-[#a3a3a3] text-[11px]">▾</span>
+        {value ? <PeriodText from={value.from} until={openEnd ? null : value.until} open={openEnd} time={time} className={field ? "!text-[14px]" : ""} /> : <span className={`${field ? "text-[14px] font-medium" : "text-[13px] font-bold"} text-[#a3a3a3]`}>{placeholder}</span>}
+        {field
+          ? <svg aria-hidden viewBox="0 0 24 24" className="shrink-0 w-[18px] h-[18px] text-[#5a5a5a]" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"><path d="M4.5 7.5a2 2 0 012-2h11a2 2 0 012 2v10a2 2 0 01-2 2h-11a2 2 0 01-2-2zM4.5 10h15M8.5 3.5v3M15.5 3.5v3" /></svg>
+          : <span aria-hidden className="text-[#a3a3a3] text-[11px]">▾</span>}
       </button>
-      {open &&
+      {open && floating && createPortal(
+        <div ref={panelRef} data-admin-layer role="dialog" aria-label={label} className="fixed z-[126] rounded-2xl border border-[#ededed] bg-white p-4 text-[#131313] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]" style={{ left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? "visible" : "hidden" }}>
+          {panel}
+        </div>,
+        document.body,
+      )}
+      {open && !floating &&
         (wide ? (
           <div data-admin-layer role="dialog" aria-label={label} className="absolute left-0 top-full mt-2 z-[70] rounded-2xl border border-[#ededed] bg-white p-4 shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] overlay-in">
             {panel}
@@ -1243,6 +1278,12 @@ export function SaveBar({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const shown = dirty || !!note;
+  useEffect(() => {
+    if (!dirty) return;
+    const key = {};
+    dirtyBars.add(key);
+    return () => { dirtyBars.delete(key); };
+  }, [dirty]);
   useBarHeight(ref, shown, float ? 24 : 0);
   const list = changes || [];
   if (float) {
@@ -1487,7 +1528,7 @@ export function PendingBar({
 //       바깥 누르기 · Esc(뒤 칸 · 창이 같이 닫히지 않게 먼저 받는다) · Tab 으로 닫힌다. 키보드로 열면 첫 항목으로 — ↑ ↓ · Home · End 로 옮긴다.
 //       항목: divider(그 항목 위에 선) · danger(빨간 글자) · disabled(흐리게 · 못 누름) · on(오른쪽 체크 — 켜고 끄는 항목) · stay(누르고도 판을 열어 둔다 — 열 고르기)
 //       판은 data-admin-layer(덮개로 친다 — 상세 칸 Esc · Ctrl+S · Alt+↑ ↓ 가 양보) · 16px 모서리 · 그림자 하나.
-//    MenuBtn  — 글자 단추 + ▾. tone="bar"(잉크 띠 안) · size(sm 32 · md 40 — 도구 줄) · active(값을 고른 상태 — 먹 테) ·
+//    MenuBtn  — 글자 단추 + ▾. tone="bar"(잉크 띠 안) · "text"(테 없는 작은 글자 — 칸 머리 오른쪽 「자주 쓰는 지급」) · size(sm 32 · md 40 — 도구 줄) · active(값을 고른 상태 — 먹 테) ·
 //               reserve(바뀌는 글자 후보들 — 가장 긴 폭을 늘 잡는다 · 「유형 · 전체 25」 ↔ 「유형 · 꾸미기 11」 에 단추 줄이 밀리지 않게)
 //    MoreMenu — 「⋯」 동그라미 하나(aria-label 「더 보기」). tone="bar" · size 는 MenuBtn 과 같다
 export type MenuItem = {
@@ -1503,12 +1544,14 @@ export type MenuItem = {
   divider?: boolean;
 };
 // onOpenChange — 열리고 닫힐 때(닫히면 펼친 하위 목록 접기 등 — 상점 「⋯」 「보이는 열 고르기」)
-type MenuOpts = { items: MenuItem[]; up?: boolean; width?: number; align?: "start" | "end"; disabled?: boolean; className?: string; onOpenChange?: (open: boolean) => void };
+// maxH — 판 최대 높이(기본 360). 고를 것이 많은 거르기는 늘려서 판 안 스크롤이 안 생기게
+// cols 2 — 항목이 많은 목록을 두 줄로 세운다(낮은 화면에서도 스크롤 없이)
+type MenuOpts = { items: MenuItem[]; cols?: 2; up?: boolean; width?: number; maxH?: number; align?: "start" | "end"; disabled?: boolean; className?: string; onOpenChange?: (open: boolean) => void };
 const MENU_ITEM_SEL = '[data-menu-item]:not([aria-disabled="true"])';
 const MENU_M = 16; // 화면 끝 여백
 // 여는 단추 모양 — 글자 단추(MenuBtn) · 「⋯」(MoreMenu)
 type MenuLook =
-  | { kind: "label"; label: React.ReactNode; tone: "default" | "bar"; size: "sm" | "md"; active: boolean; reserve?: React.ReactNode[] }
+  | { kind: "label"; label: React.ReactNode; tone: "default" | "bar" | "text"; size: "sm" | "md"; active: boolean; reserve?: React.ReactNode[] }
   | { kind: "more"; label: string; tone: "default" | "bar"; size: "sm" | "md"; row?: boolean };
 // 📌 2026-11-14 SYSTEM : LEVEL 개편 1단계 — 줄 메뉴 ⋮(RowMenu): 테 없는 세로 점(줄 오른쪽 끝, 올리면 회색 동그라미)
 const MENU_KEBAB = (
@@ -1528,8 +1571,10 @@ const MENU_DOTS = (
 );
 function MenuShell({
   items,
+  cols,
   up = false,
   width = 220,
+  maxH = 360,
   align,
   disabled = false,
   className = "",
@@ -1563,9 +1608,9 @@ function MenuShell({
     const below = vh - r.bottom - 8 - MENU_M;
     const above = r.top - 8 - MENU_M;
     const goUp = up ? !(above < 160 && below > above) : below < 200 && above > below;
-    const room = Math.max(120, Math.min(360, goUp ? above : below));
+    const room = Math.max(120, Math.min(maxH, goUp ? above : below));
     return { position: "fixed", left, width: w, maxHeight: room, ...(goUp ? { bottom: vh - r.top + 8 } : { top: r.bottom + 8 }) };
-  }, [width, align, up]);
+  }, [width, maxH, align, up]);
   const close = useCallback((refocus: boolean) => {
     setOpen(false);
     if (refocus) wrap.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
@@ -1678,6 +1723,12 @@ function MenuShell({
           {text}
           {MENU_CHEVRON(open, "bar")}
         </button>
+      ) : look.tone === "text" ? (
+        <button type="button" {...aria} disabled={off} onClick={onTrigger} onKeyDown={onTriggerKey}
+          className={`inline-flex items-center gap-1.5 h-8 text-[12px] font-bold whitespace-nowrap transition-colors outline-none focus-visible:underline disabled:opacity-40 ${open ? "text-[#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
+          {text}
+          {MENU_CHEVRON(open, "default")}
+        </button>
       ) : (
         <Btn variant="secondary" size={look.size} {...aria} disabled={off} onClick={onTrigger} onKeyDown={onTriggerKey} className={`tabular-nums ${look.active ? "!border-[#131313]" : ""}`}>
           {text}
@@ -1695,11 +1746,11 @@ function MenuShell({
             onKeyDown={onMenuKey}
             onClick={(e) => e.stopPropagation()}
             className="z-[128] py-1.5 rounded-2xl border border-[#ededed] bg-white text-[#131313] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)] overflow-y-auto overscroll-contain"
-            style={pos}
+            style={cols ? { ...pos, display: "grid", gridTemplateColumns: "1fr 1fr" } : pos}
           >
             {items.map((it, i) => (
               <React.Fragment key={it.key ?? i}>
-                {it.divider && i > 0 && <div role="separator" className="my-1.5 mx-3 border-t border-[#ededed]" />}
+                {it.divider && i > 0 && <div role="separator" className="col-span-full my-1.5 mx-3 border-t border-[#ededed]" />}
                 <button
                   type="button"
                   data-menu-item
@@ -1738,7 +1789,7 @@ export function MenuBtn({
   ...menu
 }: MenuOpts & {
   label: React.ReactNode;
-  tone?: "default" | "bar";
+  tone?: "default" | "bar" | "text";
   size?: "sm" | "md";
   active?: boolean;
   reserve?: React.ReactNode[];
@@ -3350,7 +3401,7 @@ export function DetailPane({
   dirty?: boolean; // 저장 안 한 고친 것 점(위 설명 — 넘기면 자리를 늘 잡는다)
   onSave?: () => void; // Ctrl/⌘+S
   shaded?: boolean; // 회색 바탕 + 흰 판(PaneSection) 묶음(위 설명)
-  hideClose?: boolean; // 닫기 단추를 숨긴다(자리는 남겨 머리가 흔들리지 않게) — 늘 떠 있는 칸의 빈 새 줄 등
+  hideClose?: boolean | "gone"; // 닫기 단추를 숨긴다(자리는 남겨 머리가 흔들리지 않게) — 늘 떠 있는 칸의 빈 새 줄 등. "gone" 은 닫는 일이 없는 칸(자리도 없다)
 }) {
   const dockEl = useContext(DockCtx);
   const wide = useMedia("(min-width: 1280px)");
@@ -3502,7 +3553,7 @@ export function DetailPane({
             </button>
           </div>
         )}
-        {hideClose ? <span aria-hidden className="shrink-0 w-9 h-9" /> : <CloseBtn onClick={onClose} />}
+        {hideClose === "gone" ? null : hideClose ? <span aria-hidden className="shrink-0 w-9 h-9" /> : <CloseBtn onClick={onClose} />}
       </div>
       {/* 📌 스크롤바 자리를 늘 잡는다 — 내용이 길어져 스크롤바가 생기면 폭이 줄어 탭 줄 · 칸이 옆으로 밀리던 것(인라인: 이 빌드는 임의 값 클래스 일부가 안 먹는다) */}
       <div
@@ -3678,12 +3729,13 @@ export function DefRow({ k, children }: { k: React.ReactNode; children: React.Re
 }
 
 // ── 숫자 칸 줄(대시보드 · 요약) ────────────────────────────
-export function StatRow({ items, className = "" }: { items: { label: React.ReactNode; value: React.ReactNode; sub?: React.ReactNode; tone?: "bad" | "ok" }[]; className?: string }) {
+// twoOnXl — 옆 칸(넓은 화면 반 폭)에 놓을 때 2×2. 2026-12-23 폭만 2열로 바꾸면 셋째 칸이 네 칸짜리 여백 · 세로줄을 그대로 물려받아 첫 칸과 어긋났다
+export function StatRow({ items, className = "", twoOnXl = false }: { twoOnXl?: boolean; items: { label: React.ReactNode; value: React.ReactNode; sub?: React.ReactNode; tone?: "bad" | "ok" }[]; className?: string }) {
   return (
     // 📌 2026-11-15 상자 걷기 — 둘레 상자 없이 칸 사이 얇은 세로줄만(첫 칸은 왼쪽 여백 없이). 폰 2열 · PC 4열
-    <div className={`grid grid-cols-2 md:grid-cols-4 ${className}`}>
+    <div className={`grid grid-cols-2 md:grid-cols-4 ${twoOnXl ? "xl:grid-cols-2" : ""} ${className}`}>
       {items.map((it, i) => (
-        <div key={i} className={`py-4 min-w-0 border-[#ededed] ${i % 2 ? "border-l pl-5" : "pl-0"} ${i >= 2 ? "border-t md:border-t-0" : ""} ${i % 4 ? "md:border-l md:pl-5" : "md:border-l-0 md:pl-0"}`}>
+        <div key={i} className={`py-4 min-w-0 border-[#ededed] ${i % 2 ? "border-l pl-5" : "pl-0"} ${i >= 2 ? "border-t md:border-t-0" : ""} ${i % 4 ? "md:border-l md:pl-5" : "md:border-l-0 md:pl-0"} ${twoOnXl && i >= 2 ? `xl:border-t ${i % 2 ? "" : "xl:border-l-0 xl:pl-0"}` : ""}`}>
           <p className="text-[12px] font-bold text-[#5a5a5a]">{it.label}</p>
           <p className={`mt-1.5 text-[24px] font-black tracking-[-0.02em] tabular-nums leading-none ${it.tone === "bad" ? "text-[#d01634]" : it.tone === "ok" ? "text-emerald-700" : ""}`}>{it.value}</p>
           {it.sub && <p className="mt-1.5 text-[12px] text-[#5a5a5a] truncate">{it.sub}</p>}
@@ -3841,6 +3893,8 @@ export function ConfirmDialog({
 //       onSubmit 을 주면 창이 <form> 이 된다 — 입력칸 Enter · footer 의 <Btn type="submit"> · Ctrl/⌘+S 가 onSubmit(busy 면 무시).
 //       창 위에 확인 · 알림이 또 뜨면 Esc 는 그 창 차례. 닫히면 열기 전 포커스로 돌아간다.
 //       flush — 본문 여백 · 본문 스크롤 없이(children 이 창 높이를 받아 칸마다 따로 스크롤 — 목록 + 편집 두 칸 창). 폭은 1080 까지
+//         📌 2026-12-24 fieldset 은 자리를 차지하지 않게(contents) — fieldset 이 flex 상자면 폰에서 안쪽 스크롤 칸이 창 밖까지 자라 아래가 잘리고 스크롤도 안 됐다
+//       head — 제목 옆 칸(폰은 제목 아래 한 줄). 주면 sub 는 그리지 않는다
 export function FormSheet({
   open,
   onClose,
@@ -3852,11 +3906,13 @@ export function FormSheet({
   width = 600,
   flush = false,
   onSubmit,
+  head,
 }: {
   open: boolean;
   onClose: () => void;
   title: React.ReactNode;
   sub?: React.ReactNode;
+  head?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
   busy?: boolean;
@@ -3905,16 +3961,17 @@ export function FormSheet({
   const label = typeof title === "string" ? title : undefined;
   const inner = (
     <>
-      <div className="shrink-0 flex items-start gap-3 px-5 pt-5 pb-4 border-b border-[#ededed]">
-        <div className="min-w-0 flex-1">
+      <div className={`shrink-0 flex gap-3 px-5 pt-5 pb-4 border-b border-[#ededed] ${head ? "flex-wrap items-center" : "items-start"}`}>
+        <div className={head ? "min-w-0 mr-auto sm:mr-3" : "min-w-0 flex-1"}>
           <h2 className="text-[17px] font-black tracking-tight leading-snug break-keep">{title}</h2>
-          {sub && <p className="mt-1 text-[13px] text-[#5a5a5a] break-keep">{sub}</p>}
+          {sub && !head && <p className="mt-1 text-[13px] text-[#5a5a5a] break-keep">{sub}</p>}
         </div>
+        {head && <fieldset disabled={busy} className="order-last basis-full sm:order-none sm:basis-auto sm:w-[372px] sm:mr-auto min-w-0 m-0 p-0 border-0">{head}</fieldset>}
         <CloseBtn onClick={onClose} disabled={busy} />
       </div>
       {flush ? (
         <div className="flex-1 min-h-0 flex flex-col">
-          <fieldset disabled={busy} className="flex-1 min-h-0 min-w-0 flex flex-col m-0 p-0 border-0">{children}</fieldset>
+          <fieldset disabled={busy} className="contents">{children}</fieldset>
         </div>
       ) : (
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4" style={{ scrollbarGutter: "stable" }}>

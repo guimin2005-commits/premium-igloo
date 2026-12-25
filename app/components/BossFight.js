@@ -23,9 +23,11 @@ import { makeBossFP, loadBossArt, flagWorld, V3, FLAG_S } from "./bossFP";
 import { GUN, bakeGun, drawGuns } from "./bossGun3D";
 import { bakeCockpit, drawCockpit } from "./bossCockpit";
 import { drawHud } from "./bossHud";
+import { BossNum } from "./bossNum";
 import { FLAG_PTS, FLAG_HIT as FLAG_HIT_M } from "./bossFlagModel";
 import { RINGS, ringNormal, ringFrame, ringPoint, RING_EYES } from "./bossEyeModel";
 import { makeBoss3D } from "./boss3d";
+import BossPause from "./BossPause";
 import { useAdminView } from "./AdminView";
 
 export const BOSS_STAGES = [
@@ -54,15 +56,18 @@ const BOSS_NAME = { flag: "잠식된 선발대 기함", eye: "지평선의 눈" 
 // 11/20 새 전투 규칙(승인) — 큰 공격 → 작은 공격 둘 → 큰 공격 … · 절반부터 새 공격이 섞이고 작은 공격 둘이 겹치기도 함(5단계는 늘 겹침)
 //   큰 공격을 버티면 3초 약점: 1 스쳐 지나가기 → 포탑 과열(포탑이 다 깨졌으면 노심) / 2 충격파 → 방어막 꺼짐 / 3 레일포 저격 → 충전구 과열 / 4 노려보기 쏘는 동안 눈동자 / 5 동공 붕괴 터진 뒤 눈동자
 const BIG = ["flyby", "ram", "rail", "abyss", "suck"]; // 11/22 눈 새 패턴(운영자 "패턴 그대로 만들어") — 4단계 심연 포격 · 5단계 지평선 흡입(예전 시선 쓸기 · 동공 붕괴 대신) // 11/22 2단계 큰 공격은 들이받기(충격파는 방어막이 다시 켜질 때만)
-const SMALL = [["broadside", "launch"], ["ram", "mines"], ["rotor", "debris"], ["ringeyes", "guil", "watchers"], ["abyss", "guil", "ringeyes", "tentacles"]]; // 11/22 눈 작은 공격 = 고리 눈 일제 사격 · 고리 참수 · 감시자 / 5단계는 심연 포격 · 고리 참수 · 고리 눈 · 촉수
+const SMALL = [["broadside", "launch"], ["launch", "mines"], ["rotor", "debris"], ["ringeyes", "watchers"], ["guil", "ringeyes", "tentacles"]]; // 12/23 운영자 승인 — 2단계는 큰 공격(들이받기)이 작은 공격에도 있어 셋 중 둘이 들이받기였음 → 함재기 · 기뢰 / 4 · 5단계는 큰 공격 둘이 번갈아 나오니 작은 공격에서 뺌
+const BIG2 = [null, null, "rotor", "guil2", "abyss"], BIG2_HALF = [0, 0, 1, 0, 0]; // 번갈아 나오는 두 번째 큰 공격(3단계는 절반부터)
+const CUE = { flyby: ["측면 사격", "계속 움직이기", 1.1], ram: ["들이받기", "옆으로 크게 비키기", 1.3], rail: ["레일포", "잔해 뒤로 숨기", 1.4], rotor: ["회전 레이저", "빛줄기 사이로 빠지기", 0.9], abyss: ["심연 포격", "빛기둥 밖으로 비키기", 1.4], suck: ["지평선 흡입", "눈에서 멀어지기", 3.0], guil2: ["고리 참수", "앞이나 뒤로 거리 바꾸기", 1.25] }; // 큰 공격 예고 — 이름 · 피하는 법 · 맞기 시작할 때까지(초, 띠가 줄어듦)
+const RAM = { warn: 1.3, lock: 0.5, go: 1.1, v: 680 }, RWAVE = { warn: 0.7, v: 620, max: 780, tube: 26 }; // 11/22 눈 작은 공격 = 고리 눈 일제 사격 · 고리 참수 · 감시자 / 5단계는 심연 포격 · 고리 참수 · 고리 눈 · 촉수
 const HALF_ADD = ["mines", null, null, null, null]; // 11/22 눈 단계는 그림판 배치대로(끌림은 지평선 흡입이 맡음)
 const CONFLICT = { guil: ["ringeyes", "abyss", "guil"], ringeyes: ["guil", "ringeyes"], abyss: ["guil", "abyss", "suck"], suck: ["abyss", "suck"] }; // 같이 나오면 안 되는 것(바깥 고리를 둘이 같이 씀 · 큰 빛 둘)
-const ABYSS = { warn: 1.4, lock: 0.5, fire: 2.0, turnW: 1.1, turnF: 0.12, r: 95 }, SUCK = { pull: 3.0, acc0: 120, acc1: 520, horizon: 300, shellV: 1500, shellMax: 2600 }, GUIL = { warn: 1.0, sweep: 1.6, back: 0.4, tube: 44 }, REYES = { warn: 0.6, gap: 0.3, v: 900 }; // 11/22 2단계 「틈」(막 안에 들어가기) 없앰
+const ABYSS = { warn: 1.4, lock: 0.5, fire: 2.0, turnW: 1.1, turnF: 0.12, r: 95 }, SUCK = { pull: 3.0, acc0: 120, acc1: 520, horizon: 300, shellV: 1500, shellMax: 2600 }, GUIL = { warn: 1.25, lock: 0.25, sweep: 1.6, back: 0.4, pad: 12 }, REYES = { warn: 0.6, gap: 0.3, v: 900 }; // 11/22 2단계 「틈」(막 안에 들어가기) 없앰
 // 5단계 구간(체력 66% · 15%) — 1 위 패턴 + 중력 / 2 전장 줄어듦 + 동공 붕괴 / 3 초신성(신경 마디 셋을 부숴 끊기)
 const P5 = [["sweep", "ring2", "watchers", "tentacles", "orbs"], ["collapse", "sweep", "ring2", "watchers", "collapse", "tentacles"], ["orbs", "ring2"]];
 const phase5 = (hp) => (hp > BOSS_STAGES[4].hp * 0.66 ? 0 : hp > BOSS_STAGES[4].hp * 0.15 ? 1 : 2);
 const BEAM_EXT = 0.38, beamLen = (dt0) => 2600 * (0.04 + 0.96 * (1 - (1 - Math.min(1, Math.max(0, dt0 / BEAM_EXT))) ** 2)); // 11/22 빛 기둥이 뻗는 길이(그림 boss3dFx 와 같은 식) — 뻗은 데까지만 맞음
-const PAT_DUR = { abyss: 3.8, suck: 4.9, guil: 3.0, ringeyes: 1.6, flyby: 4.2, shock: 2.6, breach: 1.0, sweep: 3.2, watchers: 1.6, ring2: 3.0, collapse: 3.8, broadside: 2.6, turret: 1.4, launch: 1.2, ram: 3.4, mines: 1.6, rotor: 4.4, rail: 2.3, debris: 1.6, gaze: 2.5, cage: 3.4, orbs: 1.8, tentacles: 1.2, pull: 3.3, eclipse: 1.0, ring: 0.9, wall: 2.4 };
+const PAT_DUR = { guil2: 6.5, abyss: 3.8, suck: 4.9, guil: 3.3, ringeyes: 1.6, flyby: 4.2, shock: 2.6, breach: 1.0, sweep: 3.2, watchers: 1.6, ring2: 3.0, collapse: 3.8, broadside: 2.6, turret: 1.4, launch: 1.2, ram: 3.4, mines: 1.6, rotor: 4.4, rail: 2.3, debris: 1.6, gaze: 2.5, cage: 3.4, orbs: 1.8, tentacles: 1.2, pull: 3.3, eclipse: 1.0, ring: 0.9, wall: 2.4 };
 const DMG = { abyss: 35, suck: 40, guil: 30, wave: 30, sweep: 35, watcher: 20, ringorb: 14, nova: 50, node: 0, orb: 12, dart: 10, shard: 12, mine: 22, drone: 18, missile: 20, rail: 40, beam: 30, gaze: 35, body: 20, edge: 10, ram: 40, fighter: 15, chunk: 18, eyeorb: 18 };
 const MAXHP = 100;
 // 📌 11/16 운영자 "기본 쏘는 양도 너무 적고, 부스터 쿨은 너무 빠르게 돌고" — 연사 0.1 → 0.07초 · 과열까지 약 3초 → 5초(한 번 0.032 → 0.014) · 부스터 1.6 → 4초
@@ -118,6 +123,7 @@ const TAU = Math.PI * 2;
 const ARENA = 2600, EYE_ARENA = 2000, EYE_MIN = 1250, FLOW_V = 240; // 11/29 운영자 "눈 보스전 때 좀 더 맵 크기를 줄여도" → 눈 단계(4 · 5)만 2600 → 2000(5단계 끝 1600 → 1250) · 넘어갈 때 초당 350 씩 좁혀 옴(arenaGoal) // 11/22 운영자 "맵 더 넓게 · 끝에 이유" → 1안 「폭풍의 눈」: 반지름 1700 → 2600(5단계 끝 1050 → 1600) · 끝 320 안에서 소용돌이 흐름에 옆으로 떠밀림(FLOW_V) // 11/22 운영자 "맵 제한 넓히던지 · 답답해" → 1200 → 1700(5단계 줄어드는 끝도 650 → 1050)
 const C = { cy: "#00f0ff", cyL: "#c8feff", gold: "#ffc35a", cream: "#fff6dc", ink: "#05060f", red: "#ff6a8a", mag: "#ff5fae" };
 const SP = { line: "rgba(127,233,255,.42)", hi: "#7fe9ff", fill: "rgba(8,10,30,.84)", sub: "#93a6cf", amber: "#ffc35a" };
+const HIT_MAT = { fighter: "light", missile: "light", drone: "crystal", mine: "rock", chunk: "rock", slab: "rock", tentacle: "flesh", watcher: "flesh", eyeorb: "flesh", node: "flesh" }; // 12/24 맞는 재질마다 소리가 다름
 const cutPoly = (k) => `polygon(${k}px 0, 100% 0, 100% calc(100% - ${k}px), calc(100% - ${k}px) 100%, 0 100%, 0 ${k}px)`;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -171,9 +177,9 @@ function CraftC({ hp, lag, shown, low, hurt, phone }) {
   return (
     <div style={{ position: "relative", width: 218, height: 48, clipPath: "polygon(0 0,198px 0,218px 20px,218px 48px,0 48px)", background: "#5a6285", textShadow: "none" }}>
       <div style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 2, clipPath: "polygon(0 0,197px 0,216px 19px,216px 46px,0 46px)", background: "rgb(27,30,48)" }}>
-        <span style={{ position: "absolute", left: 12, top: 5, fontSize: 9, fontWeight: 900, color: "#93a6cf", letterSpacing: ".2em" }}>기체</span>
-        <span style={{ position: "absolute", left: 12, top: 17, fontSize: 24, lineHeight: 1, fontWeight: 900, color: low ? C.red : "#fff", fontVariantNumeric: "tabular-nums" }}>{Math.ceil(shown)}</span>
-        <span style={{ position: "absolute", left: 64, top: 6, fontSize: 10, fontWeight: 900, color: C.red, whiteSpace: "nowrap" }}>{hurt}</span>
+        <span style={{ position: "absolute", left: 12, top: 4, fontSize: 12, lineHeight: 1, fontWeight: 900, color: "#93a6cf", letterSpacing: ".06em" }}>기체</span>
+        <BossNum v={Math.ceil(shown)} h={18} col={low ? C.red : "#fff"} style={{ position: "absolute", left: 11, top: 20 }} />
+        <span style={{ position: "absolute", left: 66, top: 5, fontSize: 12, lineHeight: 1, fontWeight: 900, color: C.red, whiteSpace: "nowrap" }}>{hurt}</span>
         <div style={{ position: "absolute", left: 66, top: 24, display: "flex", gap: 3 }}>
           {Array.from({ length: 10 }, (_, i) => { const f = clamp(hp / 10 - i, 0, 1), l = Math.max(f, clamp(lag / 10 - i, 0, 1)), fp = (f * 100).toFixed(1), lp = (l * 100).toFixed(1); return <i key={i} style={{ display: "block", width: 11, height: 10, transform: "skewX(-20deg)", boxShadow: "0 0 0 1px #05040c", background: f >= 1 ? on : l <= 0 ? e : `linear-gradient(90deg,${on} 0 ${fp}%,${C.cream} ${fp}% ${lp}%,${e} ${lp}% 100%)` }} />; })}
         </div>
@@ -193,15 +199,17 @@ function CallC({ call, phone }) {
   const side = hz ? { width: phone ? 18 : 28, background: `repeating-linear-gradient(-45deg, ${col} 0 6px, #05040c 6px 12px)` } : { width: phone ? 6 : 8, background: col };
   return (
     <div style={{ position: "absolute", left: "50%", ...(phone ? { top: "23%" } : { bottom: 138 }), transform: "translateX(-50%)", pointerEvents: "none", animation: "bossCallIn .16s steps(3, end) both" }}>
-      <style>{"@keyframes bossCallIn{0%{opacity:0;transform:translateX(-50%) scaleY(.2)}100%{opacity:1;transform:translateX(-50%) scaleY(1)}}"}</style>
+      <style>{"@keyframes bossCueT{to{transform:scaleX(0)}}@keyframes bossCallIn{0%{opacity:0;transform:translateX(-50%) scaleY(.2)}100%{opacity:1;transform:translateX(-50%) scaleY(1)}}"}</style>
       <div style={{ display: "flex", alignItems: "stretch", height: phone ? 30 : 38, background: "rgba(8,10,30,.92)", borderTop: `2px solid ${col}`, borderBottom: `2px solid ${col}` }}>
         <i style={{ display: "block", ...side }} />
         <span style={{ display: "flex", alignItems: "center", gap: phone ? 8 : 10, padding: phone ? "0 14px" : "0 22px" }}>
           <CallIcon t={call.type} s={phone ? 13 : 16} />
           <span style={{ fontSize: phone ? 15 : 18, fontWeight: 900, color: "#fff", letterSpacing: ".08em", whiteSpace: "nowrap", textShadow: INK_SH }}>{call.text}</span>
+          {call.hint && <span style={{ fontSize: phone ? 12 : 15, fontWeight: 800, color: "#ffd0d8", whiteSpace: "nowrap", textShadow: INK_SH }}>{call.hint}</span>}
         </span>
         <i style={{ display: "block", ...side }} />
       </div>
+      {call.sec > 0 && <i style={{ display: "block", height: phone ? 4 : 5, background: "#fff6dc", transformOrigin: "50% 50%", animation: `bossCueT ${call.sec}s linear both` }} />}
     </div>
   );
 }
@@ -253,14 +261,13 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
   const hudRef = useRef(hud);
   const keys = useRef({});
   const [sens, setSens] = useState(readSens);
-  const [quitAsk, setQuitAsk] = useState(false); // 11/19 "나갈 때 정말 나가겠냐고 물어보기라도"
   const sensRef = useRef(sens);
   const setSensV = (v) => { sensRef.current = v; setSens(v); try { localStorage.setItem(SENS_KEY, String(v)); } catch {} };
   // 11/22 운영자 "ESC 누르면 설정창 만들어서 배경음악 효과음 조절 가능하게" — 멈춤 창에 배경음악 · 효과음 칸(0 = 끔 · 1~10). 항해 음악 · 사이트 효과음과 같은 설정(이 기기에 기억)
   const [bgmV, setBgmS] = useState(() => (typeof window === "undefined" || isBgmMuted() ? 0 : getBgmVolume()));
   const [sfxV, setSfxS] = useState(() => { const x = getSfx(); return x.off ? 0 : x.vol; });
   const setBgmV = (v) => { setBgmS(v); if (v <= 0) setBgmMuted(true, { quiet: true }); else { setBgmMuted(false, { quiet: true }); setBgmVolume(v); } applyBossBgmVolume(); };
-  const setSfxV = (v) => { setSfxS(v); setSfx(v <= 0 ? { off: true } : { vol: v, off: false }); if (v > 0) sfx.hit(); };
+  const setSfxV = (v) => { setSfxS(v); setSfx(v <= 0 ? { off: true } : { vol: v, off: false }); };
   const input = useRef({ fire: false, lock: false, up: false, down: false, boost: false, look: [0, 0] });
   const { admin: adminView } = useAdminView() || {}; // 11/22 관리자만 일시정지 창에 「다음 단계로」
   const ended = useRef(false);
@@ -438,23 +445,23 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       if (p.phT > 0) { if (!p.phPerf && kind !== "body" && kind !== "edge" && g.t - p.phAt <= PHASE.perfect) perfectDodge(); return false; } // 위상 회피 중 — 처음 0.2초에 공격이 닿았으면 완벽 회피(몸통 들이받기 · 전장 끝은 빼고)
       if (p.inv > 0) return false;
       if (p.shieldT > 0) { p.inv = 0.25; sfx.shieldHit(); return false; }
-      p.hp = Math.max(0, p.hp - dmg); p.inv = 0.9; g.shake = 4 + dmg * 0.15; g.redT = 0.18; sfx.hurt(); g.stat.taken += dmg;
+      p.hp = Math.max(0, p.hp - dmg); p.inv = 0.9; g.shake = 4 + dmg * 0.15; g.redT = 0.18; sfx.hurt(dmg); g.stat.taken += dmg;
       g.hurtT = 1; g.hurtDir = src ? V3.norm(V3.sub(src, p.pos)) : null;
       setHud((h) => ({ ...h, hurtMsg: { name: DMG_NAME[kind] || "탄", v: dmg, at: performance.now() } }));
       g.hurtMsg = { text: (DMG_NAME[kind] || "탄") + " −" + Math.round(dmg), at: g.t }; // 11/22 PC 계기판 날개(bossHud)가 읽음
       if (p.hp <= 0) { g.killedBy = { name: DMG_NAME[kind] || "탄", v: Math.round(dmg) }; g.dead = true; g.deadT = 0; g.screenFlash = 0.3; boom(p.pos, "L", 60, 1); sfx.boom(2); setHud((h) => ({ ...h, down: true })); }
       return true;
     };
-    const call = (text, type = "info") => setHud((h) => ({ ...h, call: { text, type, at: performance.now() } })); // 11/22 HUD C — 종류(danger 위험 · heal 회복 · good 잘함 · info)마다 경고 띠 색
+    const call = (text, type = "info", hint = "", sec = 0) => setHud((h) => ({ ...h, call: { text, type, hint, sec, at: performance.now() } })); // 11/22 HUD C — 종류(danger 위험 · heal 회복 · good 잘함 · info)마다 경고 띠 색
     // 보스에 피해 — type: weak(금색 큰 숫자 · 무거운 소리 · 궁극기 차오름) · armor(회색 작은 숫자 · 「팅」) · normal
     const dealt = (v, pos, type) => {
       const g = g0();
       g.hp -= v; g.acc[type] = (g.acc[type] || 0) + v * 10; g.accAt[type] = pos; g.hitT = 0.1; if (type === "weak" || type === "crit") g.stat.weak += 1;
       if (!g.torp) gainUlt((v * (type === "weak" || type === "crit" ? 1.5 : 1)) / BOSS_STAGES[g.stage].hp);
       if (type === "crit") { g.flash = 0.06; g.critT = 0.16; sfx.head(); spark(pos, true); } // 11/22 치명타 부위 — 「딩」 · 금 X
-      else if (type === "weak") { g.flash = 0.06; sfx.crit(); spark(pos, true); }
+      else if (type === "weak") { g.flash = 0.06; sfx.crit(g.bossKind === "eye" ? "eye" : "steel"); spark(pos, true); }
       else if (type === "armor") { sfx.ting(); g.fx.push({ kind: "spark", x: pos[0], y: pos[1], z: pos[2], gray: true, life: 0.14, max: 0.18 }); }
-      else { g.flash = 0.06; sfx.hit(); spark(pos); }
+      else { g.flash = 0.06; sfx.hit(g.bossKind === "eye" ? "eye" : "steel"); spark(pos); }
     };
     const stageHp = () => BOSS_STAGES[g0().stage].hp;
     const bigHit = (frac, pos) => { const g = g0(), v = stageHp() * frac; g.hp -= v; g.fx.push({ kind: "num", x: pos[0], y: pos[1] + 30, z: pos[2], v: Math.round(v * 10), gold: true, jx: 0, life: 1.2, max: 1.2 }); };
@@ -568,11 +575,16 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       }
       if (g.bossKind === "flag" && b.rail && b.rail.t > 0 && b.rail.t - T < 0.5 && b.rail.target) { const nose = flagWorld(b, NOSE); if (segDist(P, nose, V3.add(nose, V3.mul(V3.norm(V3.sub(b.rail.target, nose)), 3000))) < 22 + 8 + 10) return true; }
       if (g.bossKind === "eye" && b.gaze && b.gaze.t > 0 && b.gaze.t - T < 0.6) { const d = b.gaze.t > 1.0 ? b.face || b.gaze.dir : b.gaze.dir; if (d && segDist(P, bp, V3.add(bp, V3.mul(d, 2600))) < 26 + 8 + 10) return true; }
-      if (b.ram && b.ram.dir && (b.ram.ph === "go" || b.ram.t < T) && segDist(P, bp, V3.add(bp, V3.mul(b.ram.dir, 140 + 680 * T))) < 95 + 20) return true;
+      if (b.ram && b.ram.dir && (b.ram.ph === "go" || b.ram.t < T) && !b.ram.hit && segDist(P, bp, V3.add(bp, V3.mul(b.ram.dir, RAM.v * T))) < (b.ram.w || 110) + 20) return true;
+      if (b.rwave && !b.rwave.hit && b.rwave.t + T >= 0) { const d = V3.len(V3.sub(P, b.rwave.c)); if (d > b.rwave.R - RWAVE.tube && d < b.rwave.R + RWAVE.v * T + RWAVE.tube) return true; }
+      if (b.guil && b.guil.z !== undefined && !b.guil.hit && Math.abs(b.guil.dr) < b.guil.tw && b.guil.z < 0 && b.guil.z + b.guil.vz * T > -30) return true; // 고리가 T초 안에 내 자리를 지나감
       if (g.shock) { const sk = g.shock, dP = V3.len(V3.sub(P, bp)), R0 = BUBBLE_R * 1.22, rw = (k) => R0 + (950 - R0) * (1 - (1 - k) * (1 - k)); if (sk.ph === "wave" && !sk.hit && dP < rw(Math.min(1, (sk.t + T) / 0.7)) + 30) return true; if (sk.ph === "charge" && sk.t >= 1.5 - T && dP < rw(clamp((sk.t + T - 1.5) / 0.7, 0, 1)) + 30) return true; }
       if (g.nova && g.nova.t < T) return true;
       return false;
     };
+    // 12/23 들이받기 — 예전엔 방어막(260)이 먼저 밀어내서 맞는 범위(95)에 닿을 수가 없었음
+    const ramW = () => { const g = g0(); return g.stage === 1 && g.shieldUp && !g.inBubble ? (g.shieldR || BUBBLE_R) + 14 : 110; };
+    const ramHit = (bp) => { const g = g0(), R = g.boss.ram; if (!R || R.hit) return; if (!hurt(DMG.ram, "ram", bp)) { if (g.p.phT > 0) R.hit = true; return; } R.hit = true; const d = V3.sub(g.p.pos, bp); let sd = V3.sub(d, V3.mul(R.dir, V3.dot(d, R.dir))); sd = V3.len(sd) < 1 ? right(g.p) : V3.norm(sd); g.p.vel = V3.add(g.p.vel, V3.mul(sd, 900)); };
     const perfectDodge = () => {
       const g = g0(), p = g.p;
       if (p.phPerf) return;
@@ -702,7 +714,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       g.arenaGoal = BOSS_STAGES[g.stage].boss === "eye" ? EYE_ARENA : ARENA; // 11/29 눈 단계는 전장이 좁아짐(소용돌이 벽이 천천히 다가옴)
       { const hp0 = g.p.hp; g.p.hp = Math.min(MAXHP, g.p.hp + STAGE_HEAL); if (g.p.hp > hp0) { sfx.heal(); call(`기체 수리 +${Math.round(g.p.hp - hp0)}`, "heal"); } }
       g.eb.length = 0; g.beams.length = 0; g.q.length = 0; g.timers = {}; g.pat = { i: 0, wait: 2.2 }; g.p.inv = 1.5; g.rain = 0;
-      Object.assign(g.boss, { sweeping: false, tear: 0, rail: null, railAgain: false, dash: null, gaze: null, pull: 0, stunT: 0, frozenT: 0, cut: 0, shell: { hp: SHELL_HP, open: 9999, regrow: 0 }, flyby: null, flank: 0 });
+      Object.assign(g.boss, { sweeping: false, tear: 0, rail: null, railAgain: false, dash: null, gaze: null, ram: null, rwave: null, guil: null, abyss: null, suck: null, pull: 0, stunT: 0, frozenT: 0, cut: 0, shell: { hp: SHELL_HP, open: 9999, regrow: 0 }, flyby: null, flank: 0 });
       g.shieldUp = true; g.winT = 0; g.gens = []; g.halfDrop = false; g.weakT = 0; g.shock = null; g.gate = null; g.inBubble = false; g.shieldR = BUBBLE_R;
       if (g.stage === 1) spawnGens(); // 11/22 운영자 "2페이즈 패턴이 뭔지 모르겠음" → 「발생기 셋을 부숴 방어막을 깨고 8초 동안 몸통」 — 단계 시작부터 발생기 셋
       if (g.stage >= 1) for (const tr of g.turrets) tr.hp = 0;
@@ -711,10 +723,14 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       else { g.intro = 1.4; banner(g.stage); setBossBgmLevel(bgmLevel(g.stage), g.stage >= 3); }
     };
     // ── 공격 시작 ──
-    const startPat = (name) => {
+    const cue = (k, sec) => { const c = CUE[k]; if (c) call(c[0], "danger", c[1], sec || c[2]); };
+    const startPat = (name, big = false) => {
       const g = g0(), b = g.boss, half = g.hp < BOSS_STAGES[g.stage].hp / 2, P = g.p.pos;
+      if (big) cue(name);
+      if (name === "guil2") { const E0 = bossPos(), d = V3.sub(P, E0); b.guil = { t: 0, R: clamp(V3.len(d), 420, 1150), dW: V3.norm(d), big: true }; sfx.ring(); return; } // 큰 고리 참수 — 가로로 한 번, 세로로 한 번 → 눈동자 약점
+      if (name === "rotor" && big) later(4.1, () => { if (g0().stage === 2) openWeak("port"); });
       // 스쳐 지나가기 — 1.1초 뱃머리를 돌려 겨눔(엔진 달아오름) → 내 옆 280을 스치며 빠르게 지나감 · 포탑 넷이 나를 쏨 → 지나간 뒤 포탑 과열 3초
-      if (name === "flyby") { if (g.bossKind !== "flag") return; const home = b.home || bossPos(), toMe = V3.sub(P, home), dl = V3.len(toMe) || 1; let sd = V3.cross(V3.mul(toMe, 1 / dl), [0, 1, 0]); if (V3.len(sd) < 1e-3) sd = [1, 0, 0]; sd = V3.norm(sd); const aim = V3.add(P, V3.mul(sd, (Math.random() < 0.5 ? 1 : -1) * 280)); b.flyby = { ph: "warn", t: 1.1, dir: V3.norm(V3.sub(aim, home)), fireT: 0, n: 0 }; sfx.railCharge(); return; }
+      if (name === "flyby") { if (g.bossKind !== "flag") return; const home = b.home || bossPos(), toMe = V3.sub(P, home), dl = V3.len(toMe) || 1; let sd = V3.cross(V3.mul(toMe, 1 / dl), [0, 1, 0]); if (V3.len(sd) < 1e-3) sd = [1, 0, 0]; sd = V3.norm(sd); const sg = Math.random() < 0.5 ? 1 : -1, aim = V3.add(P, V3.mul(sd, sg * 280)); b.flyby = { side: V3.mul(sd, sg), ph: "warn", t: 1.1, dir: V3.norm(V3.sub(aim, home)), fireT: 0, n: 0, again: half }; sfx.railCharge(); return; }
       // 충격파 — 방어막이 1.5초 부풂 → 바깥으로 터져 950까지 퍼짐(그 안이면 맞음) → 방어막 꺼진 3초
       if (name === "shock") { if (!g.shieldUp || g.shock || g.gate) return; g.shock = { ph: "charge", t: 0, hit: false }; sfx.railCharge(); return; }
       // 돌파(절반부터) — 방어막에 나를 향한 구멍이 6초 열림 · 들어가면 안에서 쏘는 탄이 전부 약점 · 닫힐 때 안에 있으면 튕겨 나가며 맞음
@@ -734,7 +750,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       else if (name === "fans") { for (const k of [0, 0.5]) later(k, () => { for (const o of pods().slice(0, 2)) { const { S, U } = frame(o), base = V3.norm(V3.sub(lead(o, 0.3), o)); for (const s of [-1, 0, 1]) shoot(o, V3.add(base, V3.add(V3.mul(S, 0.1 * s), V3.mul(U, 0.04 * s))), 320, "dart"); } sfx.missile(); }); }
       else if (name === "broadside") { b.flank = 1.7; b.flankS = Math.random() < 0.5 ? 1 : -1; for (let w = 0; w < 3; w++) later(w * 0.75, () => { const o = bossPos(), { D, S, U } = frame(o), hx = Math.floor(rnd(1, 6)), hy = Math.floor(rnd(1, 6)); const mz = [16, -16].flatMap((y) => [y - 1.2, y + 1.2].map((yy) => flagWorld(g.boss, [37.4, yy, 2.1]))); let n = 0; for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { if ((i === hx || i === hx + 1) && (j === hy || j === hy + 1)) continue; const off = V3.add(V3.mul(S, (i - 3.5) * 80), V3.mul(U, (j - 3.5) * 80)), slot = V3.add(V3.add(o, V3.mul(D, 180)), off), from = mz[n++ % mz.length]; shoot(from, D, 230, "orb", { col: 1, life: 9, form: { from, to: slot, t: 0, dur: 0.45 + (n % 6) * 0.03 } }); } for (const m of mz) (g.muzzleFx = g.muzzleFx || []).push({ at: m, r: 46, col: 1, rot: Math.random() * 3, life: 0.14 }); g.shake = Math.max(g.shake, 5); sfx.wall(); sfx.boom(0); }); }
       else if (name === "launch") { const alive = g.eb.filter((e) => e.kind === "fighter").length; if (alive >= 5) return startPat("turret"); const id = (g.launchId = (g.launchId || 0) + 1), o = flagWorld(b, FLAG_PTS.hangar); for (let i = 0; i < 4; i++) later(i * 0.18, () => { shoot(o, V3.add(randDir(), [0, 0.6, 0]), 200, "fighter", { hp: 8, r: 16, life: 90, fireT: rnd(1.4, 2.4), orb: rnd(0, TAU), lid: id, anc: FLAG_PTS.hangar }); sfx.drone(); }); call("함재기 출격", "danger"); }
-      else if (name === "ram") { b.ram = { ph: "warn", t: 1.0, dir: V3.norm(V3.sub(P, bossPos())) }; sfx.railCharge(); }
+      else if (name === "ram") { b.ram = { ph: "warn", t: RAM.warn, hit: false, dir: V3.norm(V3.sub(P, bossPos())) }; sfx.railCharge(); }
       else if (name === "rotor") {
         const org = flagWorld(b, FLAG_PTS.bridge), R0 = right(g.p), n0 = V3.norm(V3.sub(P, org)), groups = half ? [1, -1] : [Math.random() < 0.5 ? 1 : -1];
         for (const sg of groups) for (const off of [-0.55, 0, 0.55]) g.beams.push({ k: "h", t: 0, warnT: 0.9, swT: 3.2, n0, ax: sg > 0 ? R0 : g.p.Up, side: sg > 0 ? g.p.Up : R0, a0: -sg * 1.25, a1: sg * 1.25, off, org: "bridge", fired: false });
@@ -775,8 +791,8 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
     const pickPats = (st, half) => {
       const g = g0(), ph5 = st === 4 ? phase5(g.hp) : -1, k = g.pat.i++ % 3;
       if (ph5 === 2) return [["ringeyes", "guil"][k % 2]];
-      if (k === 0) return [BIG[st]];
-      const pool = SMALL[st].concat(half && HALF_ADD[st] ? [HALF_ADD[st]] : []), a = pool[Math.floor(Math.random() * pool.length)];
+      if (k === 0) { const alt = BIG2[st] && (!BIG2_HALF[st] || half); if (!alt) return [BIG[st]]; g.pat.b = (g.pat.b || 0) + 1; return [(g.pat.b % 2 === 1) === !!BIG2_HALF[st] ? BIG2[st] : BIG[st]]; } // 12/23 두 큰 공격이 번갈아(3단계는 절반이 되면 새 공격부터)
+      const pool = SMALL[st].concat(half && HALF_ADD[st] ? [HALF_ADD[st]] : []).filter((x) => !(st === 2 && half && x === "rotor")).concat(st === 2 && half ? ["launch"] : []), a = pool[Math.floor(Math.random() * pool.length)];
       if (a !== "breach" && (st === 4 || (half && Math.random() < 0.5))) { const rest = pool.filter((x) => x !== a && x !== "breach" && !(CONFLICT[a] || []).includes(x)); if (rest.length) return [a, rest[Math.floor(Math.random() * rest.length)]]; }
       return [a];
     };
@@ -878,12 +894,12 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
           if (g.inBubble) { if (l > SR + 20) g.inBubble = false; else if (l > SR - 16 && !atGate) { p.pos = V3.add(bossPos(), V3.mul(n, SR - 16)); const vr = V3.dot(p.vel, n); if (vr > 0) p.vel = V3.sub(p.vel, V3.mul(n, vr * 1.8)); } }
           else if (l < SR + 14) {
             if (atGate) { if (l < SR - 24) { g.inBubble = true; sfx.stage(); } }
-            else { p.pos = V3.add(bossPos(), V3.mul(n, SR + 14)); const vr = V3.dot(p.vel, n); if (vr < 0) p.vel = V3.sub(p.vel, V3.mul(n, vr * 1.8)); p.vel = V3.add(p.vel, V3.mul(n, 120)); if (!(g.bumpT > 0)) { g.bumpT = 0.35; (g.shieldHits = g.shieldHits || []).push({ d: n, at: g.t }); if (g.shieldHits.length > 6) g.shieldHits.shift(); sfx.shieldHit(); g.shake = Math.max(g.shake, 6); } }
+            else { p.pos = V3.add(bossPos(), V3.mul(n, SR + 14)); const vr = V3.dot(p.vel, n); if (vr < 0) p.vel = V3.sub(p.vel, V3.mul(n, vr * 1.8)); p.vel = V3.add(p.vel, V3.mul(n, 120)); if (g.boss.ram && g.boss.ram.ph === "go") ramHit(bossPos()); if (!(g.bumpT > 0)) { g.bumpT = 0.35; (g.shieldHits = g.shieldHits || []).push({ d: n, at: g.t }); if (g.shieldHits.length > 6) g.shieldHits.shift(); sfx.shieldHit(); g.shake = Math.max(g.shake, 6); } }
           }
         }
         if (g.bumpT > 0) g.bumpT -= dt;
         // 보스 몸 — 부딪히면 밀려나며 다침
-        for (const [x, y, z, r] of hitSpheres()) { const v = V3.sub(p.pos, [x, y, z]), l = V3.len(v), rr = r + (g.bossKind === "eye" ? 40 : 22); if (l < rr) { const n = V3.mul(v, 1 / (l || 1)); p.pos = V3.add([x, y, z], V3.mul(n, rr)); p.vel = V3.add(p.vel, V3.mul(n, 200)); hurt(DMG.body, "body", [x, y, z]); } }
+        for (const [x, y, z, r] of hitSpheres()) { const v = V3.sub(p.pos, [x, y, z]), l = V3.len(v), rr = r + (g.bossKind === "eye" ? 40 : 22); if (l < rr) { const n = V3.mul(v, 1 / (l || 1)); p.pos = V3.add([x, y, z], V3.mul(n, rr)); p.vel = V3.add(p.vel, V3.mul(n, 200)); if (g.boss.ram && g.boss.ram.ph === "go") ramHit([x, y, z]); else hurt(DMG.body, "body", [x, y, z]); } }
         if (p.inv > 0) p.inv -= dt;
         if (p.flashT > 0) p.flashT -= dt;
         // 쏘기 — 누르는 동안 계속 · 탄창 MAG 발 → 다 쓰거나 R 이면 RELOAD 초 장전(11/16 "차라리 장전이 나을 듯")
@@ -981,7 +997,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
         if (g.shock && live) { const sk = g.shock; sk.t += dt; if (sk.ph === "charge") { g.shieldR = BUBBLE_R * (1 + 0.22 * Math.min(1, sk.t / 1.5)); g.shake = Math.max(g.shake, sk.t * 2); if (sk.t >= 1.5) { sk.ph = "wave"; sk.t = 0; sfx.bomb(); g.shake = Math.max(g.shake, 16); } } else { const k = Math.min(1, sk.t / 0.7), R0 = BUBBLE_R * 1.22, Rw = R0 + (950 - R0) * (1 - (1 - k) * (1 - k)); g.shieldR = Rw; const dP = V3.len(V3.sub(P, bossPos())); if (!sk.hit && dP < Rw + 30) { sk.hit = true; hurt(DMG.wave, "wave", bossPos()); } if (k >= 1) { g.shock = null; g.shieldR = BUBBLE_R; } } }
         if (g.gate) { g.gate.t -= dt; if (g.gate.t <= 0 || !g.shieldUp) { if (g.inBubble && g.shieldUp) { const n = V3.norm(V3.sub(P, bossPos())); p.pos = V3.add(bossPos(), V3.mul(n, BUBBLE_R + 40)); p.vel = V3.add(p.vel, V3.mul(n, 260)); hurt(DMG.wave, "wave", bossPos()); } g.inBubble = false; g.gate = null; sfx.wall(); } }
         if (st === 1) for (const gn of g.gens) { gn.a += dt * 0.5; gn.pos = genPos(gn); }
-        if (live) { g.pat.wait -= dt; if (g.pat.wait <= 0) { const names = pickPats(st, half); for (const nm of names) startPat(nm); g.pat.wait = Math.max(...names.map((nm) => PAT_DUR[nm] || 1.5)) + (st === 4 && phase5(g.hp) === 2 ? 0.6 : PAT_GAP); } }
+        if (live) { if (!b.flyby && !b.ram && !b.rwave) g.pat.wait -= dt; if (g.pat.wait <= 0) { const isBig = g.pat.i % 3 === 0 && !(st === 4 && phase5(g.hp) === 2), names = pickPats(st, half); for (const nm of names) startPat(nm, isBig); g.pat.wait = Math.max(...names.map((nm) => (nm === "flyby" || nm === "ram" ? 1.6 : PAT_DUR[nm] || 1.5))) + (st === 4 && phase5(g.hp) === 2 ? 0.6 : PAT_GAP); } }
         if (g.bossKind === "flag") {
           // 무거운 함선(11/17 "너무 걍 막움직여") — 내 옆 자리(450~650)를 골라 크게 돌아 지나감 · 천천히 가속 · 9~13초마다(닿으면 바로) 다음 자리
           const home = b.home || [0, 0, 0];
@@ -996,14 +1012,19 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
             else {
               b.vel = V3.mul(fb.dir, 780); fb.fireT -= dt;
               if (fb.fireT <= 0 && !g.dead) { fb.fireT = 0.09; const alive = g.turrets.filter((t) => t.hp > 0), tr = alive.length ? alive[fb.n % alive.length] : null, o = tr ? flagWorld(b, tr.q) : pods()[fb.n % 4]; fb.n++; if (tr) tr.kick = 1; shoot(o, V3.sub(lead(o, 0.35), o), 440, "dart"); if (fb.n % 3 === 0) sfx.missile(); }
-              if (fb.t <= 0 || V3.len(home) > 1050) { b.flyby = null; b.wp = null; openWeak(weakKindNow()); }
+              if (fb.t <= 0 || (V3.len(home) > 1050 && V3.dot(home, fb.dir) > 0)) {
+                if (fb.again && !g.dead) { const to = V3.sub(P, home), l = V3.len(to) || 1; let sd = V3.cross(V3.mul(to, 1 / l), [0, 1, 0]); sd = V3.len(sd) < 1e-3 ? [1, 0, 0] : V3.norm(sd); if (V3.dot(sd, fb.side || sd) > 0) sd = V3.mul(sd, -1); b.flyby = { ph: "warn", t: 1.1, dir: V3.norm(V3.sub(V3.add(P, V3.mul(sd, 280)), home)), fireT: 0, n: 0, again: false }; sfx.railCharge(); cue("flyby"); } // 12/23 절반부터 — 되돌아와 반대쪽을 한 번 더
+                else { b.flyby = null; b.wp = null; openWeak(weakKindNow()); }
+              }
             }
           } else b.vel = V3.add(b.vel || [0, 0, 0], V3.mul(V3.sub(want, b.vel || [0, 0, 0]), Math.min(1, dt * 0.7)));
+          if (b.ram) b.vel = b.ram.ph === "go" ? [0, 0, 0] : V3.mul(b.vel, Math.pow(0.02, dt)); // 예고한 길에서 옆으로 흐르지 않게
           b.home = g.chain ? home : V3.add(home, V3.mul(b.vel, dt));
           const drift = b.home;
           if (b.dash) { b.dash.t -= dt; if (b.dash.t > 0) b.dashOff = V3.add(b.dashOff, V3.mul(b.dash.dir, 560 * dt)); else { b.dashOff = V3.mul(b.dashOff, Math.pow(0.12, dt)); if (V3.len(b.dashOff) < 4) b.dash = null; } }
           // 들이받기 — 1초 붉게 달아오르며 나를 겨눔(앞 0.65초는 따라옴) → 1.1초 돌진 → 2초 비틀거림(약점)
-          if (b.ram) { b.ram.t -= dt; if (b.ram.ph === "warn") { if (b.ram.t > 0.35) b.ram.dir = V3.norm(V3.sub(P, V3.add(drift, b.dashOff))); if (b.ram.t <= 0) { b.ram.ph = "go"; b.ram.t = 1.1; sfx.boost(); g.shake = Math.max(g.shake, 8); } } else { b.dashOff = V3.add(b.dashOff, V3.mul(b.ram.dir, 680 * dt)); const bp = V3.add(drift, b.dashOff); if (segDist(P, bp, V3.add(bp, V3.mul(b.ram.dir, 140))) < 95) hurt(DMG.ram, "ram", bp); if (b.ram.t <= 0) { b.ram = null; b.dash = { t: 0, dir: [0, 0, 0] }; sfx.boom(1); } } }
+          if (b.rwave) { const w = b.rwave; w.t += dt; if (w.t >= 0) { if (!w.on) { w.on = true; sfx.bomb(); g.shake = Math.max(g.shake, 14); } const R0 = w.R; w.R = 60 + w.t * RWAVE.v; const d = V3.len(V3.sub(P, w.c)); if (!w.hit && d > R0 - RWAVE.tube && d < w.R + RWAVE.tube) { w.hit = true; hurt(DMG.wave, "wave", w.c); } if (w.R > RWAVE.max) b.rwave = null; } }
+          if (b.ram) { b.ram.t -= dt; if (b.ram.ph === "warn") { b.ram.w = ramW(); if (b.ram.t > RAM.lock) b.ram.dir = V3.norm(V3.sub(P, V3.add(drift, b.dashOff))); else if (!b.ram.lk) { b.ram.lk = true; sfx.lock(); } if (b.ram.t <= 0) { b.ram.ph = "go"; b.ram.t = RAM.go; sfx.boost(); g.shake = Math.max(g.shake, 8); } } else { b.dashOff = V3.add(b.dashOff, V3.mul(b.ram.dir, RAM.v * dt)); const bp = V3.add(drift, b.dashOff); if (ramW() > 200 ? V3.len(V3.sub(P, bp)) < ramW() + 10 : hitSpheres().some(([x, y, z, q]) => V3.len(V3.sub(P, [x, y, z])) < q + 30)) ramHit(bp); if (b.ram.t <= 0) { b.ram = null; if (half && st === 1) { b.rwave = { t: -RWAVE.warn, c: bp, R: 0, hit: false }; call("충격파", "danger", "멀어지거나 회피", RWAVE.warn); sfx.railCharge(); } b.dash = { t: 0, dir: [0, 0, 0] }; sfx.boom(1); } } }
           [b.x, b.y, b.z] = V3.add(drift, b.dashOff);
           const face = Math.atan2(P[0] - b.x, P[2] - b.z), lift = Math.atan2(P[1] - b.y, Math.hypot(P[0] - b.x, P[2] - b.z)), yaw0 = b.yaw;
           if (b.flyby && !g.chain) { const fy = Math.atan2(b.flyby.dir[0], b.flyby.dir[2]); let dd = ((fy - b.yaw) % TAU + TAU) % TAU; if (dd > Math.PI) dd -= TAU; b.yaw += clamp(dd, -dt * 1.3, dt * 1.3); b.pitch += clamp(clamp(Math.asin(clamp(b.flyby.dir[1], -1, 1)), -0.6, 0.6) - b.pitch, -dt * 0.9, dt * 0.9); }
@@ -1049,7 +1070,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
             const A = b.abyss;
             if (A) { A.t += dt; const fire = A.t >= ABYSS.warn; A.dir = turnToward(A.dir, V3.norm(V3.sub(P, E0)), dt * (fire ? ABYSS.turnF : A.t < ABYSS.warn - ABYSS.lock ? ABYSS.turnW : 0)); b.face = A.dir; A.O = V3.add(E0, V3.mul(A.dir, 112)); A.on = fire; // 11/22 "피하기 너무 힘들다" — 쏘기 0.5초 전부터 조준 고정 · 쏘는 동안 초당 7도
               if (fire && !A.fired) { A.fired = true; sfx.beam(); sfx.boom(2); g.shake = Math.max(g.shake, 20); }
-              if (fire) { const ex = clamp((A.t - ABYSS.warn) / 0.3, 0, 1); A.L = 2600 * (0.05 + 0.95 * ez(ex)); g.shake = Math.max(g.shake, 5); if (!A.hit && segDist(P, A.O, V3.add(A.O, V3.mul(A.dir, A.L))) < ABYSS.r + 14 && hurt(DMG.abyss, "abyss", A.O)) { A.hit = true; const dd = V3.sub(P, A.O), pp = V3.sub(dd, V3.mul(A.dir, V3.dot(dd, A.dir))), pl = V3.len(pp); p.vel = V3.add(p.vel, V3.mul(pl > 1 ? V3.mul(pp, 1 / pl) : right(p), 950)); } } // 한 번 맞으면 기둥 밖으로 튕겨 나감(예전엔 무적 0.9초마다 35씩 다시 맞음)
+              if (fire) { const ex = clamp((A.t - ABYSS.warn) / 0.3, 0, 1); A.L = 2600 * (0.05 + 0.95 * ez(ex)); g.shake = Math.max(g.shake, 5); if (!A.hit && segDist(P, A.O, V3.add(A.O, V3.mul(A.dir, A.L))) < ABYSS.r + 8 && hurt(DMG.abyss, "abyss", A.O)) { A.hit = true; const dd = V3.sub(P, A.O), pp = V3.sub(dd, V3.mul(A.dir, V3.dot(dd, A.dir))), pl = V3.len(pp); p.vel = V3.add(p.vel, V3.mul(pl > 1 ? V3.mul(pp, 1 / pl) : right(p), 950)); } } // 한 번 맞으면 기둥 밖으로 튕겨 나감(예전엔 무적 0.9초마다 35씩 다시 맞음)
               if (A.t >= ABYSS.warn + ABYSS.fire) { b.abyss = null; openWeak("pupil"); } }
             g.barrelK = (g.barrelK || 0) + ((b.abyss ? 1 : 0) - (g.barrelK || 0)) * Math.min(1, dt * 3.2);
             // 2 지평선 흡입 — 3초 끌어당김(점점 셈 · 눈 가까이 300 안이면 40 + 튕김) → 공 모양 충격파(초당 1500 · 닿으면 30) → 눈동자 3초 약점
@@ -1058,18 +1079,19 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
               if (Sk.ph === "pull") { const acc = SUCK.acc0 + (SUCK.acc1 - SUCK.acc0) * clamp(Sk.t / SUCK.pull, 0, 1); p.vel = V3.sub(p.vel, V3.mul(dP, (acc * dt) / dl));
                 if (dl < SUCK.horizon) { hurt(DMG.suck, "suck", E0); p.vel = V3.mul(dP, 1100 / dl); }
                 if (dl < SUCK.horizon || Sk.t >= SUCK.pull) { Sk.ph = "spit"; Sk.R = 160; Sk.t = 0; sfx.boom(2); g.shake = Math.max(g.shake, 24); g.screenFlash = 0.16; g.screenFlashCol = "#ffd0e8"; } }
-              else { Sk.R += SUCK.shellV * dt; if (!Sk.hit && Math.abs(dl - Sk.R) < 60) { Sk.hit = true; hurt(DMG.wave, "wave", E0); } if (Sk.R > SUCK.shellMax) { b.suck = null; openWeak("pupil"); } } }
+              else { const R0 = Sk.R; Sk.R += SUCK.shellV * dt; if (!Sk.hit && dl > R0 - 26 && dl < Sk.R + 26) { Sk.hit = true; hurt(DMG.wave, "wave", E0); } if (Sk.R > SUCK.shellMax) { b.suck = null; openWeak("pupil"); } } }
             g.flatK = (g.flatK || 0) + ((b.suck && b.suck.ph === "pull" ? 1 : 0) - (g.flatK || 0)) * Math.min(1, dt * 3.5);
             // 3 고리 참수 — 바깥 고리가 내 거리(R)만큼 커짐 1초(나를 정면으로 봄) → 1.6초 동안 나를 지나는 판으로 반 바퀴 휩씀(테두리 30 · 구멍 안 · 거리 밖은 안전) → 0.4초 돌아옴
             const Gl = b.guil;
-            if (Gl) { Gl.t += dt; const Rm = RINGS[2].R * 230, tw = Gl.t, sMax = Gl.R / Rm;
+            if (Gl) { Gl.t += dt; if (Gl.t < GUIL.warn - GUIL.lock) { const d0 = V3.sub(P, E0); Gl.R = clamp(V3.len(d0), 420, 1150); Gl.dW = V3.norm(d0); } else if (!Gl.lk) { Gl.lk = true; sfx.lock(); }
+              const Rm = RINGS[2].R * 230, tw = Gl.t, sMax = Gl.R / Rm;
               const sc = tw < GUIL.warn ? 1 + (sMax - 1) * ez(tw / GUIL.warn) : tw < GUIL.warn + GUIL.sweep ? sMax : 1 + (sMax - 1) * (1 - clamp((tw - GUIL.warn - GUIL.sweep) / GUIL.back, 0, 1));
               const ph = tw < GUIL.warn ? -Math.PI / 2 : tw < GUIL.warn + GUIL.sweep ? -Math.PI / 2 + Math.PI * ((tw - GUIL.warn) / GUIL.sweep) : Math.PI / 2;
               let dm = toM(Gl.dW); { const l = Math.hypot(...dm) || 1; dm = dm.map((v) => v / l); }
-              let Am = V3.cross(dm, [0, 1, 0]); Am = V3.len(Am) < 1e-3 ? [1, 0, 0] : V3.norm(Am); const Cm = V3.cross(Am, dm), Bm = V3.add(V3.mul(dm, Math.cos(ph)), V3.mul(Cm, Math.sin(ph))), Nm = V3.cross(Am, Bm);
+              let Am = V3.cross(dm, [0, 1, 0]); Am = V3.len(Am) < 1e-3 ? [1, 0, 0] : V3.norm(Am); if (Gl.turn) Am = V3.norm(V3.cross(dm, Am)); Gl.Aw = toW(Am); const Cm = V3.cross(Am, dm), Bm = V3.add(V3.mul(dm, Math.cos(ph)), V3.mul(Cm, Math.sin(ph))), Nm = V3.cross(Am, Bm);
               g.guilS = sc; g.guilM = [...Am, ...Bm, ...Nm];
-              if (tw >= GUIL.warn && tw < GUIL.warn + GUIL.sweep) { const Nw = toW(Nm), d = V3.sub(P, E0), z = V3.dot(d, Nw), rp = V3.len(V3.sub(d, V3.mul(Nw, z))); if (Math.hypot(rp - Rm * sc, z) < GUIL.tube) hurt(DMG.guil, "guil", E0); if (!Gl.sw) { Gl.sw = true; sfx.railFire(); } }
-              if (tw >= GUIL.warn + GUIL.sweep + GUIL.back) { b.guil = null; g.guilS = 0; } }
+              if (tw >= GUIL.warn && tw < GUIL.warn + GUIL.sweep) { const Nw = toW(Nm), d = V3.sub(P, E0), z = V3.dot(d, Nw), rp = V3.len(V3.sub(d, V3.mul(Nw, z))); const rw = RINGS[2].w * 230 * sc + GUIL.pad, hz = RINGS[2].h * 230 * 1.6 + GUIL.pad, z0 = Gl.zp ?? z, vz = (z - z0) / Math.max(dt, 1e-3), front = V3.dot(d, toW(Bm)) > 0; Gl.zp = z; Gl.dr = rp - Rm * sc; Gl.tw = rw; Gl.vz = Math.abs(vz); Gl.z = front ? -Math.abs(z) * (z * vz < 0 ? 1 : -1) : undefined; if (!Gl.hit && Math.abs(Gl.dr) < rw && (Math.abs(z) < hz || z * z0 < 0)) { Gl.hit = true; hurt(DMG.guil, "guil", E0); } if (!Gl.sw) { Gl.sw = true; sfx.railFire(); } }
+              if (tw >= GUIL.warn + GUIL.sweep + GUIL.back) { if (Gl.big && !Gl.turn) { const d = V3.sub(P, E0); b.guil = { t: 0, R: clamp(V3.len(d), 420, 1150), dW: V3.norm(d), big: true, turn: true }; sfx.ring(); cue("guil2"); } else { b.guil = null; if (Gl.big) openWeak("pupil"); } g.guilS = 0; } }
             else g.guilS = 0;
             // 4 고리 눈 일제 사격 — 0.6초 고리 눈이 붉게 뜸 → 안쪽 고리부터 0.3초 간격 세 번, 고리 눈마다 내 자리로 한 발
             const Re = b.reyes;
@@ -1164,7 +1186,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
           for (let k = 1; k <= n && s.life > 0; k++) {
             const q = [ox + ((s.x - ox) * k) / n, oy + ((s.y - oy) * k) / n, oz + ((s.z - oz) * k) / n];
             let done = false;
-            for (const e of targets) if (e.life > 0 && e.id !== s.lastHit && Math.hypot(q[0] - e.x, q[1] - e.y, q[2] - e.z) < e.r + 8) { if (s.big) s.lastHit = e.id; else s.life = 0; e.hp -= s.mob || 1; spark(q); g.hitT = 0.1; sfx.hit(); if (e.hp <= 0) { e.life = 0; boom([e.x, e.y, e.z], e.kind === "drone" || e.kind === "fighter" ? "M" : "S", e.kind === "drone" || e.kind === "fighter" ? 50 : 30, 0.6); sfx.boom(0); onKill(e); } done = true; break; }
+            for (const e of targets) if (e.life > 0 && e.id !== s.lastHit && Math.hypot(q[0] - e.x, q[1] - e.y, q[2] - e.z) < e.r + 8) { if (s.big) s.lastHit = e.id; else s.life = 0; e.hp -= s.mob || 1; spark(q); g.hitT = 0.1; sfx.hit(HIT_MAT[e.kind] || "steel"); if (e.hp <= 0) { e.life = 0; boom([e.x, e.y, e.z], e.kind === "drone" || e.kind === "fighter" ? "M" : "S", e.kind === "drone" || e.kind === "fighter" ? 50 : 30, 0.6); sfx.boom(0); onKill(e); } done = true; break; }
             if (done) break;
             if (g.intro > 0 || g.won || g.chain) continue;
             const cm = comboMul(), hm = hitMech(q, (s.pw || (s.refl ? 3 : 1)) * cm, false);
@@ -1265,9 +1287,8 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
   }, [art, phone, craft, finish]);
 
   useEffect(() => { hudRef.current = hud; }, [hud]);
-  useEffect(() => { if (!hud.paused) setQuitAsk(false); }, [hud.paused]); // eslint-disable-line react-hooks/set-state-in-effect
   useEffect(() => { if (!hud.hurtMsg) return undefined; const id = setTimeout(() => setHud((h) => ({ ...h, hurtMsg: null })), 1400); return () => clearTimeout(id); }, [hud.hurtMsg]);
-  useEffect(() => { if (!hud.call) return undefined; const id = setTimeout(() => setHud((h) => ({ ...h, call: null })), 1600); return () => clearTimeout(id); }, [hud.call]);
+  useEffect(() => { if (!hud.call) return undefined; const id = setTimeout(() => setHud((h) => ({ ...h, call: null })), hud.call.sec ? hud.call.sec * 1000 + 250 : 1600); return () => clearTimeout(id); }, [hud.call]);
   useEffect(() => { if (!hud.banner) return undefined; const id = setTimeout(() => setHud((h) => ({ ...h, banner: "" })), 2200); return () => clearTimeout(id); }, [hud.banner]);
 
   const st = hud.stage - 1, kind = BOSS_STAGES[Math.max(0, Math.min(4, st))].boss;
@@ -1311,7 +1332,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
             <span style={{ fontSize: phone ? 9 : 11, color: SP.amber, fontWeight: 900 }}>▶</span>
             <span style={{ fontSize: phone ? 13 : 17, fontWeight: 900, color: "#fff", letterSpacing: ".03em", whiteSpace: "nowrap" }}>{BOSS_NAME[kind]}</span>
           </span>
-          <span style={{ marginLeft: "auto", fontSize: phone ? 9 : 11, fontWeight: 900, color: SP.amber, letterSpacing: ".2em", whiteSpace: "nowrap", paddingBottom: 3 }}>{BOSS_STAGES[Math.max(0, st)].name}</span>
+          <span style={{ marginLeft: "auto", fontSize: phone ? 12 : 15, fontWeight: 900, color: SP.amber, letterSpacing: ".06em", whiteSpace: "nowrap", padding: phone ? "3px 8px 3px 14px" : "4px 10px 4px 18px", lineHeight: 1.2, background: "rgba(8,10,30,.9)", clipPath: "polygon(10px 0,100% 0,100% 100%,0 100%)" }}>{BOSS_STAGES[Math.max(0, st)].name}</span>
         </div>
         <BossBarC frac={hud.frac} lag={hud.lag} col={LAYER[Math.max(0, Math.min(4, st))].col} under={st === 4 ? (hud.ph5 >= 0 && hud.ph5 < 2 ? ["#ff5a6e", "#ff2e63"][hud.ph5] : null) : st >= 0 && st < 4 && BOSS_STAGES[st + 1].boss === BOSS_STAGES[st].boss ? LAYER[st + 1].col : null} phone={phone} />
         <div style={{ marginTop: phone ? 6 : 8 }}><Chips list={hud.bossChips} phone={phone} align={phone ? "flex-end" : "center"} /></div>
@@ -1322,7 +1343,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
         <i style={{ position: "relative", width: 4, height: 13, background: "#e6efff" }} /><i style={{ position: "relative", width: 4, height: 13, background: "#e6efff" }} />
       </button>
       {/* 내 기체 — 큰 숫자 + 「기체」 + 띠(부스터 · 포 열은 조준점 옆 게이지) */}
-      <div style={{ position: "absolute", ...(phone ? { left: 0, top: 58 } : { left: 22, bottom: 108 }), pointerEvents: "none", textShadow: ink }}>
+      <div style={{ position: "absolute", ...(phone ? { left: 0, top: 58 } : { left: 58, bottom: 134 }), pointerEvents: "none", textShadow: ink }}>
         {/* 11/22 운영자 시안 A 「계기판으로」 — PC 는 계기판 왼쪽 날개(bossCockpit 판 · bossHud 글 · 칸)가 그리고 칩만 날개 위, 폰은 같은 결 판(CraftC) */}
         <CraftC hp={(hud.hp / MAXHP) * 100} lag={(hud.hpLag / MAXHP) * 100} shown={hud.hp} low={low} hurt={hud.hurtMsg ? `${hud.hurtMsg.name} −${hud.hurtMsg.v}` : ""} phone={phone} />
         <div style={{ marginTop: 6, paddingLeft: phone ? 12 : 0 }}><Chips list={hud.myChips} phone={phone} /></div>
@@ -1339,7 +1360,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
               {/* F 칸 둘 — 찬 칸은 밝게 · 차는 중인 칸은 차오른 만큼 */}
               {sk.k === "phase" && <span style={{ position: "absolute", left: 9, right: 9, bottom: 6, height: 3, display: "flex", gap: 3 }}>{[0, 1].map((i) => <i key={i} style={{ position: "relative", flex: 1, background: "rgba(147,166,207,.3)" }}><i style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${(i < sk.n ? 1 : i === sk.n ? clamp(sk.fillN, 0, 1) : 0) * 100}%`, background: i < sk.n ? C.cyL : "rgba(200,254,255,.5)" }} /></i>)}</span>}
               <span style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", gap: 3 }}>
-                <span style={{ fontSize: sk.k === "ult" ? (phone ? 9 : 10) : (phone ? 11 : 12), fontWeight: 900, color: ok ? sk.col : SP.sub, lineHeight: 1, whiteSpace: "nowrap" }}>{sk.cd > 0 ? sk.cd : sk.name}</span>
+                <span style={{ fontSize: phone ? 13 : 12, fontWeight: 900, color: ok ? sk.col : SP.sub, lineHeight: 1, whiteSpace: "nowrap" }}>{sk.cd > 0 ? <BossNum v={sk.cd} h={20} col="#fff" /> : sk.name}</span>
                 {!phone && <span style={{ fontSize: 10, fontWeight: 900, color: ok ? sk.col : SP.sub, border: `1px solid ${ok ? sk.col : "rgba(147,166,207,.5)"}`, padding: "1px 5px", lineHeight: 1.2 }}>{sk.key}</span>}
               </span>
             </button>
@@ -1373,30 +1394,10 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       )}
       {/* 일시정지 창 */}
       {hud.paused && !hud.over && (
-        <div style={{ position: "absolute", inset: 0, background: "rgba(4,6,18,.7)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, cursor: "default" }}>
-          <p style={{ color: "#fff", fontSize: 22, fontWeight: 900 }}>일시정지</p>
-          <button type="button" onClick={() => pause(false)} style={{ height: 50, width: 180, clipPath: cutPoly(10), background: SP.hi, border: 0, color: "#06101e", fontSize: 16, fontWeight: 900, cursor: "pointer" }}>계속</button>
-          {/* 설정 — 배경음악 · 효과음(0 = 끔) · 감도. 이름 칸 폭을 맞춰 세 줄 끝이 나란히 */}
-          {[["배경음악", 0, 10, 1, bgmV, setBgmV, bgmV > 0 ? String(bgmV) : "끔"], ["효과음", 0, 10, 1, sfxV, setSfxV, sfxV > 0 ? String(sfxV) : "끔"], ["감도", 0.3, 2.5, 0.05, sens, setSensV, sens.toFixed(2)]].map(([name, mn, mx, stp, val, on, txt], i) => (
-            <label key={name} style={{ display: "flex", alignItems: "center", gap: 10, marginTop: i ? 0 : 4, color: SP.sub, fontSize: 14, fontWeight: 800 }}>
-              <span style={{ width: 58 }}>{name}</span>
-              <input type="range" min={mn} max={mx} step={stp} value={val} onChange={(e) => on(+e.target.value)} style={{ width: phone ? 150 : 170, accentColor: SP.hi, cursor: "pointer" }} />
-              <span style={{ width: 36, color: "#fff", fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>{txt}</span>
-            </label>
-          ))}
-          {adminView && <button type="button" onClick={() => { const g = G.current; if (g && !g.dead && !g.won && !g.chain && !g.clearFx) g.hp = 0; pause(false); }} style={{ height: 40, width: 180, clipPath: cutPoly(10), background: "rgba(255,195,90,.14)", border: "1px solid rgba(255,195,90,.75)", color: "#ffc35a", fontSize: 14, fontWeight: 900, cursor: "pointer" }}>다음 단계로</button>}
-          <button type="button" onClick={() => setQuitAsk(true)} style={{ height: 44, width: 180, background: "none", border: 0, color: SP.sub, fontSize: 15, fontWeight: 800, cursor: "pointer" }}>도전 그만두기</button>
-          {quitAsk && (
-            <div style={{ position: "absolute", inset: 0, background: "rgba(4,6,18,.82)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12 }}>
-              <p style={{ color: "#fff", fontSize: 20, fontWeight: 900 }}>도전을 그만둘까요?</p>
-              <p style={{ color: SP.sub, fontSize: 14, fontWeight: 800 }}>다음 도전은 1단계부터예요</p>
-              <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
-                <button type="button" onClick={() => setQuitAsk(false)} style={{ height: 46, width: 140, clipPath: cutPoly(10), background: SP.hi, border: 0, color: "#06101e", fontSize: 15, fontWeight: 900, cursor: "pointer" }}>계속하기</button>
-                <button type="button" onClick={() => { setQuitAsk(false); const g = G.current; if (g) { g.dead = true; } finish(false); }} style={{ height: 46, width: 140, clipPath: cutPoly(10), background: "rgba(255,106,138,.9)", border: 0, color: "#1a0610", fontSize: 15, fontWeight: 900, cursor: "pointer" }}>그만두기</button>
-              </div>
-            </div>
-          )}
-        </div>
+        <BossPause stage={BOSS_STAGES[Math.max(0, Math.min(4, st))].name} bgm={bgmV} setBgm={setBgmV} vol={sfxV} setVol={setSfxV} sens={sens} setSens={setSensV}
+          onResume={() => pause(false)}
+          onSkip={adminView ? () => { const g = G.current; if (g && !g.dead && !g.won && !g.chain && !g.clearFx) g.hp = 0; pause(false); } : null}
+          onQuit={() => { const g = G.current; if (g) g.dead = true; finish(false); }} />
       )}
       {/* 끝 — 결과 화면(11/19) */}
       {hud.over && (() => {

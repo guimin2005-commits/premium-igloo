@@ -68,7 +68,7 @@ const test = async (name, fn) => {
 
 try {
   const { default: SupporterSchedule } = await import("../models/SupporterSchedule.js");
-  const { default: SupporterSanction } = await import("../models/SupporterSanction.js");
+  const { default: Sanction } = await import("../models/Sanction.js");
   const S = await import("../lib/supporterSchedule.js");
   const X = await import("../lib/supporterSanctions.js");
   const { defaultAvatar } = await import("../lib/supporters.js");
@@ -191,6 +191,65 @@ try {
     assert.equal(adm.createdBy, "tester");
     assert.ok(adm.updatedAt instanceof Date);
   });
+  // ───────── 저절로 뜨는 일정 · 관리 화면 한 벌 (2026-12-24) ─────────
+  const { default: BotSetting } = await import("../models/BotSetting.js");
+  const { default: LevelSession } = await import("../models/LevelSession.js");
+  const { default: XpBoost } = await import("../models/XpBoost.js");
+  const A = await import("../lib/adminSchedule.js");
+  const hot = (id, on, from, until, time = null) => ({ id, name: `핫 ${id}`, on, from: from && new Date(`${from}T00:00:00+09:00`).toISOString(), until: until && new Date(`${until}T00:00:00+09:00`).toISOString(), weekdayMult: 1.5, weekendMult: 2.5, time });
+  const now = new Date("2026-12-24T03:00:00Z");
+  await test("저절로 뜨는 일정 — 켜 둔 핫타임(기간 있음) · 공개한 이벤트(끝 있음)만, 감춘 일정은 빠진다", async () => {
+    await SupporterSchedule.deleteMany({});
+    await SupporterSchedule.create([
+      { ...mk("겨울 핫타임", "2026-12-07", "2026-12-17", "", "hot"), hidden: true },
+      { ...mk("크리스마스 이벤트", "2026-12-20", "2027-01-03"), hidden: true },
+      mk("대회", "2026-12-26", "2026-12-26", "", "srv"),
+    ]);
+    // 끝 시각은 다음 날 0시 — 12/18 0시면 마지막 날은 12/17
+    await BotSetting.create({ key: "main", hotTimes: [hot("a", true, "2026-12-07", "2026-12-18", { from: "18:00", to: "24:00" }), hot("b", false, "2026-12-20", "2026-12-22"), hot("c", true, null, null)] });
+    await LevelSession.create([
+      { key: "holy-night", kind: "event", title: "홀리 나이트", start: "2026-12-20", end: "2027-01-04", published: true, parts: [{ type: "coin" }] },
+      { key: "secret", kind: "event", title: "비공개", start: "2026-12-10", end: "2026-12-12", published: false },
+    ]);
+    const v = await S.scheduleView("2026-12", now);
+    assert.deepEqual(v.items.map((e) => [e.id.split(":")[0].length > 10 ? "note" : e.id, e.title, e.kind, e.start, e.end, e.time]), [
+      ["hot:a", "핫 a", "hot", "2026-12-07", "2026-12-17", "18:00 ~ 24:00"],
+      ["room:holy-night", "홀리 나이트", "ev", "2026-12-20", "2027-01-04", ""],
+      ["note", "대회", "srv", "2026-12-26", "2026-12-26", ""],
+    ]);
+    assert.deepEqual(v.upcoming.map((e) => e.title), ["홀리 나이트", "대회"], "끝난 핫타임은 예정에 없다");
+    assert.deepEqual((await S.scheduleView("2027-01", now)).items.map((e) => e.title), ["홀리 나이트"], "달을 넘어가는 이벤트는 다음 달에도");
+    assert.deepEqual((await S.scheduleView("2026-11", now)).items, []);
+  });
+  await test("저절로 뜨는 것까지 합쳐도 예정은 최대 12개 · 가까운 순", async () => {
+    await SupporterSchedule.create(Array.from({ length: 14 }, (_, i) => mk(`N${i}`, `2027-02-${String(i + 1).padStart(2, "0")}`, `2027-02-${String(i + 1).padStart(2, "0")}`)));
+    const { upcoming } = await S.scheduleView("2026-12", now);
+    assert.equal(upcoming.length, 12);
+    assert.deepEqual(upcoming.slice(0, 3).map((e) => e.title), ["홀리 나이트", "대회", "N0"]);
+  });
+  await test("관리 일정 한 벌 — 네 곳을 한 모양으로, 시작일 없는 시즌은 빼고 감춘 일정도 뺀다", async () => {
+    await SupporterSchedule.deleteMany({ title: /^N/ });
+    await XpBoost.create({ name: "주말 부스트", boostXp: 500, startAt: new Date("2026-12-25T18:00:00+09:00"), endAt: new Date("2026-12-28T00:00:00+09:00"), targetRoleName: "부스터" });
+    const v = await A.adminScheduleView(now);
+    assert.equal(v.today, "2026-12-24");
+    const by = Object.fromEntries(v.items.map((i) => [i.src === "note" ? i.title : i.src === "boost" ? "boost" : i.id, i]));
+    assert.deepEqual([by["room:season-3"]?.kind, by["room:season-3"]?.start, by["room:season-3"]?.end], ["season", "2027-01-01", "2027-06-30"]);
+    assert.ok(!by["크리스마스 이벤트"] && !by["겨울 핫타임"]);
+    const pick = (i) => [i.kind, i.start, i.end, i.time, i.on, i.calendar];
+    assert.deepEqual(pick(by["room:season-2"]), ["season", "2026-10-01", "2026-12-31", "", true, false]);
+    assert.deepEqual(pick(by["room:invite"]), ["ev", "2026-10-26", "", "", true, false]);
+    assert.deepEqual(pick(by["room:holy-night"]), ["ev", "2026-12-20", "2027-01-04", "", true, true]);
+    assert.deepEqual(pick(by["room:secret"]), ["ev", "2026-12-10", "2026-12-12", "", false, false]);
+    assert.deepEqual(pick(by["hot:a"]), ["hot", "2026-12-07", "2026-12-17", "18:00 ~ 24:00", true, true]);
+    assert.deepEqual(pick(by["hot:b"]), ["hot", "2026-12-20", "2026-12-21", "", false, false]);
+    assert.deepEqual(pick(by["hot:c"]), ["hot", "", "", "", true, false]);
+    assert.deepEqual(by["hot:a"].hot, { id: "a", name: "핫 a", on: true, from: "2026-12-07", until: "2026-12-17", weekdayMult: 1.5, weekendMult: 2.5, time: { from: "18:00", to: "24:00" } });
+    assert.deepEqual(pick(by.boost), ["boost", "2026-12-25", "2026-12-27", "", true, false], "0시에 끝나면 전날까지");
+    assert.equal(by.boost.boost.targetRoleName, "부스터");
+    assert.deepEqual(pick(by["대회"]), ["srv", "2026-12-26", "2026-12-26", "", true, true]);
+    assert.equal(by["대회"].note.createdBy, "tester");
+    assert.match(by["room:holy-night"].room.href, /event-coin\?session=holy-night/);
+  });
   await test("모델 — 종류 enum 밖은 저장 거절", async () => {
     await assert.rejects(SupporterSchedule.create(mk("x", "2026-11-01", "2026-11-01", "", "etc")));
   });
@@ -199,7 +258,7 @@ try {
   const T0 = new Date("2026-11-08T03:30:00+09:00");
   const H = 3600 * 1000, D = 24 * H;
   const at = (ms) => new Date(T0.getTime() + ms);
-  const sx = (action, until, extra = {}) => ({ _id: "x", name: "무순", targetId: "", action, from: T0, until, reason: "홍보", ...extra });
+  const sx = (kind, until, extra = {}) => ({ _id: "x", name: "무순", userId: "", kind, from: T0, until, reason: "홍보", ...extra });
 
   await test("제재 문구 · 진행 — 경고 · 추방은 기한 없이 「종료」", async () => {
     assert.equal(X.sanctionLabel(sx("warn", null)), "경고");
@@ -223,82 +282,11 @@ try {
     assert.equal(X.sanctionLabel(sx("timeout", at(1.5 * H))), "타임아웃 1시간", "90분은 「2시간」이 아니라 내림");
     assert.equal(X.sanctionLabel(sx("timeout", at(59.5 * 60 * 1000))), "타임아웃 59분");
   });
-  await test("제재 문구 · 진행 — 차단: 기한 없으면 「차단」 늘 on, 기한 있으면 「차단 N일」", async () => {
+  await test("제재 문구 · 진행 — 차단은 풀 때까지 on, 해제하면 off", async () => {
     const forever = sx("ban", null);
     assert.equal(X.sanctionLabel(forever), "차단");
     assert.equal(X.sanctionStatus(forever, at(1000 * D)), "on");
-    const week = sx("ban", at(7 * D));
-    assert.equal(X.sanctionLabel(week), "차단 7일");
-    assert.equal(X.sanctionStatus(week, at(D)), "on");
-    assert.equal(X.sanctionStatus(week, at(8 * D)), "off");
-  });
-
-  // ───────── 제재 — 검증 ─────────
-  const sb = { name: "무순", targetId: "123456789012345678", action: "timeout", from: "2026-11-08T03:30:00+09:00", until: "2026-11-11T03:30:00+09:00", reason: "허가 없는 홍보글", visible: true };
-  const sErr = (input) => { const v = X.validateSanction(input); assert.equal(v.ok, false, JSON.stringify(input)); return v.error; };
-  const sOk = (input) => { const v = X.validateSanction(input); assert.equal(v.ok, true, `${JSON.stringify(input)} → ${v.error}`); return v.value; };
-
-  await test("제재 검증 — 기본 통과 · ISO(+09:00) · 오프셋 없는 글자도 KST", async () => {
-    const v = sOk(sb);
-    assert.equal(v.from.toISOString(), "2026-11-07T18:30:00.000Z");
-    assert.equal(v.until.toISOString(), "2026-11-10T18:30:00.000Z");
-    assert.equal(v.visible, true);
-    assert.equal(sOk({ ...sb, from: "2026-11-08T03:30", until: "2026-11-11T03:30" }).from.toISOString(), "2026-11-07T18:30:00.000Z");
-    assert.equal(sOk({ ...sb, action: "warn", from: "2026-11-05" }).from.toISOString(), "2026-11-04T15:00:00.000Z");
-    assert.equal(sOk({ ...sb, visible: undefined }).visible, true, "공개 기본값 true");
-    assert.equal(sOk({ ...sb, visible: false }).visible, false);
-    sErr({ ...sb, visible: "yes" });
-  });
-  await test("제재 검증 — 이름 1~32자 · 사유 1~80자 · 조치 목록 · 시작 시각 필수", async () => {
-    sOk({ ...sb, name: "가".repeat(32) });
-    sErr({ ...sb, name: "가".repeat(33) });
-    sErr({ ...sb, name: "  " });
-    sOk({ ...sb, reason: "r".repeat(80) });
-    sErr({ ...sb, reason: "r".repeat(81) });
-    sErr({ ...sb, reason: "" });
-    sErr({ ...sb, action: "mute" });
-    sErr({ ...sb, from: "" });
-    sErr({ ...sb, from: "어제" });
-    sErr({ ...sb, from: "2026-02-30T00:00" });
-    sErr({ ...sb, from: "2026-02-30T00:00:00+09:00" });
-    sErr({ ...sb, from: "2026-11-08T24:00" });
-    sErr({ ...sb, from: "Nov 8 2026" });
-    sErr({ ...sb, from: "2026-11-08junk" });
-    sErr({ ...sb, from: "2026-11-08 03:30" });
-    sErr({ ...sb, from: "2026-11-08T03:30:00+09:00 foo" });
-    sErr({ ...sb, from: "2026-11-08T03:30+0900" });
-    assert.equal(sOk({ ...sb, from: "2026-11-08T03:30+09:00" }).from.toISOString(), "2026-11-07T18:30:00.000Z", "초 없는 오프셋 ISO 도 통과");
-    assert.equal(sOk({ ...sb, from: "2026-11-07T18:30:00.000Z" }).from.toISOString(), "2026-11-07T18:30:00.000Z", "Z 로 끝나는 ISO 도 그대로");
-  });
-  await test("제재 검증 — 디스코드 ID 는 \"\" 또는 숫자 5~25자리", async () => {
-    assert.equal(sOk({ ...sb, targetId: "" }).targetId, "");
-    assert.equal(sOk({ ...sb, targetId: undefined }).targetId, "");
-    assert.equal(sOk({ ...sb, targetId: " 12345 " }).targetId, "12345");
-    for (const t of ["1234", "abc123456", "1".repeat(26), 123456789]) sErr({ ...sb, targetId: t });
-  });
-  await test("제재 검증 — 타임아웃은 끝 시각 필수 · 시작보다 뒤 · 366일까지", async () => {
-    sErr({ ...sb, until: "" });
-    sErr({ ...sb, until: null });
-    sErr({ ...sb, until: sb.from });
-    sErr({ ...sb, until: "2026-11-08T03:00:00+09:00" });
-    sOk({ ...sb, until: new Date(new Date(sb.from).getTime() + 366 * D).toISOString() });
-    sErr({ ...sb, until: new Date(new Date(sb.from).getTime() + 366 * D + 1000).toISOString() });
-  });
-  await test("제재 검증 — 차단은 끝 시각 선택(있으면 시작보다 뒤), 경고 · 추방은 끝 시각을 지운다", async () => {
-    assert.equal(sOk({ ...sb, action: "ban", until: "" }).until, null);
-    assert.equal(sOk({ ...sb, action: "ban", until: null }).until, null);
-    assert.ok(sOk({ ...sb, action: "ban" }).until instanceof Date);
-    sErr({ ...sb, action: "ban", until: "2026-11-01T00:00:00+09:00" });
-    assert.equal(sOk({ ...sb, action: "warn" }).until, null);
-    assert.equal(sOk({ ...sb, action: "kick" }).until, null);
-  });
-  await test("제재 수정 — 보낸 칸만 덮기(조치를 경고로 바꾸면 끝 시각이 빠진다)", async () => {
-    const cur = { ...sOk(sb), _id: "x" };
-    const v = X.mergeSanction(cur, { action: "warn" });
-    assert.equal(v.ok, true, v.error);
-    assert.equal(v.value.until, null);
-    assert.equal(v.value.reason, sb.reason);
-    assert.equal(X.mergeSanction({ ...cur, action: "ban", until: null }, { action: "timeout" }).ok, false, "차단 → 타임아웃인데 끝 시각이 없으면 거절");
+    assert.equal(X.sanctionStatus(sx("ban", null, { liftedAt: at(D) }), at(2 * D)), "off");
   });
   await test("?limit= — 기본 50, 1~100 으로 자름", async () => {
     assert.equal(X.clampLimit(null), 50);
@@ -311,31 +299,25 @@ try {
 
   // ───────── 제재 — DB ─────────
   await test("제재 목록 — 공개만 · 시작 최신순 · 공개 모양과 사진", async () => {
-    await SupporterSanction.deleteMany({});
+    await Sanction.deleteMany({});
     const now = new Date("2026-11-10T00:00:00+09:00");
-    const rec = (name, action, from, until, extra = {}) => ({ name, targetId: "", action, from: new Date(from), until: until ? new Date(until) : null, reason: "사유", createdBy: "tester", ...extra });
-    await SupporterSanction.create([
-      rec("서냥", "timeout", "2026-10-04T11:39:00+09:00", "2026-10-07T11:39:00+09:00", { targetId: "987654321098765432" }),
-      rec("무순", "timeout", "2026-11-08T03:30:00+09:00", "2026-11-11T03:30:00+09:00", { targetId: "123456789012345678", avatar: "https://cdn.discordapp.com/avatars/123456789012345678/abc.png?size=128" }),
+    const rec = (name, kind, from, until, extra = {}) => ({ name, userId: "111111111111111111", kind, from: new Date(from), until: until ? new Date(until) : null, reason: "사유\n둘째 줄", by: "tester", visible: true, ...extra });
+    await Sanction.create([
+      rec("서냥", "timeout", "2026-10-04T11:39:00+09:00", "2026-10-07T11:39:00+09:00", { userId: "987654321098765432" }),
+      rec("무순", "timeout", "2026-11-08T03:30:00+09:00", "2026-11-11T03:30:00+09:00", { userId: "123456789012345678", avatar: "https://cdn.discordapp.com/avatars/123456789012345678/abc.png?size=128" }),
       rec("닉네임123", "warn", "2026-11-05T00:00:00+09:00", null),
       rec("숨김", "ban", "2026-11-09T00:00:00+09:00", null, { visible: false }),
     ]);
-    const pub = (await X.listSanctions({ visibleOnly: true, limit: 50 })).map((d) => X.publicSanction(d, now));
+    const pub = await X.listSanctions({ limit: 50, now });
     assert.deepEqual(pub.map((p) => p.name), ["무순", "닉네임123", "서냥"]);
     assert.deepEqual(Object.keys(pub[0]).sort(), ["action", "avatar", "from", "id", "label", "name", "reason", "status", "targetId", "until"]);
     assert.deepEqual(pub.map((p) => [p.label, p.status]), [["타임아웃 3일", "on"], ["경고", "off"], ["타임아웃 3일", "off"]]);
     assert.equal(pub[0].from, "2026-11-07T18:30:00.000Z");
+    assert.equal(pub[0].reason, "사유", "첫 줄만");
     assert.equal(pub[1].until, null);
     assert.equal(pub[0].avatar, "https://cdn.discordapp.com/avatars/123456789012345678/abc.png?size=128", "저장한 사진이 먼저");
     assert.equal(pub[2].avatar, defaultAvatar("987654321098765432"), "사진이 없으면 기본 사진");
-    assert.equal(pub[1].avatar, "", "디스코드 ID 가 없으면 빈 글자");
-
-    const all = (await X.listSanctions({ limit: 0 })).map((d) => X.adminSanction(d, now));
-    assert.deepEqual(all.map((p) => p.name), ["숨김", "무순", "닉네임123", "서냥"]);
-    assert.deepEqual(all.map((p) => p.visible), [false, true, true, true]);
-    assert.deepEqual([all[0].label, all[0].status], ["차단", "on"]);
-    assert.equal(all[0].createdBy, "tester");
-    assert.equal((await X.listSanctions({ visibleOnly: true, limit: 2 })).length, 2);
+    assert.equal((await X.listSanctions({ limit: 2, now })).length, 2);
   });
   await test("사진 확인 — 디스코드 설정이 없으면 null(예전 값 유지), ID 가 없으면 \"\"", async () => {
     assert.equal(await X.resolveAvatar(""), "");
@@ -376,8 +358,8 @@ try {
     }
   });
   await test("모델 — 조치 enum 밖 · 시작 시각 없음은 저장 거절", async () => {
-    await assert.rejects(SupporterSanction.create({ name: "x", action: "mute", from: new Date(), reason: "r" }));
-    await assert.rejects(SupporterSanction.create({ name: "x", action: "warn", reason: "r" }));
+    await assert.rejects(Sanction.create({ userId: "1", name: "x", kind: "mute", from: new Date(), reason: "r" }));
+    await assert.rejects(Sanction.create({ userId: "1", name: "x", kind: "warn", reason: "r" }));
   });
 } finally {
   if (onTestDb()) {

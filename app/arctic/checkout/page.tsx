@@ -20,7 +20,7 @@ import { useGuestShopLogin } from "../useGuestShopLogin";
 import CheckoutSkeleton from "../skeletons/Checkout";
 import EmptyShelf from "../EmptyShelf";
 import { toast } from "../../components/Toast";
-import { InventoryPopup } from "../../components/Inventory";
+import { InventoryPopup } from "../../components/InventoryGate";
 import { BuyFxStyle, Roll, Dots, PayTip, FailBanner, DoneModal, sfxPaid, sfxFail, sfxLocked, replay, type DoneSnap } from "./BuyFx";
 
 const ORDER_KEY = "iglooShopOrderId";

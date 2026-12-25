@@ -1,10 +1,11 @@
 "use client";
 
-// 📌 2026-11-15 관리 › 운영 › 음성채널 — 운영자 "음성 채널 생성과 관련 된건 … 왼쪽 탭" · "음성방 말고 음성채널" · "다양한 기능 추가" · 제재는 "둘 다"(여기 · 유저 조회 제재) ·
+// 📌 2026-11-15 관리 › 운영 › 음성채널 — 운영자 "음성 채널 생성과 관련 된건 … 왼쪽 탭" · "음성방 말고 음성채널" · "다양한 기능 추가" · 제재는 관리 › 제재로 옮김(2026-12-24) ·
 //    "이 카드 섹션 디자인 좀 안쓰면 안되낭"(상자는 목록 표만) · 아이디어 열 가지 "다 넣어봐" · "바로바로 피드백 오게"
 //    봇 bot/src/features/voiceRooms.js(TempVoice 대신 채널을 만든다) · API app/api/admin/voice-channels · 설정은 /api/bot-settings PATCH(voiceRoom* 칸)
 //    탭(주소 ?tab=): 지금 열린 채널(숫자 · 번호 순 목록 · 디스코드 바로가기 · 줄 누르면 상세 칸 — 사람 · 기록 · 운영진 조치) · 기록(30일) · 통계 ·
-//      제재(생성 금지 — 방장도 못 됨 · 조작판 금지 · 입장 금지 — Sanction) · 권한 상품 · 설정(만들기 채널 여러 개 · 빈 채널 지우기 · 금칙어 · 자동 생성 금지)
+//      권한 상품 · 설정(만들기 채널 여러 개 · 빈 채널 지우기 · 금칙어 · 자동 생성 금지)
+//    📌 2026-12-24 채널 · 기록을 알림 발송과 같은 틀로(운영자 "알림 발송 시안처럼 다른 관리자 페이지 수정해") — 표 → 줄, 채널 상세는 옆에 붙는 칸(‹ › 넘기기), 기록은 날마다 묶고 종류 · 기간 거르기
 //    봇은 10초마다 상태 신호(VoiceRoomStatus)를 남긴다 — 머리 칩(봇 연결됨 · 응답 없음), 설정 저장 뒤 「봇에 반영됨」을 기다려 알린다
 //    운영진 조치는 봇이 5초마다 집어 처리한다 — 누른 뒤 결과가 올 때까지 기다렸다가 알린다
 
@@ -13,9 +14,10 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import Dropdown from "../../components/Dropdown";
 import {
-  AdminPage, AdminTabs, Toolbar, Segmented, SearchInput, DataTable, StatusChip, EmptyRow, DetailPane, DefRow, Btn, ConfirmDialog,
-  SetRow, Toggle, SaveBar, inputClass, useAdminGuard, useToast, type Column,
+  AdminPage, AdminTabs, Toolbar, Segmented, StatusChip, EmptyRow, DetailPane, Btn, ConfirmDialog, DefRow,
+  SetRow, Toggle, SaveBar, inputClass, useAdminGuard, useToast, sfxTick,
 } from "../ui";
+import { DayBar, ListBar, ListBody, ListEmpty, ListRow, ListSearch, ListSkeleton, MoreRow, PaneLabel, PeriodMenu, PillMenu, WRAP, daysOf, hm, msOf, navOf, periodSpan, useTail, type PeriodV } from "../listParts";
 
 type Person = { id: string; name: string; since: string | null };
 type Room = {
@@ -24,8 +26,6 @@ type Room = {
 };
 type Action = { id: string; channelId: string; action: string; value: string; by: string; createdAt: string | null; done: boolean; ok: boolean; message: string };
 type Log = { id: string; channelId: string; num: number; name: string; kind: string; by: string; userId: string; userName: string; detail: string; at: string | null };
-type VcKind = "vcban" | "vcpanel" | "vcjoin";
-type Ban = { id: string; kind: VcKind; userId: string; name: string; from: string | null; until: string | null; reason: string; by: string; liftedAt: string | null; liftedBy: string; active: boolean };
 type AccessGroup = { key: string; label: string; items: { id: string; name: string; visible: boolean; boosterPerk: boolean; products: { id: string; name: string; price: number; active: boolean; bundle: boolean }[] }[] };
 type Hub = { hubId: string; baseName: string; limit: number };
 type Settings = {
@@ -40,7 +40,6 @@ const TABS = [
   { id: "open", short: "지금 열린 채널" },
   { id: "logs", short: "기록" },
   { id: "stats", short: "통계" },
-  { id: "bans", short: "제재" },
   { id: "access", short: "권한 상품" },
   { id: "settings", short: "설정" },
 ];
@@ -49,15 +48,12 @@ const PREFIX = "🎧┆";
 const BASE = "VOICE #{번호}";
 const KIND_L: Record<string, string> = {
   create: "만듦", close: "닫힘", rename: "이름 바꿈", limit: "인원 정함", lock: "잠금", unlock: "잠금 풀림",
-  hide: "숨김", unhide: "숨김 풀림", owner: "방장 바뀜", blocked: "생성 막힘", joinBlocked: "입장 막힘", bannedName: "금칙어 시도", autoBan: "자동 금지",
+  hide: "숨김", unhide: "숨김 풀림", owner: "방장 바뀜", memberAdd: "멤버 추가", memberRemove: "멤버 뺌", blocked: "생성 막힘", joinBlocked: "입장 막힘", bannedName: "금칙어 시도", autoBan: "자동 금지",
 };
-const BAD_KINDS = new Set(["blocked", "joinBlocked", "bannedName", "autoBan", "close"]);
+const BAD_KINDS = new Set(["blocked", "joinBlocked", "bannedName", "autoBan"]);
+const kindCls = (k: string) => (BAD_KINDS.has(k) ? "text-[#d01634]" : k === "create" ? "text-[#0a7d4b]" : k === "close" ? "text-[#5a5a5a]" : "text-[#1f6fb2]");
+const LOG_STEP = 60; // 기록은 이만큼씩 이어 그린다
 const BY_L: Record<string, string> = { owner: "방장", auto: "봇", admin: "운영진" };
-const VC_KINDS: { v: VcKind; l: string }[] = [
-  { v: "vcban", l: "생성 금지" }, { v: "vcpanel", l: "조작판 금지" }, { v: "vcjoin", l: "입장 금지" },
-];
-const VC_L = Object.fromEntries(VC_KINDS.map((k) => [k.v, k.l])) as Record<VcKind, string>;
-const BAN_DAYS = [{ v: "1", l: "1일" }, { v: "3", l: "3일" }, { v: "7", l: "7일" }, { v: "30", l: "30일" }, { v: "0", l: "기간 없음" }];
 const DELAYS = [{ v: "0", l: "바로" }, { v: "30", l: "30초 뒤" }, { v: "60", l: "1분 뒤" }, { v: "180", l: "3분 뒤" }];
 const STAT_DAYS = [{ v: "7", l: "7일" }, { v: "30", l: "30일" }];
 const MAX_HUBS = 5;
@@ -80,6 +76,8 @@ const ago = (iso: string | null, now: number) => {
 };
 const minText = (m: number | null) => (m == null ? "-" : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ""}`);
 const stateOf = (r: Room) => (r.hidden ? "숨김" : r.locked ? "잠김" : "열림");
+const stateCls = (r: Room) => (r.hidden ? "text-[#d01634]" : r.locked ? "text-[#b45309]" : "text-[#0a7d4b]");
+const headOf = (r: Room) => `${r.people.length}${r.limit ? ` / ${r.limit}` : ""}명`;
 const roomTitle = (r: Room) => r.name || `${PREFIX}VOICE #${r.num}`;
 const discordUrl = (r: Room) => (r.guildId ? `https://discord.com/channels/${r.guildId}/${r.channelId}` : "");
 const settingsOf = (s: any): Settings => ({
@@ -170,7 +168,7 @@ export default function AdminVoiceChannelsPage() {
   }, []);
   useEffect(() => { if (pick) loadPane(pick); else setPane(null); }, [pick, loadPane]);
   useEffect(() => { if (pick && open) loadPane(pick); }, [open, pick, loadPane]); // 목록이 새로 오면 상세도
-  const pickRoom = open?.rooms.find((r) => r.channelId === pick) || pane?.room || null;
+  const pickRoom = open?.rooms.find((r) => r.channelId === pick) || (pane?.channelId === pick ? pane?.room : null) || null;
   const [ownerTo, setOwnerTo] = useState("");
   const [limitTo, setLimitTo] = useState("");
   useEffect(() => { setOwnerTo(""); setLimitTo(pickRoom ? String(pickRoom.limit) : ""); }, [pick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -200,6 +198,9 @@ export default function AdminVoiceChannelsPage() {
   // ── 기록 ──
   const [logs, setLogs] = useState<Log[] | null>(null);
   const [logQ, setLogQ] = useState("");
+  const [logKind, setLogKind] = useState("");
+  const [logSpan, setLogSpan] = useState<PeriodV>("all");
+  const [logN, setLogN] = useState(LOG_STEP);
   useEffect(() => {
     if (!isAdmin || tab !== "logs") return;
     const t = setTimeout(() => {
@@ -217,53 +218,6 @@ export default function AdminVoiceChannelsPage() {
     setStats(null);
     getJson(`/api/admin/voice-channels?view=stats&days=${statDays}`).then(setStats).catch(() => setStats({ days: Number(statDays), total: 0, closed: 0, avgMin: null, blocked: 0, autoBans: 0, byDay: [], byHour: Array(24).fill(0), top: [] }));
   }, [isAdmin, tab, statDays]);
-
-  // ── 제재 ──
-  const [bans, setBans] = useState<{ active: Ban[]; past: Ban[] } | null>(null);
-  const loadBans = useCallback(async () => {
-    try { setBans(await getJson("/api/admin/voice-channels?view=bans")); } catch { setBans({ active: [], past: [] }); }
-  }, []);
-  useEffect(() => { if (isAdmin && tab === "bans") loadBans(); }, [isAdmin, tab, loadBans]);
-  const [banOpen, setBanOpen] = useState(false);
-  const [banKind, setBanKind] = useState<VcKind>("vcban");
-  const [banQ, setBanQ] = useState("");
-  const [banHits, setBanHits] = useState<{ userId: string; displayName: string; username: string }[]>([]);
-  const [banUser, setBanUser] = useState<{ userId: string; name: string } | null>(null);
-  const [banDays, setBanDays] = useState("7");
-  const [banReason, setBanReason] = useState("");
-  const [unban, setUnban] = useState<Ban | null>(null);
-  useEffect(() => {
-    const q = banQ.trim();
-    if (!banOpen || !q) { setBanHits([]); return; }
-    const t = setTimeout(() => {
-      getJson(`/api/admin/users?q=${encodeURIComponent(q)}`).then((d) => setBanHits(Array.isArray(d) ? d.slice(0, 8) : [])).catch(() => setBanHits([]));
-    }, 300);
-    return () => clearTimeout(t);
-  }, [banQ, banOpen]);
-  const closeBan = () => { setBanOpen(false); setBanQ(""); setBanUser(null); setBanReason(""); setBanDays("7"); setBanKind("vcban"); };
-  const saveBan = async () => {
-    if (!banUser) return toast("유저를 골라 주세요.", true);
-    if (!banReason.trim()) return toast("사유를 입력해 주세요.", true);
-    setBusy(true);
-    try {
-      await postJson("/api/admin/voice-channels", { op: "ban", kind: banKind, userId: banUser.userId, name: banUser.name, days: Number(banDays), reason: banReason });
-      toast(`${banUser.name || banUser.userId} ${VC_L[banKind]}를 걸었습니다. 봇에는 30초 안에 반영됩니다.`);
-      closeBan();
-      loadBans();
-    } catch (e) { toast(e instanceof Error ? e.message : "처리하지 못했습니다.", true); }
-    finally { setBusy(false); }
-  };
-  const runUnban = async () => {
-    if (!unban) return;
-    setBusy(true);
-    try {
-      await postJson("/api/admin/voice-channels", { op: "unban", id: unban.id });
-      toast(`${VC_L[unban.kind] || "제재"}를 해제했습니다.`);
-      setUnban(null);
-      loadBans();
-    } catch (e) { toast(e instanceof Error ? e.message : "처리하지 못했습니다.", true); }
-    finally { setBusy(false); }
-  };
 
   // ── 권한 상품 ──
   const [access, setAccess] = useState<AccessGroup[] | null>(null);
@@ -321,45 +275,48 @@ export default function AdminVoiceChannelsPage() {
   );
   const chName = (id: string) => channels.find((c) => c.id === id)?.name || "";
 
-  // ── 표 열 ──
-  const roomCols: Column<Room>[] = [
-    { key: "num", label: "번호", className: "w-14", render: (r) => <span className="tabular-nums">{r.num}</span>, sortValue: (r) => r.num },
-    { key: "name", label: "이름", mobile: "title", render: (r) => <span className="font-bold">{roomTitle(r)}</span> },
-    { key: "owner", label: "방장", className: "w-32", render: (r) => r.ownerName || "-" },
-    { key: "people", label: "인원", className: "w-20", align: "right", render: (r) => <span className="tabular-nums">{r.people.length}{r.limit ? ` / ${r.limit}` : ""}</span>, sortValue: (r) => r.people.length },
-    { key: "state", label: "상태", className: "w-20", render: (r) => <StatusChip tone={r.hidden ? "ink" : r.locked ? "warn" : "neutral"}>{stateOf(r)}</StatusChip> },
-    { key: "age", label: "연 지", className: "w-24", align: "right", render: (r) => <span className="tabular-nums text-[#5a5a5a]">{ago(r.createdAt, now)}</span>, sortValue: (r) => r.createdAt || "" },
-    {
-      key: "go", label: "", className: "w-16", align: "right", mobile: "hide",
-      render: (r) => discordUrl(r) ? (
-        <a href={discordUrl(r)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="text-[12px] font-bold text-[#e91e3f] hover:underline">열기</a>
-      ) : null,
-    },
-  ];
-  const logCols: Column<Log>[] = [
-    { key: "at", label: "시각", className: "w-28", render: (l) => <span className="tabular-nums text-[#5a5a5a]">{kst(l.at)}</span> },
-    { key: "room", label: "채널", mobile: "title", render: (l) => (l.channelId ? <span className="font-bold">{l.name || `#${l.num}`}</span> : <span className="text-[#5a5a5a]">만들기 채널</span>) },
-    { key: "kind", label: "일", className: "w-24", render: (l) => <StatusChip tone={BAD_KINDS.has(l.kind) ? "warn" : "neutral"}>{KIND_L[l.kind] || l.kind}</StatusChip> },
-    { key: "who", label: "누가", className: "w-36", render: (l) => <span>{BY_L[l.by] || l.by}{l.userName ? ` ${l.userName}` : ""}</span> },
-    { key: "detail", label: "내용", wrap: true, render: (l) => <span className="text-[#5a5a5a] break-all">{l.detail}</span> },
-  ];
-  const banCols: Column<Ban>[] = [
-    { key: "name", label: "유저", mobile: "title", render: (b) => <span className="font-bold">{b.name || b.userId}</span> },
-    { key: "kind", label: "종류", className: "w-24", render: (b) => <StatusChip tone="warn">{VC_L[b.kind] || b.kind}</StatusChip> },
-    { key: "until", label: "기간", className: "w-32", render: (b) => <span className="tabular-nums">{b.until ? `${kst(b.until)}까지` : "기간 없음"}</span> },
-    { key: "reason", label: "사유", wrap: true, render: (b) => <span className="text-[#5a5a5a]">{b.reason}</span> },
-    { key: "by", label: "건 사람", className: "w-24", render: (b) => b.by || "-" },
-    { key: "act", label: "", className: "w-20", align: "right", render: (b) => <Btn variant="secondary" size="sm" className="-my-1" disabled={busy} onClick={(e: React.MouseEvent) => { e.stopPropagation(); setUnban(b); }}>해제</Btn> },
-  ];
-  const pastCols: Column<Ban>[] = [
-    { key: "name", label: "유저", mobile: "title", render: (b) => <span className="font-bold">{b.name || b.userId}</span> },
-    { key: "kind", label: "종류", className: "w-24", render: (b) => VC_L[b.kind] || b.kind },
-    { key: "state", label: "끝", className: "w-40", render: (b) => <span className="tabular-nums text-[#5a5a5a]">{b.liftedAt ? `${kst(b.liftedAt)} 해제${b.liftedBy ? ` ${b.liftedBy}` : ""}` : `${kst(b.until)} 끝남`}</span> },
-    { key: "reason", label: "사유", wrap: true, render: (b) => <span className="text-[#5a5a5a]">{b.reason}</span> },
-  ];
-
-  if (gate) return gate;
-  const pend = (a: string) => !!pane?.pending?.some((p) => p.action === a);
+  // ── 줄 ──
+  const roomRow = (r: Room) => (
+    <ListRow key={r.channelId} on={pick === r.channelId} onOpen={() => { sfxTick(); setPick(r.channelId); }}>
+      <span className="w-8 shrink-0 text-[14px] font-black tabular-nums text-[#5a5a5a]">{r.num}</span>
+      <div className="min-w-0 flex-1">
+        <p className={`text-[14px] font-extrabold leading-normal ${WRAP}`}>{roomTitle(r)}</p>
+        <p className="@2xl:hidden mt-0.5 flex flex-wrap items-baseline gap-x-2 text-[13px] font-bold text-[#5a5a5a] tabular-nums">
+          <b className={`font-black ${stateCls(r)}`}>{stateOf(r)}</b><span className={WRAP}>{r.ownerName || "방장 없음"}</span><span>{headOf(r)}</span><span>{ago(r.createdAt, now)}</span>
+        </p>
+      </div>
+      <span className={`hidden @2xl:block w-[132px] shrink-0 text-[13px] font-extrabold leading-normal ${WRAP}`}>{r.ownerName || "방장 없음"}</span>
+      <span className="hidden @2xl:block w-[76px] shrink-0 text-right text-[13px] font-extrabold tabular-nums">{headOf(r)}</span>
+      <span className={`hidden @2xl:block w-10 shrink-0 text-right text-[12px] font-black ${stateCls(r)}`}>{stateOf(r)}</span>
+      <span className="hidden @2xl:block w-[92px] shrink-0 text-right text-[12px] font-bold text-[#8a8a8a] tabular-nums">{ago(r.createdAt, now)}</span>
+    </ListRow>
+  );
+  const logRow = (l: Log) => {
+    const room = l.channelId ? l.name || `#${l.num}` : "만들기 채널";
+    const who = `${BY_L[l.by] || l.by}${l.userName ? ` ${l.userName}` : ""}`;
+    return (
+      <ListRow key={l.id}>
+        <span className="hidden @2xl:block w-10 shrink-0 text-[12px] font-bold text-[#8a8a8a] tabular-nums">{l.at ? hm(l.at) : ""}</span>
+        <span className={`hidden @2xl:block w-[76px] shrink-0 text-[13px] font-black ${kindCls(l.kind)}`}>{KIND_L[l.kind] || l.kind}</span>
+        <div className="min-w-0 flex-1">
+          <p className="@2xl:hidden mb-0.5 flex flex-wrap items-baseline gap-x-2 text-[12px] font-bold text-[#8a8a8a] tabular-nums"><b className={`text-[13px] font-black ${kindCls(l.kind)}`}>{KIND_L[l.kind] || l.kind}</b><span>{l.at ? hm(l.at) : ""}</span></p>
+          <p className={`text-[14px] font-extrabold leading-normal ${WRAP} ${l.channelId ? "" : "text-[#5a5a5a]"}`}>{room}</p>
+          {l.detail && <p className={`mt-0.5 text-[13px] font-bold leading-normal text-[#5a5a5a] ${WRAP}`}>{l.detail}</p>}
+          <p className={`@2xl:hidden mt-0.5 text-[13px] font-bold text-[#5a5a5a] ${WRAP}`}>{who}</p>
+        </div>
+        <span className={`hidden @2xl:block w-[168px] shrink-0 text-right text-[13px] font-bold leading-normal text-[#5a5a5a] ${WRAP}`}>{who}</span>
+      </ListRow>
+    );
+  };
+  const span = periodSpan(logSpan);
+  const logPool = (logs || []).filter((l) => (!span.since || msOf(l.at) >= msOf(span.since)) && (!span.until || msOf(l.at) < msOf(span.until)));
+  const logList = logKind ? logPool.filter((l) => l.kind === logKind) : logPool;
+  const logMore = () => setLogN((v) => Math.min(v + LOG_STEP, logList.length));
+  const logTail = useTail(tab === "logs" && logN < logList.length, logMore, logN);
+  const refilter = (go: () => void) => { setLogN(LOG_STEP); go(); };
+  if (gate) return gate;  if (gate) return gate;
+  const cur = pane && pane.channelId === pick ? pane : null; // 앞 채널 값이 잠깐 보이지 않게
+  const pend = (a: string) => !!cur?.pending?.some((p) => p.action === a);
   const statusChip = !status ? null : !status.alive
     ? <StatusChip tone="bad">봇 응답 없음</StatusChip>
     : <StatusChip tone="ok">봇 연결됨</StatusChip>;
@@ -371,7 +328,7 @@ export default function AdminVoiceChannelsPage() {
       section="운영"
       title="음성채널"
       actions={saved ? (
-        <span className="inline-flex flex-wrap items-center gap-1.5">
+        <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-1">
           <StatusChip tone={saved.voiceRoomOn ? "ok" : "neutral"}>{saved.voiceRoomOn ? "사용 중" : "사용 안 함"}</StatusChip>
           {statusChip}
         </span>
@@ -383,28 +340,35 @@ export default function AdminVoiceChannelsPage() {
     >
       {/* 📌 상자는 목록 표만 — 숫자 · 묶음은 흰 바탕에 글자 크기 · 헤어라인(운영자 "이 카드 섹션 디자인 좀 안쓰면 안되낭") */}
       {tab === "open" && (
-        <div className="space-y-6">
+        <div>
           <div className="grid grid-cols-3 gap-4 pb-5 border-b border-[#ededed]">
             {[["열린 채널", open?.stats.open], ["들어와 있는 사람", open?.stats.people], ["오늘 만든 채널", open?.stats.todayCreated]].map(([l, v]) => (
-              <div key={String(l)} className="min-w-0">
-                <p className="text-[12px] font-bold text-[#5a5a5a]">{l}</p>
+              <div key={String(l)} className="flex min-w-0 flex-col justify-between">
+                <p className="text-[12px] font-bold text-[#5a5a5a] break-keep">{l}</p>
                 <p className={`mt-1.5 ${NUM}`}>{v ?? "-"}</p>
               </div>
             ))}
           </div>
-          {!open ? (
-            <EmptyRow>{openFailed ? "불러오지 못했습니다." : "불러오는 중…"}</EmptyRow>
-          ) : (
-            <DataTable columns={roomCols} rows={open.rooms} rowKey={(r) => r.channelId} onRowClick={(r) => setPick(r.channelId)} selectedKey={pick} empty="열린 채널이 없습니다." />
+          {!open ? (openFailed ? <ListEmpty>채널을 불러오지 못했습니다.</ListEmpty> : <ListSkeleton />) : !open.rooms.length ? <ListEmpty>열린 채널이 없습니다.</ListEmpty> : (
+            <ListBody paneOpen={!!pick}>{open.rooms.map(roomRow)}</ListBody>
           )}
         </div>
       )}
 
       {tab === "logs" && (
         <>
-          <Toolbar><SearchInput value={logQ} onChange={setLogQ} placeholder="채널 이름, 사람 이름" /></Toolbar>
-          {!logs ? <EmptyRow>불러오는 중…</EmptyRow> : <DataTable columns={logCols} rows={logs} rowKey={(l) => l.id} empty="기록이 없습니다." />}
-          <p className={`mt-3 ${META}`}>최근 300줄, 30일 보관</p>
+          <ListBar>
+            <ListSearch value={logQ} onChange={(v) => refilter(() => setLogQ(v))} placeholder="채널 또는 사람" />
+            <PillMenu name="종류" value={logKind} onChange={(v) => refilter(() => setLogKind(v))}
+              options={[{ v: "", l: "전체" }, ...Object.keys(KIND_L).map((k) => ({ v: k, l: KIND_L[k], n: logPool.filter((l) => l.kind === k).length })).filter((o) => o.n || o.v === logKind)]} />
+            <PeriodMenu value={logSpan} onChange={(v) => { sfxTick(); refilter(() => setLogSpan(v)); }} />
+          </ListBar>
+          {!logs ? <ListSkeleton /> : !logList.length ? <ListEmpty>{logQ.trim() || logKind || logSpan !== "all" ? "검색 결과가 없습니다." : "기록이 없습니다."}</ListEmpty> : (
+            <ListBody>
+              {daysOf(logList.slice(0, logN), (l) => l.at || "").map((d) => <section key={d.day}><DayBar title={d.head} sum={`${logList.filter((l) => l.at && d.day === new Date(msOf(l.at) + 9 * 3600e3).toISOString().slice(0, 10)).length}건`} />{d.items.map(logRow)}</section>)}
+            </ListBody>
+          )}
+          {logN < logList.length ? <MoreRow tail={logTail} busy={false} onMore={logMore} /> : <p className={`mt-4 px-2 ${META}`}>최근 300줄, 30일 보관</p>}
         </>
       )}
 
@@ -469,25 +433,6 @@ export default function AdminVoiceChannelsPage() {
             </>
           )}
         </div>
-      )}
-
-      {tab === "bans" && (
-        <>
-          <Toolbar right={<Btn variant="primary" size="sm" onClick={() => setBanOpen(true)}>제재 추가</Btn>}>
-            <span className="text-[13px] font-bold text-[#5a5a5a]">제재 중 {bans ? bans.active.length : "-"}건</span>
-          </Toolbar>
-          {!bans ? <EmptyRow>불러오는 중…</EmptyRow> : (
-            <div className="space-y-6">
-              <DataTable columns={banCols} rows={bans.active} rowKey={(b) => b.id} empty="음성채널 제재 중인 유저가 없습니다." />
-              {bans.past.length > 0 && (
-                <div>
-                  <p className="mb-2 text-[13px] font-black">지난 30일</p>
-                  <DataTable columns={pastCols} rows={bans.past} rowKey={(b) => b.id} />
-                </div>
-              )}
-            </div>
-          )}
-        </>
       )}
 
       {tab === "access" && (
@@ -590,31 +535,30 @@ export default function AdminVoiceChannelsPage() {
       )}
 
       <DetailPane
-        open={!!pick}
+        open={!!pick && tab === "open"}
         onClose={() => setPick(null)}
-        width={460}
+        docked
+        dockKey="voice-channels"
+        width={440}
+        nav={pick && open ? navOf(open.rooms, open.rooms.findIndex((r) => r.channelId === pick), (r) => setPick(r.channelId)) : undefined}
         title={pickRoom ? roomTitle(pickRoom) : "채널"}
-        sub={pickRoom ? (
-          <span className="inline-flex items-center gap-2 tabular-nums">
-            {pickRoom.num}번 채널
-            {discordUrl(pickRoom) && <a href={discordUrl(pickRoom)} target="_blank" rel="noreferrer" className="font-bold text-[#e91e3f] hover:underline">디스코드에서 열기</a>}
-          </span>
-        ) : undefined}
-        badge={pickRoom ? <StatusChip tone={pickRoom.hidden ? "ink" : pickRoom.locked ? "warn" : "neutral"}>{stateOf(pickRoom)}</StatusChip> : undefined}
         footer={pickRoom ? (
           <>
-            <Btn variant="secondary" size="sm" disabled={busy || (!pickRoom.locked && !pickRoom.hidden) || pend("open")} onClick={() => runAct(pickRoom, "open")}>잠금 숨김 풀기</Btn>
-            <Btn variant="secondary" size="sm" disabled={busy || pend("resetName")} onClick={() => runAct(pickRoom, "resetName")}>이름 되돌리기</Btn>
-            <Btn variant="danger" size="sm" className="ml-auto" disabled={busy || pend("close")} onClick={() => setAsk(pickRoom)}>채널 닫기</Btn>
+            <Btn variant="ghost" className="!h-11" disabled={busy || pend("close")} onClick={() => { sfxTick(); setAsk(pickRoom); }}>채널 닫기</Btn>
+            <span className="ml-auto flex items-center gap-2">
+              <Btn variant="secondary" className="!h-11" disabled={busy || pend("resetName")} onClick={() => runAct(pickRoom, "resetName")}>이름 되돌리기</Btn>
+              <Btn variant="secondary" className="!h-11" disabled={busy || (!pickRoom.locked && !pickRoom.hidden) || pend("open")} onClick={() => runAct(pickRoom, "open")}>잠금 풀기</Btn>
+            </span>
           </>
         ) : undefined}
       >
         {!pickRoom ? (
-          <p className="py-10 text-center text-[13px] text-[#8a8a8a]">{pane ? "이미 닫힌 채널입니다." : "불러오는 중…"}</p>
+          <p className="py-10 text-center text-[13px] text-[#8a8a8a]">{cur ? "이미 닫힌 채널입니다." : "불러오는 중…"}</p>
         ) : (
           <>
             <dl>
-              <DefRow k="방장">{pickRoom.ownerName || "-"}</DefRow>
+              <DefRow k="상태"><span className={stateCls(pickRoom)}>{stateOf(pickRoom)}</span>{discordUrl(pickRoom) && <a href={discordUrl(pickRoom)} target="_blank" rel="noreferrer" className="ml-3 text-[13px] font-bold underline underline-offset-4 decoration-[#c4c4c4] hover:decoration-[#131313]">디스코드에서 열기</a>}</DefRow>
+              <DefRow k="방장">{pickRoom.ownerName || "없음"}</DefRow>
               <DefRow k="인원"><span className="tabular-nums">{pickRoom.people.length}{pickRoom.limit ? ` / ${pickRoom.limit}명` : "명, 제한 없음"}</span></DefRow>
               <DefRow k="연 시각"><span className="tabular-nums">{kst(pickRoom.createdAt)}</span></DefRow>
               <DefRow k="안에 있는 사람">
@@ -622,13 +566,13 @@ export default function AdminVoiceChannelsPage() {
                   <ul className="space-y-1">
                     {pickRoom.people.map((p) => (
                       <li key={p.id} className="flex items-baseline gap-2">
-                        <span>{p.name || p.id}</span>
-                        {p.id === pickRoom.ownerId && <span className="text-[11px] font-black text-[#e91e3f]">방장</span>}
-                        <span className={`ml-auto tabular-nums ${META}`}>{ago(p.since, now)}</span>
+                        <span className={`min-w-0 ${WRAP}`}>{p.name || p.id}</span>
+                        {p.id === pickRoom.ownerId && <span className="shrink-0 text-[12px] font-black text-[#d01634]">방장</span>}
+                        <span className={`ml-auto shrink-0 tabular-nums ${META}`}>{ago(p.since, now)}</span>
                       </li>
                     ))}
                   </ul>
-                ) : "-"}
+                ) : "없음"}
               </DefRow>
               <DefRow k="방장 바꾸기">
                 <span className="flex items-center gap-2">
@@ -642,16 +586,16 @@ export default function AdminVoiceChannelsPage() {
               <DefRow k="인원 바꾸기">
                 <span className="flex items-center gap-2">
                   <input aria-label="인원" type="number" min={0} max={99} className={`${inputClass} !w-20 tabular-nums`} value={limitTo} onChange={(e) => setLimitTo(e.target.value)} />
-                  <span className={META}>0이면 제한 없음</span>
+                  <span className={`${META} break-keep`}>0은 무제한</span>
                   <Btn variant="secondary" size="sm" className="ml-auto" disabled={busy || limitTo === "" || pend("limit")} onClick={() => runAct(pickRoom, "limit", String(clampInt(limitTo, 0, 99)))}>바꾸기</Btn>
                 </span>
               </DefRow>
             </dl>
-            {!!pane?.pending?.length && <p className="mt-3 text-[12px] font-bold text-[#c27a00]">봇이 처리 중인 조치 {pane.pending.length}건</p>}
-            <p className="mt-5 mb-2 text-[13px] font-black">기록</p>
-            {pane?.logs?.length ? (
+            {!!cur?.pending?.length && <p className="mt-3 text-[12px] font-bold text-[#c27a00]">봇이 처리 중 {cur.pending.length}건</p>}
+            <PaneLabel>기록</PaneLabel>
+            {cur?.logs?.length ? (
               <ul className="divide-y divide-[#f2f2f2] text-[13px]">
-                {pane.logs.map((l) => (
+                {cur.logs.map((l) => (
                   <li key={l.id} className="py-2 flex gap-3">
                     <span className={`w-20 shrink-0 tabular-nums ${META}`}>{kst(l.at)}</span>
                     <span className="min-w-0">
@@ -661,49 +605,9 @@ export default function AdminVoiceChannelsPage() {
                   </li>
                 ))}
               </ul>
-            ) : <p className={META}>{pane ? "기록이 없습니다." : "불러오는 중…"}</p>}
+            ) : <p className={META}>{cur ? "기록이 없습니다." : "불러오는 중…"}</p>}
           </>
         )}
-      </DetailPane>
-
-      <DetailPane
-        open={banOpen}
-        onClose={closeBan}
-        width={460}
-        title="음성채널 제재"
-        footer={<Btn variant="danger" size="sm" className="ml-auto" disabled={busy || !banUser || !banReason.trim()} onClick={saveBan}>걸기</Btn>}
-      >
-        <p className="mb-1.5 text-[13px] font-bold">종류</p>
-        <Segmented options={VC_KINDS} value={banKind} onChange={(v) => setBanKind(v as VcKind)} />
-        <p className="mt-5 mb-1.5 text-[13px] font-bold">유저</p>
-        {banUser ? (
-          <div className="flex items-center gap-2 text-[13px]">
-            <span className="font-bold">{banUser.name || banUser.userId}</span>
-            <span className={`tabular-nums ${META}`}>{banUser.userId}</span>
-            <Btn variant="secondary" size="sm" className="ml-auto" onClick={() => setBanUser(null)}>바꾸기</Btn>
-          </div>
-        ) : (
-          <>
-            <SearchInput value={banQ} onChange={setBanQ} placeholder="이름, 디스코드 ID" />
-            {banHits.length > 0 && (
-              <ul className="mt-2 border-y border-[#ededed] divide-y divide-[#f2f2f2]">
-                {banHits.map((u) => (
-                  <li key={u.userId}>
-                    <button type="button" className="w-full px-3 py-2 flex items-baseline gap-2 text-left text-[13px] hover:bg-[#f7f7f7]"
-                      onClick={() => setBanUser({ userId: u.userId, name: u.displayName || u.username || "" })}>
-                      <span className="font-bold">{u.displayName || u.username || u.userId}</span>
-                      <span className={`ml-auto tabular-nums ${META}`}>{u.userId}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
-        )}
-        <p className="mt-5 mb-1.5 text-[13px] font-bold">기간</p>
-        <Segmented options={BAN_DAYS} value={banDays} onChange={setBanDays} />
-        <p className="mt-5 mb-1.5 text-[13px] font-bold">사유</p>
-        <textarea aria-label="사유" rows={3} maxLength={200} className={`${inputClass} !h-auto py-2`} value={banReason} onChange={(e) => setBanReason(e.target.value)} />
       </DetailPane>
 
       <ConfirmDialog
@@ -715,15 +619,6 @@ export default function AdminVoiceChannelsPage() {
         onCancel={() => setAsk(null)}
         onConfirm={() => { const r = ask; setAsk(null); if (r) runAct(r, "close"); }}
         body={ask ? <p className="font-bold text-[#131313] break-keep">{roomTitle(ask)}</p> : null}
-      />
-      <ConfirmDialog
-        open={!!unban}
-        title={`${unban ? VC_L[unban.kind] || "제재" : "제재"} 해제`}
-        confirmLabel="해제"
-        busy={busy}
-        onCancel={() => setUnban(null)}
-        onConfirm={runUnban}
-        body={unban ? <p className="font-bold text-[#131313] break-keep">{unban.name || unban.userId}</p> : null}
       />
       {toastEl}
     </AdminPage>

@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { RewardLines, RewardChips } from "../RewardLines";
+import { useRoomChange, useShowsUse } from "../sessionBits";
+import { useAdminRoom } from "../useAdminRoom";
 import {
   DateTimeInput,
   AdminPage,
@@ -519,6 +521,11 @@ export default function AdminInvitePage() {
     setIsLoading(true);
     load();
   };
+  // 📌 2026-12-23 공개 · 시작일은 방 머리에서 한 번만 — 같으면 이 화면에는 줄을 내지 않는다(어긋나 있을 때만 보여 바로잡는다)
+  const room = useAdminRoom();
+  const showsUse = useShowsUse();
+  const followsStart = !!room?.start && cfg.startsAt === `${room.start}T00:00`;
+  useRoomChange(reloadAll);
 
   // PC 편집 칸이 열리면 필요 인원 칸에 커서. 모바일은 자판이 판을 덮어 두지 않는다
   const tierKey = tierDraft?.key ?? null;
@@ -1053,22 +1060,22 @@ export default function AdminInvitePage() {
             {/* 기본 설정 · 추첨권 보너스 — 넓은 화면에서 두 열, 좁으면 위아래 */}
             <PanelGrid className="mb-5">
               <Panel title="기본 설정" flush>
-                <FieldRow label="사용" changed={changed.enabled}>
+                {!isLoading && showsUse(cfg.enabled, changed.enabled) && <FieldRow label="사용" changed={changed.enabled}>
                   {/* 📌 켜기 잠금 — 꺼져 있을 때만 스위치를 잠근다(켜져 있으면 끄기는 늘 된다). 이유는 스위치 옆에 같은 문구로 */}
                   <Inline>
                     <Switch on={cfg.enabled} onChange={(v) => set("enabled", v)} disabled={isLoading || (!cfg.enabled && lockOn)} label="친구 초대 사용" />
                     <span className={`font-bold ${cfg.enabled ? "text-[#131313]" : "text-[#5a5a5a]"}`}>{cfg.enabled ? "운영 중" : "중단 (운영진 미리보기)"}</span>
                     {lockOn && !isLoading && <span className={`min-w-0 font-bold break-keep ${lock.draft ? "text-amber-700" : "text-[#d01634]"}`}>{lock.msg}</span>}
                   </Inline>
-                </FieldRow>
-                <FieldRow label="시작 시각" hint={isLoading ? undefined : startHint} changed={changed.startsAt}>
+                </FieldRow>}
+                {!isLoading && !followsStart && <FieldRow label="시작 시각" hint={isLoading ? undefined : startHint} changed={changed.startsAt}>
                   <DateTimeInput value={cfg.startsAt}
                     onChange={(e) => set("startsAt", e.target.value)}
                     onKeyDown={(e) => enterKey(e, saveList)}
                     aria-label="시작 시각 (KST)"
                     className={`${inputClass} sm:!w-64 tabular-nums`}
                   />
-                </FieldRow>
+                </FieldRow>}
                 <FieldRow label="입력 기한" hint={DAYS_OFF} changed={changed.joinDays}>
                   <Inline>
                     가입 후

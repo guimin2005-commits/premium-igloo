@@ -6,7 +6,7 @@ import { ICON_PATHS } from "../components/Icons";
 import { POP_THEME } from "../components/PopShell";
 import { itemTypeColor, itemTypeLabel } from "@/lib/items";
 import { invShortName } from "../components/Inventory";
-import { FitBox, ProfileCardPreview, BadgePreview, whoOf, badgeOfItem, useTodayXp } from "../arctic/CosmeticPreview";
+import { FitBox, ProfileCardPreview, BadgePreview, whoOf, badgeOfItem, badgeQuery, useTodayXp } from "../arctic/CosmeticPreview";
 
 // 📌 시즌 패스 꾸미기 보상(카드 배경 · 카드 테두리 · 프로필 테두리 · 프로필 배지)의 적용 미리보기 — 상점 상품 상세 '적용 미리보기'(app/arctic/AppliedPreview)와 같은 그림.
 //    (2026-10-03 사용자: "시즌패스에 '꾸미기 - 카드' 가 들어갈 때가 있는데 상점과 달리 미리보기 시안이 없어서..")
@@ -82,7 +82,7 @@ export default function PassPreview({ r, user, me, onClose }: {
   const side = wantDiscord || !!cos.badge;
   const two = card && side;
   // 로그인했으면 본인 카드(me=1 — 세션으로만 판단), 아니면 예시 카드(공개 캐시)
-  const discordSrc = `/api/shop/skin-card?skin=${encodeURIComponent(skin)}${scene ? `&scene=${encodeURIComponent(scene)}` : ""}${bar ? `&bar=${encodeURIComponent(bar)}` : ""}${user ? "&me=1" : ""}`;
+  const discordSrc = `/api/shop/skin-card?skin=${encodeURIComponent(skin)}${scene ? `&scene=${encodeURIComponent(scene)}` : ""}${bar ? `&bar=${encodeURIComponent(bar)}` : ""}${badgeQuery(who.badges)}${user ? "&me=1" : ""}`;
   const name = r.short || r.label || r.itemName || "";
   const days = passDays(r);
   // 배지 그림 — 보상 칸에 실린 등록 아이템 스냅샷(상점 상세의 badgeOfItem 과 같은 칸 이름으로 옮겨 담는다)

@@ -14,28 +14,39 @@ import { drawFrag } from "@/lib/relic/draw";
 const LV_MS = 4500;
 
 // 카드 재기 — 그림 판은 칸(3px) 정수배로 맞춘 폭(k 배 — 1 에 아주 가깝다)
-function measureCard(card) {
-  const R = card.getBoundingClientRect();
+// flat — 기울인 3D 판(시즌 패스 창) 위의 카드: 화면 자리는 비뚤어지니 놓인 자리(offset)로 잰다. svg 는 offset 이 없어 감싼 칸으로
+function flatRect(card, el) {
+  let e = el;
+  while (e && !(e instanceof HTMLElement)) e = e.parentElement;
+  if (!e) return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  let left = 0, top = 0;
+  for (let n = e; n && n !== card; n = n.offsetParent) { left += n.offsetLeft; top += n.offsetTop; }
+  const width = e.offsetWidth, height = e.offsetHeight;
+  return { left, top, right: left + width, bottom: top + height, width, height };
+}
+function measureCard(card, flat = false) {
+  const rectOf = (el) => (flat ? flatRect(card, el) : el.getBoundingClientRect());
+  const R = rectOf(card);
   if (!R.width || !R.height) return null;
   const sx = card.offsetWidth ? R.width / card.offsetWidth : 1; // 화면 배율(transform)이 걸렸으면 되돌려 잰다
   const cw = R.width / sx, ch = R.height / sx;
   const CW = Math.round(cw / 3), k = (CW * 3) / cw, CH = Math.round((ch * k) / 3);
   const box = (r) => [((r.left - R.left) / sx) * k, ((r.top - R.top) / sx) * k, ((r.right - R.left) / sx) * k, ((r.bottom - R.top) / sx) * k];
-  const shown = (el) => { const r = el.getBoundingClientRect(); if (!r.width || !r.height) return null; const cs = getComputedStyle(el); return cs.visibility === "hidden" || cs.display === "none" ? null : r; };
+  const shown = (el) => { const r = rectOf(el); if (!r.width || !r.height) return null; const cs = getComputedStyle(el); return cs.visibility === "hidden" || cs.display === "none" ? null : r; };
   // 사진 — 보이는 [data-relic-avatar] 안에서 가장 작은 정사각 사진(지름 40px 넘게)
   let pc = [76 * k, 76 * k, 34 * k], avatarBox = null;
   for (const el of card.querySelectorAll("[data-relic-avatar]")) {
     if (!shown(el)) continue;
     avatarBox = el;
     let best = null;
-    for (const e of el.querySelectorAll("img, span, div")) { const r = e.getBoundingClientRect(); if (r.width / sx >= 40 && Math.abs(r.width - r.height) < 2 && (!best || r.width < best.width)) best = r; }
-    const r = best || el.getBoundingClientRect(), b = box(r);
+    for (const e of el.querySelectorAll("img, span, div")) { const r = rectOf(e); if (r.width / sx >= 40 && Math.abs(r.width - r.height) < 2 && (!best || r.width < best.width)) best = r; }
+    const r = best || rectOf(el), b = box(r);
     pc = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, (b[2] - b[0]) / 2];
     break;
   }
   // 막대 — 보이지 않게 숨겨 둔 기본 막대 자리도 그대로 잰다
   let bar = null;
-  for (const el of card.querySelectorAll("[data-skin-bar]")) { const r = el.getBoundingClientRect(); if (r.width && r.height) { bar = box(r); break; } }
+  for (const el of card.querySelectorAll("[data-skin-bar]")) { const r = rectOf(el); if (r.width && r.height) { bar = box(r); break; } }
   const W = CW * 3, H = CH * 3;
   if (!bar) bar = [28 * k, H * 0.52, W - 28 * k, H * 0.52 + 10];
   // 글자 · 아이콘 칸 — 보이는 잎 글자 + 작은 그림(사진 칸 · 뒤 큰 숫자 · 캔버스 빼고). 이름 왼쪽 끝 = 사진 오른쪽에 처음 나오는 글자
@@ -80,7 +91,7 @@ function glitch(card, core) {
 
 const LINK_MS = 4000;
 
-export default function RelicLayers({ pick, pct = 0.49, levelUpAt = 0, xpAt = 0, preview = false, still = false }) {
+export default function RelicLayers({ pick, pct = 0.49, levelUpAt = 0, xpAt = 0, preview = false, still = false, flat = false }) {
   const underRef = useRef(null);
   const overRef = useRef(null);
   const st = useRef({ geo: null, pick: normPick(pick), pct, prevPct: pct, lvStart: 0, lvFrom: pct, glitched: false, linkStart: 0, dirty: true });
@@ -110,8 +121,8 @@ export default function RelicLayers({ pick, pct = 0.49, levelUpAt = 0, xpAt = 0,
     io?.observe(card);
     const remeasure = () => {
       const c = st.current;
-      c.geo = preview ? PREVIEW_GEO : measureCard(card) || c.geo;
-      const r = card.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+      c.geo = preview ? PREVIEW_GEO : measureCard(card, flat) || c.geo;
+      const r = flat ? { width: card.offsetWidth, height: card.offsetHeight } : card.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
       const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
       for (const cv of [under, over]) if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
       c.dirty = true;
@@ -149,7 +160,7 @@ export default function RelicLayers({ pick, pct = 0.49, levelUpAt = 0, xpAt = 0,
     };
     raf = requestAnimationFrame(loop);
     return () => { alive = false; cancelAnimationFrame(raf); io?.disconnect(); ro?.disconnect(); };
-  }, [preview, still]);
+  }, [preview, still, flat]);
 
   const base = { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", pointerEvents: "none" };
   return (

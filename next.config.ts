@@ -33,6 +33,15 @@ const nextConfig: NextConfig = {
       /* 📌 관리 › 이상 활동은 2026-10-17 제재 · 잠수의 「이상 활동」 탭으로 합쳤다. 옛 주소(?period= · ?sort= 그대로 넘어간다)를 그 탭으로.
          페이지 안 redirect() 로 넘기면 스트리밍 중 이동이라 화면이 「This page couldn't load」(React #310)로 깨졌다 — 여기서 넘긴다 */
       { source: "/admin/activity", destination: "/admin/sanctions?tab=activity", permanent: false },
+      /* 📌 2026-12-24 음성채널 · 서포터즈의 「제재」 탭은 관리 › 제재로 합쳤다 */
+      { source: "/admin/voice-channels", has: [{ type: "query", key: "tab", value: "bans" }], destination: "/admin/sanctions", permanent: false },
+      { source: "/admin/supporters", has: [{ type: "query", key: "tab", value: "sanctions" }], destination: "/admin/sanctions", permanent: false },
+      /* 📌 2026-12-24 서포터즈 「일정」 탭 · LEVEL 「현황」은 관리 › 일정으로 합쳤다 */
+      { source: "/admin/supporters", has: [{ type: "query", key: "tab", value: "schedule" }], destination: "/admin/schedule", permanent: false },
+      { source: "/admin/overview", destination: "/admin/schedule", permanent: false },
+      /* 📌 2026-12-24 유저 화면에 얹혀 있던 답변 · 지원자 화면(?admin=1)은 관리 › 1:1 문의 · 구인 지원자로 옮겼다 */
+      { source: "/support", has: [{ type: "query", key: "admin", value: "1" }], destination: "/admin/inquiry", permanent: false },
+      { source: "/recruit", has: [{ type: "query", key: "admin", value: "1" }], destination: "/admin/apply", permanent: false },
     ];
   },
 };

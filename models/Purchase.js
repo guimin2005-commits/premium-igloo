@@ -44,6 +44,8 @@ const PurchaseSchema = new mongoose.Schema({
   //    bundleHead — 한 결제의 첫 건만 true. 재고 · 판매 수 되돌리기(lib/orderRefund · app/api/xp/reset)와 추천 집계가 세트를 한 번으로 센다
   bundleName: { type: String, default: "" },
   bundleHead: { type: Boolean, default: false },
+  //    📌 2026-12-25 세트 지급(app/api/admin/items/grant-set)은 itemId "grant" 라 세트 상품 id 를 여기 둔다(내역 묶기 · 다시 지급)
+  bundleRef: { type: String, default: "" },
   // 📌 세트 주문의 재고 · 판매 수를 되돌린 시각 — 주문의 구성 건이 모두 취소 · 환불된 순간 첫 건(_id 가 가장 작은 건)에 조건부로 한 번만 세운다(lib/orderRefund returnBundleStock)
   bundleStockBackAt: { type: Date, default: null },
   // 📌 주문 쿠폰 — 장바구니 결제에 쓴 쿠폰 id(Coupon _id 글자, 건마다 같은 값 — app/api/shop/checkout). "" 이면 쿠폰을 안 썼거나 옛 주문(돌려줄 쿠폰을 모른다).
@@ -83,6 +85,8 @@ const PurchaseSchema = new mongoose.Schema({
   //    2026-10-29 지급 창에서 고친 DM 제목 · 본문(이번 지급만) — null 이면 「운영진 지급」 틀 그대로. 지급 창이 아이템 · 수량 · 사유를 채운 글
   grantDmTitle: { type: String, default: null },
   grantDmBody: { type: String, default: null },
+  // 📌 2026-12-25 선물 연출(lib/levelGift.js) — 선물로 준 건에 선물 키("xmas-2026"). LEVEL 이 상자를 열면 "<키>:seen". bot/src/db.js 에도 같은 칸
+  gift: { type: String, default: "" },
   createdAt: { type: Date, default: Date.now },
   processedAt: { type: Date },
 });

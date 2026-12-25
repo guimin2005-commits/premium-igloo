@@ -8,7 +8,7 @@ import {
 import mongoose from "mongoose";
 import { UserXp, XpLog, Payout, Purchase, WalletLog } from "./db.js";
 import { getCumulativeXpByLevel, getLevelByXp, currentSeason, seasonStartMs } from "./leveling.js";
-import { RANK_PERIODS, rankPeriodOf, rankMonthStart, rankTotalSince, monthBoard, totalBoard, voiceTimeText, rankTotalOf } from "./rankBoards.js";
+import { RANK_PERIODS, rankPeriodOf, rankMonthStart, rankTotalSince, monthBoard, totalBoard, attendBoard, isAttendPeriod, rankToday, voiceTimeText, rankTotalOf } from "./rankBoards.js";
 import { serverHumanCount } from "./serverMembers.js";
 import { config } from "./config.js";
 import { getSettings } from "./botSettings.js";
@@ -18,13 +18,13 @@ import { buildMessage, buildMessageWithCard, cardAvatar, commonVars, progressBar
 import { questView, questCardData } from "./views/quests.js";
 import { inventoryView, inventoryCardData } from "./views/inventory.js";
 import { passView, passCardData } from "./views/pass.js";
-import { perksOf, pickAvatarFrame, withSeasonFrame } from "./itemEffects.js";
+import { perksOf, pickAvatarFrame, withSeasonFrame, streakShieldHolders } from "./itemEffects.js";
 
 const MAX_LEVEL = 1000; // leveling.js getLevelByXp 의 끝
 
 const definitions = [
   new SlashCommandBuilder().setName("레벨").setDescription("다음 레벨까지 필요한 XP를 확인합니다."),
-  // 📌 2026-10-18 「기준」 — 현재 · 누적 · 이번 달 · 음성 시간(사이트 랭킹 탭과 같은 값 — rankBoards.js). 비우면 현재
+  // 📌 2026-10-18 「기준」 — 현재 · 누적 · 이번 달 · 음성 시간 · 누적 출석 · 연속 출석(12/25)(사이트 랭킹 탭과 같은 값 — rankBoards.js). 비우면 현재
   new SlashCommandBuilder()
     .setName("랭크")
     .setDescription("서버 순위표(1~10위)와 내 순위를 확인합니다.")
@@ -184,7 +184,7 @@ async function handleLevel(interaction, r) {
 const RANK_TOP = 10;
 const RANK_M = { UserXp, XpLog, Payout, Purchase, WalletLog, ObjectId: mongoose.Types.ObjectId };
 const BOARD_TTL = 30 * 1000;
-const boardCache = new Map(); // "month|<시작>" · "total|<시작>" → { at, board }
+const boardCache = new Map(); // "month|<시작>" · "total|<시작>" · "attend|<오늘>" · "streak|<오늘>" → { at, board }
 async function cachedBoard(key, make) {
   const hit = boardCache.get(key);
   if (hit && Date.now() - hit.at < BOARD_TTL) return hit.board;
@@ -192,8 +192,14 @@ async function cachedBoard(key, make) {
   boardCache.set(key, { at: Date.now(), board });
   return board;
 }
-// 기준마다 순위표 — { total(그 기준에 오른 인원), rows: 1~10위 [{ userId, xp, voiceSeconds? }], myRank(없으면 0), myXp, myVoice }
+// 기준마다 순위표 — { total(그 기준에 오른 인원), rows: 1~10위 [{ userId, xp, voiceSeconds?, days? }], myRank(없으면 0), myXp, myVoice, myDays }
 async function rankBoardOf(period, myId, myDoc) {
+  if (isAttendPeriod(period)) {
+    const today = rankToday();
+    const board = await cachedBoard(`${period}|${today}`, () => attendBoard(RANK_M, period, { today, shieldHolders: streakShieldHolders }));
+    const idx = board.findIndex((x) => x.userId === myId);
+    return { total: board.length, rows: board.slice(0, RANK_TOP), myRank: idx + 1, myDays: idx >= 0 ? board[idx].days : 0 };
+  }
   if (period === "month" || period === "total") {
     const since = period === "month" ? rankMonthStart() : rankTotalSince(seasonStartMs(currentSeason()), getSettings().ledgerSince);
     const board = await cachedBoard(`${period}|${since.toISOString()}`, () => (period === "month" ? monthBoard(RANK_M, since) : totalBoard(RANK_M, since)));
@@ -235,7 +241,7 @@ async function handleRank(interaction, r) {
   //    xp 는 그 기준의 값으로 바꿔 끼우고 지금 XP 는 curXp 로. 이름은 UserXp 문서 > 순위표(이번 달 XpLog · 누적) 이름
   const topDocs = b.rows.map((x) => {
     const d = docsById.get(x.userId) || {};
-    return { ...d, userId: x.userId, displayName: d.displayName || x.displayName || x.name || "", xp: x.xp || 0, voiceSeconds: x.voiceSeconds || 0, curXp: d.xp || 0 };
+    return { ...d, userId: x.userId, displayName: d.displayName || x.displayName || x.name || "", xp: x.xp || 0, voiceSeconds: x.voiceSeconds || 0, days: x.days || 0, curXp: d.xp || 0 };
   });
   // 📌 낀 아바타 테두리 — 가진 테두리(아이템 perksOf + 시즌 티어 테두리) 중 고른 것. 서버에 없는 사람은 시즌 테두리만(아이템 보유를 못 본다)
   const frameOf = (m, d) => pickAvatarFrame(withSeasonFrame(m ? perksOf(m).avatarFrames : [], d), d?.avatarFramePick || "");
@@ -244,7 +250,8 @@ async function handleRank(interaction, r) {
   const rank = ranked ? b.myRank : "-";
   const total = b.total;
   const voice = period.v === "voice";
-  const value = voice ? voiceTimeText(b.myVoice) : `${(b.myXp || 0).toLocaleString("ko-KR")} XP`;
+  const attend = isAttendPeriod(period.v);
+  const value = attend ? `${(b.myDays || 0).toLocaleString("ko-KR")}일` : voice ? voiceTimeText(b.myVoice) : `${(b.myXp || 0).toLocaleString("ko-KR")} XP`;
   // 순위 문장 — 현재는 예전 글 그대로, 다른 기준은 앞에 기준 이름 · 순위가 없으면 「아직 기록이 없습니다」
   const head = period.v === "all" ? "" : `${period.mode} · `;
   const rankLine = ranked ? `${head}${total.toLocaleString("ko-KR")}명 중 **${b.myRank}위**입니다.` : `${head}아직 기록이 없습니다.`;
@@ -278,6 +285,7 @@ async function handleRank(interaction, r) {
             level: getLevelByXp(d.curXp || 0),
             xp: d.xp || 0,
             ...(voice ? { voiceSeconds: d.voiceSeconds || 0 } : {}),
+            ...(attend ? { days: d.days || 0 } : {}),
             frame: frameOf(m, d) || undefined,
           };
         })
@@ -290,7 +298,7 @@ async function handleRank(interaction, r) {
         top,
         // 그 기준에 내 순위가 없으면 '나' 줄 없이
         ...(ranked
-          ? { me: { rank: b.myRank, name: base.name, avatar: await avatarOf(interaction), level, xp: b.myXp || 0, ...(voice ? { voiceSeconds: b.myVoice || 0 } : {}), frame: frameOf(interaction.member, doc) || undefined } }
+          ? { me: { rank: b.myRank, name: base.name, avatar: await avatarOf(interaction), level, xp: b.myXp || 0, ...(voice ? { voiceSeconds: b.myVoice || 0 } : {}), ...(attend ? { days: b.myDays || 0 } : {}), frame: frameOf(interaction.member, doc) || undefined } }
           : {}),
       };
     },

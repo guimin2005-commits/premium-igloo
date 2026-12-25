@@ -35,7 +35,7 @@ export async function GET() {
 // 📌 퀘스트 한 건 수령 — 한 건 받기(questId)와 모두 받기(all)가 같은 함수를 퀘스트마다 부른다(잠금 · 기록 · 지급이 하나뿐).
 //    state 는 호출부가 getQuestState 로 센 진행도. 반환 { ok: true, got } 또는 { ok: false, status, error }.
 //    던지면(DB 오류) 자물쇠는 이미 풀려 있다 — 다시 받을 수 있다
-async function claimOne({ userId, userName, state, quest, bonusPct }) {
+async function claimOne({ userId, userName, state, quest, bonusPct, passPct }) {
   if (quest.claimed) return { ok: false, status: 409, error: "이미 수령한 보상입니다." };
   if (!quest.done) return { ok: false, status: 400, error: "아직 목표를 달성하지 않았습니다." };
   // XP·POINT 둘 다 0일 때만 거절한다 — POINT 만 주는 퀘스트도 수령 대상이다
@@ -71,6 +71,7 @@ async function claimOne({ userId, userName, state, quest, bonusPct }) {
       amount: payXp,
       pointAmount: payPoint,
       passPoint: payPassPoint,
+      ...(passPct > 0 ? { passPct } : {}),
     });
   } catch (e) {
     if (e?.code === 11000) return { ok: false, status: 409, error: "이미 수령한 보상입니다." };
@@ -169,6 +170,7 @@ export async function POST(request) {
 
     const [state, perks] = await Promise.all([getQuestState(userId), getPerks(userId)]);
     const bonusPct = perks.questBonus || 0;
+    const passPct = perks.passBoost || 0; // 시즌 패스 가속 — 받는 순간 붙어 있던 %를 기록에 남긴다
 
     // ── 모두 받기 — 받을 수 있는 퀘스트마다 claimOne 을 차례로. 하나가 실패해도 받은 것은 받은 대로 두고 결과에 남긴다 ──
     if (all) {
@@ -180,7 +182,7 @@ export async function POST(request) {
       const failed = [];
       for (const quest of todo) {
         try {
-          const r = await claimOne({ userId, userName, state, quest, bonusPct });
+          const r = await claimOne({ userId, userName, state, quest, bonusPct, passPct });
           if (r.ok) got.push(r.got);
           else failed.push({ id: quest.id, name: quest.name, error: r.error, status: r.status });
         } catch (e) {
@@ -208,7 +210,7 @@ export async function POST(request) {
     const quest = state.quests.find((q) => q.id === questId);
     if (!quest) return NextResponse.json({ success: false, error: "존재하지 않는 퀘스트입니다." }, { status: 404 });
 
-    const r = await claimOne({ userId, userName, state, quest, bonusPct });
+    const r = await claimOne({ userId, userName, state, quest, bonusPct, passPct });
     if (!r.ok) return NextResponse.json({ success: false, error: r.error }, { status: r.status });
 
     const next = await getQuestState(userId);

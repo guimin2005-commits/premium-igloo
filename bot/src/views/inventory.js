@@ -2,7 +2,7 @@
 //    보유 판정은 itemEffects.js 의 ownedItemList(사이트 lib/ownedItems.js 와 같은 규칙)를 그대로 쓴다.
 //    봇은 읽기만 한다 — 절대 저장하지 않는다.
 import { Item, ShopItem, Purchase, UserXp } from "../db.js";
-import { ownedItemList, pickCardSkin, pickCardScene, pickCardBar, barsOf, scenesOf, pickAvatarFrame, framesOf, withSeasonFrame, seasonFrameOf, skinsOf, seasonSkinOf, withSeasonSkin } from "../itemEffects.js";
+import { ownedItemList, pickBadgeIds, pickCardSkin, pickCardScene, pickCardBar, barsOf, scenesOf, pickAvatarFrame, framesOf, withSeasonFrame, seasonFrameOf, skinsOf, seasonSkinOf, withSeasonSkin } from "../itemEffects.js";
 import { isBoosterMember } from "../booster.js";
 import { formatUntil } from "../botMessages.js";
 import { goedamTicketInfo } from "../goedamTicket.js";
@@ -13,7 +13,6 @@ import { normalizeRarity } from "../rarity.js";
 const FRAME_LABEL = { bronze: ["브론즈", "#a06a3c"], silver: ["실버", "#8d99a6"], gold: ["골드", "#c39220"], platinum: ["플래티넘", "#3f9e93"], diamond: ["다이아몬드", "#5a6ad8"], master: ["마스터", "#8557b0"], grandmaster: ["그랜드마스터", "#d8352a"], challenger: ["챌린저", "#2f9cf0"], igloo: ["이글루", "#e0609e"] };
 
 const MAX_LINES = 25; // 설명 한도(4,096자) 안에 넉넉히 — 넘으면 "외 N개"
-const MAX_BADGES = 3; // 사이트 lib/itemEffects.js MAX_BADGES 와 같다
 
 // 이름에 섞인 마크다운 기호가 굵게 · 기울임을 깨지 않게
 const esc = (s) => String(s || "").replace(/([\\*_~|`>])/g, "\\$1");
@@ -32,18 +31,6 @@ const barOf = (item) => (item?.type === "physical" ? "" : String(effectsOf(item)
 const SCENE_PAIR_BAR = { sc_ghost: "bar_ghost", sc_clover: "bar_clover" };
 const frameOf = (item) => (item?.type === "physical" ? "" : String(effectsOf(item).find((e) => e?.on === "avatarFrame" && e.frame)?.frame || ""));
 const isBadge = (item) => item?.type !== "physical" && effectsOf(item).some((e) => e?.on === "profileBadge");
-// 📌 단 배지 id — 사이트 lib/itemEffects.js pickBadges 와 같은 규칙. owned: 가진 배지 아이템 id, pick: UserXp.badgePick
-export function pickBadgeIds(owned, pick) {
-  if (!Array.isArray(pick)) return [];
-  const have = new Set(owned);
-  const out = [];
-  for (const raw of pick) {
-    const id = String(raw);
-    if (have.has(id) && !out.includes(id)) out.push(id);
-    if (out.length >= MAX_BADGES) break;
-  }
-  return out;
-}
 async function wornOf(userId, owned) {
   const skins = [];
   const scenes = [];
@@ -99,6 +86,8 @@ export async function inventoryView(member) {
   // 📌 2026-10-25 괴담회 추첨권은 추첨 마감에 끝난다(../goedamTicket.js — 사이트 lib/inventory.js 와 같다). 만료가 없거나 더 늦으면 마감으로 읽는다(DB 는 그대로)
   const tk = await goedamTicketInfo().catch(() => null);
   if (tk?.id && tk.closesAt) for (const o of owned) if (String(o.item?._id) === tk.id && (!o.expiresAt || new Date(o.expiresAt) > tk.closesAt)) o.expiresAt = tk.closesAt;
+  // 마감이 지난 추첨권은 목록에서 뺀다(사이트 인벤토리와 같다 — 2026-12-25)
+  for (let i = owned.length - 1; i >= 0; i--) if (tk?.id && String(owned[i].item?._id) === tk.id && owned[i].expiresAt && new Date(owned[i].expiresAt).getTime() < Date.now()) owned.splice(i, 1);
   const worn = await wornOf(userId, owned).catch(() => ({ skin: "", scene: "", bar: "", frame: "", badges: new Set(), season: null, seasonSkin: null }));
   // 📌 시즌 티어 테두리(UserXp.seasonFrame) — 아이템이 아니어도 가진 것으로 한 줄(사이트 인벤토리의 꾸미기 카드와 같다). 다음 시즌 끝(그 결산이 덮어쓴다)
   if (worn.season) {

@@ -4,15 +4,11 @@ import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import Dropdown from "../../components/Dropdown";
-import GrantDmBox from "./GrantDmBox";
-import LoadPicker from "./LoadPicker";
-import XpGrantDm from "./XpGrantDm";
 import PromoOverlay from "@/app/level/PromoOverlay";
 import { VOICE_TIERS, tierPaint, tierText } from "@/lib/voiceTiers";
-import { POINT_RATE } from "@/lib/pointRate";
 import { parseTargetKeys, MAX_TARGETS } from "@/lib/adminTargetKeys";
-import { groupOrders } from "@/lib/orderGroups";
 import { BOOSTER_LADDER_MAX } from "@/lib/booster";
+import { SEASONS, currentSeason, seasonStartMs } from "@/lib/season";
 import { QUEST_REASONS, QUEST_METRICS, QUEST_DAY_LABELS, questReasonOf, questCondLabel, questTimed } from "@/lib/questKinds";
 import {
   AdminPage,
@@ -21,7 +17,6 @@ import {
   Panel,
   PanelGrid,
   FieldRow,
-  Inline,
   BigNum,
   StatCell,
   StatGrid,
@@ -35,13 +30,11 @@ import {
   Switch,
   Btn,
   SaveBar,
-  SearchInput,
   StatusChip,
   DataTable,
   DetailPane,
   useNotice,
   useToast,
-  ChoiceChip,
   FormSheet,
   ConfirmDialog,
   useAdminGuard,
@@ -50,17 +43,11 @@ import {
   RowMenu,
   UnderlineTabs,
   dayLabel,
-  useMedia,
-  sfxTick,
 } from "../ui";
 import type { Column, MenuItem } from "../ui";
-import { getLevelByXp } from "@/lib/leveling";
-import { LedgerItem, PeriodPills, TargetTags, batchRows, byDay, dayHead, daySum, periodSpan, type LBatch, type LRow, type PeriodV, type StatusOf } from "./ledgerParts";
-import ItemPicker from "../ItemPicker";
 
 const CHANNEL_TYPE_LABEL: Record<string, string> = { text: "텍스트", voice: "음성", category: "카테고리" };
 const CHANNEL_TYPE_ICON: Record<string, string> = { text: "#", voice: "🔊", category: "📁" };
-const REASON_LABEL: Record<string, string> = { chat: "채팅", voice: "음성", attend: "출석", effect: "효과", "effect-levelup": "레벨업 효과" };
 const PERIOD_LABEL: Record<string, string> = { daily: "일일", weekly: "주간", monthly: "월간" };
 
 // 📌 주기별 무작위 노출 개수 — 등록된 퀘스트 중 매 주기마다 이 개수만큼 뽑아 보여준다 (0이면 전부)
@@ -123,15 +110,14 @@ const MUTE_MODES = [{ v: "off", l: "제한 없음" }, { v: "reduce", l: "감소"
 const MUTE_TARGETS = [{ v: "both", l: "헤드셋 끔만" }, { v: "any", l: "마이크만 꺼도" }];
 
 // ── 탭 ──────────────────────────────────────────────────────
-//    운영 흐름대로 네 갈래다: 규칙을 정하고(정책 — XP 가 얼마나 · 언제 더 붙는지) → 역할에 잇고(역할) →
-//    돌릴 것을 만들고(퀘스트) → 주고 확인한다(지급·내역).
+//    운영 흐름대로 세 갈래다: 규칙을 정하고(정책 — XP 가 얼마나 · 언제 더 붙는지) → 역할에 잇고(역할) → 돌릴 것을 만든다(퀘스트).
+//    📌 2026-12-23 네 번째 「지급·내역」은 운영 › 지급(app/admin/grant)으로 옮겼다 — 옛 주소는 아래 movedLedger 가 넘긴다
 //    📌 2026-10-17 관리 화면 정리 — 「콘텐츠」 탭을 「퀘스트」로 바꿨다. 채널 정책 · 기간제 부스트는 XP 정책이라 정책 탭(XP 이벤트 · 채널 정책)으로 옮겼다.
 //       알림 채널 패널 5개는 봇 메시지 「보내는 곳」, 서포터즈는 서포터즈 › 설정, RANKER 는 시즌 전환, ARCTIC 상점 공개는 상점 관리 › 설정으로 옮겼다.
 const TAB_ORDER: { id: string; short: string }[] = [
   { id: "policy", short: "정책" },
   { id: "roles", short: "역할" },
   { id: "quests", short: "퀘스트" },
-  { id: "ledger", short: "지급·내역" },
 ];
 
 // 📌 ?sec= — 그 패널(id="sec-…")로 한 번 스크롤한다(기능 검색 · 다른 화면의 바로가기). 모르는 값이면 스크롤하지 않는다.
@@ -142,7 +128,6 @@ const SEC_ANCHOR: Record<string, Record<string, string>> = {
   policy: { xp: "xp", streak: "streak", booster: "booster", muting: "muting", afk: "afk", enhance: "enhance", channels: "channels" },
   roles: { reward: "reward", tier: "reward", inventory: "reward", protected: "protected" },
   quests: { quests: "quests" },
-  ledger: { grant: "grant", logs: "logs" },
 };
 // 📌 다른 화면으로 옮긴 패널의 옛 주소 → 그 화면으로 넘겨준다(글쓰기 「채널 없음」 · ARCTIC 「비공개」 · 서포터즈 「역할 지정」 · 북마크).
 //    mute 는 예전 '음소거 · 퇴장' 묶음의 공개 토글을 찾는 주소 — 그 주소를 쓰는 곳(ARCTIC 상점 비공개 안내)은 상점 공개를 찾는다 → 상점 관리 › 설정
@@ -165,9 +150,14 @@ const MOVED_SEC: Record<string, Record<string, string>> = {
     supporter: "/admin/supporters?tab=settings",
     ranker: "/admin/role-migration?tab=ranker",
   },
-  ledger: {
-    reset: "/admin/bot?tab=ledger&open=reset",
-  },
+};
+// 옛 「지급·내역」 탭 주소 → 운영 › 지급(봇이 준 것은 내역 › 봇 자동). XP 초기화는 이 화면 머리 ⋯ 의 창으로 남았다
+const movedLedger = (sec: string, open: string, filter: string) => {
+  if (open === "reset") return ""; // 이 화면이 그 창을 바로 연다
+  if (sec === "reset") return "/admin/bot?open=reset";
+  if (["chat", "voice", "attend", "effect"].includes(filter)) return `/admin/ledger?tab=bot&filter=${filter}`;
+  const qs = [filter && filter !== "manual" ? `filter=${encodeURIComponent(filter)}` : "", sec === "grant" ? "open=grant" : ""].filter(Boolean).join("&");
+  return `/admin/grant${qs ? `?${qs}` : ""}`;
 };
 // 옛 「콘텐츠」 탭 주소(기능 검색 · 북마크 — tab=content&sec=quests|boosts|channels) — 채널 정책 · 기간제 부스트는 정책 탭, 나머지는 퀘스트 탭
 const fromContentTab = (sec: string) => (sec === "boosts" || sec === "channels" ? { tab: "policy", sec } : { tab: "quests", sec: "quests" });
@@ -177,97 +167,11 @@ const fmtDateTime = (v: string | Date) => {
   return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
-// 같은 건(_id)은 한 번만 — 앞의 것을 남긴다(아이템 지급 내역 더 보기의 겹친 건 · app/admin/shop 과 같은 함수)
-const uniqById = <T extends { _id?: unknown }>(rows: T[]) => {
-  const seen = new Set<string>();
-  return rows.filter((r) => {
-    const k = String(r?._id);
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-};
-// 📌 아이템 지급 내역 쪽 크기 · 다시 읽기 한도 — app/api/admin/items/grant 의 PAGE · PAGE_MAX 와 같은 값
-const ITEM_GRANT_PAGE = 300;
-const ITEM_GRANT_MAX = 3000;
-
 // datetime-local 입력값 ↔ Date 변환 (로컬 시간 기준)
 const toLocalInput = (v: string | Date) => {
   const d = new Date(v);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
-
-const ts = (v: string | Date) => new Date(v).getTime();
-
-// 📌 지급 내역 한 줄 — 봇 자동 지급(XpLog) · 관리자 수동 지급(Payout) · 아이템 지급(Purchase 운영진 지급) · 지급 대기열(Payout 대기 · 실패)을
-//    한 모양으로 맞춘 것. src 로 어느 쪽인지 구분하고, 한쪽에만 있는 값(채널명 · 처리 상태 · 수량)은 선택 항목으로 둔다.
-//    payout · grant — 줄 끝 동작(지급 취소 · 지급 완료 · 사유 · 회수)이 쓰는 원본
-type PayoutDoc = {
-  _id: string; userName?: string; userId?: string; amount?: number; currency?: string; reason?: string;
-  status?: string; error?: string; source?: string; kind?: string; createdAt: string;
-};
-type GrantGroup = {
-  _id: string; ids?: string[]; userName?: string; userId?: string; itemRef?: string; itemName?: string; qty?: number;
-  days?: number; adminNote?: string; status: string; createdAt: string;
-};
-// 📌 2026-11-15 지급 내역 두 보기 — 운영진 지급(수동 XP · 빙옥 · 아이템 · 대기열) | 봇 자동(채팅 · 음성 · 출석 · 효과, /api/xp-logs). 줄 모양은 ./ledgerParts
-type LedgerView = "staff" | "bot";
-const STAFF_FILTERS = [
-  { v: "", l: "전체" },
-  { v: "xp", l: "XP" },
-  { v: "point", l: "빙옥" },
-  { v: "item", l: "아이템" },
-  { v: "pending", l: "대기" },
-  { v: "failed", l: "실패" },
-];
-const BOT_FILTER_LIST = [
-  { v: "", l: "전체" },
-  { v: "chat", l: "채팅" },
-  { v: "voice", l: "음성" },
-  { v: "attend", l: "출석" },
-  { v: "effect", l: "효과" },
-];
-// 예전 주소 ?filter= — 봇 사유는 봇 자동 보기로, manual(수동) · item · pending 은 운영진 지급 보기로
-const viewOfFilter = (f: string | null): { view: LedgerView; filter: string } | null =>
-  f === null ? null
-  : BOT_FILTER_LIST.some((x) => x.v === f && f) ? { view: "bot", filter: f }
-  : f === "manual" ? { view: "staff", filter: "" }
-  : STAFF_FILTERS.some((x) => x.v === f) ? { view: "staff", filter: f }
-  : { view: "staff", filter: "" };
-// 지급 칸 — 금액 빠른 단추(더하기)
-const QUICK_XP = [[10000, "+1만"], [50000, "+5만"], [100000, "+10만"], [500000, "+50만"]] as const;
-const QUICK_POINT = [[10, "+10"], [50, "+50"], [100, "+100"], [500, "+500"]] as const;
-// 📌 2026-11-15 지급 칸 ② 「사람마다」 금액 한 줄(1위 · 2위 …) · 「자주 쓰는 지급」 한 개(app/api/admin/grant-presets — 지금 칸에 적힌 그대로)
-type GrantSlot = { target: string; amount: string };
-const blankSlots = (): GrantSlot[] => [{ target: "", amount: "" }, { target: "", amount: "" }, { target: "", amount: "" }];
-type GrantPreset = {
-  id: string; name: string; kind: GrantKind; dir: "give" | "take"; mode: "same" | "each"; amount: number; target: string;
-  slots: { amount: number; target: string }[]; reason: string; dm: boolean;
-  item: { itemId: string; daysMode: string; days: string; qty: string } | null;
-};
-// 지급 대기열 출처(Payout.source) — 대기 줄의 구분 칩
-const PAYOUT_SOURCE: Record<string, string> = { manual: "수동", admin: "수동", quest: "퀘스트", code: "코드", referral: "초대", etc: "기타" };
-// 지급 대기열 상태 — 수동 · 대기 줄의 칩
-const payoutChip = (s?: string | null): { l: string; tone: "ok" | "warn" | "bad" | "info" } =>
-  s === "paid" ? { l: "완료", tone: "ok" } : s === "failed" ? { l: "실패", tone: "bad" } : s === "processing" ? { l: "처리 중", tone: "info" } : { l: "대기", tone: "warn" };
-// 지급 취소 — 아직 지급되지 않은 XP 건(대기 · 실패)만(app/api/payout DELETE 와 같은 조건) · 지급 완료 — 대기로 남은 빙옥 기록만(PUT)
-const payoutCancelable = (p?: PayoutDoc) => !!p && p.currency !== "point" && (p.status === "pending" || p.status === "failed");
-const payoutCompletable = (p?: PayoutDoc) => !!p && p.currency === "point" && p.status === "pending";
-
-// 📌 수동 지급 — 한 폼에서 XP · 빙옥 · 아이템을 고른다. 아이템 기간은 영구/7일/30일/직접 입력.
-type GrantKind = "xp" | "point" | "item";
-const GRANT_KINDS = [{ v: "xp", l: "XP" }, { v: "point", l: "빙옥" }, { v: "item", l: "아이템" }];
-const ITEM_GRANT_DAYS = [{ v: "0", l: "영구" }, { v: "7", l: "7일" }, { v: "30", l: "30일" }, { v: "custom", l: "직접 입력" }];
-// 📌 dm — 「DM 알림」(2026-10-28) 켜면 받은 사람마다 봇이 「운영진 지급」 DM 한 통(여러 개면 ×N 한 통 · 역할 아이템은 봇 지급 DM 이 이미 간다)
-//    dmTitle · dmBody — 지급 창에서 고친 DM 제목 · 본문(2026-10-29, 이번 지급만 · null = 틀 그대로 — ./GrantDmBox.tsx)
-const EMPTY_ITEM_GRANT = { itemId: "", daysMode: "0", days: "", target: "", reason: "", qty: "1", dm: false, dmTitle: null as string | null, dmBody: null as string | null };
-const GRANT_STATUS: Record<string, { l: string; tone: "ok" | "warn" | "neutral" }> = {
-  pending: { l: "지급 대기", tone: "warn" },
-  completed: { l: "보유", tone: "ok" },
-  expired: { l: "만료", tone: "neutral" },
-  refunded: { l: "회수", tone: "neutral" },
-  cancelled: { l: "취소", tone: "neutral" },
 };
 
 const EMPTY_ROLE = { roleId: "", rewardLevel: "", buffXp: "", attendBuffXp: "", exclusive: false };
@@ -820,7 +724,7 @@ export default function AdminBotPage() {
     sec = "";
   }
   // 다른 화면으로 옮긴 패널의 옛 주소 — 그 화면으로 넘겨준다(아래 효과)
-  const movedTo = MOVED_SEC[tab]?.[sec] || "";
+  const movedTo = rawTab === "ledger" ? movedLedger(rawSec, searchParams.get("open") || "", searchParams.get("filter") || "") : MOVED_SEC[tab]?.[sec] || "";
   // 스크롤할 패널 (모르는 값이면 스크롤하지 않는다)
   const anchor = SEC_ANCHOR[tab]?.[sec] || "";
   useEffect(() => {
@@ -849,45 +753,8 @@ export default function AdminBotPage() {
   const [dragQ, setDragQ] = useState<string | null>(null);
   const [overQ, setOverQ] = useState<string | null>(null);
   const [pickSaving, setPickSaving] = useState(false);
-  // 📌 2026-11-15 지급 · 내역 다시 짜기(운영자 "퇴보 · 편의 기능 없음" 반려 뒤 시안 「이대로 만들어」) — 1280 이상은 오른쪽 지급 칸이 늘 붙어 있고(일정과 같은 틀),
-  //    그보다 좁으면 「＋ 지급」으로 연다(grantOpen). 내역은 운영진 지급 | 봇 자동 · 이름 누르면 그 유저만 · 기간 · 한 번에 준 건 한 줄
-  const [grantOpen, setGrantOpen] = useState(false);
-  const paneWide = useMedia("(min-width: 1280px)");
-  const [logBusy, setLogBusy] = useState(false);
-  const moreRef = useRef<HTMLDivElement>(null);
-  const [ledgerUser, setLedgerUser] = useState<{ userId: string; name: string } | null>(null);
-  const [ledgerUserInfo, setLedgerUserInfo] = useState<{ xp: number; point: number } | null>(null);
-  const [ledgerPeriod, setLedgerPeriod] = useState<PeriodV>("all");
-  const [openBatches, setOpenBatches] = useState<Set<string>>(() => new Set());
-  // 방금 지급한 줄 강조 — 지급을 보낸 때(ms). 몇 초 뒤 0
-  const [freshFrom, setFreshFrom] = useState(0);
   // 추천 퀘스트 창 (QuestPresetDialog)
   const [questPresetOpen, setQuestPresetOpen] = useState(false);
-
-  // 지급 내역 (봇 자동 지급 XpLog)
-  const [logs, setLogs] = useState<any[]>([]);
-  const [logTotal, setLogTotal] = useState(0);
-  const [logPage, setLogPage] = useState(0);
-  const [logQuery, setLogQuery] = useState("");
-  // LEDGER_FILTERS — "" 전체 · chat/voice/attend/effect 봇 사유 · manual 관리자 수동 지급(Payout) · item 아이템 지급 · pending 지급 대기열
-  //    ?filter= 로 바로 열 수 있다(예: /admin/bot?tab=ledger&sec=logs&filter=pending — 옛 /payouts 대신 지급 대기열). 주소가 바뀌면 따라간다
-  //    📌 2026-11-15 두 보기로 — ?filter= 는 viewOfFilter 로 보기 · 칩을 함께 고른다
-  const filterParam = searchParams.get("filter");
-  const fromUrl = viewOfFilter(filterParam);
-  const [ledgerView, setLedgerView] = useState<LedgerView>(fromUrl?.view || "staff");
-  const [ledgerFilter, setLedgerFilter] = useState(fromUrl?.filter || "");
-  const [seenFilter, setSeenFilter] = useState(filterParam);
-  if (filterParam !== seenFilter) {
-    setSeenFilter(filterParam);
-    if (fromUrl) { setLedgerView(fromUrl.view); setLedgerFilter(fromUrl.filter); setLogPage(0); }
-  }
-  // 기간 · 유저 — 세 목록(봇 · 수동 · 아이템) 요청에 같이 붙인다
-  const ledgerSpan = periodSpan(ledgerPeriod);
-  const ledgerQs = [ledgerUser ? `userId=${encodeURIComponent(ledgerUser.userId)}` : "", ledgerSpan.since ? `since=${encodeURIComponent(ledgerSpan.since)}` : "", ledgerSpan.until ? `until=${encodeURIComponent(ledgerSpan.until)}` : ""].filter(Boolean).join("&");
-  // 지급 대기열(옛 /payouts 화면) — 대기 · 처리 중 · 실패 건. 줄 끝 「지급 취소」 · 「지급 완료」
-  const [queue, setQueue] = useState<PayoutDoc[]>([]);
-  const [payCancel, setPayCancel] = useState<PayoutDoc | null>(null);
-  const [payBusy, setPayBusy] = useState(false);
 
   // 봇은 1분마다 설정을 다시 읽는다
   const saved = () => toast("저장했습니다.");
@@ -948,59 +815,6 @@ export default function AdminBotPage() {
   }, []);
 
   useEffect(() => { if (isAdmin) fetchCore(); }, [isAdmin, fetchCore]);
-
-  // 봇 자동 지급 로그 — 지급·내역 탭에서는 내역 표가 늘 보이므로 탭만 본다
-  useEffect(() => {
-    if (!isAdmin || tab !== "ledger") return;
-    // 봇 로그는 「봇 자동」 보기에서만 부른다(운영진 지급 보기는 수동 · 아이템 · 대기열 목록만)
-    if (ledgerView !== "bot") return;
-    const qs = new URLSearchParams({ limit: "50", skip: String(logPage * 50) });
-    if (ledgerFilter) qs.set("reason", ledgerFilter);
-    if (!ledgerUser && logQuery.trim()) qs.set("q", logQuery.trim());
-    if (ledgerUser) qs.set("userId", ledgerUser.userId);
-    if (ledgerSpan.since) qs.set("since", ledgerSpan.since);
-    if (ledgerSpan.until) qs.set("until", ledgerSpan.until);
-    let alive = true;
-    setLogBusy(true);
-    fetch(`/api/xp-logs?${qs}`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => {
-        if (!alive) return;
-        const rows = Array.isArray(d?.data) ? d.data : [];
-        setLogs((prev) => (logPage === 0 ? rows : uniqById([...prev, ...rows])));
-        setLogTotal(d?.total || 0);
-      })
-      .catch(() => {})
-      .finally(() => { if (alive) setLogBusy(false); });
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin, tab, logPage, ledgerFilter, logQuery, ledgerView, ledgerQs]);
-  // 봇 로그가 더 남았나 — 끝이 보이면 다음 50건(감시는 아래 운영진 지급 목록 계산 뒤 한 곳에서)
-  const logsLeft = ledgerView === "bot" && logs.length < logTotal;
-  // 다른 화면의 「지급」 바로가기(?tab=ledger&sec=grant) — 좁은 화면은 지급 판을 열어 둔다(넓은 화면은 늘 떠 있다)
-  useEffect(() => { if (tab === "ledger" && sec === "grant") setGrantOpen(true); }, [tab, sec]);
-  // 이름 누른 유저의 한 줄(레벨 · 보유) — 지급 대상 미리 확인과 같은 /api/admin/targets(쓰기 없음)
-  useEffect(() => {
-    if (!ledgerUser) { setLedgerUserInfo(null); return; }
-    let alive = true;
-    fetch("/api/admin/targets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys: [ledgerUser.userId] }) })
-      .then((r) => r.json())
-      .then((d) => { const f = d?.data?.found?.[0]; if (alive) setLedgerUserInfo(f ? { xp: f.xp || 0, point: f.point || 0 } : null); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [ledgerUser]);
-
-  // 지급 대기열 — 대기 · 처리 중 · 실패(app/api/payout ?status=). 완료 기록은 내역(수동)에 남는다
-  const loadQueue = useCallback(() => {
-    Promise.all(
-      ["pending", "processing", "failed"].map((s) =>
-        fetch(`/api/payout?status=${s}`, { cache: "no-store" })
-          .then((r) => r.json())
-          .then((d) => (d?.success && Array.isArray(d.data) ? (d.data as PayoutDoc[]) : []))
-          .catch(() => [] as PayoutDoc[])
-      )
-    ).then((lists) => setQueue(lists.flat().sort((a, b) => ts(b.createdAt) - ts(a.createdAt))));
-  }, []);
 
   // ── 설정 저장 ───────────────────────────────
   const postSettings = async () => {
@@ -1082,422 +896,35 @@ export default function AdminBotPage() {
     closeForm();
   };
 
-  // ── XP 수동 지급 ─────────────────────────────
-  const [grantForm, setGrantForm] = useState({ target: "", amount: "", reason: "" });
-  const [grantKind, setGrantKind] = useState<GrantKind>("xp");
-  const grantUnit = grantKind === "point" ? "빙옥" : "XP";
-  // 📌 2026-11-15 지급 | 회수 고르기(음수 입력 · 「XP 제거」 단추 대신) · 「전체 유저」 스위치(대상 칸 옆). 금액 칸은 숫자만(쉼표는 보이기만)
-  const [grantDir, setGrantDir] = useState<"give" | "take">("give");
-  const [grantAll, setGrantAll] = useState(false);
-  const [itemAll, setItemAll] = useState(false);
-  const grantAbs = Math.abs(Math.trunc(Number(String(grantForm.amount).replace(/[^\d]/g, "")) || 0));
-  const grantSigned = grantDir === "take" ? -grantAbs : grantAbs;
-  // 📌 2026-11-15 ② 사람마다 금액 — 줄마다 대상 · 금액. 대상 확인은 줄 대상을 모두 합쳐 한 번(eachCheck). 사람마다는 지급만(회수 없음)
-  const [grantMode, setGrantMode] = useState<"same" | "each">("same");
-  const [slots, setSlots] = useState<GrantSlot[]>(blankSlots);
-  const [eachConfirm, setEachConfirm] = useState(false);
-  // 📌 2026-11-15 ③ XP · 빙옥 「받은 사람에게 DM」 — 지급(양수)만, 봇 features/payoutDm.js 가 반영된 뒤 한 통
-  const [grantDm, setGrantDm] = useState(false);
-  // 아이템 지급
-  const [itemGrant, setItemGrant] = useState(EMPTY_ITEM_GRANT);
-  const [grantItems, setGrantItems] = useState<any[]>([]);
-  const [itemGrants, setItemGrants] = useState<any[]>([]);
-  const [confirmAllItem, setConfirmAllItem] = useState(false);
-  // 📌 최근 아이템 지급 — 줄마다 사유 수정 · 회수. 역할 이전 · 역할 환불 · 역할 정리 기록은 그 도구가 다루므로 단추를 두지 않는다(API 도 막는다)
-  const [noteEdit, setNoteEdit] = useState<{ key: string; ids: string[]; text: string } | null>(null);
-  const [revokeTarget, setRevokeTarget] = useState<{ _id: string; ids?: string[]; userName?: string; userId?: string; itemName?: string; qty?: number } | null>(null);
-  const [grantRowBusy, setGrantRowBusy] = useState(false);
-  const [grantLogs, setGrantLogs] = useState<any[]>([]);
-  const [isGranting, setIsGranting] = useState(false);
-  const [confirmAll, setConfirmAll] = useState(false);
-  // "all" = 전체 초기화 단추, [키] = 칸에 적은 한 명 — 이름이 "all" 인 유저를 적어도 전체로 읽지 않게 모양을 나눈다
-  const [confirmReset, setConfirmReset] = useState<"all" | [string] | null>(null);
-  // 📌 XP 초기화 대상 — 수동 지급 대상 칸과 따로(예전엔 같은 값을 써서 한쪽에 적으면 다른 쪽도 바뀌었다)
+  // ── XP 초기화(머리 ⋯) — 지급은 운영 › 지급(app/admin/grant) ──
   const [resetTarget, setResetTarget] = useState("");
-  // 📌 여러 명 지급 · 제거 — 대상 칸의 미리 확인(useTargetCheck) 결과로 이름을 보여 주고 한 번 확인한 뒤 targets 로 보낸다
-  const grantCheck = useTargetCheck(grantForm.target);
-  const itemCheck = useTargetCheck(itemGrant.target);
-  // ② 사람마다 — 줄 대상을 모두 합쳐 한 번에 확인(줄마다 훅을 두지 않게)
-  const eachCheck = useTargetCheck(slots.map((s) => s.target).join("\n"));
   const resetCheck = useTargetCheck(resetTarget);
-  const [multiConfirm, setMultiConfirm] = useState<{ kind: "grant" | "remove" | "item"; keys: string[]; names: string[]; amount: number } | null>(null);
-  const openMulti = (kind: "grant" | "remove" | "item", check: TargetCheckState, amount = 0) =>
-    setMultiConfirm({ kind, keys: check.keys, names: (check.data?.found || []).map((f) => f.name), amount });
-
-  // 📌 2026-11-15 수동 지급 — 100건씩 + 이어 붙이기(before), 유저 · 기간(ledgerQs). 예전엔 최근 50건이 전부였다
-  const [grantLogsMore, setGrantLogsMore] = useState(false);
-  const [grantLogsBusy, setGrantLogsBusy] = useState(false);
-  const [staffLoaded, setStaffLoaded] = useState(false);
-  // 늦게 온 옛 조건(유저 · 기간)의 응답은 버린다 — 거르기를 바꾸자마자 앞 요청이 뒤에 도착해 목록을 덮던 것
-  const qsNow = useRef(ledgerQs);
-  qsNow.current = ledgerQs;
-  const loadGrantLogs = useCallback(() => {
-    const my = ledgerQs;
-    fetch(`/api/xp/grant?limit=100${ledgerQs ? `&${ledgerQs}` : ""}`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => { if (qsNow.current !== my) return; setGrantLogs(Array.isArray(d?.data) ? d.data : []); setGrantLogsMore(!!d?.hasMore); setStaffLoaded(true); })
-      .catch(() => setStaffLoaded(true));
-  }, [ledgerQs]);
-  const loadMoreGrantLogs = async () => {
-    if (grantLogsBusy || !grantLogsMore || !grantLogs.length) return;
-    setGrantLogsBusy(true);
-    const my = ledgerQs;
-    const before = grantLogs[grantLogs.length - 1]?.createdAt;
-    const d = await fetch(`/api/xp/grant?limit=100&before=${encodeURIComponent(before)}${ledgerQs ? `&${ledgerQs}` : ""}`, { cache: "no-store" }).then((r) => r.json()).catch(() => null);
-    setGrantLogsBusy(false);
-    if (qsNow.current !== my) return;
-    if (!d?.success || !Array.isArray(d.data)) return notify("지급 내역을 더 불러오지 못했습니다.", true);
-    setGrantLogs((prev) => uniqById([...prev, ...d.data]));
-    setGrantLogsMore(!!d.hasMore);
-  };
-
-  // 📌 2026-10-04 추천대로: 아이템 지급 내역 '더 보기' — 오래된 지급도 이 목록에서 찾아 회수할 수 있게(한 번에 300건, 관리 › 상점 구매 내역과 같은 방식).
-  //    itemGrantsNext: 다음 쪽 커서("" 이면 끝). itemGrantsDepth: 펼친 건 수 — 지급 · 회수 · 사유 수정 뒤 다시 읽을 때 그만큼(최대 3,000) 읽어 찾은 옛 건이 사라지지 않게
-  const [itemGrantsNext, setItemGrantsNext] = useState("");
-  const [itemGrantsBusy, setItemGrantsBusy] = useState(false);
-  const itemGrantsDepth = useRef(0);
-  // 유저 · 기간이 바뀌면 처음부터(펼친 깊이도 버린다)
-  const itemQsSeen = useRef(ledgerQs);
-  const loadItemGrants = useCallback(() => {
-    if (itemQsSeen.current !== ledgerQs) { itemQsSeen.current = ledgerQs; itemGrantsDepth.current = 0; }
-    const depth = itemGrantsDepth.current;
-    const qs = [depth > ITEM_GRANT_PAGE ? `limit=${Math.min(ITEM_GRANT_MAX, depth)}` : "", ledgerQs].filter(Boolean).join("&");
-    const my = ledgerQs;
-    fetch(`/api/admin/items/grant${qs ? `?${qs}` : ""}`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => {
-        if (qsNow.current !== my) return;
-        const rows = Array.isArray(d?.data) ? uniqById(d.data) : [];
-        setItemGrants(rows);
-        itemGrantsDepth.current = rows.length;
-        setItemGrantsNext(d?.hasMore && d?.next ? String(d.next) : "");
-      })
-      .catch(() => {});
-  }, [ledgerQs]);
-  // 다음 쪽 — 쪽 끝에 걸친 한 사람분 지급(같은 orderId)은 서버가 나머지 건까지 붙여 주므로 다음 쪽과 겹칠 수 있다(_id 로 뺀다)
-  const loadMoreItemGrants = async () => {
-    if (itemGrantsBusy || !itemGrantsNext) return;
-    setItemGrantsBusy(true);
-    const my = ledgerQs;
-    const d = await fetch(`/api/admin/items/grant?before=${encodeURIComponent(itemGrantsNext)}${ledgerQs ? `&${ledgerQs}` : ""}`, { cache: "no-store" }).then((r) => r.json()).catch(() => null);
-    setItemGrantsBusy(false);
-    if (qsNow.current !== my) return;
-    if (!d?.success || !Array.isArray(d.data)) return notify("지급 내역을 더 불러오지 못했습니다.", true);
-    setItemGrants((prev) => {
-      const next = uniqById([...prev, ...d.data]);
-      itemGrantsDepth.current = next.length;
-      return next;
-    });
-    setItemGrantsNext(d.hasMore && d.next ? String(d.next) : "");
-  };
-
-  useEffect(() => {
-    if (!isAdmin || tab !== "ledger") return;
-    loadQueue();
-    // 기프트카드는 수동 지급 대상이 아니다
-    fetch("/api/admin/items", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => setGrantItems((Array.isArray(d?.data) ? d.data : []).filter((it: any) => it.type !== "physical")))
-      .catch(() => {});
-  }, [isAdmin, tab, loadQueue]);
-  // 수동 · 아이템 지급 — 유저 · 기간이 바뀌면 다시
-  useEffect(() => {
-    if (!isAdmin || tab !== "ledger") return;
-    loadGrantLogs();
-    loadItemGrants();
-  }, [isAdmin, tab, loadGrantLogs, loadItemGrants]);
-
-  const patchItemGrant = async (body: Record<string, unknown>, okMsg: string) => {
-    if (grantRowBusy) return false;
-    setGrantRowBusy(true);
-    try {
-      const res = await fetch("/api/admin/items/grant", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      const d = await res.json().catch(() => null);
-      if (res.ok && d?.success) { toast(d.message || okMsg); loadItemGrants(); return true; }
-      toast(d?.message || "처리에 실패했습니다.", true);
-      return false;
-    } catch {
-      toast("서버와 통신 중 오류가 발생했습니다.", true);
-      return false;
-    } finally {
-      setGrantRowBusy(false);
-    }
-  };
-
-  // ── 지급 대기열 처리 — 옛 /payouts 화면의 「지급 취소」(대기 · 실패한 XP 건) · 「지급 완료」(대기로 남은 빙옥 기록) ──
-  const afterPayout = () => { loadQueue(); loadGrantLogs(); };
-  const cancelPayout = async () => {
-    const p = payCancel;
-    if (!p || payBusy) return;
-    setPayBusy(true);
-    try {
-      const res = await fetch(`/api/payout?id=${encodeURIComponent(p._id)}`, { method: "DELETE" });
-      const d = await res.json().catch(() => null);
-      if (res.ok && d?.success) toast("지급을 취소했습니다.");
-      else toast(d?.error || "취소하지 못했습니다.", true);
-    } catch {
-      toast("서버와 통신 중 오류가 발생했습니다.", true);
-    } finally {
-      setPayBusy(false);
-      setPayCancel(null);
-      afterPayout();
-    }
-  };
-  const completePayout = async (p: PayoutDoc) => {
-    if (payBusy) return;
-    setPayBusy(true);
-    try {
-      const res = await fetch("/api/payout", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: p._id, status: "paid" }) });
-      const d = await res.json().catch(() => null);
-      if (res.ok && d?.success) toast("지급 완료로 바꿨습니다.");
-      else toast(d?.error || "바꾸지 못했습니다.", true);
-    } catch {
-      toast("서버와 통신 중 오류가 발생했습니다.", true);
-    } finally {
-      setPayBusy(false);
-      afterPayout();
-    }
-  };
-  const saveGrantNote = async () => {
-    if (!noteEdit) return;
-    if (!noteEdit.text.trim()) return toast("사유를 입력해주세요.", true);
-    if (await patchItemGrant({ ids: noteEdit.ids, adminNote: noteEdit.text }, "사유를 고쳤습니다.")) setNoteEdit(null);
-  };
-
-  // 대상 — "all"(전체 단추) 또는 칸에서 나눈 키 목록(targets, 1명이면 서버가 한 명 경로로 받는다)
-  const runItemGrant = async (target: "all" | string[]) => {
-    if (isGranting) return;
-    const days = itemGrantDays;
-    const sentAt = Date.now();
-    setIsGranting(true);
-    try {
-      const res = await fetch("/api/admin/items/grant", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        // 수량 — ×N 으로 쌓이는 아이템(stackable)만. 나머지는 늘 1개(서버도 다시 판정한다)
-        body: JSON.stringify({ itemId: itemGrant.itemId, ...(target === "all" ? { target } : { targets: target }), days, reason: itemGrant.reason, qty: grantQty, dm: itemGrant.dm,
-          ...(itemGrant.dm && itemGrant.dmTitle != null ? { dmTitle: itemGrant.dmTitle } : {}),
-          ...(itemGrant.dm && itemGrant.dmBody != null ? { dmBody: itemGrant.dmBody } : {}) }),
-      });
-      const d = await res.json();
-      if (res.ok && d.success) {
-        notify(d.message || "지급했습니다.");
-        setItemGrant((g) => ({ ...g, target: "", reason: "", dmTitle: null, dmBody: null }));
-        setItemAll(false);
-        markFresh(sentAt);
-        loadItemGrants();
-      } else {
-        notify(d.message || "지급에 실패했습니다.", true);
-        // 못 찾음 · 이름 겹침 — 칩을 서버가 본 대로 다시 맞춘다
-        if (target !== "all" && targetRejected(res, d)) itemCheck.recheck();
-      }
-    } catch {
-      notify("서버와 통신 중 오류가 발생했습니다.", true);
-    } finally {
-      setIsGranting(false);
-      setConfirmAllItem(false);
-      setMultiConfirm(null);
-    }
-  };
-
-  // 📌 고른 아이템이 ×N 으로 쌓이는지(1개 단위 상품이 가리키거나 역할 없는 소모형 — /api/admin/items 의 stackable)
-  const grantItem: any = grantItems.find((it: any) => it._id === itemGrant.itemId) || null;
-  const grantStackable = !!grantItem?.stackable;
-  // 보낼 수량 — 1 ~ 99 로 자른 값. 확인 창 · 요청 · 서버가 같은 수를 쓴다
-  const grantQty = grantStackable ? Math.min(99, Math.max(1, Math.trunc(Number(itemGrant.qty) || 1))) : 1;
-  // 보낼 기간(일, 0 = 영구) — 확인 창 · 요청이 같은 수를 쓴다
-  const itemGrantDays = itemGrant.daysMode === "custom" ? Math.max(1, Math.trunc(Number(itemGrant.days) || 0)) : Number(itemGrant.daysMode);
-
-  const submitItemGrant = () => {
-    if (!itemGrant.itemId) return notify("지급할 아이템을 선택해 주세요.", true);
-    if (itemAll) return setConfirmAllItem(true);
-    if (!itemCheck.keys.length) return notify("지급 대상을 입력해주세요.", true);
-    if (itemCheck.locked) return notify("대상을 확인해 주세요.", true);
-    if (itemCheck.keys.length > 1) return openMulti("item", itemCheck);
-    runItemGrant(itemCheck.keys);
-  };
-
-  // amount를 넘기면 그 값으로, 넘기지 않으면 입력값 그대로 보낸다 (제거는 음수로 뒤집는다)
-  //    대상 — "all"(전체 단추) 또는 칸에서 나눈 키 목록(targets, 1명이면 서버가 한 명 경로로 받는다)
-  const runGrant = async (target: "all" | string[], override?: { amount?: number; mode?: "reset" }) => {
-    if (isGranting) return;
-    // 초기화는 자기 대상 칸(resetTarget)을 쓴다 — 지급 칸의 금액 · 사유는 보내지 않는다(사유가 비면 서버가 「관리자 초기화」로 적는다)
-    const reset = override?.mode === "reset";
-    const sentAt = Date.now();
-    setIsGranting(true);
+  const [resetting, setResetting] = useState(false);
+  // "all" = 전체 초기화, [키] = 칸에 적은 한 명 — 이름이 "all" 인 유저를 적어도 전체로 읽지 않게 모양을 나눈다
+  const [confirmReset, setConfirmReset] = useState<"all" | [string] | null>(null);
+  const runReset = async (target: "all" | [string]) => {
+    if (resetting) return;
+    setResetting(true);
     try {
       const res = await fetch("/api/xp/grant", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...(reset ? {} : { amount: grantSigned, reason: grantForm.reason, dm: grantDm && grantDir === "give" }),
-          ...(target === "all" ? { target } : { targets: target }),
-          currency: grantKind === "point" && !reset ? "point" : "xp", ...override,
-        }),
+        body: JSON.stringify({ mode: "reset", currency: "xp", ...(target === "all" ? { target } : { targets: target }) }),
       });
-      const d = await res.json();
-      if (res.ok && d.success) {
-        notify(d.message || "처리했습니다.");
-        if (reset) { setResetTarget(""); setResetOpen(false); }
-        else { setGrantForm({ target: "", amount: "", reason: "" }); setGrantAll(false); markFresh(sentAt); }
-        loadGrantLogs();
-        loadQueue();
+      const d = await res.json().catch(() => null);
+      if (res.ok && d?.success) {
+        notify(d.message || "초기화했습니다.");
+        setResetTarget("");
+        setResetOpen(false);
       } else {
-        notify(d.message || "처리에 실패했습니다.", true);
-        // 도중에 끊긴 빙옥 지급 — 반영된 사람의 기록이 남았다
-        if (d?.partial) loadGrantLogs();
+        notify(d?.message || "처리에 실패했습니다.", true);
         // 못 찾음 · 이름 겹침 — 칩을 서버가 본 대로 다시 맞춘다
-        if (target !== "all" && targetRejected(res, d)) (reset ? resetCheck : grantCheck).recheck();
+        if (target !== "all" && targetRejected(res, d)) resetCheck.recheck();
       }
     } catch {
       notify("서버와 통신 중 오류가 발생했습니다.", true);
     } finally {
-      setIsGranting(false);
-      setConfirmAll(false);
+      setResetting(false);
       setConfirmReset(null);
-      setMultiConfirm(null);
-    }
-  };
-
-  // 📌 2026-11-15 지급 칸 단추 하나 — 지급 | 회수 고르기에 따라 부호를 붙여 보낸다(회수는 보유량을 넘지 않게 서버가 자른다).
-  //    전체 유저 → 확인 창 · 여러 명 → 이름 보이는 확인 창 · 한 명 → 바로
-  const submitGrant = () => {
-    if (grantMode === "each") {
-      if (!eachRows.length) return notify("대상을 입력해 주십시오.", true);
-      if (eachRows.some((r) => !r.amount)) return notify(`${grantUnit}을 입력해 주십시오.`, true);
-      if (eachCheck.locked) return notify("대상을 확인해 주십시오.", true);
-      return setEachConfirm(true);
-    }
-    if (!grantAbs) return notify(`${grantUnit}을 입력해 주십시오.`, true);
-    if (grantAll) return setConfirmAll(true);
-    if (!grantCheck.keys.length) return notify("지급 대상을 입력해 주십시오.", true);
-    if (grantCheck.locked) return notify("대상을 확인해 주십시오.", true);
-    if (grantCheck.keys.length > 1) return openMulti(grantDir === "take" ? "remove" : "grant", grantCheck, grantSigned);
-    runGrant(grantCheck.keys, { amount: grantSigned });
-  };
-  // 방금 지급한 줄 강조 — 서버 시각과 몇 초 어긋나도 잡히게 앞뒤 여유, 6초 뒤 끈다
-  const freshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const markFresh = (at: number) => {
-    setFreshFrom(at - 15e3);
-    if (freshTimer.current) clearTimeout(freshTimer.current);
-    freshTimer.current = setTimeout(() => setFreshFrom(0), 6000);
-  };
-
-  // ── 📌 2026-11-15 ② 사람마다 금액 — 줄마다 한 번씩 보낸다(확인 창에서 줄 · 이름 · 금액을 보고). 된 줄은 대상만 비우고, 안 된 줄은 그대로 둬 다시 누를 수 있게 ──
-  const slotAbs = (s: GrantSlot) => Math.abs(Math.trunc(Number(String(s.amount).replace(/[^\d]/g, "")) || 0));
-  const eachRows = slots.map((s, i) => ({ i, keys: parseTargetKeys(s.target) as string[], amount: slotAbs(s) })).filter((r) => r.keys.length);
-  const eachPeople = eachRows.reduce((n, r) => n + r.keys.length, 0);
-  const eachSum = eachRows.reduce((n, r) => n + r.keys.length * r.amount, 0);
-  const eachFound = (k: string) => eachCheck.shown?.found.find((f) => f.userId === k || f.username === k || f.name === k);
-  const runEach = async () => {
-    if (isGranting) return;
-    const sentAt = Date.now();
-    setIsGranting(true);
-    const done = new Set<number>();
-    const fails: string[] = [];
-    try {
-      for (const r of eachRows) {
-        const res = await fetch("/api/xp/grant", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ targets: r.keys, amount: r.amount, reason: grantForm.reason, currency: grantKind === "point" ? "point" : "xp", dm: grantDm }),
-        }).catch(() => null);
-        const d = res ? await res.json().catch(() => null) : null;
-        if (res?.ok && d?.success) done.add(r.i);
-        else fails.push(`${r.i + 1}위`);
-      }
-    } finally {
-      setIsGranting(false);
-      setEachConfirm(false);
-    }
-    setSlots((prev) => prev.map((x, i) => (done.has(i) ? { ...x, target: "" } : x)));
-    if (!fails.length) { notify(`${eachPeople.toLocaleString()}명에게 지급했습니다.`); markFresh(sentAt); }
-    else notify(`${fails.join(", ")} 줄을 지급하지 못했습니다.${done.size ? " 나머지 줄은 지급했습니다." : ""}`, true);
-    loadGrantLogs();
-    loadQueue();
-  };
-
-  // ── 📌 2026-11-15 ① 불러오기 — 대상 칸에 더한다(이미 든 사람은 그대로 · 200명까지) ──
-  const addTargets = (which: "grant" | "item", ids: string[], label: string) => {
-    const cur: string[] = parseTargetKeys(which === "grant" ? grantForm.target : itemGrant.target);
-    const next = [...cur];
-    let added = 0;
-    for (const id of ids) if (!next.includes(id)) { next.push(id); added++; }
-    if (next.length > MAX_TARGETS) { toast(`한 번에 ${MAX_TARGETS}명까지입니다.`, true); return; }
-    const text = next.join("\n");
-    if (which === "grant") setGrantForm((f) => ({ ...f, target: text }));
-    else setItemGrant((g) => ({ ...g, target: text }));
-    sfxTick();
-    toast(added ? `${label}에서 ${added.toLocaleString()}명을 넣었습니다.` : `${label}은 이미 모두 들어 있습니다.`);
-  };
-
-  // ── 📌 2026-11-15 ② 자주 쓰는 지급 — 지금 칸에 적힌 그대로(대상까지) 저장 · 고르면 그대로 채움 · 지우기는 되돌리기 ──
-  const [presets, setPresets] = useState<GrantPreset[]>([]);
-  const [presetId, setPresetId] = useState("");
-  const [presetNaming, setPresetNaming] = useState<string | null>(null);
-  const [presetBusy, setPresetBusy] = useState(false);
-  useEffect(() => {
-    if (!isAdmin || tab !== "ledger") return;
-    fetch("/api/admin/grant-presets", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => { if (d?.success) setPresets(Array.isArray(d.data?.presets) ? d.data.presets : []); })
-      .catch(() => {});
-  }, [isAdmin, tab]);
-  const putPresets = async (next: GrantPreset[]) => {
-    setPresetBusy(true);
-    const r = await fetch("/api/admin/grant-presets", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ presets: next }) }).catch(() => null);
-    const d = r ? await r.json().catch(() => null) : null;
-    setPresetBusy(false);
-    if (!r?.ok || !d?.success) { toast(d?.message || "저장하지 못했습니다.", true); return null; }
-    setPresets(d.data.presets);
-    return d.data.presets as GrantPreset[];
-  };
-  const savePreset = async () => {
-    const name = (presetNaming || "").trim();
-    if (!name) return toast("이름을 입력해 주십시오.", true);
-    const item = grantKind === "item";
-    const p: GrantPreset = {
-      id: `p${Date.now().toString(36)}`,
-      name,
-      kind: grantKind,
-      dir: grantDir,
-      mode: item ? "same" : grantMode,
-      amount: grantAbs,
-      target: item ? itemGrant.target : grantForm.target,
-      slots: slots.map((s) => ({ amount: slotAbs(s), target: s.target })),
-      reason: item ? itemGrant.reason : grantForm.reason,
-      dm: item ? itemGrant.dm : grantDm,
-      item: item ? { itemId: itemGrant.itemId, daysMode: itemGrant.daysMode, days: itemGrant.days, qty: itemGrant.qty } : null,
-    };
-    if (await putPresets([...presets, p])) {
-      setPresetNaming(null);
-      setPresetId(p.id);
-      sfxTick();
-      toast(`‘${name}’을 자주 쓰는 지급에 저장했습니다.`);
-    }
-  };
-  const applyPreset = (p: GrantPreset) => {
-    sfxTick();
-    setPresetId(p.id);
-    setGrantKind(p.kind);
-    if (p.kind === "item") {
-      setItemAll(false);
-      setItemGrant({ ...EMPTY_ITEM_GRANT, itemId: p.item?.itemId || "", daysMode: p.item?.daysMode || "0", days: p.item?.days || "", qty: p.item?.qty || "1", target: p.target, reason: p.reason, dm: p.dm });
-    } else {
-      setGrantAll(false);
-      setGrantDir(p.mode === "each" ? "give" : p.dir);
-      setGrantMode(p.mode);
-      setGrantForm({ target: p.target, amount: p.amount ? String(p.amount) : "", reason: p.reason });
-      setSlots(p.slots.length ? p.slots.map((s) => ({ target: s.target, amount: s.amount ? String(s.amount) : "" })) : blankSlots());
-      setGrantDm(p.dm);
-    }
-  };
-  const removePreset = async () => {
-    const p = presets.find((x) => x.id === presetId);
-    if (!p) return;
-    const before = presets;
-    if (await putPresets(presets.filter((x) => x.id !== p.id))) {
-      setPresetId("");
-      toast(`‘${p.name}’을 지웠습니다.`, false, {
-        action: { label: "되돌리기", onClick: () => { putPresets(before).then((ok) => { if (ok) { setPresetId(p.id); toast("되돌렸습니다."); } }); } },
-      });
     }
   };
 
@@ -1525,6 +952,26 @@ export default function AdminBotPage() {
   const [promoOpen, setPromoOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetAll, setResetAll] = useState(false);
+  // 시즌이 끝나면 봇이 전체를 초기화한다(bot/src/features/seasonSettle.js resetEnded) — 언제 하는지 · 했는지를 「전체 유저」에 보여 준다
+  const [seasonResults, setSeasonResults] = useState<{ season: number; resetAt?: string | null }[] | null>(null);
+  const seasonNow = currentSeason();
+  const lastSeason = seasonNow.number > 2 ? seasonNow.number - 1 : 0; // 자동 초기화는 시즌 2 결산부터
+  useEffect(() => {
+    if (!resetOpen || !resetAll || !lastSeason) return;
+    let off = false;
+    void (async () => {
+      const d = await fetch("/api/admin/season-results", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+      if (!off && d?.success) setSeasonResults(d.data);
+    })();
+    return () => { off = true; };
+  }, [resetOpen, resetAll, lastSeason]);
+  const kstDayTime = (t: number | string) => new Date(t).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const lastResetAt = seasonResults?.find((r) => r.season === lastSeason)?.resetAt;
+  const nextSeason = SEASONS.find((s) => s.number > seasonNow.number);
+  const resetNote = [
+    lastSeason && seasonResults ? (lastResetAt ? `시즌 ${lastSeason} XP는 ${kstDayTime(lastResetAt)}에 봇이 초기화했습니다.` : `시즌 ${lastSeason} XP는 아직 자동으로 초기화되지 않았습니다.`) : "",
+    nextSeason ? `시즌 ${seasonNow.number} 종료 후 ${kstDayTime(seasonStartMs(nextSeason))}에 봇이 자동으로 초기화합니다.` : "",
+  ].filter(Boolean);
 
   // 등급 칸 열기 — 연결된 역할 · 그 역할의 Boost 로 채운다
   const openTier = (t: Tier) => {
@@ -1786,216 +1233,6 @@ export default function AdminBotPage() {
 
   // 노출 방식 칸은 자기 저장 · 취소가 있다 — 그 칸이 열린 동안 저장 줄까지 띄우면 저장 단추가 둘이 된다
   const showSaveBar = settingsDirty && !isFormOpen("questPick");
-
-  // ── 지급 내역 — 📌 2026-11-15 두 보기 ──────────────
-  //    운영진 지급 = 수동 XP · 빙옥(Payout manual/admin — 100건씩 이어 붙임) + 아이템 지급(Purchase 운영진 지급 — 300건씩).
-  //      같은 때 같은 사유로 여러 명에게 준 건 한 줄(batchRows), 대기 · 실패 칩은 지급 대기열(퀘스트 · 코드 · 초대 포함).
-  //    봇 자동 = XpLog(채팅 · 음성 · 출석 · 효과 — 50건씩).
-  //    이름을 누르면 그 유저만(서버에서 거른다) · 기간도 서버에서. 검색 칸은 이름 부분 일치(봇은 서버, 운영진은 읽은 것 안에서)
-  const logQ = ledgerUser ? "" : logQuery.trim().toLowerCase();
-  const nameHit = (s: unknown) => !logQ || String(s || "").toLowerCase().includes(logQ);
-  const userHit = (uid?: string) => !ledgerUser || uid === ledgerUser.userId;
-  const inSpan = (at: string) => (!ledgerSpan.since || ts(at) >= ts(ledgerSpan.since)) && (!ledgerSpan.until || ts(at) < ts(ledgerSpan.until));
-  const payoutRow = (g: PayoutDoc, src: "manual" | "pending"): LRow => ({
-    k: (src === "pending" ? "p" : "m") + g._id,
-    src,
-    kind: src === "pending" ? PAYOUT_SOURCE[g.source || ""] || "기타" : "수동",
-    at: g.createdAt,
-    userId: g.userId || "",
-    name: g.userName || g.userId || "",
-    amount: g.amount || 0,
-    unit: g.currency === "point" ? "빙옥" : "XP",
-    note: g.reason || (src === "manual" ? "관리자 지급" : ""),
-    status: g.status,
-    error: g.error,
-    payout: g,
-  });
-  const manualRows: LRow[] = (grantLogs as PayoutDoc[]).filter((g) => userHit(g.userId) && nameHit(g.userName || g.userId)).map((g) => payoutRow(g, "manual"));
-  const queueRows: LRow[] = queue.filter((g) => userHit(g.userId) && nameHit(g.userName || g.userId) && inSpan(g.createdAt)).map((g) => payoutRow(g, "pending"));
-  const waitCount = queue.filter((g) => g.status !== "failed").length;
-  const failCount = queue.length - waitCount;
-  // 한 사람에게 여러 개 준 건(같은 orderId)은 한 줄 ×N — lib/orderGroups.js
-  const itemGroups = groupOrders(itemGrants) as GrantGroup[];
-  const itemRows: LRow[] = itemGroups
-    .filter((g) => userHit(g.userId) && nameHit(g.userName || g.userId))
-    .map((g) => ({
-      k: "i" + g._id,
-      src: "item" as const,
-      kind: "아이템",
-      at: g.createdAt,
-      userId: g.userId || "",
-      name: g.userName || g.userId || "",
-      qty: g.qty || 1,
-      note: `${g.itemName || "아이템"} ${(g.days || 0) > 0 ? `${g.days}일` : "영구"}${g.adminNote && g.adminNote !== "관리자 지급" ? `, ${g.adminNote}` : ""}`,
-      base: `${g.itemName || "아이템"} ${(g.days || 0) > 0 ? `${g.days}일` : "영구"}`,
-      status: g.status,
-      grant: g,
-    }));
-  const botRows: LRow[] = logs.map((l) => ({
-    k: "b" + l._id,
-    src: "bot" as const,
-    kind: REASON_LABEL[l.reason] || "봇",
-    at: l.createdAt,
-    userId: l.userId || "",
-    name: l.displayName || l.userId,
-    amount: l.amount || 0,
-    note: l.reason === "effect" || l.reason === "effect-levelup" ? "아이템 효과" : l.channelName ? `#${l.channelName}` : "",
-  }));
-  // 운영진 「전체」 — 수동 · 아이템을 둘 다 이어 붙이므로, 더 남은 쪽의 읽은 끝보다 새 것만 보인다(시간순이 어긋나지 않게)
-  const manualCut = grantLogsMore && grantLogs.length ? ts(grantLogs[grantLogs.length - 1].createdAt) : -Infinity;
-  const itemCut = itemGrantsNext && itemGrants.length ? ts(itemGrants[itemGrants.length - 1].createdAt) : -Infinity;
-  const staffCut = Math.max(manualCut, itemCut);
-  const ledgerRows: LRow[] =
-    ledgerView === "bot" ? botRows
-    : ledgerFilter === "xp" ? manualRows.filter((r) => r.unit === "XP")
-    : ledgerFilter === "point" ? manualRows.filter((r) => r.unit === "빙옥")
-    : ledgerFilter === "item" ? itemRows
-    : ledgerFilter === "pending" ? queueRows.filter((r) => r.status !== "failed")
-    : ledgerFilter === "failed" ? queueRows.filter((r) => r.status === "failed")
-    : [...manualRows, ...itemRows].filter((r) => ts(r.at) >= staffCut).sort((a, b) => ts(b.at) - ts(a.at));
-  const ledgerBatches: LBatch[] = ledgerView === "bot" ? ledgerRows.map((r) => ({ k: r.k, rows: [r] })) : batchRows(ledgerRows);
-  // 더 불러오기 — 봇은 다음 50건, 운영진은 칩에 맞는 쪽(「전체」는 읽은 끝이 더 새로운 쪽부터 — 그쪽이 화면을 자르고 있다)
-  const staffLeft = ledgerView === "staff" && (
-    ledgerFilter === "xp" || ledgerFilter === "point" ? grantLogsMore
-    : ledgerFilter === "item" ? !!itemGrantsNext
-    : ledgerFilter === "" ? grantLogsMore || !!itemGrantsNext
-    : false);
-  const loadMoreStaff = () => {
-    if (ledgerFilter === "item") { if (itemGrantsNext) void loadMoreItemGrants(); return; }
-    if (ledgerFilter === "" && itemGrantsNext && (!grantLogsMore || itemCut >= manualCut)) { void loadMoreItemGrants(); return; }
-    if (grantLogsMore) void loadMoreGrantLogs();
-  };
-  const moreBusy = ledgerView === "bot" ? logBusy : grantLogsBusy || itemGrantsBusy;
-  const hasMore = ledgerView === "bot" ? logsLeft : staffLeft;
-  const loadMoreRef = useRef<() => void>(() => {});
-  loadMoreRef.current = ledgerView === "bot" ? () => setLogPage((p) => p + 1) : loadMoreStaff;
-  useEffect(() => {
-    const el = moreRef.current;
-    if (!el || !hasMore || moreBusy || typeof IntersectionObserver === "undefined") return;
-    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadMoreRef.current(); }, { rootMargin: "240px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [hasMore, moreBusy, tab, ledgerView, ledgerFilter, ledgerRows.length]);
-
-  // ── 줄 동작 — 다시 지급 · 되돌리기(오른쪽 지급 칸을 채운다) · 아이템 사유 · 회수 · 대기열 지급 완료 · 지급 취소 ──
-  //    역할 이전 · 역할 환불 · 역할 정리 기록은 그 도구가 다루므로 사유 · 회수를 두지 않는다(API 도 막는다)
-  const statusOf: StatusOf = (r) => {
-    if (r.payout) return r.payout.status === "paid" ? null : payoutChip(r.payout.status);
-    if (r.grant) return r.grant.status === "completed" ? null : GRANT_STATUS[r.grant.status] || { l: r.grant.status, tone: "neutral" };
-    return null;
-  };
-  const payoutActs = (p?: PayoutDoc): MenuItem[] => [
-    ...(p && payoutCompletable(p) ? [{ key: "paid", label: "지급 완료", disabled: payBusy, onSelect: () => completePayout(p) }] : []),
-    ...(p && payoutCancelable(p) ? [{ key: "cancel", label: "지급 취소", danger: true, onSelect: () => setPayCancel(p) }] : []),
-  ];
-  const roleToolNote = (g?: GrantGroup) => /^역할 (이전|환불|정리)/.test(String(g?.adminNote || ""));
-  const itemLive = (g?: GrantGroup) => !!g && (g.status === "pending" || g.status === "completed");
-  const refill = (rows: LRow[], undo: boolean) => {
-    const r0 = rows[0];
-    const ids = [...new Set(rows.map((r) => r.userId).filter(Boolean))];
-    if (r0.src === "item") {
-      const g = r0.grant;
-      if (!g?.itemRef || !grantItems.some((it: any) => it._id === g.itemRef)) { toast("이 아이템은 지금 지급할 수 있는 목록에 없습니다.", true); return; }
-      const days = g.days || 0;
-      const mode = ["0", "7", "30"].includes(String(days)) ? String(days) : "custom";
-      setGrantKind("item");
-      setItemAll(false);
-      setItemGrant({ ...EMPTY_ITEM_GRANT, itemId: g.itemRef, daysMode: mode, days: mode === "custom" ? String(days) : "", qty: String(r0.qty || 1), target: ids.join("\n"), reason: g.adminNote && g.adminNote !== "관리자 지급" ? g.adminNote : "" });
-    } else {
-      const amts = rows.map((r) => r.amount || 0);
-      const same = amts.every((a) => a === amts[0]);
-      const neg = amts[0] < 0;
-      const reason = r0.note === "관리자 지급" || r0.note === "관리자 회수" ? "" : r0.note;
-      setGrantKind(r0.unit === "빙옥" ? "point" : "xp");
-      setGrantAll(false);
-      setGrantMode("same");
-      setGrantDir(undo ? (neg ? "give" : "take") : neg ? "take" : "give");
-      setGrantForm({ target: ids.join("\n"), amount: same ? String(Math.abs(amts[0])) : "", reason: undo ? (reason ? `${reason} 되돌리기` : "되돌리기") : reason });
-    }
-    setGrantOpen(true);
-    sfxTick();
-    toast(undo ? "되돌릴 내용을 지급 칸에 채웠습니다." : "지급 칸에 채웠습니다.");
-  };
-  const batchActs = (b: LBatch): MenuItem[] => {
-    const r0 = b.rows[0];
-    if (r0.src === "bot") return [];
-    if (r0.src === "pending") return payoutActs(r0.payout);
-    if (r0.src === "manual") {
-      return [
-        { key: "again", label: "다시 지급", onSelect: () => refill(b.rows, false) },
-        { key: "undo", label: "되돌리기", onSelect: () => refill(b.rows, true) },
-        ...(b.rows.length === 1 ? payoutActs(r0.payout) : []),
-      ];
-    }
-    const g = r0.grant;
-    const acts: MenuItem[] = [{ key: "again", label: "다시 지급", onSelect: () => refill(b.rows, false) }];
-    if (g && !roleToolNote(g)) {
-      acts.push({ key: "note", label: "사유", disabled: grantRowBusy, onSelect: () => setNoteEdit({ key: g._id, ids: b.rows.flatMap((r) => (r.grant ? r.grant.ids || [String(r.grant._id)] : [])), text: g.adminNote || "" }) });
-      if (b.rows.length === 1 && itemLive(g)) acts.push({ key: "revoke", label: "회수", danger: true, disabled: grantRowBusy, onSelect: () => setRevokeTarget(g) });
-    }
-    return acts;
-  };
-  const subActs = (r: LRow): MenuItem[] => {
-    if (r.src === "manual") return payoutActs(r.payout);
-    const g = r.grant;
-    if (r.src !== "item" || !g || roleToolNote(g)) return [];
-    return [
-      { key: "note", label: "사유", disabled: grantRowBusy, onSelect: () => setNoteEdit({ key: g._id, ids: g.ids || [String(g._id)], text: g.adminNote || "" }) },
-      ...(itemLive(g) ? [{ key: "revoke", label: "회수", danger: true, disabled: grantRowBusy, onSelect: () => setRevokeTarget(g) }] : []),
-    ];
-  };
-  const toggleBatch = (k: string) => setOpenBatches((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
-  const pickUser = (userId: string, name: string) => { sfxTick(); setLedgerUser({ userId, name }); setLogPage(0); setOpenBatches(new Set()); };
-  const switchView = (v: string) => { setLedgerView(v as LedgerView); setLedgerFilter(""); setLogPage(0); setOpenBatches(new Set()); };
-
-  // ── 지급 칸 — 대상 · 금액에 맞춘 단추 글, 최근 사유, 레벨 변화 미리보기 ──
-  //    최근 사유 — 직접 적은 것만(「관리자 지급 · 회수 · 초기화 (이름)」처럼 서버가 채운 글은 칸의 흐린 글과 같아 뺀다)
-  const recentReasons = [...new Set((grantLogs as PayoutDoc[]).map((g) => String(g.reason || "").trim()).filter((s) => s && s.length <= 24 && !s.startsWith("관리자 ")))].slice(0, 4);
-  const targetWho = (all: boolean, check: TargetCheckState) => {
-    if (all) return "전체 유저";
-    const n = check.keys.length;
-    if (!n) return "";
-    if (n === 1) return check.shown?.found?.[0]?.name || check.keys[0];
-    return `${n.toLocaleString()}명`;
-  };
-  const grantWho = targetWho(grantAll, grantCheck);
-  const grantLabel = !grantWho || !grantAbs
-    ? (grantDir === "take" ? "회수" : "지급")
-    : grantDir === "take" ? `${grantWho}에게서 ${grantAbs.toLocaleString()} ${grantUnit} 회수` : `${grantWho}에게 ${grantAbs.toLocaleString()} ${grantUnit} 지급`;
-  const grantReady = !isGranting && !!grantAbs && (grantAll || (!!grantCheck.keys.length && !grantCheck.locked));
-  const itemWho = targetWho(itemAll, itemCheck);
-  const itemShort = grantItem ? grantItem.shortName || grantItem.name : "";
-  const itemLabel = itemWho && itemShort ? `${itemWho}에게 ${itemShort}${grantQty > 1 ? ` ×${grantQty}` : ""} 지급` : "지급";
-  const itemReady = !isGranting && !!itemGrant.itemId && (itemAll || (!!itemCheck.keys.length && !itemCheck.locked));
-  const previewList = grantKind !== "item" && !grantAll && grantAbs ? (grantCheck.shown?.found || []) : [];
-  // ② 사람마다 — 단추 글 · 준비 · 미리보기(줄 금액으로)
-  const eachLabel = eachPeople && eachSum ? `${eachPeople.toLocaleString()}명에게 ${eachSum.toLocaleString()} ${grantUnit} 지급` : "지급";
-  const eachReady = !isGranting && eachRows.length > 0 && eachRows.every((r) => r.amount > 0) && !eachCheck.locked;
-  const eachPreview = eachRows.flatMap((r) => r.keys.map((k) => ({ f: eachFound(k), amount: r.amount }))).filter((x): x is { f: NonNullable<ReturnType<typeof eachFound>>; amount: number } => !!x.f);
-  // 미리보기 한 줄 — XP 는 레벨, 빙옥은 보유(회수는 0 아래로 안 내려간다)
-  const previewLine = (f: { userId: string; name: string; xp?: number; point?: number }, delta: number, key = f.userId) => {
-    if (grantKind === "point") {
-      const before = f.point || 0;
-      return (
-        <p key={key} className="flex items-center gap-2.5 text-[13px] tabular-nums">
-          <b className="w-[88px] shrink-0 truncate font-black">{f.name}</b>
-          <span className="font-extrabold text-[#8a8a8a]">{before.toLocaleString()}</span>
-          <span aria-hidden className="text-[#a3a3a3]">→</span>
-          <b className="font-black text-[#2d7f75]">{Math.max(0, before + delta).toLocaleString()} 빙옥</b>
-        </p>
-      );
-    }
-    const a = getLevelByXp(f.xp || 0);
-    const b = getLevelByXp(Math.max(0, (f.xp || 0) + delta));
-    return (
-      <p key={key} className="flex items-center gap-2.5 text-[13px] tabular-nums">
-        <b className="w-[88px] shrink-0 truncate font-black">{f.name}</b>
-        <span className="font-extrabold text-[#8a8a8a]">Lv.{a}</span>
-        <span aria-hidden className="text-[#a3a3a3]">→</span>
-        <b className={`font-black ${b > a ? "text-[#e91e3f]" : b < a ? "text-[#b45309]" : "text-[#131313]"}`}>Lv.{b}</b>
-      </p>
-    );
-  };
 
   const hrefTab = (id: string) => `/admin/bot?tab=${id}`;
 
@@ -2641,393 +1878,6 @@ export default function AdminBotPage() {
         </Panel>
       )}
 
-      {/* ═══════════ 지급 · 내역 ═══════════
-          📌 2026-11-15 다시 짜기(시안 .claude/mockups/admin-level/ledger/시안-지급내역.png, 운영자 「이대로 만들어」) —
-          왼쪽 내역(운영진 지급 | 봇 자동 · 유저 · 기간 · 구분 칩 · 날짜 묶음), 오른쪽 지급 칸(아래 DetailPane — 1280 이상은 늘 붙어 있다).
-          줄에서 다시 지급 · 되돌리기를 누르면 지급 칸이 채워진다. 이름을 누르면 그 유저만 + 위에 유저 한 줄 */}
-      {tab === "ledger" && (
-        <div id="sec-logs" className="min-w-0 scroll-mt-24">
-          {/* 📌 2026-11-15 상자 걷기(운영자 "박스 UI 남발", 시안 ledger/시안-상자덜기.png) — 위 줄: 보기 글자 탭 + 오른쪽 기간, 아래 줄: 검색 칸 + 거르기 글자 */}
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-[#ededed]">
-            <Segmented className="gap-x-6 [&>*]:!h-11 [&>*]:!text-[15px]" options={[{ v: "staff", l: "운영진 지급" }, { v: "bot", l: "봇 자동" }]} value={ledgerView} onChange={switchView} />
-            <span className="ml-auto inline-flex items-center gap-4">
-              <PeriodPills value={ledgerPeriod} onChange={(v) => { setLedgerPeriod(v); setLogPage(0); setOpenBatches(new Set()); }} />
-              {/* 1280 미만 PC — 지급 칸을 여는 단추(넓은 화면은 칸이 늘 떠 있고, 폰은 아래 떠 있는 단추) */}
-              <span className="hidden md:inline-flex xl:hidden"><Btn size="sm" onClick={() => setGrantOpen(true)}>＋ 지급</Btn></span>
-            </span>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
-            <div className="w-full sm:w-[260px]">
-              {ledgerUser ? (
-                <div className="flex items-center min-h-10 px-1.5 rounded-full border border-[#a3a3a3] bg-white">
-                  <span className="inline-flex items-center gap-1.5 h-7 max-w-full pl-3 pr-1 rounded-full bg-[#131313] text-white text-[13px] font-extrabold">
-                    <span className="min-w-0 truncate">{ledgerUser.name}</span>
-                    <button type="button" aria-label="유저 거르기 풀기" onClick={() => { setLedgerUser(null); setLogPage(0); }}
-                      className="shrink-0 inline-flex items-center justify-center w-5 h-5 rounded-full bg-white/20 hover:bg-white/30 text-[10px] outline-none focus-visible:ring-2 focus-visible:ring-white/60">✕</button>
-                  </span>
-                </div>
-              ) : (
-                <SearchInput value={logQuery} onChange={(v) => { setLogQuery(v); setLogPage(0); }} placeholder="유저 이름" className="sm:!w-full" />
-              )}
-            </div>
-          <div role="group" aria-label="구분" className="flex flex-wrap gap-x-2">
-            {(ledgerView === "bot" ? BOT_FILTER_LIST : STAFF_FILTERS).map((f) => (
-              <ChoiceChip key={f.v} on={ledgerFilter === f.v} n={ledgerView === "staff" ? (f.v === "pending" ? waitCount : f.v === "failed" ? failCount : undefined) : undefined}
-                onClick={() => { setLedgerFilter(f.v); setLogPage(0); setOpenBatches(new Set()); }}>
-                {f.l}
-              </ChoiceChip>
-            ))}
-          </div>
-          </div>
-          {ledgerUser && (
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 py-3 border-b border-[#ededed] text-[13px] font-bold text-[#5a5a5a] tabular-nums">
-              <span aria-hidden className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-[#f2f2f2] text-[13px] font-black text-[#5a5a5a]">{ledgerUser.name.slice(0, 1)}</span>
-              <b className="text-[15px] font-black text-[#131313]">{ledgerUser.name}</b>
-              {ledgerUserInfo ? (
-                <>
-                  <span>Lv.{getLevelByXp(ledgerUserInfo.xp)}</span>
-                  <span>보유 {ledgerUserInfo.xp.toLocaleString()} XP</span>
-                  <span>빙옥 {ledgerUserInfo.point.toLocaleString()}</span>
-                </>
-              ) : (
-                <span aria-hidden className="w-40 h-3.5 rounded bg-[#f2f2f2] animate-pulse" />
-              )}
-              <Link href={`/admin/users?userId=${encodeURIComponent(ledgerUser.userId)}`} className="ml-auto text-[13px] font-extrabold text-[#131313] hover:underline underline-offset-2">유저 조회 ›</Link>
-            </div>
-          )}
-          {/* 목록 — 날짜 묶음(운영진 보기는 머리 오른쪽에 그날 합계) */}
-          {(ledgerView === "staff" ? !staffLoaded : logBusy && !logs.length) ? (
-            <div aria-busy="true" className="mt-4">
-              {[0, 1, 2, 3, 4].map((i) => <div key={i} className="h-[52px] mb-1.5 rounded-xl bg-[#f7f7f7] animate-pulse" />)}
-            </div>
-          ) : ledgerBatches.length === 0 ? (
-            <PanelEmpty>{ledgerFilter === "pending" ? "대기 중인 지급이 없습니다." : ledgerFilter === "failed" ? "실패한 지급이 없습니다." : "표시할 지급 내역이 없습니다."}</PanelEmpty>
-          ) : (
-            <div className="mt-1">
-              {byDay(ledgerBatches).map((g) => (
-                <section key={g.day}>
-                  <div className="flex items-baseline justify-between gap-3 px-2 pt-5 pb-1.5 border-b border-[#ededed]">
-                    <b className="text-[13px] font-black">{dayHead(g.day)}</b>
-                    {ledgerView === "staff" && <span className="text-[12px] font-extrabold text-[#8a8a8a] tabular-nums">{daySum(g.items)}</span>}
-                  </div>
-                  <ul>
-                    {g.items.map((b) => (
-                      <LedgerItem key={b.k} batch={b} open={openBatches.has(b.k)} onToggle={() => toggleBatch(b.k)} onUser={pickUser}
-                        actions={batchActs(b)} subActions={subActs} statusOf={statusOf}
-                        fresh={!!freshFrom && b.rows.some((r) => r.src !== "bot" && ts(r.at) >= freshFrom)} />
-                    ))}
-                  </ul>
-                </section>
-              ))}
-              {hasMore && (
-                <div ref={moreRef} className="py-4 flex items-center justify-center gap-3">
-                  {ledgerView === "bot" && <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums">{logs.length.toLocaleString()} / {logTotal.toLocaleString()}</span>}
-                  <Btn variant="ghost" size="sm" busy={moreBusy} onClick={() => loadMoreRef.current()}>더 보기</Btn>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* 폰 — 지급은 오른쪽 아래 떠 있는 단추 하나(아래에서 올라오는 판) */}
-      {tab === "ledger" && !grantOpen && (
-        <button
-          type="button"
-          onClick={() => setGrantOpen(true)}
-          className="md:hidden fixed right-4 bottom-[96px] z-30 h-12 px-5 rounded-full bg-[#131313] text-white text-[13px] font-black shadow-[0_18px_44px_-14px_rgba(0,0,0,0.26)] active:scale-95 transition-transform"
-        >
-          ＋ 지급
-        </button>
-      )}
-
-      {/* 지급 칸 — 1280 이상은 내역 옆에 늘 붙어 있다(닫기 없음), 그보다 좁으면 「＋ 지급」으로 열고 닫는다.
-          ⚠️ DetailPane 은 PC · 폰 판을 둘 다 그려 둔다 — 안에 id · form 을 두지 않는다(단추는 onClick)
-          📌 2026-11-15 운영자 「이대로 만들어」(시안 .claude/mockups/admin-level/ledger/시안-지급칸-1-3.png) —
-             ① 대상 칸 위 「불러오기」(LoadPicker — 역할 · 음성 채널 · 지난 지급) ② 맨 위 「자주 쓰는 지급」 칩 + 금액 「모두 같게 | 사람마다」
-             ③ XP · 빙옥 「받은 사람에게 DM」(XpGrantDm 미리보기 — 봇 features/payoutDm.js 가 보낸다) */}
-      <DetailPane
-        open={tab === "ledger" && (paneWide || grantOpen)}
-        onClose={() => setGrantOpen(false)}
-        docked
-        dockKey="ledger-grant"
-        width={440}
-        hideClose={paneWide}
-        title="지급"
-        footer={
-          grantKind === "item"
-            ? <Btn className="w-full" busy={isGranting} disabled={!itemReady} onClick={submitItemGrant}>{itemLabel}</Btn>
-            : grantMode === "each"
-              ? <Btn className="w-full" busy={isGranting} disabled={!eachReady} onClick={submitGrant}>{eachLabel}</Btn>
-              : <Btn className="w-full" variant={grantDir === "take" ? "danger" : "primary"} busy={isGranting} disabled={!grantReady} onClick={submitGrant}>{grantLabel}</Btn>
-        }
-      >
-        <div className="space-y-5">
-          {/* ② 자주 쓰는 지급 — 칩 하나로 칸 전체가 채워진다. 「＋ 지금 칸 저장」은 지금 칸에 적힌 그대로(대상까지) */}
-          <div>
-            {/* 이름표 줄 오른쪽에 「지우기」 · 「＋ 지금 칸 저장」(저장한 게 없을 때 단추만 홀로 다음 줄로 내려가지 않게) */}
-            <div className="flex items-center gap-4 mb-1 min-h-6">
-              <span className="mr-auto text-[12px] font-bold text-[#5a5a5a]">자주 쓰는 지급</span>
-              {presetNaming === null && presetId && presets.some((p) => p.id === presetId) && (
-                <button type="button" disabled={presetBusy} onClick={removePreset} className="text-[12px] font-extrabold text-[#8a8a8a] hover:text-[#d01634] outline-none focus-visible:underline disabled:opacity-40">지우기</button>
-              )}
-              {presetNaming === null && (
-                <button type="button" onClick={() => setPresetNaming("")}
-                  className="text-[12px] font-extrabold text-[#8a8a8a] outline-none transition-colors hover:text-[#131313] focus-visible:underline">
-                  ＋ 지금 칸 저장
-                </button>
-              )}
-            </div>
-            {presetNaming === null ? (
-              presets.length > 0 && (
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  {presets.map((p) => (
-                    <button key={p.id} type="button" aria-pressed={presetId === p.id} onClick={() => applyPreset(p)}
-                      className={`h-7 text-[13px] font-extrabold outline-none transition-colors focus-visible:underline ${presetId === p.id ? "text-[#131313] shadow-[inset_0_-2px_0_#131313]" : "text-[#5a5a5a] hover:text-[#131313]"}`}>
-                      {p.name}
-                    </button>
-                  ))}
-                </div>
-              )
-            ) : (
-              <div className="flex items-center gap-2">
-                <input type="text" autoFocus value={presetNaming} maxLength={20} placeholder="이름(예: 랭커 보상)" aria-label="자주 쓰는 지급 이름"
-                  onChange={(e) => setPresetNaming(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return;
-                    if (e.key === "Enter") { e.preventDefault(); savePreset(); }
-                    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setPresetNaming(null); }
-                  }}
-                  className={`${inputClass} flex-1 min-w-0`} />
-                <Btn size="sm" busy={presetBusy} onClick={savePreset}>저장</Btn>
-                <Btn size="sm" variant="ghost" onClick={() => setPresetNaming(null)}>취소</Btn>
-              </div>
-            )}
-          </div>
-          <div className="border-b border-[#ededed]"><Segmented className="gap-x-6 [&>*]:!h-9 [&>*]:!text-[14px]" options={GRANT_KINDS} value={grantKind} onChange={(v) => setGrantKind(v as GrantKind)} /></div>
-          {grantKind !== "item" ? (
-            <>
-              {grantMode === "same" && (
-                // 불러오기 판이 이 묶음 폭 그대로 단추 줄 아래에 뜬다(relative)
-                <div className="relative">
-                  <div className="flex items-center justify-between gap-3 mb-1.5">
-                    <span className="text-[12px] font-bold text-[#5a5a5a]">대상</span>
-                    <span className="inline-flex items-center gap-3">
-                      <LoadPicker disabled={grantAll} onPick={(ids, label) => addTargets("grant", ids, label)} />
-                      <span className="inline-flex items-center gap-2 text-[12px] font-bold text-[#5a5a5a]">전체 유저<Switch on={grantAll} onChange={setGrantAll} label="전체 유저" /></span>
-                    </span>
-                  </div>
-                  <TargetTags value={grantForm.target} onChange={(v) => setGrantForm((f) => ({ ...f, target: v }))} shown={grantCheck.shown} pending={grantCheck.pending} disabled={grantAll} />
-                </div>
-              )}
-              <div>
-                <div className="flex items-center justify-between gap-3 mb-1.5">
-                  {grantMode === "same" ? (
-                    <Segmented className="gap-x-3 [&>*]:!h-7 [&>*]:!text-[14px]" options={[{ v: "give", l: "지급" }, { v: "take", l: "회수" }]} value={grantDir} onChange={(v) => setGrantDir(v as "give" | "take")} />
-                  ) : (
-                    <span className="text-[12px] font-bold text-[#5a5a5a]">금액</span>
-                  )}
-                  <Segmented
-                    className="gap-x-3 [&>*]:!h-7 [&>*]:!text-[12px]"
-                    options={[{ v: "same", l: "모두 같게" }, { v: "each", l: "사람마다" }]}
-                    value={grantMode}
-                    onChange={(v) => { setGrantMode(v as "same" | "each"); if (v === "each") { setGrantDir("give"); setGrantAll(false); } }}
-                  />
-                </div>
-                {grantMode === "same" ? (
-                  <>
-                    <div className="flex items-center gap-2">
-                      <span className="relative flex-1 min-w-0">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          aria-label={`${grantUnit} 금액`}
-                          value={grantAbs ? grantAbs.toLocaleString() : ""}
-                          onChange={(e) => setGrantForm((f) => ({ ...f, amount: e.target.value.replace(/[^\d]/g, "").slice(0, 12) }))}
-                          placeholder="0"
-                          className={`${inputClass} pr-12 !text-[16px] font-black tabular-nums`}
-                        />
-                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[12px] font-extrabold text-[#8a8a8a] pointer-events-none">{grantUnit}</span>
-                      </span>
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap gap-x-4">
-                      {(grantKind === "point" ? QUICK_POINT : QUICK_XP).map(([v, l]) => (
-                        <button key={v} type="button" onClick={() => setGrantForm((f) => ({ ...f, amount: String(grantAbs + v) }))}
-                          className="h-7 text-[12px] font-extrabold text-[#5a5a5a] hover:text-[#131313] tabular-nums outline-none focus-visible:underline">
-                          {l}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  // ② 사람마다 — 줄마다 대상(여러 명이면 그 줄 금액을 각자) · 금액
-                  <div className="space-y-2">
-                    {slots.map((s, i) => (
-                      <div key={i} className="flex items-start gap-2">
-                        <span className="w-9 shrink-0 pt-2.5 text-[13px] font-black text-[#5a5a5a] tabular-nums">{i + 1}위</span>
-                        <div className="min-w-0 flex-1">
-                          <TargetTags value={s.target} onChange={(v) => setSlots((p) => p.map((x, j) => (j === i ? { ...x, target: v } : x)))} shown={eachCheck.shown} pending={eachCheck.pending} />
-                        </div>
-                        <span className="relative w-[108px] shrink-0">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            aria-label={`${i + 1}위 ${grantUnit}`}
-                            value={slotAbs(s) ? slotAbs(s).toLocaleString() : ""}
-                            onChange={(e) => setSlots((p) => p.map((x, j) => (j === i ? { ...x, amount: e.target.value.replace(/[^\d]/g, "").slice(0, 12) } : x)))}
-                            placeholder="0"
-                            className={`${inputClass} pr-10 !text-[15px] font-black tabular-nums`}
-                          />
-                          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-extrabold text-[#8a8a8a] pointer-events-none">{grantUnit}</span>
-                        </span>
-                        {slots.length > 1 && (
-                          <button type="button" aria-label={`${i + 1}위 줄 빼기`} onClick={() => setSlots((p) => p.filter((_, j) => j !== i))}
-                            className="shrink-0 mt-2 w-6 h-6 rounded-full text-[13px] text-[#a3a3a3] hover:text-[#131313] hover:bg-[#f2f2f2] outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/30">×</button>
-                        )}
-                      </div>
-                    ))}
-                    {slots.length < 20 && (
-                      <button type="button" onClick={() => setSlots((p) => [...p, { target: "", amount: "" }])}
-                        className="ml-11 text-[12px] font-extrabold text-[#5a5a5a] hover:text-[#131313] outline-none focus-visible:underline">＋ 줄 더하기</button>
-                    )}
-                  </div>
-                )}
-                {grantKind === "point" && <p className="mt-1.5 text-[11px] font-bold text-[#8a8a8a] tabular-nums">1 빙옥 = {POINT_RATE.toLocaleString()} XP</p>}
-              </div>
-              <div>
-                <span className="block mb-1.5 text-[12px] font-bold text-[#5a5a5a]">사유</span>
-                <input type="text" value={grantForm.reason} maxLength={100} onChange={(e) => setGrantForm((f) => ({ ...f, reason: e.target.value }))}
-                  placeholder={grantMode === "same" && grantDir === "take" ? "관리자 회수" : "관리자 지급"} className={inputClass} />
-                {recentReasons.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-x-4">
-                    {recentReasons.map((r) => (
-                      <button key={r} type="button" onClick={() => setGrantForm((f) => ({ ...f, reason: r }))}
-                        className={`h-7 text-[12px] font-extrabold underline underline-offset-[3px] outline-none ${grantForm.reason === r ? "text-[#131313] decoration-[#131313]" : "text-[#5a5a5a] decoration-[#d4d4d4] hover:text-[#131313]"}`}>
-                        {r}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              {/* ③ 받은 사람에게 DM — 지급만(회수는 DM 없음) */}
-              {(grantMode === "each" || grantDir === "give") && (
-                <div className="pt-4 border-t border-[#ededed] space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[13px] font-black">받은 사람에게 DM</span>
-                    <Switch on={grantDm} onChange={setGrantDm} label="받은 사람에게 DM 보내기" />
-                  </div>
-                  {grantDm && (
-                    <XpGrantDm amount={grantMode === "each" ? eachRows[0]?.amount || slotAbs(slots[0] || { target: "", amount: "" }) : grantAbs} point={grantKind === "point"} reason={grantForm.reason} />
-                  )}
-                </div>
-              )}
-              {grantMode === "same" && previewList.length > 0 && (
-                <div className="pt-4 border-t border-[#ededed] space-y-2">
-                  {previewList.slice(0, 6).map((f) => previewLine(f, grantSigned))}
-                  {previewList.length > 6 && <p className="text-[12px] font-bold text-[#8a8a8a]">외 {(previewList.length - 6).toLocaleString()}명</p>}
-                </div>
-              )}
-              {grantMode === "each" && eachPreview.length > 0 && (
-                <div className="pt-4 border-t border-[#ededed] space-y-2">
-                  {eachPreview.slice(0, 8).map((x, i) => previewLine(x.f, x.amount, `${x.f.userId}:${i}`))}
-                  {eachPreview.length > 8 && <p className="text-[12px] font-bold text-[#8a8a8a]">외 {(eachPreview.length - 8).toLocaleString()}명</p>}
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              <div>
-                <div className="flex items-center justify-between gap-3 mb-1.5">
-                  <span className="text-[12px] font-bold text-[#5a5a5a]">아이템</span>
-                  <Link href="/admin/shop?tab=items" className="text-[12px] font-bold text-[#e91e3f] hover:text-[#d01634] hover:underline">아이템 등록</Link>
-                </div>
-                <ItemPicker
-                  items={grantItems}
-                  value={itemGrant.itemId}
-                  label="지급할 아이템"
-                  // 아이템을 바꾸면 고친 DM 글(앞 아이템 이름이 든 글)은 버리고 새 아이템의 기본 글로
-                  onChange={(v) => setItemGrant((g) => ({ ...g, itemId: v, ...(v !== g.itemId ? { dmTitle: null, dmBody: null } : {}) }))}
-                />
-              </div>
-              <div className="flex flex-wrap items-start gap-x-5 gap-y-3">
-                <div>
-                  <span className="block mb-1.5 text-[12px] font-bold text-[#5a5a5a]">기간</span>
-                  <Segmented options={ITEM_GRANT_DAYS} value={itemGrant.daysMode} onChange={(v) => setItemGrant({ ...itemGrant, daysMode: v })} />
-                  {itemGrant.daysMode === "custom" && (
-                    <Inline className="mt-2">
-                      <input type="number" min={1} max={3650} value={itemGrant.days} onChange={(e) => setItemGrant({ ...itemGrant, days: e.target.value })} placeholder="일수" className={numClass} />
-                      일
-                    </Inline>
-                  )}
-                </div>
-                {/* 📌 수량 — ×N 으로 쌓이는 아이템만 고칠 수 있다. 칸은 늘 두어(흐리게) 아이템을 바꿔도 아래 칸이 밀리지 않게 */}
-                <div>
-                  <span className="block mb-1.5 text-[12px] font-bold text-[#5a5a5a]">수량</span>
-                  <Inline>
-                    <input type="number" min={1} max={99} value={grantStackable ? itemGrant.qty : "1"} disabled={!grantStackable}
-                      onChange={(e) => setItemGrant({ ...itemGrant, qty: e.target.value === "" ? "" : String(Math.min(99, Math.max(1, Math.trunc(Number(e.target.value) || 0)))) })}
-                      onBlur={() => setItemGrant((g) => ({ ...g, qty: String(grantQty) }))} className={`${numClass} !w-20`} />
-                    개
-                  </Inline>
-                </div>
-              </div>
-              <div className="relative">
-                <div className="flex items-center justify-between gap-3 mb-1.5">
-                  <span className="text-[12px] font-bold text-[#5a5a5a]">대상</span>
-                  <span className="inline-flex items-center gap-3">
-                    <LoadPicker disabled={itemAll} onPick={(ids, label) => addTargets("item", ids, label)} />
-                    <span className="inline-flex items-center gap-2 text-[12px] font-bold text-[#5a5a5a]">전체 유저<Switch on={itemAll} onChange={setItemAll} label="전체 유저" /></span>
-                  </span>
-                </div>
-                <TargetTags value={itemGrant.target} onChange={(v) => setItemGrant((g) => ({ ...g, target: v }))} shown={itemCheck.shown} pending={itemCheck.pending} disabled={itemAll} />
-              </div>
-              <div>
-                <span className="block mb-1.5 text-[12px] font-bold text-[#5a5a5a]">사유</span>
-                <input type="text" value={itemGrant.reason} maxLength={120} onChange={(e) => setItemGrant({ ...itemGrant, reason: e.target.value })} placeholder="관리자 지급" className={inputClass} />
-              </div>
-              <div className="flex items-center justify-between gap-3 pt-4 border-t border-[#ededed]">
-                <span className="text-[13px] font-black">받은 사람에게 DM</span>
-                <Switch on={itemGrant.dm} onChange={(v) => setItemGrant((g) => ({ ...g, dm: v }))} label="받은 사람에게 DM 보내기" />
-              </div>
-              {/* 📌 DM 제목 · 본문 · 미리보기 — 아이템을 고르기 전에도 연다(2026-10-29 "내용이 없는데"). 역할 아이템은 봇 지급 DM 이 따로 가서(서버도 DM 을 세우지 않는다) 열지 않는다 */}
-              {itemGrant.dm && !grantItem?.roleId && (
-                <GrantDmBox
-                  itemName={grantItem?.name || ""}
-                  ticket={!!grantItem?.goedamTicket}
-                  qty={grantQty}
-                  reason={itemGrant.reason}
-                  title={itemGrant.dmTitle}
-                  body={itemGrant.dmBody}
-                  onChange={(p) => setItemGrant((g) => ({ ...g, ...(p.title !== undefined ? { dmTitle: p.title } : {}), ...(p.body !== undefined ? { dmBody: p.body } : {}) }))}
-                />
-              )}
-            </>
-          )}
-        </div>
-      </DetailPane>
-
-      {/* ② 사람마다 지급 — 줄 · 이름 · 금액을 보고 한 번 확인(줄마다 따로 보낸다) */}
-      <ConfirmDialog
-        open={eachConfirm}
-        title={`${eachPeople.toLocaleString()}명에게 지급`}
-        confirmLabel="지급"
-        busy={isGranting}
-        onCancel={() => setEachConfirm(false)}
-        onConfirm={runEach}
-        body={
-          <ul className="space-y-1.5 text-[13px] tabular-nums">
-            {eachRows.map((r) => (
-              <li key={r.i} className="flex items-baseline gap-2">
-                <b className="w-9 shrink-0 font-black">{r.i + 1}위</b>
-                <span className="min-w-0 flex-1 break-keep">{r.keys.map((k) => eachFound(k)?.name || k).join(", ")}</span>
-                <strong className={`shrink-0 font-black ${grantKind === "point" ? "text-[#2d7f75]" : "text-[#e91e3f]"}`}>+{r.amount.toLocaleString()} {grantUnit}</strong>
-              </li>
-            ))}
-            {grantDm && <li className="pt-1 text-[12px] font-bold text-[#8a8a8a]">받은 사람마다 DM 이 갑니다.</li>}
-          </ul>
-        }
-      />
-
       {/* ═══════════ 편집 칸 ═══════════ */}
       <EditPane
         open={isFormOpen("role")}
@@ -3335,131 +2185,6 @@ export default function AdminBotPage() {
 
       {questPresetOpen && <QuestPresetDialog onClose={() => setQuestPresetOpen(false)} onDone={onQuestPresetDone} notify={notify} />}
 
-      {/* 전체 유저 지급 — 되돌리기 어려우므로 한 번 더 확인 */}
-      <ConfirmDialog
-        open={confirmAll}
-        title="전체 유저에게 지급"
-        confirmLabel="전체 지급"
-        busy={isGranting}
-        onCancel={() => setConfirmAll(false)}
-        onConfirm={() => runGrant("all")}
-        body={
-          <>
-            <p className="mb-2 break-keep">
-              XP 기록이 있는 <strong className="text-[#131313]">모든 유저</strong>에게{" "}
-              <strong className={grantSigned >= 0 ? "text-[#e91e3f]" : "text-amber-700"}>
-                {grantSigned >= 0 ? "+" : ""}{grantSigned.toLocaleString()} {grantUnit}
-              </strong>
-              를 반영합니다.
-            </p>
-            <p className="text-[12px] break-keep">되돌리려면 반대 부호로 다시 지급해야 합니다.</p>
-          </>
-        }
-      />
-
-      <ConfirmDialog
-        open={!!revokeTarget}
-        danger
-        title="아이템 회수"
-        confirmLabel="회수"
-        busy={grantRowBusy}
-        onCancel={() => setRevokeTarget(null)}
-        onConfirm={async () => {
-          const g = revokeTarget;
-          if (!g) return;
-          if (await patchItemGrant({ ids: g.ids || [String(g._id)], revoke: true }, "회수했습니다.")) setRevokeTarget(null);
-        }}
-        body={revokeTarget ? <p className="break-keep">{revokeTarget.userName || revokeTarget.userId} · {revokeTarget.itemName}{(revokeTarget.qty || 1) > 1 ? ` ×${revokeTarget.qty}` : ""}</p> : null}
-      />
-      <ConfirmDialog
-        open={confirmAllItem}
-        title="전체 유저에게 아이템 지급"
-        confirmLabel="전체 지급"
-        busy={isGranting}
-        onCancel={() => setConfirmAllItem(false)}
-        onConfirm={() => runItemGrant("all")}
-        body={
-          <p className="break-keep">
-            XP 기록이 있는 <strong className="text-[#131313]">모든 유저</strong>에게{" "}
-            <strong className="text-[#e91e3f]">{grantItems.find((it) => it._id === itemGrant.itemId)?.name || "아이템"}</strong>
-            을 {grantQty > 1 ? `${grantQty}개씩 ` : ""}지급합니다.{grantStackable ? "" : " 이미 보유한 유저는 건너뜁니다."}
-            {itemGrant.dm && <> 받은 사람마다 <strong className="text-[#131313]">DM</strong>이 갑니다.</>}
-          </p>
-        }
-      />
-
-      {/* 📌 여러 명 지급 · 제거 — 미리 확인한 이름(앞 10명)과 금액 · 아이템을 보여 주고 한 번 확인한다 */}
-      <ConfirmDialog
-        open={!!multiConfirm}
-        danger={multiConfirm?.kind === "remove"}
-        title={multiConfirm ? `${multiConfirm.names.length.toLocaleString()}명${multiConfirm.kind === "remove" ? "에게서 제거" : "에게 지급"}` : ""}
-        confirmLabel={multiConfirm?.kind === "remove" ? "제거" : "지급"}
-        busy={isGranting}
-        onCancel={() => setMultiConfirm(null)}
-        onConfirm={() => {
-          const m = multiConfirm;
-          if (!m) return;
-          if (m.kind === "item") runItemGrant(m.keys);
-          else runGrant(m.keys, { amount: m.amount });
-        }}
-        body={multiConfirm ? (
-          <>
-            <p className="mb-2 break-keep">
-              {multiConfirm.kind === "item" ? (
-                <strong className="text-[#e91e3f]">
-                  {grantItems.find((it) => it._id === itemGrant.itemId)?.name || "아이템"}{grantQty > 1 ? ` ×${grantQty}` : ""} · {itemGrantDays > 0 ? `${itemGrantDays}일` : "영구"}
-                </strong>
-              ) : (
-                <strong className={multiConfirm.amount >= 0 ? "text-[#e91e3f]" : "text-amber-700"}>
-                  {multiConfirm.amount >= 0 ? "+" : ""}{multiConfirm.amount.toLocaleString()} {grantUnit}
-                </strong>
-              )}
-            </p>
-            <p className="text-[12px] break-keep break-words">
-              {multiConfirm.names.slice(0, 10).join(" · ")}
-              {multiConfirm.names.length > 10 ? ` 외 ${(multiConfirm.names.length - 10).toLocaleString()}명` : ""}
-            </p>
-          </>
-        ) : null}
-      />
-
-      {/* 📌 지급 취소 — 아직 지급되지 않은 XP 건(대기 · 실패)만 지운다. 지급된 기록은 남는다(app/api/payout DELETE) */}
-      <ConfirmDialog
-        open={!!payCancel}
-        danger
-        title="지급 취소"
-        confirmLabel="지급 취소"
-        cancelLabel="닫기"
-        busy={payBusy}
-        onCancel={() => setPayCancel(null)}
-        onConfirm={cancelPayout}
-        body={payCancel ? (
-          <p className="break-keep tabular-nums">
-            {payCancel.userName || payCancel.userId} · {(payCancel.amount || 0) >= 0 ? "+" : ""}{(payCancel.amount || 0).toLocaleString()} XP{payCancel.reason ? ` · ${payCancel.reason}` : ""}
-          </p>
-        ) : null}
-      />
-
-      {/* 아이템 지급 사유 고치기 */}
-      <FormSheet
-        open={!!noteEdit}
-        onClose={() => setNoteEdit(null)}
-        title="지급 사유"
-        busy={grantRowBusy}
-        width={560}
-        onSubmit={saveGrantNote}
-        footer={
-          <>
-            <Btn variant="ghost" onClick={() => setNoteEdit(null)}>취소</Btn>
-            <Btn type="submit">저장</Btn>
-          </>
-        }
-      >
-        <input autoFocus type="text" maxLength={100} aria-label="사유" value={noteEdit?.text || ""}
-          onChange={(e) => setNoteEdit((n) => (n ? { ...n, text: e.target.value } : n))}
-          placeholder="사유" className={inputClass} />
-      </FormSheet>
-
       {/* ── 머리 ⋯ 메뉴의 창 ── */}
       {/* 공개 · 퇴장 초기화 — 바꿀 때 한 번 확인하고 그 칸만 바로 저장(saveOnly) */}
       <ConfirmDialog
@@ -3502,12 +2227,12 @@ export default function AdminBotPage() {
         onClose={() => setResetOpen(false)}
         title="XP 초기화"
         width={560}
-        busy={isGranting}
+        busy={resetting}
         footer={
           <>
             <Btn variant="ghost" onClick={() => setResetOpen(false)}>닫기</Btn>
             {/* 초기화는 한 명씩 — 2명 이상 적혀 있으면 잠근다(서버도 400) */}
-            <Btn variant="danger" disabled={isGranting || !resetReady} onClick={() => setConfirmReset(resetAll ? "all" : [resetCheck.keys[0]])}>초기화</Btn>
+            <Btn variant="danger" disabled={resetting || !resetReady} onClick={() => setConfirmReset(resetAll ? "all" : [resetCheck.keys[0]])}>초기화</Btn>
           </>
         }
       >
@@ -3520,6 +2245,7 @@ export default function AdminBotPage() {
             <TargetChips check={resetCheck} onPick={(k, id) => setResetTarget(pickTargetKey(resetCheck.keys, k, id))} />
           </Field>
         )}
+        {resetAll && resetNote.map((t) => <p key={t} className="text-[13px] font-medium text-[#131313] break-keep">{t}</p>)}
         <p className="text-[12px] font-bold text-[#d01634] break-keep">되돌릴 수 없습니다. 레벨 보상 역할도 함께 회수되며 ARCTIC에서 구매한 역할만 남습니다.</p>
       </FormSheet>
 
@@ -3529,10 +2255,10 @@ export default function AdminBotPage() {
         danger
         title={confirmReset === "all" ? "전체 유저 XP 초기화" : "XP 초기화"}
         confirmLabel="초기화"
-        busy={isGranting}
+        busy={resetting}
         typeToConfirm={confirmReset === "all" ? "전체 유저" : resetName || confirmReset?.[0] || ""}
         onCancel={() => setConfirmReset(null)}
-        onConfirm={() => { if (confirmReset) runGrant(confirmReset, { mode: "reset" }); }}
+        onConfirm={() => { if (confirmReset) void runReset(confirmReset); }}
         body={
           <>
             <p className="mb-2 break-keep">

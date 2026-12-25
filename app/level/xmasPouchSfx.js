@@ -210,6 +210,10 @@ export function pouchSfx(ctx, dest, name, t, o = {}) {
     jingle(ctx, out, t + 0.02, 0.022, 3, 0.36);
     return;
   }
+  // 📌 2026-12-25 선물 연출(./GiftScene) — sleigh 지나가는 썰매 방울 · fall 떨어지는 휘파람 · thud 눈밭에 쿵
+  if (name === "sleigh") { jingle(ctx, out, t, 0.02, 5, 0.42); bell(ctx, out, hz(84 + (o.k || 0)), t, 0.012, 0.25); return; }
+  if (name === "fall") { osc(ctx, out, 1500, t, { vol: 0.02, a: 0.05, dec: 0.8, to: 420 }); hiss(ctx, out, t + 0.1, 0.75, 0.02, { f0: 2600, f1: 700, q: 2, a: 0.5 }); return; }
+  if (name === "thud") { boom(ctx, out, t, 0.12); hiss(ctx, out, t, 0.34, 0.05, { type: "lowpass", f0: 900, q: 0.7, a: 0.008 }); jingle(ctx, out, t + 0.06, 0.016, 4, 0.3); return; }
   if (name === "step") {
     const k = Math.max(0, Math.min(6, o.k || 0)), top = o.top ?? k, f = hz(STEP[k]), v = 0.06 + k * 0.008;
     bell(ctx, out, f, t, v, 0.45 + k * 0.05);

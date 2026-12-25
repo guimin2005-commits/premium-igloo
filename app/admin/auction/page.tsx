@@ -1,6 +1,8 @@
 "use client";
 
-// 📌 관리자 · 경매 — 목록 / 개최 두 탭
+// 📌 관리자 · 경매 — 목록과 개최(?tab=new)
+//    📌 2026-12-24 알림 발송과 같은 틀로(운영자 "알림 발송 시안처럼") — 탭 대신 머리 검은 단추 「경매 개최」, 표 → 진행 중 · 대기가 맨 위, 끝난 것은 달마다 묶은 줄, 상세는 옆에 붙는 칸.
+//       개최는 명단 칸이 길어 창이 아니라 이 자리에서 화면을 바꿔 연다(주소 ?tab=new · 대회 글 「경매 만들기」도 그대로)
 //    예전에는 공개 경매 화면(/auction)에 목록 관리(공개 전환 · 제목 수정 · 삭제)와 개최 폼(?admin=1)이 섞여 있었다.
 //    관리 조작은 전부 여기로 옮기고, 공개 화면은 보기만 한다.
 //    · 목록 — 검색 · 상태 토글 → 전체 폭 표 → 줄을 누르면 오른쪽 상세 칸(제목 수정 · 비공개 · 입장 · 삭제)
@@ -18,20 +20,13 @@ import { GAME_PRESETS, GAME_LIST } from "@/lib/auctionGames";
 import { randomNick } from "@/lib/auctionNicks";
 import {
   AdminPage,
-  AdminTabs,
-  Segmented,
   ChoiceChip,
-  Toolbar,
-  SearchInput,
-  DataTable,
   DetailPane,
   DefRow,
-  StatusChip,
   Panel,
   FieldRow,
   Switch,
   Btn,
-  EmptyRow,
   inputClass,
   labelClass,
   fieldNote,
@@ -41,7 +36,8 @@ import {
   FormSheet,
   useAdminGuard,
 } from "../ui";
-import type { Column } from "../ui";
+import { sfxTick } from "../ui";
+import { AddFab, DayBar, ListBar, ListBody, ListEmpty, ListRow, ListSearch, ListSkeleton, PillMenu, WRAP, dt, monthsOf, navOf } from "../listParts";
 
 // 목록 한 줄 — GET /api/auction 이 돌려주는 모양 (관리자에겐 테스트 · 비공개 포함 전부)
 type AuctionRow = {
@@ -57,22 +53,10 @@ type AuctionRow = {
   createdAt: string;
 };
 
-const TABS = [
-  { id: "list", short: "목록" },
-  { id: "new", short: "개최" },
-];
-const hrefTab = (id: string) => (id === "list" ? "/admin/auction" : "/admin/auction?tab=new");
-
 // 📌 경매 상태 — 시작 전 경매는 DB 에 "준비중"으로 저장된다("대기"는 선수 상태). 진행중 · 종료가 아니면 모두 대기로 묶는다
 const stateOf = (a: AuctionRow) => (a.status === "진행중" ? "진행중" : a.status === "종료" ? "종료" : "대기");
-const STATE_TONE: Record<string, "ok" | "warn" | "neutral"> = { 진행중: "ok", 대기: "warn", 종료: "neutral" };
-
-const fmtDate = (v?: string) => {
-  if (!v) return "";
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) return "";
-  return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
-};
+const STATE_L: Record<string, string> = { 진행중: "진행 중", 대기: "대기", 종료: "종료" };
+const STATE_CLS: Record<string, string> = { 진행중: "text-[#0a7d4b]", 대기: "text-[#9a6a00]", 종료: "text-[#5a5a5a]" };
 
 // 빈 카드 한 장 — 추가 · 초기화에 쓰는 모양 (공개 화면과 같다)
 const emptyLeader = () => ({ name: "", position: "", discordId: "" });
@@ -104,10 +88,6 @@ const RULE_FIELDS = [
 // 필수 표시 (라벨 옆 기호)
 const Req = () => <span className="text-[#e91e3f]"> *</span>;
 
-// 링크를 버튼(secondary · sm) 모양으로
-const LINK_PILL =
-  "inline-flex items-center justify-center gap-1.5 h-8 px-3.5 rounded-full text-[12px] font-bold whitespace-nowrap bg-white text-[#131313] border border-[#a3a3a3] hover:border-[#131313] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40";
-
 // 포지션 알약 — 다시 누르면 풀린다(토글)
 // 📌 2026-11-15 상자 걷기 — 테 알약 대신 글자 고르기(고른 것 검정 + 밑줄)
 const PILL = "h-8 px-1 text-[13px] font-extrabold whitespace-nowrap transition-colors outline-none focus-visible:underline";
@@ -134,16 +114,18 @@ function TitleField({
   return (
     <div className="mt-6">
       <label htmlFor={id} className={labelClass}>제목</label>
-      <div className="flex items-start gap-2">
-        <input
+      <div className="flex items-end gap-2">
+        {/* 두 줄 — 긴 제목(60자)이 칸에서 잘리지 않게. 줄바꿈은 넣지 않는다 */}
+        <textarea
           id={id}
+          rows={2}
           value={value}
           maxLength={60}
-          onChange={(e) => onChange(e.target.value.slice(0, 60))}
+          onChange={(e) => onChange(e.target.value.replace(/\n/g, " ").slice(0, 60))}
           // 한글 조합 중 Enter 는 마지막 글자가 빠진 채 저장되므로 건너뛴다
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) onSave(); }}
+          onKeyDown={(e) => { if (e.key !== "Enter" || e.nativeEvent.isComposing) return; e.preventDefault(); onSave(); }}
           placeholder="경매 제목"
-          className={`${inputClass} flex-1 min-w-0`}
+          className={`${inputClass} flex-1 min-w-0 resize-none leading-normal`}
         />
         <Btn onClick={onSave} disabled={!value.trim() || value.trim() === saved || saving}>
           {saving ? "저장 중…" : "저장"}
@@ -183,6 +165,7 @@ export default function AdminAuctionPage() {
   const [auctions, setAuctions] = useState<AuctionRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [q, setQ] = useState("");
+  const [gameFilter, setGameFilter] = useState("");
   const [stateFilter, setStateFilter] = useState("");
   const [selId, setSelId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -256,7 +239,7 @@ export default function AdminAuctionPage() {
         isAllPos: golden,
       };
     }));
-    toast(`테스트 데이터를 입력했습니다. 리더 ${teamCount}명 · 선수 ${total}명`);
+    toast(`테스트 데이터를 입력했습니다. 리더 ${teamCount}명, 선수 ${total}명`);
   };
   const updateRole = (i: number, key: string, value: any) => setRoles((prev) => prev.map((r, idx) => (idx === i ? { ...r, [key]: value } : r)));
 
@@ -491,106 +474,83 @@ export default function AdminAuctionPage() {
 
   // ── 목록 거르기 ──
   const qq = q.trim().toLowerCase();
-  const byState = (s: string) => auctions.filter((a) => stateOf(a) === s).length;
-  const shown = auctions.filter(
-    (a) => (!stateFilter || stateOf(a) === stateFilter) && (!qq || [a.title, a.game].some((v) => String(v ?? "").toLowerCase().includes(qq)))
+  const found = auctions.filter((a) => !qq || [a.title, a.game].some((v) => String(v ?? "").toLowerCase().includes(qq)));
+  const inGame = gameFilter ? found.filter((a) => a.game === gameFilter) : found;
+  const shown = stateFilter ? inGame.filter((a) => stateOf(a) === stateFilter) : inGame;
+  const liveRows = shown.filter((a) => stateOf(a) === "진행중");
+  const waitRows = shown.filter((a) => stateOf(a) === "대기");
+  const doneRows = shown.filter((a) => stateOf(a) === "종료");
+  const order = [...liveRows, ...waitRows, ...doneRows];
+  const games = [...new Set(auctions.map((a) => a.game || "").filter(Boolean))];
+  const sel = tab === "list" && selId ? order.find((a) => a._id === selId) || null : null;
+  const open = (a: AuctionRow) => { setSelId(a._id); setRenameTarget({ id: a._id, title: a.title }); };
+  const goNew = () => { sfxTick(); router.push("/admin/auction?tab=new"); };
+  const marks = (a: AuctionRow) => (
+    <>
+      {a.isPrivate && <span className="text-[12px] font-extrabold text-[#8a8a8a] whitespace-nowrap">비공개</span>}
+      {a.isTest && <span className="text-[12px] font-extrabold text-[#b45309] whitespace-nowrap">테스트</span>}
+    </>
   );
-  const sel = tab === "list" && selId ? auctions.find((a) => a._id === selId) || null : null;
-
-  const smallChip = "!h-5 !px-1.5 !text-[10px]";
-  const cols: Column<AuctionRow>[] = [
-    {
-      key: "state",
-      label: "상태",
-      className: "w-20",
-      render: (a) => <StatusChip tone={STATE_TONE[stateOf(a)]}>{stateOf(a)}</StatusChip>,
-    },
-    {
-      key: "title",
-      label: "제목",
-      mobile: "title",
-      wrap: true,
-      render: (a) => (
-        <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
-          <span className="font-bold text-[#131313] break-keep">{a.title}</span>
-          {a.isPrivate && <StatusChip tone="neutral" className={smallChip}>비공개</StatusChip>}
-          {a.isTest && <StatusChip tone="warn" className={smallChip}>테스트</StatusChip>}
-        </span>
-      ),
-    },
-    { key: "game", label: "종목", render: (a) => a.game || "—" },
-    { key: "teams", label: "팀", align: "right", render: (a) => <span className="tabular-nums">{a.leaderCount}팀</span> },
-    {
-      key: "players",
-      label: "선수",
-      align: "right",
-      render: (a) => (
-        <span className="tabular-nums"><span className="text-[#8a8a8a]">낙찰 </span>{a.soldCount ?? 0}/{a.playerCount}</span>
-      ),
-    },
-    { key: "date", label: "생성일", align: "right", render: (a) => <span className="tabular-nums text-[#8a8a8a]">{fmtDate(a.createdAt)}</span> },
-  ];
+  const row = (a: AuctionRow) => (
+    <ListRow key={a._id} on={sel?._id === a._id} onOpen={() => { sfxTick(); open(a); }}>
+      <span className={`hidden @2xl:block w-[104px] shrink-0 text-[13px] font-black leading-[1.35] text-[#5a5a5a] ${WRAP}`}>{a.game || "종목 없음"}</span>
+      <div className="min-w-0 flex-1">
+        <p className={`@2xl:hidden mb-0.5 flex flex-wrap items-baseline gap-x-2 text-[12px] font-black text-[#5a5a5a] ${WRAP}`}><span>{a.game || "종목 없음"}</span>{marks(a)}</p>
+        <p className="flex flex-wrap items-baseline gap-x-2 text-[14px] font-extrabold leading-normal"><span className={WRAP}>{a.title}</span><span className="hidden @2xl:contents">{marks(a)}</span></p>
+        <p className="@2xl:hidden mt-0.5 flex flex-wrap gap-x-2 text-[12px] font-bold text-[#8a8a8a] tabular-nums"><span>{a.leaderCount}팀, 낙찰 {a.soldCount ?? 0} / {a.playerCount}</span><span>{dt(a.createdAt, false)}</span></p>
+      </div>
+      <span className="hidden @2xl:block w-10 shrink-0 text-right text-[12px] font-bold text-[#5a5a5a] tabular-nums">{a.leaderCount}팀</span>
+      <span className="hidden @2xl:block w-[92px] shrink-0 text-right text-[12px] font-bold text-[#5a5a5a] tabular-nums">낙찰 {a.soldCount ?? 0} / {a.playerCount}</span>
+      <span className="hidden @2xl:block w-[92px] shrink-0 text-right text-[12px] font-bold text-[#8a8a8a] tabular-nums">{dt(a.createdAt)}</span>
+    </ListRow>
+  );
 
   // ── 개최 요약 ──
   const leaderN = leaders.filter((l) => l.name.trim()).length;
   const playerN = players.filter((p) => p.alias.trim()).length;
-  const roleSummary = roles.filter((r) => r.name.trim()).map((r) => `${r.name.trim()}×${r.count}`).join(" · ");
+  const roleSummary = roles.filter((r) => r.name.trim()).map((r) => `${r.name.trim()} ${r.count}명`).join(", ");
 
   return (
     <>
       <AdminPage
         section="콘텐츠"
-        // 📌 제목은 탭과 무관하게 고정 — 탭마다 글자 수가 달라지면 머리가 흔들려 탭 줄이 밀린다(메모: tabs-never-move)
-        title="경매"
-        tabs={<AdminTabs tabs={TABS} current={tab} hrefOf={hrefTab} />}
+        title={tab === "new" ? "경매 개최" : "경매"}
+        actions={tab === "new"
+          ? <Btn variant="secondary" onClick={() => { sfxTick(); router.push("/admin/auction"); }}>목록</Btn>
+          : <span className="hidden md:inline-flex"><Btn onClick={goNew}>경매 개최</Btn></span>}
       >
         {/* ═══ 목록 ═══ */}
         {tab === "list" && (
           <>
-            <Toolbar>
-              <SearchInput value={q} onChange={setQ} placeholder="제목 · 종목" />
-              <Segmented
-                options={[
-                  { v: "", l: "전체", n: auctions.length },
-                  { v: "대기", l: "대기", n: byState("대기") },
-                  { v: "진행중", l: "진행중", n: byState("진행중") },
-                  { v: "종료", l: "종료", n: byState("종료") },
-                ]}
-                value={stateFilter}
-                onChange={setStateFilter}
-              />
-            </Toolbar>
-            {isLoading ? <EmptyRow>불러오는 중…</EmptyRow> : (
-              <DataTable
-                columns={cols}
-                rows={shown}
-                rowKey={(a) => a._id}
-                onRowClick={(a) => { setSelId(a._id); setRenameTarget({ id: a._id, title: a.title }); }}
-                selectedKey={sel ? sel._id : null}
-                empty={auctions.length === 0 ? "개최한 경매가 없습니다." : "검색 결과가 없습니다."}
-              />
+            <ListBar>
+              <ListSearch value={q} onChange={setQ} placeholder="제목 또는 종목" />
+              <PillMenu name="상태" width={180} value={stateFilter} onChange={setStateFilter}
+                options={[{ v: "", l: "전체" }, ...["진행중", "대기", "종료"].map((s) => ({ v: s, l: STATE_L[s], n: inGame.filter((a) => stateOf(a) === s).length }))]} />
+              <PillMenu name="종목" width={220} value={gameFilter} onChange={setGameFilter} options={[{ v: "", l: "전체" }, ...games.map((g) => ({ v: g, l: g, n: found.filter((a) => a.game === g).length }))]} />
+            </ListBar>
+            {isLoading ? <ListSkeleton /> : !shown.length ? <ListEmpty>{auctions.length ? "검색 결과가 없습니다." : "개최한 경매가 없습니다."}</ListEmpty> : (
+              <ListBody paneOpen={!!sel}>
+                {liveRows.length > 0 && <section><DayBar bad title={`진행 중 ${liveRows.length}`} />{liveRows.map(row)}</section>}
+                {waitRows.length > 0 && <section><DayBar title={`대기 ${waitRows.length}`} />{waitRows.map(row)}</section>}
+                {monthsOf(doneRows, (a) => a.createdAt).map((g) => <section key={g.m}><DayBar title={g.head} sum={`${g.items.length}건`} />{g.items.map(row)}</section>)}
+              </ListBody>
             )}
+            <AddFab onClick={goNew}>경매</AddFab>
 
-            {/* 📌 줄을 누르면 제목 수정 · 공개 전환 · 입장 · 삭제가 상세 칸에 모인다 (예전엔 티켓 아래 글자 단추였다) */}
+            {/* 📌 줄을 누르면 제목 수정 · 공개 전환 · 입장 · 삭제가 옆 칸에 모인다 */}
             <DetailPane
               open={!!sel}
               onClose={closePane}
+              docked
+              dockKey="auction"
+              width={440}
               title={sel?.title || ""}
-              sub={sel ? `${sel.game || "—"} · ${fmtDate(sel.createdAt)}` : undefined}
-              badge={
-                sel ? (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <StatusChip tone={STATE_TONE[stateOf(sel)]}>{stateOf(sel)}</StatusChip>
-                    {sel.isPrivate && <StatusChip tone="neutral">비공개</StatusChip>}
-                    {sel.isTest && <StatusChip tone="warn">테스트</StatusChip>}
-                  </div>
-                ) : undefined
-              }
+              nav={sel ? navOf(order, order.indexOf(sel), open) : undefined}
               footer={
                 sel ? (
                   <>
-                    <Link href={`/auction/${sel._id}`} className={LINK_PILL}>경매장 입장</Link>
-                    <Btn variant="ghost" size="sm" className="ml-auto !text-[#d01634]" onClick={() => setDeleteId(sel._id)}>삭제</Btn>
+                    <Btn variant="ghost" className="!h-11" onClick={() => { sfxTick(); setDeleteId(sel._id); }}>삭제</Btn>
+                    <Btn className="!h-11 ml-auto" onClick={() => router.push(`/auction/${sel._id}`)}>경매장 입장</Btn>
                   </>
                 ) : undefined
               }
@@ -598,14 +558,16 @@ export default function AdminAuctionPage() {
               {sel && (
                 <>
                   <dl>
-                    <DefRow k="상태">{stateOf(sel)}</DefRow>
-                    <DefRow k="종목">{sel.game || "—"}</DefRow>
+                    <DefRow k="상태"><span className={STATE_CLS[stateOf(sel)]}>{STATE_L[stateOf(sel)]}</span>{sel.isTest && <span className="ml-2 text-[#b45309]">테스트</span>}</DefRow>
+                    <DefRow k="종목">{sel.game || "없음"}</DefRow>
                     <DefRow k="팀"><span className="tabular-nums">{sel.leaderCount}팀</span></DefRow>
-                    <DefRow k="선수"><span className="tabular-nums">{sel.playerCount}명</span></DefRow>
-                    <DefRow k="낙찰"><span className="tabular-nums">{sel.soldCount ?? 0}명</span></DefRow>
-                    <DefRow k="생성일"><span className="tabular-nums">{fmtDate(sel.createdAt)}</span></DefRow>
+                    <DefRow k="낙찰"><span className="tabular-nums">{sel.soldCount ?? 0} / {sel.playerCount}명</span></DefRow>
+                    <DefRow k="만든 때"><span className="tabular-nums">{dt(sel.createdAt)}</span></DefRow>
                   </dl>
-
+                  <div className="min-h-12 flex items-center justify-between gap-3 border-y border-[#ededed] text-[14px] font-extrabold">
+                    <span aria-hidden>비공개</span>
+                    <Switch on={!!sel.isPrivate} onChange={(v) => { sfxTick(); togglePrivate(sel._id, v); }} disabled={!!togglingId} label="비공개" />
+                  </div>
                   {renameTarget && renameTarget.id === sel._id && (
                     <TitleField
                       value={renameTarget.title}
@@ -615,11 +577,6 @@ export default function AdminAuctionPage() {
                       onSave={renameAuction}
                     />
                   )}
-
-                  <div className="mt-4 pt-4 border-t border-[#ededed] flex items-center justify-between gap-4">
-                    <span className="text-[13px] font-bold">비공개</span>
-                    <Switch on={!!sel.isPrivate} onChange={(v) => togglePrivate(sel._id, v)} disabled={!!togglingId} label="비공개" />
-                  </div>
                 </>
               )}
             </DetailPane>
@@ -673,7 +630,7 @@ export default function AdminAuctionPage() {
 
                 {/* 포지션(역할) & 슬롯 — 게임별 프리셋 + 커스텀 편집 */}
                 <Panel
-                  title="포지션 · 슬롯"
+                  title="포지션과 슬롯"
                   flush
                   right={<Btn variant="secondary" size="sm" onClick={() => setRoles([...roles, { name: "", count: 1 }])}>+ 포지션</Btn>}
                 >
@@ -733,7 +690,7 @@ export default function AdminAuctionPage() {
                           )}
                         </div>
                         <input type="text" placeholder="리더 이름" value={l.name} onChange={(e) => updateLeader(i, "name", e.target.value)} className={`${inputClass} mb-2`} />
-                        <input type="text" placeholder="디스코드 ID (선택 · 프로필 표시)" value={l.discordId} onChange={(e) => updateLeader(i, "discordId", e.target.value)} className={`${inputClass} mb-3`} />
+                        <input type="text" placeholder="디스코드 ID, 프로필 표시용" value={l.discordId} onChange={(e) => updateLeader(i, "discordId", e.target.value)} className={`${inputClass} mb-3`} />
                         <div className="flex flex-wrap gap-1.5">
                           {roleNamesList().map((pos: string) => (
                             <button type="button" key={pos} aria-pressed={l.position === pos} onClick={() => updateLeader(i, "position", l.position === pos ? "" : pos)} className={pillCls(l.position === pos)}>{pos}</button>
@@ -781,7 +738,7 @@ export default function AdminAuctionPage() {
                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4"><path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" /></svg>
                           </button>
                         </div>
-                        <input type="text" placeholder="디스코드 ID (선택 · 낙찰 후 프로필 공개용)" value={p.discordId} onChange={(e) => updatePlayer(i, "discordId", e.target.value)} className={`${inputClass} mb-2`} />
+                        <input type="text" placeholder="디스코드 ID, 낙찰 후 프로필 공개용" value={p.discordId} onChange={(e) => updatePlayer(i, "discordId", e.target.value)} className={`${inputClass} mb-2`} />
                         <div className="grid grid-cols-2 gap-2 mb-3">
                           <input type="text" placeholder="최고 티어" aria-label="최고 티어" value={p.peakTier} onChange={(e) => updatePlayer(i, "peakTier", e.target.value)} className={inputClass} />
                           <input type="text" placeholder="현재 티어" aria-label="현재 티어" value={p.currentTier} onChange={(e) => updatePlayer(i, "currentTier", e.target.value)} className={inputClass} />
@@ -789,10 +746,10 @@ export default function AdminAuctionPage() {
                         {p.isAllPos ? (
                           <div className="space-y-2.5">
                             <p className="text-[12px] font-bold text-amber-700 leading-relaxed break-keep">
-                              황금카드 — 티어 비공개 · 시작가 {settings.goldenBasePrice.toLocaleString()}pt · 슬롯 자유(이미 찬 곳도 배정) · 스카우터({settings.goldenScoutCost.toLocaleString()}pt)는 모스트만 공개
+                              황금카드는 티어를 숨기고 {settings.goldenBasePrice.toLocaleString()}pt 에 시작합니다. 이미 찬 자리에도 배정할 수 있고, 스카우터({settings.goldenScoutCost.toLocaleString()}pt)는 모스트만 보여 줍니다.
                             </p>
                             <label className="block">
-                              <span className={miniLabel}>모스트 챔피언 <span className="font-medium">(스카우터 공개 · 1개)</span></span>
+                              <span className={miniLabel}>모스트 챔피언 <span className="font-medium">(1개, 스카우터가 공개)</span></span>
                               <input type="text" placeholder="예: 아트록스" value={(p.mostChampions || [""])[0] || ""} onChange={(e) => updatePlayer(i, "mostChampions", [e.target.value])} className={inputClass} />
                             </label>
                           </div>
@@ -818,7 +775,7 @@ export default function AdminAuctionPage() {
                             )}
                             {reveal.includes("champions") && (
                               <label className="block">
-                                <span className={miniLabel}>모스트 챔피언 <span className="font-medium">(스카우터 공개 · 1개)</span></span>
+                                <span className={miniLabel}>모스트 챔피언 <span className="font-medium">(1개, 스카우터가 공개)</span></span>
                                 <input type="text" placeholder="예: 아트록스" value={(p.mostChampions || [""])[0] || ""} onChange={(e) => updatePlayer(i, "mostChampions", [e.target.value])} className={inputClass} />
                               </label>
                             )}
@@ -860,7 +817,7 @@ export default function AdminAuctionPage() {
       <ConfirmDialog
         open={!!deleteId}
         title="삭제 확인"
-        body="경매장과 모든 기록 · 채팅이 삭제됩니다."
+        body="경매장과 기록, 채팅이 모두 삭제됩니다."
         confirmLabel="삭제"
         danger
         busy={isDeleting}
@@ -890,9 +847,9 @@ export default function AdminAuctionPage() {
                 style={{ width: "calc(100% + 1.5rem)" }}
                 className={`text-left px-3 -mx-3 py-3.5 flex items-center gap-3 rounded-lg transition-colors outline-none focus-visible:bg-[#f2f2f2] ${p.responses === 0 ? "opacity-40 cursor-not-allowed" : "hover:bg-[#f7f7f7]"}`}>
                 <div className="min-w-0 flex-1">
-                  <p className="text-[14px] font-bold truncate">{p.title}</p>
+                  <p className={`text-[14px] font-bold ${WRAP}`}>{p.title}</p>
                   <p className="mt-0.5 text-[12px] text-[#8a8a8a] tabular-nums">
-                    {new Date(p.createdAt).toLocaleDateString("ko-KR")} · 응답 {p.responses}건
+                    {new Date(p.createdAt).toLocaleDateString("ko-KR")} 응답 {p.responses}건
                   </p>
                 </div>
                 <span className="text-[12px] font-bold text-[#d01634] shrink-0">

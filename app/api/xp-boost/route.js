@@ -5,18 +5,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { denyIfNotAdmin } from "@/lib/apiAuth";
 import XpBoost from "@/models/XpBoost";
 
-export async function GET() {
-  try {
-    const deny = await denyIfNotAdmin();
-    if (deny) return deny;
-    await connectToDatabase();
-    const boosts = await XpBoost.find().sort({ startAt: -1 });
-    return NextResponse.json({ success: true, data: boosts });
-  } catch (e) {
-    return NextResponse.json({ success: false, data: [] }, { status: 500 });
-  }
-}
-
+// 기간제 부스트 저장 · 삭제 — 조회는 /api/admin/schedule 한 곳
 export async function POST(request) {
   try {
     const deny = await denyIfNotAdmin();

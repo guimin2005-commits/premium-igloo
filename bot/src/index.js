@@ -29,6 +29,7 @@ import { registerLeaveReset } from "./features/leaveReset.js";
 import { startGrantQueue } from "./features/grantQueue.js";
 import { startGrantDm } from "./features/grantDm.js";
 import { startPayoutDm } from "./features/payoutDm.js";
+import { startGiftDm } from "./features/giftDm.js";
 import { startDmBlast } from "./features/dmBlast.js";
 import { startScrimNudge } from "./features/scrimNudge.js";
 import { startHeartbeat, recordBotError } from "./features/heartbeat.js";
@@ -102,9 +103,10 @@ client.once(Events.ClientReady, async (c) => {
   startActivityStats(c); // 퀘스트용 활동 횟수 — 메시지 · 답장 · 멘션 · 반응 · 스레드 · 스티커 · 명령어 · 음성 입장 · 레벨 업, 20초마다 기록
   startActivityTotals(); // 업적용 평생 횟수 — 지난 날짜의 활동 횟수를 UserXp 칸으로 옮겨 쌓는다, 6시간마다
   startGrantQueue(c);
-  startDmBlast(c); // 📌 단체 DM — 관리 › 괴담회 「홍보 DM」이 만든 것을 한 통씩(20초 주기 · 1.5초 간격, 2026-11-01)
+  startDmBlast(c); // 📌 단체 발송 — 관리 › 알림 발송이 두 명 이상에게 보낸 것을 한 통씩(20초 주기 · 1.5초 간격)
   startGrantDm(c); // 📌 운영진 지급 DM 알림 — 관리 아이템 지급 「DM 알림」을 켠 지급마다 한 통(20초 주기 · 1.5초 간격, 2026-10-28)
   startPayoutDm(c); // 📌 운영진 XP 빙옥 지급 DM — 관리 지급 칸 「받은 사람에게 DM」을 켠 XP · 빙옥 지급(paid 뒤)마다 한 통(같은 속도, 2026-11-15)
+  startGiftDm(c); // 📌 쿠폰 · 이벤트 코인 지급 DM — 관리 › 지급 「받은 사람에게 DM」을 켠 지급마다 한 통
   startExpiryReminder(c); // 기간제 만료 임박 DM (10분 주기)
   startPassReminder(c); // 시즌 종료 D-7 · D-1 안 받은 시즌 패스 보상 DM (10분 주기)
   startScheduledChanges(); // 예약 변경 — 정한 시각에 설정 · 아이템 값 바꾸기 (1분 주기)

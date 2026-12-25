@@ -31,6 +31,7 @@ import {
 import Dropdown from "../../components/Dropdown";
 import ItemPicker, { itemIconOf, type PickItem } from "../ItemPicker";
 import { roomKeyOf } from "@/lib/levelSessions";
+import { spanLabel, useRoomChange, useSessionSpan } from "../sessionBits";
 import { RARITIES } from "@/lib/rarity";
 
 type Rates = Record<string, number>;
@@ -86,7 +87,7 @@ function EventCoinAdmin() {
   const sp = useSearchParams();
   const key = roomKeyOf("/admin/event-coin", sp.get("session")) || "holy-night";
   const api = `/api/admin/event-coin?key=${encodeURIComponent(key)}`;
-  const tab = ["set", "quest", "shop", "pouch", "grant"].includes(sp.get("tab") || "") ? (sp.get("tab") as string) : "set";
+  const tab = ["set", "quest", "shop", "pouch"].includes(sp.get("tab") || "") ? (sp.get("tab") as string) : "set";
   const { toast, toastEl } = useToast();
 
   const [cfg, setCfg] = useState<Cfg | null>(null);
@@ -119,6 +120,7 @@ function EventCoinAdmin() {
   useEffect(() => {
     load();
   }, [load]);
+  useRoomChange(load);
 
   // 저장 — 보낸 칸만 덮어쓴다. 성공하면 서버 값으로 바꾼다
   const save = async (body: Partial<Cfg>, ok = "저장했습니다.") => {
@@ -157,13 +159,11 @@ function EventCoinAdmin() {
     { id: "quest", short: "퀘스트", n: cfg?.quests.length },
     { id: "shop", short: "상점", n: cfg?.shop.length },
     { id: "pouch", short: "산타 주머니", n: cfg?.pouch.prizes.length },
-    { id: "grant", short: "지급" },
   ];
   return (
     <AdminPage
       section="SYSTEM : LEVEL"
       title="코인"
-      actions={cfg ? <StatusChip tone={cfg.enabled ? "ok" : "neutral"}>{cfg.enabled ? "공개 중" : "공개 전"}</StatusChip> : null}
       tabs={<AdminTabs tabs={tabs} current={tab} hrefOf={(id) => `/admin/event-coin?tab=${id}`} />}
     >
       {toastEl}
@@ -177,10 +177,8 @@ function EventCoinAdmin() {
         <QuestTab cfg={cfg} opts={opts} saving={saving} onSave={save} />
       ) : tab === "shop" ? (
         <ShopTab cfg={cfg} stats={stats} items={items} roles={roles} itemStates={itemStates} goodsLabel={goodsLabel} saving={saving} onSave={save} />
-      ) : tab === "pouch" ? (
-        <PouchTab cfg={cfg} stats={stats} items={items} roles={roles} itemStates={itemStates} goodsLabel={goodsLabel} saving={saving} onSave={save} />
       ) : (
-        <GrantTab api={api} cfg={cfg} onStats={setStats} toast={toast} />
+        <PouchTab cfg={cfg} stats={stats} items={items} roles={roles} itemStates={itemStates} goodsLabel={goodsLabel} saving={saving} onSave={save} />
       )}
     </AdminPage>
   );
@@ -201,6 +199,14 @@ function SettingsTab({ cfg, stats, saving, onSave }: { cfg: Cfg; stats: Stats | 
     setBase(init);
     setD(init);
   }
+  // 📌 2026-12-23 적립 기간은 이벤트 기간을 따른다(머리의 「수정」 한 곳) — 같으면 줄을 내지 않고, 다르면 지금 값을 한 줄로 보인다. 「따로 정하기」로 칸을 편다
+  const span = useSessionSpan();
+  const [ownPeriod, setOwnPeriod] = useState(false);
+  const follows = !!span && d.startsAt === span.s && d.endsAt === span.e;
+  // 이미 쌓기 시작한 적립의 시작을 옮기면 센 날이 달라진다 — 시작 전일 때만 이벤트 기간으로 되돌리게 한다
+  const [now] = useState(() => Date.now());
+  const started = Date.parse(cfg.startsAt) <= now;
+  const under = "text-[12px] font-extrabold text-[#5a5a5a] underline underline-offset-[3px] hover:text-[#131313] outline-none focus-visible:text-[#131313]";
   const changes: string[] = [];
   if (d.coinName !== init.coinName) changes.push("코인 이름");
   if (d.startsAt !== init.startsAt || d.endsAt !== init.endsAt || d.spendUntil !== init.spendUntil) changes.push("기간");
@@ -243,13 +249,25 @@ function SettingsTab({ cfg, stats, saving, onSave }: { cfg: Cfg; stats: Stats | 
         <FieldRow label="코인 이름">
           <input value={d.coinName} onChange={(e) => setD({ ...d, coinName: e.target.value })} maxLength={20} className={`${inputClass} md:!w-72`} />
         </FieldRow>
-        <FieldRow label="적립 시작">
-          <DateTimeInput value={d.startsAt} onChange={(e) => setD({ ...d, startsAt: e.target.value })} />
-        </FieldRow>
-        <FieldRow label="적립 끝" hint="이 시각부터 코인이 쌓이지 않고 퀘스트도 닫힙니다.">
-          <DateTimeInput value={d.endsAt} onChange={(e) => setD({ ...d, endsAt: e.target.value })} />
-        </FieldRow>
-        <FieldRow label="사용 끝" hint="이 시각부터 상점과 산타 주머니가 닫히고 남은 코인은 쓸 수 없습니다.">
+        {!span || ownPeriod ? (
+          <>
+            <FieldRow label="적립 시작">
+              <DateTimeInput value={d.startsAt} onChange={(e) => setD({ ...d, startsAt: e.target.value })} />
+            </FieldRow>
+            <FieldRow label="적립 끝" hint="이 시각부터 코인이 쌓이지 않고 퀘스트도 닫힙니다.">
+              <DateTimeInput value={d.endsAt} onChange={(e) => setD({ ...d, endsAt: e.target.value })} />
+            </FieldRow>
+          </>
+        ) : !follows ? (
+          <FieldRow label="적립 기간">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1 min-h-10">
+              <b className="text-[13px] font-extrabold tabular-nums">{spanLabel(d.startsAt, d.endsAt)}</b>
+              <button type="button" className={under} onClick={() => setOwnPeriod(true)}>따로 정하기</button>
+              {!started && <button type="button" className={under} onClick={() => setD({ ...d, startsAt: span.s, endsAt: span.e, spendUntil: d.spendUntil < span.e ? span.e : d.spendUntil })}>이벤트 기간으로</button>}
+            </span>
+          </FieldRow>
+        ) : null}
+        <FieldRow label="코인 사용 끝" hint="이 시각부터 상점과 산타 주머니가 닫히고 남은 코인은 쓸 수 없습니다.">
           <DateTimeInput value={d.spendUntil} onChange={(e) => setD({ ...d, spendUntil: e.target.value })} />
         </FieldRow>
       </Panel>
@@ -645,52 +663,6 @@ function PouchTab({ cfg, stats, items, roles, itemStates, goodsLabel, saving, on
             setEdit(null);
           }
         }}
-      />
-    </>
-  );
-}
-
-// ── 지급 ─────────────────────────────────────────
-function GrantTab({ api, cfg, onStats, toast }: { api: string; cfg: Cfg; onStats: (s: Stats) => void; toast: (m: string, err?: boolean) => void }) {
-  const [user, setUser] = useState("");
-  const [amount, setAmount] = useState("");
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [ask, setAsk] = useState(false);
-  const go = async () => {
-    setBusy(true);
-    try {
-      const r = await fetch(api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "grant", user: user.trim(), amount: int(amount), note: note.trim() }) });
-      const j = await r.json().catch(() => null);
-      if (!j?.ok) return toast(j?.error || "지급하지 못했습니다.", true);
-      if (j.stats) onStats(j.stats);
-      toast(`${j.user}님에게 ${fmt(int(amount))} 코인을 지급했습니다.`);
-      setAmount("");
-      setNote("");
-      setAsk(false);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const ok = !!user.trim() && int(amount) > 0;
-  return (
-    <>
-      <Panel flush>
-        <FieldRow label="받는 사람" hint="계정 이름, 서버 별명 또는 디스코드 ID">
-          <input value={user} onChange={(e) => setUser(e.target.value)} className={`${inputClass} md:!w-72`} />
-        </FieldRow>
-        <FieldRow label="코인"><Inline><input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d]/g, ""))} className={numClass} /><span>{cfg.coinName}</span></Inline></FieldRow>
-        <FieldRow label="사유"><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={60} placeholder="운영진 지급" className={`${inputClass} md:!w-72`} /></FieldRow>
-      </Panel>
-      <div className="mt-4 flex"><Btn className="ml-auto" disabled={!ok} onClick={() => setAsk(true)}>지급</Btn></div>
-      <ConfirmDialog
-        open={ask}
-        title="코인 지급"
-        body={`${user.trim()}님에게 ${fmt(int(amount))} 코인을 지급합니다.`}
-        confirmLabel="지급"
-        busy={busy}
-        onCancel={() => setAsk(false)}
-        onConfirm={go}
       />
     </>
   );

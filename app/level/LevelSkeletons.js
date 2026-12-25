@@ -124,7 +124,7 @@ export function PanelSkeleton({ i = 0, space = false }) {
 }
 
 // ── 대시보드 전체 — 로그인한 화면 값 그대로(page.js 대시보드):
-//    카드(p-5 md:p-7 · 링 86/96 · 이름 20/26px · 칩 h-6 · LEVEL 52/60px · 등급 줄 32 · 경험치 막대 h-2.5 · 바로가기 줄 · 현재 XP + 세 칸),
+//    카드(p-5 md:p-7 · 링 86/96 · 이름 20/26px · LEVEL 52/60px · 등급 줄 32 · 경험치 막대 h-2.5 · 바로가기 줄 · 현재 XP + 세 칸),
 //    바로가기 = 인벤토리 · 시즌 패스 · (폰만) 항해 · 강화 · 업적. 항해 칸은 page.js 와 같은 키(localStorage explore-on)로 지난번 답을 따른다
 //    폰 순서 = 카드 → 「이벤트」 단추(mt-3 · h-14 · 흰 둥근 판) → 섹션 아이콘 줄(오늘 기록 목표 시즌 랭킹 안내 · h-14 + 밑선) → 퀘스트
 //    오른쪽(PC: 제목 탭 줄 「오늘 기록 목표 | 시즌 (항해) 랭킹 안내」 + 이벤트 알약 · 퀘스트 줄 3개 · 서버 랭킹 「내 순위」 판 + TOP 10 · 획득 피드 「오늘」 판 + 줄)
@@ -152,14 +152,13 @@ export function DashSkeleton({ view = "my", space = false }) {
       <div className="lv-cardcol lg:col-span-4 min-w-0">
         <div className={`${wide ? "lg:hidden" : ""} ${pet ? "max-lg:mt-6" : ""}`}>
           <div className="relative rounded-3xl overflow-hidden bg-[#151515] p-5 md:p-7">
-            {/* 정체성 — 링 86(폰) · 96(PC), 이름 20 · 26px 줄, 칩 h-6 두 개 */}
+            {/* 정체성 — 링 86(폰) · 96(PC), 이름 20 · 26px 줄 */}
             <div className="flex items-center gap-4 lg:gap-5">
               <span aria-hidden className="relative shrink-0 w-[86px] h-[86px] lg:w-24 lg:h-24">
                 <span className="absolute inset-[2px] rounded-full border-[4px] lg:border-[5px] border-white/[0.07]"></span>
               </span>
               <div className="min-w-0 flex-1">
                 <span className="flex items-center h-5 lg:h-[26px]"><Sk dark i={0} className="h-[17px] lg:h-[22px] w-28 lg:w-32 rounded" /></span>
-                <div className="flex gap-2 mt-3"><Sk dark i={0} className="h-6 w-[92px] rounded-full" /><Sk dark i={0} className="h-6 w-[66px] rounded-full" /></div>
               </div>
             </div>
             {/* 레벨 · 등급 — LEVEL 10px 줄 · 큰 숫자(52/60px × 0.85) · 등급 줄(엠블럼 32 + 이름 18px) */}

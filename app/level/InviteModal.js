@@ -7,7 +7,7 @@ import ItemIcon from "../components/ItemIcon";
 import AvatarFrame from "../components/AvatarFrame";
 import { ICON_PATHS } from "../components/Icons";
 import { openLogin } from "../components/LoginPrompt";
-import { FitBox, ProfileCardPreview, BadgePreview, Avatar, whoOf, badgeOfItem, useTodayXp } from "../arctic/CosmeticPreview";
+import { FitBox, ProfileCardPreview, BadgePreview, Avatar, whoOf, badgeOfItem, badgeQuery, useTodayXp } from "../arctic/CosmeticPreview";
 import { itemTypeColor, itemTypeLabel } from "@/lib/items";
 import { FRAME_OF } from "@/lib/itemEffects";
 import { shortNameOf } from "@/lib/itemCategory";
@@ -605,7 +605,7 @@ function IvPreview({ r, onClose }) {
   // 칸 이름은 그려지는 칸이 둘 이상일 때만(한 칸이면 머리 분류 칩이 곧 그 이름)
   const label = (t) => (card && (showDiscord || !!cos.badge) ? <p className="iv-pvlb">{t}</p> : null);
   const who = whoOf(authed ? user : null, authed ? me : null, today);
-  const discordSrc = `/api/shop/skin-card?skin=${encodeURIComponent(skin)}${scene ? `&scene=${encodeURIComponent(scene)}` : ""}${bar ? `&bar=${encodeURIComponent(bar)}` : ""}${frame ? `&frame=${encodeURIComponent(frame)}` : ""}${authed ? "&me=1" : ""}`;
+  const discordSrc = `/api/shop/skin-card?skin=${encodeURIComponent(skin)}${scene ? `&scene=${encodeURIComponent(scene)}` : ""}${bar ? `&bar=${encodeURIComponent(bar)}` : ""}${frame ? `&frame=${encodeURIComponent(frame)}` : ""}${badgeQuery(who.badges)}${authed ? "&me=1" : ""}`;
   const badge = badgeOfItem({ itemId: r.itemId, name: r.name, icon: r.icon, itemImageUrl: r.imageUrl, color: r.color, type: r.itemType || "cosmetic" });
   const d = daysOf(r);
 

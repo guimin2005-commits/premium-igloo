@@ -3,30 +3,17 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import IconPicker from "../../components/IconPicker";
 import { ArtIcon } from "../../components/ItemIcon";
-import {
-  useAdminGuard,
-  AdminPage,
-  Toolbar,
-  SearchInput,
-  Btn,
-  MenuBtn,
-  PanelSkeleton,
-  DetailPane,
-  StatusChip,
-  ConfirmDialog,
-  Switch,
-  useToast,
-  inputClass,
-  numClass,
-  labelClass,
-  type MenuItem,
-} from "../ui";
+import { useAdminGuard, AdminPage, Btn, DefRow, DetailPane, FormSheet, ConfirmDialog, SwapLabel, Switch, useToast, inputClass, sfxTick } from "../ui";
+import { AddFab, DayBar, ListBar, ListBody, ListEmpty, ListRow, ListSearch, ListSkeleton, PaneLabel, PillMenu, SHEET_LAB, SheetSplit, WRAP, navOf } from "../listParts";
+import AchPreview from "./AchPreview";
 
 /* 📌 업적 관리(2026-11-07 운영자 "업적 관련해서 내가 추가할 수 있게 페이지 만들어") — 목록 틀: 머리 → 한 줄 도구 → 표 → 줄을 누르면 상세 칸.
       코드 표 업적도 고칠 수 있고(고친 값만 저장 — 「기본값으로」로 되돌린다), 새 업적은 추가 · 삭제한다.
       테스트 사이트의 저장은 초안 — 머리의 「실사이트 반영」을 눌러야 본 사이트에 뜬다. 규칙은 lib/achievements.js 「관리 화면」
    📌 2026-11-14 개편 6단계 — 45줄 표(모두 「0명 · 기본」)를 분류별 카드 묶음으로. 「기본」 칩은 빼고 고친 업적에만 「수정됨」, 달성 수는 있을 때만.
-      분류 거르기 칩 열 개 줄 → 도구 줄의 「분류」 · 「정렬」 작은 메뉴(도너 · 계단). 카드를 누르면 오른쪽 시트(그대로) */
+      분류 거르기 칩 열 개 줄 → 도구 줄의 「분류」 · 「정렬」 작은 메뉴(도너 · 계단)
+   📌 2026-12-24 알림 발송과 같은 틀로(운영자 "알림 발송 시안처럼") — 카드 → 분류마다 묶은 줄(끌어서 순서는 그대로), 줄을 누르면 옆 칸(보기 · 보이기 스위치 · 삭제 · 기본값으로),
+      추가 · 수정은 창 하나(칸 | 아이콘 | 유저 화면에서 보이는 모습). 좁은 시트에서 길게 내리던 것을 없앴다 */
 
 type Row = {
   key: string;
@@ -67,18 +54,19 @@ type Form = {
 };
 
 const API = "/api/admin/achievements";
-const ALL = "all";
+const SORTS = [{ v: "", l: "기본 순서" }, { v: "xp", l: "보상 큰 순" }, { v: "unlocked", l: "달성 많은 순" }];
 const n = (v: number) => (Number(v) || 0).toLocaleString();
-
-const Req = () => <span className="text-[#e91e3f]"> *</span>;
+const artKey = (icon: string) => (icon.startsWith("art:") ? icon.slice(4) : icon);
+const stateOf = (r: Row) => (r.off ? { l: "숨김", c: "text-[#d01634]" } : !r.builtin ? { l: "추가", c: "text-[#0a7d4b]" } : r.edited ? { l: "수정됨", c: "text-[#b45309]" } : null);
 
 export default function AdminAchievementsPage() {
   const { gate } = useAdminGuard();
   const [view, setView] = useState<View | null>(null);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
-  const [group, setGroup] = useState(ALL);
-  const [sort, setSort] = useState<"order" | "xp" | "unlocked">("order");
+  const [group, setGroup] = useState(""); // "" = 전체
+  const [sort, setSort] = useState(""); // "" = 기본 순서
+  const [selKey, setSelKey] = useState("");
   // 📌 2026-11-14 끌어서 순서(PC) — 같은 분류 안에서만. 「기본 순서」이고 검색이 비었을 때만 끈다(보이는 차례 = 저장 차례)
   const [dragA, setDragA] = useState<string | null>(null);
   const [overA, setOverA] = useState<string | null>(null);
@@ -114,21 +102,12 @@ export default function AdminAchievementsPage() {
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (view?.rows || []).filter((r) => {
-      if (group !== ALL && r.group !== group) return false;
+      if (group && r.group !== group) return false;
       if (!q) return true;
       return r.title.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q) || groupLabel(r.group).toLowerCase().includes(q);
     });
   }, [view, query, group, groupLabel]);
 
-  const groupItems: MenuItem[] = useMemo(() => {
-    const all = view?.rows || [];
-    return [
-      { key: ALL, label: "전체", hint: String(all.length), on: group === ALL, onSelect: () => setGroup(ALL) },
-      ...(view?.groups || []).map((g) => ({ key: g.g, label: g.label, hint: String(all.filter((r) => r.group === g.g).length), on: group === g.g, onSelect: () => setGroup(g.g) })),
-    ];
-  }, [view, group]);
-  const SORTS = { order: "기본 순서", xp: "보상 큰 순", unlocked: "달성 많은 순" } as const;
-  const sortItems: MenuItem[] = (Object.keys(SORTS) as (keyof typeof SORTS)[]).map((k) => ({ key: k, label: SORTS[k], on: sort === k, onSelect: () => setSort(k) }));
   // 분류마다 묶는다(분류 차례는 코드 표 그대로) — 정렬은 묶음 안에서
   const sections = useMemo(() => {
     const order = (view?.groups || []).map((g) => g.g);
@@ -145,8 +124,10 @@ export default function AdminAchievementsPage() {
       return { g, list };
     });
   }, [rows, view, sort]);
+  const order = sections.flatMap((s) => s.list);
+  const sel = order.find((r) => r.key === selKey) || null;
 
-  const canDrag = sort === "order" && !query.trim() && !saving;
+  const canDrag = !sort && !query.trim() && !saving;
   const dragGroup = dragA ? view?.rows.find((r) => r.key === dragA)?.group || "" : "";
   const dropAch = async (from: string, to: string) => {
     if (!view || from === to) return;
@@ -194,7 +175,7 @@ export default function AdminAchievementsPage() {
       key: "",
       builtin: false,
       edited: false,
-      group: group !== ALL ? group : view?.groups[0]?.g || "",
+      group: group || view?.groups[0]?.g || "",
       title: "",
       desc: first?.tpl || "",
       descTouched: false,
@@ -235,8 +216,7 @@ export default function AdminAchievementsPage() {
       return { ...f, stat: k, desc: f.descTouched ? f.desc : s?.tpl || "", goal: cmpChanged ? "" : f.goal };
     });
 
-  const save = async (e?: React.FormEvent) => {
-    e?.preventDefault();
+  const save = async () => {
     if (!form || saving) return;
     setSaving(true);
     try {
@@ -263,6 +243,7 @@ export default function AdminAchievementsPage() {
       if (j?.ok) {
         setView(j);
         setForm(null);
+        if (creating && j.key) setSelKey(j.key);
         notify(creating ? "업적을 추가했습니다." : "업적을 수정했습니다.");
       } else {
         notify(j?.error || "저장하지 못했습니다.", true);
@@ -273,17 +254,33 @@ export default function AdminAchievementsPage() {
     setSaving(false);
   };
 
+  // 옆 칸의 보이기 스위치 — 다른 칸은 지금 값 그대로, 숨김만 바꿔 저장한다
+  const setOff = async (r: Row, off: boolean) => {
+    if (saving) return;
+    setSaving(true);
+    const res = await fetch(API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ item: { key: r.key, group: r.group, title: r.title, desc: r.tpl, icon: r.icon, stat: r.stat, goal: r.goal, xp: r.xp, point: r.point, off } }),
+    }).catch(() => null);
+    const j = await res?.json().catch(() => null);
+    setSaving(false);
+    if (!j?.ok) return notify(j?.error || "바꾸지 못했습니다.", true);
+    setView(j);
+    notify(off ? "유저 화면에서 숨겼습니다." : "유저 화면에 보입니다.");
+  };
+
   const removeOrReset = async () => {
-    if (!form || saving) return;
+    if (!sel || saving) return;
     setSaving(true);
     try {
       const remove = confirmDel === "remove";
-      const r = await fetch(`${API}?key=${encodeURIComponent(form.key)}${remove && form.builtin ? "&mode=remove" : ""}`, { method: "DELETE" });
+      const r = await fetch(`${API}?key=${encodeURIComponent(sel.key)}${remove && sel.builtin ? "&mode=remove" : ""}`, { method: "DELETE" });
       const j = await r.json().catch(() => null);
       if (j?.ok) {
         setView(j);
         const reset = !remove;
-        setForm(null);
+        if (remove) setSelKey("");
         notify(reset ? "기본값으로 되돌렸습니다." : "업적을 삭제했습니다.");
       } else {
         notify(j?.error || "처리하지 못했습니다.", true);
@@ -317,8 +314,49 @@ export default function AdminAchievementsPage() {
   if (gate) return gate;
 
   const curStat = form ? statOf(form.stat) : undefined;
-  const canRemove = !!form?.key;
-  const canReset = !!form?.key && !!form.builtin && !!form.edited;
+  const reward = (r: Row) => (
+    <>
+      <span>+{n(r.xp)} XP</span>
+      {r.point > 0 && <span className="text-[#2d7f75]"> +{n(r.point)} 빙옥</span>}
+    </>
+  );
+  const row = (r: Row) => {
+    const st = stateOf(r);
+    const over = overA === r.key && !!dragA && dragA !== r.key;
+    return (
+      <ListRow key={r.key} on={sel?.key === r.key} onOpen={() => { sfxTick(); setSelKey(r.key); }}
+        className={`group relative ${dragA === r.key ? "opacity-40" : ""} ${over ? "!bg-[#fdf1f3]" : ""}`}
+        draggable={canDrag}
+        onDragStart={(e) => { setDragA(r.key); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", r.key); }}
+        onDragOver={(e) => { if (!dragA || dragGroup !== r.group) return; e.preventDefault(); if (overA !== r.key) setOverA(r.key); }}
+        onDrop={(e) => { e.preventDefault(); const from = dragA; endDrag(); if (from) dropAch(from, r.key); }}
+        onDragEnd={endDrag}>
+        {canDrag && (
+          <svg aria-hidden viewBox="0 0 20 20" className="hidden md:block absolute -left-3 top-1/2 -translate-y-1/2 w-3 h-3 text-[#a3a3a3] opacity-0 group-hover:opacity-100 cursor-grab" fill="currentColor">
+            <circle cx="7" cy="5" r="1.4" /><circle cx="13" cy="5" r="1.4" /><circle cx="7" cy="10" r="1.4" /><circle cx="13" cy="10" r="1.4" /><circle cx="7" cy="15" r="1.4" /><circle cx="13" cy="15" r="1.4" />
+          </svg>
+        )}
+        {r.icon ? <ArtIcon k={r.icon} size={36} className={`shrink-0 ${r.off ? "opacity-40" : ""}`} /> : <span aria-hidden className="w-9 h-9 shrink-0 rounded-lg bg-[#f2f2f2]" />}
+        <div className="min-w-0 flex-1">
+          <p className={`text-[14px] font-black leading-normal ${WRAP} ${r.off ? "text-[#8a8a8a]" : ""}`}>{r.title}{st && <span className={`@2xl:hidden ml-2 text-[12px] font-extrabold whitespace-nowrap ${st.c}`}>{st.l}</span>}</p>
+          <p className={`text-[13px] font-bold leading-normal text-[#5a5a5a] ${WRAP}`}>{r.desc}</p>
+          <p className="@2xl:hidden mt-0.5 text-[13px] font-black tabular-nums">{reward(r)}{r.unlocked > 0 && <span className="ml-2 text-[12px] font-bold text-[#8a8a8a] whitespace-nowrap">{n(r.unlocked)}명 달성</span>}</p>
+        </div>
+        <span className={`hidden @2xl:block w-12 shrink-0 text-right text-[12px] font-extrabold ${st?.c || ""}`}>{st?.l}</span>
+        <span className="hidden @2xl:block w-20 shrink-0 text-right text-[12px] font-bold text-[#5a5a5a] tabular-nums whitespace-nowrap">{r.unlocked > 0 ? `${n(r.unlocked)}명 달성` : ""}</span>
+        <span className="hidden @2xl:block w-[168px] shrink-0 text-right text-[13px] font-black tabular-nums whitespace-nowrap">{reward(r)}</span>
+      </ListRow>
+    );
+  };
+  const num = (key: "goal" | "xp" | "point", label: string, max?: number, unit?: string, min = 0) => (
+    <label className="block min-w-0 flex-1">
+      <span className={SHEET_LAB}>{label}</span>
+      <span className="flex items-center gap-2">
+        <input className={`${inputClass} tabular-nums`} type="number" inputMode="numeric" min={min} max={max} value={form?.[key] || ""} onChange={(e) => patch({ [key]: e.target.value })} />
+        {unit && <span className="shrink-0 text-[13px] font-bold text-[#5a5a5a]">{unit}</span>}
+      </span>
+    </label>
+  );
 
   return (
     <AdminPage
@@ -331,201 +369,130 @@ export default function AdminAchievementsPage() {
               실사이트 반영
             </Btn>
           )}
-          <Btn onClick={() => guard(openNew)} disabled={!view}>
-            업적 추가
-          </Btn>
+          <span className="hidden md:inline-flex">
+            <Btn onClick={() => { sfxTick(); openNew(); }} disabled={!view}>
+              업적 추가
+            </Btn>
+          </span>
         </>
       }
     >
-      <Toolbar>
-        <SearchInput value={query} onChange={setQuery} placeholder="이름, 조건 검색" />
-        <MenuBtn label={group === ALL ? "분류" : groupLabel(group)} active={group !== ALL} items={groupItems} width={220} />
-        <MenuBtn label={SORTS[sort]} active={sort !== "order"} items={sortItems} width={180} />
-      </Toolbar>
+      <ListBar>
+        <ListSearch value={query} onChange={setQuery} placeholder="이름 또는 조건" />
+        <PillMenu name="분류" width={220} value={group} onChange={setGroup}
+          options={[{ v: "", l: "전체" }, ...(view?.groups || []).map((g) => ({ v: g.g, l: g.label, n: (view?.rows || []).filter((r) => r.group === g.g).length }))]} />
+        <PillMenu name="정렬" width={180} value={sort} onChange={setSort} options={SORTS} />
+      </ListBar>
 
       {failed ? (
-        <div className="py-16 text-center">
-          <p className="text-[13px] font-bold text-[#131313]">불러오지 못했습니다</p>
-          <Btn variant="secondary" size="sm" className="mt-4" onClick={load}>
-            다시 시도
-          </Btn>
-        </div>
-      ) : !view ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 mt-4"><PanelSkeleton /><PanelSkeleton /><PanelSkeleton /></div>
-      ) : rows.length === 0 ? (
-        <p className="py-16 text-center text-[13px] text-[#8a8a8a]">{query.trim() ? "검색 결과가 없습니다." : "업적이 없습니다."}</p>
-      ) : (
-        <div className="mt-5 space-y-8">
-          {sections.map(({ g, list }) => (
-            <section key={g}>
-              <h2 className="mb-3 text-[13px] font-black text-[#5a5a5a]">{groupLabel(g)}<span className="ml-1.5 text-[#a3a3a3] tabular-nums">{list.length}</span></h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
-                {list.map((r) => {
-                  const sel = form?.key === r.key;
-                  const over = overA === r.key && !!dragA && dragA !== r.key;
-                  return (
-                    <button
-                      key={r.key}
-                      type="button"
-                      draggable={canDrag}
-                      onDragStart={(e) => { setDragA(r.key); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", r.key); }}
-                      onDragOver={(e) => { if (!dragA || dragGroup !== r.group) return; e.preventDefault(); if (overA !== r.key) setOverA(r.key); }}
-                      onDrop={(e) => { e.preventDefault(); const from = dragA; endDrag(); if (from) dropAch(from, r.key); }}
-                      onDragEnd={endDrag}
-                      onClick={() => { if (!saving && form?.key !== r.key) guard(() => openRow(r)); }}
-                      className={`group relative text-left flex flex-col min-h-[116px] rounded-2xl border bg-white p-4 transition-[border-color,opacity] outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/20 ${dragA === r.key ? "opacity-40" : ""} ${over ? "border-[#e91e3f] shadow-[inset_0_0_0_1px_#e91e3f]" : sel ? "border-[#131313] shadow-[inset_0_0_0_1px_#131313]" : "border-[#ededed] hover:border-[#131313]"}`}
-                    >
-                      {canDrag && (
-                        <svg aria-hidden viewBox="0 0 20 20" className="hidden md:block absolute left-1 top-1/2 -translate-y-1/2 w-3 h-3 text-[#d4d4d4] opacity-0 group-hover:opacity-100 cursor-grab" fill="currentColor">
-                          <circle cx="7" cy="5" r="1.4" /><circle cx="13" cy="5" r="1.4" /><circle cx="7" cy="10" r="1.4" /><circle cx="13" cy="10" r="1.4" /><circle cx="7" cy="15" r="1.4" /><circle cx="13" cy="15" r="1.4" />
-                        </svg>
-                      )}
-                      <span className="flex items-start gap-3 w-full">
-                        {r.icon ? <ArtIcon k={r.icon} size={36} className={`shrink-0 ${r.off ? "opacity-40" : ""}`} /> : <span aria-hidden className="w-9 h-9 shrink-0 rounded-lg bg-[#f2f2f2]" />}
-                        <span className="min-w-0 flex-1">
-                          <b className={`block truncate text-[14px] font-black ${r.off ? "text-[#a3a3a3]" : "text-[#131313]"}`}>{r.title}</b>
-                          <span className="block text-[12px] font-bold text-[#8a8a8a] break-keep line-clamp-2">{r.desc}</span>
-                        </span>
-                        {r.off ? <StatusChip tone="neutral">꺼짐</StatusChip> : !r.builtin ? <StatusChip tone="ok">추가</StatusChip> : r.edited ? <StatusChip tone="warn">수정됨</StatusChip> : null}
-                      </span>
-                      <span className="mt-auto pt-3 w-full flex items-baseline justify-between gap-2">
-                        <span className="text-[13px] font-black tabular-nums text-[#e91e3f]">
-                          +{n(r.xp)} XP{r.point > 0 ? <span className="text-[#3f9e93]"> +{n(r.point)} 빙옥</span> : null}
-                        </span>
-                        {r.unlocked > 0 && <span className="text-[12px] font-bold text-[#8a8a8a] tabular-nums">{n(r.unlocked)}명 달성</span>}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
-        </div>
+        <ListEmpty>
+          업적을 불러오지 못했습니다.
+          <span className="mt-3 block"><Btn variant="secondary" size="sm" onClick={load}>다시 불러오기</Btn></span>
+        </ListEmpty>
+      ) : !view ? <ListSkeleton /> : !rows.length ? <ListEmpty>{query.trim() || group ? "검색 결과가 없습니다." : "업적이 없습니다."}</ListEmpty> : (
+        <ListBody paneOpen={!!sel}>
+          {sections.map(({ g, list }) => <section key={g}><DayBar title={groupLabel(g)} sum={`${list.length}개`} />{list.map(row)}</section>)}
+        </ListBody>
       )}
+      {view && <AddFab onClick={() => { sfxTick(); openNew(); }}>업적</AddFab>}
 
       <DetailPane
-        open={!!form}
-        onClose={() => guard(() => setForm(null))}
-        dirty={dirty}
-        title={form?.key ? "업적 수정" : "업적 추가"}
-        sub={form?.key ? form.title : undefined}
-        footer={
-          form && (
-            <>
-              {canRemove && (
-                <Btn variant="ghost" className="!text-[#d01634]" onClick={() => setConfirmDel("remove")} disabled={saving}>
-                  삭제
-                </Btn>
-              )}
-              {canReset && (
-                <Btn variant="ghost" onClick={() => setConfirmDel("reset")} disabled={saving}>
-                  기본값으로
-                </Btn>
-              )}
-              <div className="ml-auto flex items-center gap-2">
-                <Btn variant="secondary" onClick={() => setForm(null)} disabled={saving}>
-                  취소
-                </Btn>
-                <Btn onClick={() => save()} disabled={saving}>
-                  {saving ? "저장 중…" : "저장"}
-                </Btn>
-              </div>
-            </>
-          )
-        }
+        open={!!sel}
+        onClose={() => setSelKey("")}
+        docked
+        dockKey="achievements"
+        width={440}
+        title={sel?.title || ""}
+        nav={sel ? navOf(order, order.indexOf(sel), (r) => setSelKey(r.key)) : undefined}
+        footer={sel ? (
+          <>
+            <Btn variant="ghost" className="!h-11" onClick={() => { sfxTick(); setConfirmDel("remove"); }} disabled={saving}>삭제</Btn>
+            {sel.builtin && sel.edited && <Btn variant="ghost" className="!h-11" onClick={() => { sfxTick(); setConfirmDel("reset"); }} disabled={saving}>기본값으로</Btn>}
+            <Btn className="!h-11 ml-auto" onClick={() => { sfxTick(); openRow(sel); }} disabled={saving}>수정</Btn>
+          </>
+        ) : undefined}
       >
-        {form && (
-          <form onSubmit={save} className="grid grid-cols-1" style={{ rowGap: 16 }}>
-            <div>
-              <label className={labelClass}>
-                이름
-                <Req />
-              </label>
-              <input className={inputClass} value={form.title} maxLength={40} onChange={(e) => patch({ title: e.target.value })} />
+        {sel && (
+          <>
+            <dl>
+              <DefRow k="분류">{groupLabel(sel.group)}</DefRow>
+              <DefRow k="조건">{sel.desc}</DefRow>
+              <DefRow k="보상"><span className="tabular-nums">{reward(sel)}</span></DefRow>
+              <DefRow k="달성"><span className="tabular-nums">{n(sel.unlocked)}명</span></DefRow>
+              <DefRow k="보상 받음"><span className="tabular-nums">{n(sel.claimed)}명</span></DefRow>
+              {(!sel.builtin || sel.edited) && <DefRow k="구분">{sel.builtin ? "기본 업적 수정됨" : "추가한 업적"}</DefRow>}
+            </dl>
+            <div className="min-h-12 flex items-center justify-between gap-3 border-y border-[#ededed] text-[14px] font-extrabold">
+              <span aria-hidden>유저 화면에 보이기</span>
+              <Switch on={!sel.off} disabled={saving} onChange={(v) => { sfxTick(); void setOff(sel, !v); }} label="유저 화면에 보이기" />
             </div>
-            <div>
-              <label className={labelClass}>
-                분류
-                <Req />
-              </label>
-              <select className={inputClass} value={form.group} onChange={(e) => patch({ group: e.target.value })}>
-                {view?.groups.map((g) => (
-                  <option key={g.g} value={g.g}>
-                    {g.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className={labelClass}>
-                조건
-                <Req />
-              </label>
-              <select className={inputClass} value={form.stat} onChange={(e) => pickStat(e.target.value)}>
-                {stats.map((s) => (
-                  <option key={s.stat} value={s.stat}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {!curStat?.once && (
-              <div>
-                <label className={labelClass}>
-                  {curStat?.cmp === "le" ? "목표 순위" : "목표"}
-                  <Req />
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    className={numClass}
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={curStat?.max}
-                    value={form.goal}
-                    onChange={(e) => patch({ goal: e.target.value })}
-                  />
-                  {curStat?.unit && <span className="text-[13px] font-bold text-[#5a5a5a]">{curStat.unit}</span>}
-                  {curStat?.cmp === "le" && <span className="text-[13px] font-bold text-[#5a5a5a]">위 안</span>}
-                </div>
-              </div>
-            )}
-            <div>
-              <label className={labelClass}>
-                설명
-                <Req />
-              </label>
-              <input className={inputClass} value={form.desc} maxLength={60} onChange={(e) => patch({ desc: e.target.value, descTouched: true })} />
-              <p className="mt-1.5 text-[12px] text-[#5a5a5a]">{"{n} 자리에 목표 숫자가 들어갑니다."}</p>
-            </div>
-            <div className="flex flex-wrap" style={{ columnGap: 16, rowGap: 16 }}>
-              <div>
-                <label className={labelClass}>보상 XP</label>
-                <input className={numClass} type="number" inputMode="numeric" min={0} max={1000000} value={form.xp} onChange={(e) => patch({ xp: e.target.value })} />
-              </div>
-              <div>
-                <label className={labelClass}>보상 빙옥</label>
-                <input className={numClass} type="number" inputMode="numeric" min={0} max={1000} value={form.point} onChange={(e) => patch({ point: e.target.value })} />
-              </div>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className={`${labelClass} !mb-0`}>유저 화면에 보이기</span>
-              <Switch on={!form.off} onChange={(v) => patch({ off: !v })} label="유저 화면에 보이기" />
-            </div>
-            <div>
-              <label className={labelClass}>
-                아이콘
-                <Req />
-              </label>
-              <IconPicker artOnly value={form.icon} onChange={(v) => patch({ icon: v })} />
-            </div>
-          </form>
+            <PaneLabel>보이는 모습</PaneLabel>
+            <AchPreview small achKey={sel.key} icon={sel.icon} title={sel.title} desc={sel.desc} xp={sel.xp} point={sel.point} />
+          </>
         )}
       </DetailPane>
 
+      {form && (
+        <FormSheet
+          open
+          onClose={() => guard(() => setForm(null))}
+          title={form.key ? "업적 수정" : "업적 추가"}
+          width={1080}
+          flush
+          busy={saving}
+          onSubmit={save}
+          footer={
+            <>
+              <Btn variant="secondary" className="flex-1 md:flex-none !h-11" onClick={() => setForm(null)} disabled={saving}>취소</Btn>
+              <Btn type="submit" className="flex-1 md:flex-none md:!min-w-[132px] !h-11" disabled={saving}><SwapLabel swap={saving} to="저장 중…">{form.key ? "저장" : "추가"}</SwapLabel></Btn>
+            </>
+          }
+        >
+          <SheetSplit
+            label="유저 화면에서 보이는 모습"
+            left={
+              <div className="flex flex-col">
+                <label className="block mb-4">
+                  <span className={SHEET_LAB}>이름</span>
+                  <input className={inputClass} value={form.title} maxLength={40} onChange={(e) => patch({ title: e.target.value })} />
+                </label>
+                <label className="block mb-4">
+                  <span className={SHEET_LAB}>분류</span>
+                  <select className={inputClass} value={form.group} onChange={(e) => patch({ group: e.target.value })}>
+                    {view?.groups.map((g) => <option key={g.g} value={g.g}>{g.label}</option>)}
+                  </select>
+                </label>
+                <label className="block mb-4">
+                  <span className={SHEET_LAB}>조건</span>
+                  <select className={inputClass} value={form.stat} onChange={(e) => pickStat(e.target.value)}>
+                    {stats.map((s) => <option key={s.stat} value={s.stat}>{s.label}</option>)}
+                  </select>
+                </label>
+                {!curStat?.once && <div className="mb-4 flex">{num("goal", curStat?.cmp === "le" ? "목표 순위" : "목표", curStat?.max, curStat?.cmp === "le" ? "위 안" : curStat?.unit, 1)}</div>}
+                <label className="block mb-4">
+                  <span className={SHEET_LAB}>설명<span className="ml-2 font-bold text-[#8a8a8a]">{"{n}"} = 목표 숫자</span></span>
+                  <input className={inputClass} value={form.desc} maxLength={60} onChange={(e) => patch({ desc: e.target.value, descTouched: true })} />
+                </label>
+                <div className="mb-3 flex" style={{ columnGap: 12 }}>{num("xp", "보상 XP", 1000000)}{num("point", "보상 빙옥", 1000)}</div>
+                <div className="min-h-12 flex items-center justify-between gap-3 text-[13px] font-bold text-[#5a5a5a]">
+                  <span aria-hidden>유저 화면에 보이기</span>
+                  <Switch on={!form.off} onChange={(v) => { sfxTick(); patch({ off: !v }); }} label="유저 화면에 보이기" />
+                </div>
+              </div>
+            }
+            side={<><p className={SHEET_LAB}>아이콘</p><IconPicker artOnly value={form.icon} onChange={(v) => patch({ icon: v })} /></>}
+            right={
+              <AchPreview achKey={form.key} icon={artKey(form.icon)} title={form.title.trim()}
+                desc={form.desc.trim().replace("{n}", curStat?.once ? "1" : form.goal ? n(Number(form.goal)) : "{n}")} xp={Number(form.xp) || 0} point={Number(form.point) || 0} />
+            }
+          />
+        </FormSheet>
+      )}
+
       <ConfirmDialog
         open={!!confirmDel}
-        title={confirmDel === "reset" ? "기본값으로 되돌릴까요?" : "이 업적을 삭제할까요?"}
+        title={confirmDel === "reset" ? "기본값으로 되돌릴까요?" : "업적을 삭제할까요?"}
+        body={sel && <p className="font-bold text-[#131313] break-keep">{sel.title}</p>}
         confirmLabel={confirmDel === "reset" ? "되돌리기" : "삭제"}
         danger
         busy={saving}

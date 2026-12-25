@@ -11,7 +11,7 @@ import { effectDisplayOf } from "@/lib/itemEffects";
 import { categoryFieldsOf } from "@/lib/itemCategory";
 import { cosmeticKeysOf, productIconOf } from "@/lib/cosmeticArt";
 import { normalizeRarity } from "@/lib/rarity";
-import { saleEnded } from "@/lib/saleWindow";
+import { inSaleWindow } from "@/lib/saleWindow";
 import { cardPick, priceText } from "@/lib/shopPricing";
 import { BUNDLE_TYPE } from "@/lib/bundle";
 import { ITEM_TAG_MAX } from "@/lib/itemTag";
@@ -43,7 +43,7 @@ export async function GET(request) {
       const prods = await catalogFind(ShopItem, { active: true, itemId: { $in: items.map((d) => String(d._id)) } }, { sort: PRODUCT_SORT });
       for (const p of prods) {
         const key = String(p.itemId || "");
-        if (!key || productOf.has(key) || p.type === BUNDLE_TYPE || saleEnded(p)) continue;
+        if (!key || productOf.has(key) || p.type === BUNDLE_TYPE || !inSaleWindow(p)) continue;
         productOf.set(key, p);
       }
     }

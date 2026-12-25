@@ -20,6 +20,8 @@ import { ecBarArt } from "./cardSkins/ec.js";
 //    봇은 사이트 public/ 그림을 못 읽어 그림을 모듈에 담는다
 import { STRING_SCENES } from "./cardScenes/index.js";
 import { sceneLayer } from "./cardScenes/art.js";
+// /시즌패스 카드의 시즌 그림 · 재화 도트 — 사이트 lib/passCardArt.js 와 같은 파일(scripts/gen-pass-card-art.mjs 가 두 곳에 만든다)
+import { passCardArt } from "./passCardArt.js";
 // 아바타 테두리 정지 그림 — 사이트 lib/avatarFrameArt.js · 봇 bot/src/avatarFrameArt.js(같은 파일, 생성기가 만든다)
 import { FRAME_ART, FRAME_REACH } from "./avatarFrameArt.js";
 // 등급 엠블럼 도트 그림 — 사이트 lib/tierEmblemArt.js 의 사본(scripts/gen-tier-emblems.mjs 가 두 곳에 같이 만든다)
@@ -27,7 +29,7 @@ import { EMBLEM_ART } from "./tierEmblemArt.js";
 // 📌 2026-10-17 아이템 희귀도 표 — 사이트 lib/rarity.js 의 사본(bot/src/rarity.js — 머리 두 줄 아래가 같다). 가방 칸(bagCard) 바탕 · 테 · 아래 띠 색
 import { rarityOf } from "./rarity.js";
 // 📌 2026-10-18 /랭크 「기준」 — 큰 제목(rankPeriodOf) · 음성 시간 글자(voiceTimeText). 사이트 lib/rankBoards.js · 봇 bot/src/rankBoards.js(같은 공용 블록)
-import { rankPeriodOf, voiceTimeText } from "./rankBoards.js";
+import { rankPeriodOf, voiceTimeText, isAttendPeriod } from "./rankBoards.js";
 
 // ═══ 공용 블록 시작 — lib/botCards.js 와 bot/src/botCards.js 의 이 구간은 글자 하나까지 같아야 한다 ═══
 
@@ -50,8 +52,8 @@ export const CARD_SIZE = {
   autoAttend: { width: 1200, height: 630 }, // 음성 자동 출석 — /출석체크 카드와 같은 그림(attendCard)
   rankerAnnounce: { width: 1200, height: 675 },
   cmdQuest: { width: 1200, height: 698 }, // 일일 · 주간 · 월간 세 칸 — 높이는 퀘스트가 가장 많은 칸에 맞춰 준다(cardSizeOf). 이 값은 가장 클 때(한 칸 4줄 — questHeight)
-  cmdInventory: { width: 1200, height: 690 }, // 가방 6칸 × 2줄
-  cmdPass: { width: 1200, height: 823 }, // 다음 보상 칸이 한 줄(PASS_SHOW)을 넘으면 두 줄 — 높이는 칸 수에 맞춰 준다(cardSizeOf). 이 값은 두 줄일 때
+  cmdInventory: { width: 1200, height: 626 }, // 가방 6칸 × 2줄
+  cmdPass: { width: 1200, height: 823 }, // 다음 보상 칸이 한 줄(PASS_SHOW)을 넘으면 두 줄 — 높이는 칸 수에 맞춰 준다(cardSizeOf). 이 값은 두 줄일 때. 시즌 3부터는 PW_H(800)
 };
 export const CARD_KINDS = Object.keys(CARD_SIZE);
 export const isCardKind = (k) => Object.prototype.hasOwnProperty.call(CARD_SIZE, k);
@@ -68,18 +70,18 @@ export const CARD_FIELDS = {
   //  tier: 등급 키 · 번호(CARD_TIERS) — 없으면 역할 이름이 등급 이름일 때 그 등급. 등급 역할이면 역할 색 대신 등급 색 · 엠블럼
   roleGrant: ["avatar", "name", "role", "roleColor?", "level?", "tier?", "skin?", "scene?"],
   //  frame: 아바타 테두리 키(등급 키 — FRAME_ART) — 끼면 진행 링 · 엠블럼 배지 대신 테두리(진행도는 아래 막대)
-  cmdLevel: ["avatar", "name", "level", "xp", "need", "progress", "rank?", "total?", "skin?", "scene?", "bar?", "frame?"],
+  cmdLevel: ["avatar", "name", "level", "xp", "need", "progress", "rank?", "total?", "skin?", "scene?", "bar?", "frame?", "badges?: [{ name, type, icon, image?, color? }] — 단 배지(등급 아래 한 줄, 최대 3개)"],
   //  top · me 의 frame: 아바타 테두리 키 — 낀 사람 줄만 사진에 테두리(테두리가 줄 밖으로 나가는 만큼 그 줄 위 · 아래를 띄우고 카드가 그만큼 길어진다 — cardSizeOf)
-  //  period: 순위 기준(rankBoards RANK_PERIODS — all 현재 · total 누적 · month 이번 달 · voice 음성 시간, 없으면 현재) — 큰 제목 · 값 칸이 바뀐다.
+  //  period: 순위 기준(rankBoards RANK_PERIODS — all 현재 · total 누적 · month 이번 달 · voice 음성 시간 · attend 누적 출석 · streak 연속 출석, 없으면 현재) — 큰 제목 · 값 칸이 바뀐다.
   //  xp 는 그 기준의 XP(현재 · 누적 · 이번 달), 음성 시간 기준은 voiceSeconds(초)를 「12시간 30분」으로. level 은 늘 지금 레벨 · total 은 그 기준에 오른 인원
-  cmdRank: ["season", "seasonName", "period?", "total", "top: [{ rank, name, avatar, level, xp, voiceSeconds?, frame? }] — 1위부터 최대 10명", "me?: { rank, name, avatar, level, xp, voiceSeconds?, frame? }", "skin?", "scene?"],
+  cmdRank: ["season", "seasonName", "period?", "total", "top: [{ rank, name, avatar, level, xp, voiceSeconds?, days?, frame? }] — 1위부터 최대 10명", "me?: { rank, name, avatar, level, xp, voiceSeconds?, days?, frame? }", "skin?", "scene?"],
   cmdAttend: ["avatar", "name", "amount", "streak", "bestStreak", "attendCount", "streakBonus?", "skin?", "scene?"],
   autoAttend: ["avatar", "name", "amount", "streak", "bestStreak", "attendCount", "streakBonus?", "skin?", "scene?"],
   rankerAnnounce: ["season", "seasonName", "top: [{ name, avatar, xp }] — 1위부터 최대 3명"],
   //  item: { name, type, icon("art:키" · "svg:키" · 짧은 글자), image?(png · jpeg data URI — 원격 주소는 받지 않는다), color? } — 그림은 itemIconEl
   cmdQuest: ["name", "claimable", "periods: [{ key: daily|weekly|monthly, left: 초기화까지 ms, quests: [{ name, metric: count|minute|xp|day|run|channel|point, unit?: 회|분|일|곳|건|개|빙옥, current, target, rewardXp, rewardPoint, done, claimed, claimable }] }]", "skin?", "scene?"],
   cmdInventory: ["name", "total", "items: [item + { count, stack?: 쌓이는 묶음(칸 오른쪽 아래 ×N — 1개여도), days?: 남은 일수(영구면 없음), pending?, worn?, rarity?: 희귀도 키(\"\" = 일반 · 없으면 등급 없는 칸) }] — 앞에서 BAG_SLOTS 칸까지", "skin?", "scene?"],
-  cmdPass: ["season", "seasonName", "tier", "maxTier", "progress — 다음 티어까지 0~1", "need — 다음 티어까지 남은 XP", "claimFree", "claimPaid", "premium", "nextTier — 다음 보상 티어(다 넘었으면 0)", "next: [{ kind: xp|point|role|item, amount?, label?, premium, ...item }] — 그 티어의 무료 → 프리미엄 전부(최대 PASS_MAX)"],
+  cmdPass: ["season", "seasonName", "tier", "maxTier", "progress — 다음 티어까지 0~1", "need — 다음 티어까지 남은 XP", "claimFree", "claimPaid", "premium", "nextTier — 다음 보상 티어(다 넘었으면 0)", "next: [{ kind: xp|point|role|item, amount?, label?, premium, ...item }] — 그 티어의 무료 → 프리미엄 전부(최대 PASS_MAX)", "시즌 3부터(PASS_NEW_FROM) — cur · span: 이번 단계 경험치, dday · ended, hero, steps — 위 passWindowCard"],
 };
 
 // 📌 카드 스킨 — 아이템 효과 cardSkin 의 skin 키. 테두리 · 무늬만 바꾼다(바탕 톤 · 글자 · 사진 링 · 막대 · 등급 빛은 그대로).
@@ -369,10 +371,11 @@ function ringSvg(size, stroke, pct, color) {
 //   skin(cardSkinOf) 이 있으면 무늬를 바꾸고 스킨 장식(SKIN_DECO — 테두리 등)을 얹는다(바탕 톤은 그대로)
 //   📌 scene(cardSceneOf — 카드 배경) 이 있으면 잉크 바탕을 비운다(배경 장면은 frame 이 이 그림 아래에 따로 깐다 — 그림 SVG 안의 PNG 는 resvg 가 못 읽는다) →
 //      등급 빛(meta.glow 배로 옅게) → 테두리 장식(onScene — 카드 전체 바탕 결은 빼고). 격자 무늬는 배경 몫(meta.grid — 없으면 무늬 없음)
-function bgSvg(w, h, glow, skin, kind = "", scene = null) {
+//   flat: 단색 바탕(격자 · 등급 빛 없음) — "none" 이면 바탕도 비운다(밑에 깔린 그림이 보이게)
+function bgSvg(w, h, glow, skin, kind = "", scene = null, flat = "") {
   const sc = !!scene;
   const look = sc ? scene : skin;
-  const grid = look ? look.grid || "" : "line";
+  const grid = flat && !sc ? "" : look ? look.grid || "" : "line";
   let d = "";
   if (grid === "dot") {
     // 도트 — 28px 칸마다 4px 네모
@@ -387,7 +390,7 @@ function bgSvg(w, h, glow, skin, kind = "", scene = null) {
   }
   const tint = look ? look.tint || "#ffffff" : "#ffffff";
   const op = look ? Number(look.gridOp) || 0 : 0.05;
-  const glowOp = sc ? Math.round(0.3 * Math.max(0, Math.min(1, Number(scene.glow) || 0)) * 1000) / 1000 : 0.3;
+  const glowOp = flat ? 0 : sc ? Math.round(0.3 * Math.max(0, Math.min(1, Number(scene.glow) || 0)) * 1000) / 1000 : 0.3;
   const deco = skin && SKIN_DECO[skin.key] ? SKIN_DECO[skin.key](w, h, kind, { onScene: sc }) : null;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
 <defs>
@@ -396,7 +399,7 @@ function bgSvg(w, h, glow, skin, kind = "", scene = null) {
 <radialGradient id="fade" gradientUnits="userSpaceOnUse" cx="${w * 0.3}" cy="0" r="${w * 0.75}"><stop offset="0.3" stop-color="#ffffff"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
 <mask id="m"><rect width="${w}" height="${h}" fill="url(#fade)"/></mask>
 ${deco ? deco.defs : ""}</defs>
-${sc ? "" : `<rect width="${w}" height="${h}" fill="url(#base)"/>`}
+${sc ? "" : `<rect width="${w}" height="${h}" fill="${flat || "url(#base)"}"/>`}
 <rect width="${w}" height="${h}" fill="url(#glow)"/>
 ${deco ? deco.under : ""}${!d ? "" : grid === "dot"
     ? `<path d="${d}" fill="${tint}" fill-opacity="${op}" mask="url(#m)"/>`
@@ -585,6 +588,7 @@ const RELIC_GEO = {
   // /레벨 — 왼쪽 사진(링 236 · 72 · 58 → 가운데 190, 176, 사진 지름 184) · 이름 356 부터 · 막대 212~988 · 바닥 54(16 높이) · 글 = 이름 · 등급 · LEVEL · 칸 셋 · 막대 양끝 Lv
   cmdLevel: relicGeo({ cx: 190, cy: 176, r: 92, nx: 356, bx0: 212, bx1: 988, by: 568, text: [[356, 100, 860, 260], [800, 58, 1128, 270], [72, 360, 1128, 500], [72, 545, 212, 592], [988, 545, 1128, 592]] }),
 };
+//   📌 k.flat 이 있으면 격자 · 등급 빛 없이 그 색만(사이트 창과 같은 판 — /인벤토리 · /시즌패스), k.pic 은 그 위에 까는 그림 { src, w, h, y, top: 그림 위 빈 줄 색 }(카드 테두리보다 아래)
 function frame(k, kind, glow, ...children) {
   const { width, height } = k.size || CARD_SIZE[kind];
   // 유물 GIF — 글 · 사진만 투명 바탕으로(유물 바탕 · 앞 겹은 renderRelicGif 가 장마다 따로 그려 겹친다)
@@ -600,9 +604,11 @@ function frame(k, kind, glow, ...children) {
   }
   const sl = k.scene && k.sceneArt ? k.sceneArt(k.scene.key, width, height, { clear: !SCENE_TOP_KINDS.includes(kind) }) : null;
   return k.box(
-    { width, height, position: "relative", backgroundColor: k.scene?.bg || INK, color: "#ffffff", fontFamily: CARD_FONT, overflow: "hidden" },
+    { width, height, position: "relative", backgroundColor: k.scene?.bg || k.flat || INK, color: "#ffffff", fontFamily: CARD_FONT, overflow: "hidden" },
     sl && sl.src ? k.img(sl.src, sl.width, sl.height, { position: "absolute", left: sl.x, top: sl.y }) : null,
-    k.img(svgUri(bgSvg(width, height, glow, k.skin, kind, k.scene)), width, height, { position: "absolute", left: 0, top: 0 }),
+    k.pic?.y ? k.box({ position: "absolute", left: 0, top: 0, width, height: k.pic.y, backgroundColor: k.pic.top }) : null,
+    k.pic ? k.img(k.pic.src, k.pic.w, k.pic.h, { position: "absolute", left: 0, top: k.pic.y || 0 }) : null,
+    k.img(svgUri(bgSvg(width, height, glow, k.skin, kind, k.scene, k.pic ? "none" : k.flat)), width, height, { position: "absolute", left: 0, top: 0 }),
     children
   );
 }
@@ -903,7 +909,9 @@ function roleGrantCard(k, kind, d, text) {
 
 // 프로필(/레벨) — 내 정보의 잉크 헤더 게임 프로필. 사진 링 + 엠블럼 · 이름 · 등급, 오른쪽 큰 LEVEL,
 //   아래 칸: 서버 순위(있을 때만 — #n 옆에 '상위 n%') · 현재 XP · 다음 레벨까지, 맨 아래 막대(Lv.n → Lv.n+1)
-function profileCard(k, kind, d, text) {
+//   📌 배지(2026-12-25 운영자 「디코 레벨 카드에서는 등급 아래에 넣으면」) — d.badges 앞에서 셋까지 64px 한 줄. 없으면 줄이 없어 예전 카드 그대로
+function profileCard(k, kind, d, text, art) {
+  const pins = (Array.isArray(d.badges) ? d.badges : []).filter(Boolean).slice(0, 3);
   const level = Math.max(1, int(d.level));
   const ti = cardTierIndex(level);
   const t = CARD_TIERS[ti];
@@ -967,7 +975,10 @@ function profileCard(k, kind, d, text) {
           tierEn
             ? k.box({ fontSize: Math.floor(26 * tS), fontWeight: 700, color: W(0.5), letterSpacing: Math.round(5 * tS), marginLeft: Math.round(14 * tS), marginTop: Math.round(4 * tS), whiteSpace: "nowrap" }, t.en)
             : null
-        )
+        ),
+        pins.length
+          ? k.box({ alignItems: "center", marginTop: 14 }, pins.map((b, i) => k.box({ width: 64, height: 64, marginLeft: i ? 12 : 0, flexShrink: 0 }, itemIconEl(k, b, 64, text, art))))
+          : null
       ),
       k.box(
         { flexDirection: "column", alignItems: "flex-end", marginLeft: 32, flexShrink: 0 },
@@ -1195,6 +1206,7 @@ function rankExtra(d) {
 function rankBoardCard(k, kind, d, text) {
   const period = rankPeriodOf(d.period);
   const voice = period.v === "voice";
+  const attend = isAttendPeriod(period.v); // 출석 — 값 칸 「85일」(2026-12-25)
   const top = Array.isArray(d.top) ? d.top.slice(0, 10) : [];
   const me = d.me && int(d.me.rank) > 0 ? d.me : null;
   const season = int(d.season);
@@ -1206,6 +1218,7 @@ function rankBoardCard(k, kind, d, text) {
   const LV_W = 168;
   const XP_W = 250;
   const nameW = INNER - NUM_W - AV - 20 - LV_W - XP_W - 16;
+  const ME_PILL = 76; // '나' 알약 자리(알약 + 사이)
   const row = (p, i, mine, big) => {
     const rank = int(p.rank) || i + 1;
     const raw = text(p.name);
@@ -1214,14 +1227,24 @@ function rankBoardCard(k, kind, d, text) {
     const ti = cardTierIndex(level);
     const medal = rank <= 3 ? MEDAL[rank - 1] : null;
     const h = big ? 72 : ROW;
-    // '나' 줄은 앞에 알약(약 90px)이 붙어 그만큼 좁다 — 이름 칸에서 뺀다
-    const rowW = big ? INNER - 90 : INNER + 32;
+    // 📌 '나' 줄은 앞에 알약(ME_PILL)이 붙어 그만큼 좁다 — 이름 칸에서 빼서 레벨 · XP 가 위 줄들과 같은 자리에 오게(2026-12-25)
+    const rowW = big ? INNER - ME_PILL : INNER + 32;
     // 테두리 — 낀 사람 줄만: 위 · 아래로 넘치는 만큼 줄을 띄우고, 옆으로 넘치는 만큼 이름을 민다
     const art = frameArtOf(typeof p.frame === "string" ? p.frame : "");
     const gap = rankFrameGap(p, big);
     const avSize = big ? 48 : AV;
     const push = art ? Math.max(0, Math.ceil(FRAME_REACH[p.frame][2] * FRAME_CELL * avSize - avSize / 2) - 14) : 0;
-    const nW = (big ? nameW - 90 - 32 + 16 : nameW) - push;
+    const rankText = big ? `#${num(rank)}` : String(rank);
+    const numW = big ? Math.max(NUM_W, Math.ceil(emWidth(rankText) * 34) + 14) : NUM_W; // 순위가 세 자리 이상이어도 사진에 닿지 않게
+    const nW = (big ? nameW - ME_PILL - (numW - NUM_W) - (avSize - AV) : nameW) - push;
+    // '나' 줄 이름이 한 줄에 안 들면 두 줄로 나눈다(말줄임 없음) — 가운데에 가까운 띄어쓰기에서, 없으면 글자 가운데에서
+    let two = null;
+    if (big && emWidth(label) * 24 > nW) {
+      const chars = Array.from(label), half = Math.ceil(chars.length / 2);
+      const at = chars.reduce((b, c, j) => (c === " " && Math.abs(j - half) < Math.abs(b - half) ? j : b), -99);
+      const cut = at > chars.length / 4 && at < (chars.length * 3) / 4 ? at : half;
+      two = [chars.slice(0, cut).join(""), chars.slice(cut).join("").trim()];
+    }
     return k.box(
       {
         width: rowW,
@@ -1236,11 +1259,16 @@ function rankBoardCard(k, kind, d, text) {
         backgroundColor: mine && !big ? W(0.06) : "transparent",
       },
       k.box(
-        { width: NUM_W, fontSize: big ? 34 : 30, fontWeight: 900, color: medal || (mine ? "#ffffff" : W(0.5)), letterSpacing: -1 },
-        big ? `#${num(rank)}` : String(rank)
+        { width: numW, flexShrink: 0, fontSize: big ? 34 : 30, fontWeight: 900, color: medal || (mine ? "#ffffff" : W(0.5)), letterSpacing: -1 },
+        rankText
       ),
       art ? framedSmallAvatar(k, p.avatar, avSize, raw, art) : avatarEl(k, p.avatar, avSize, raw),
-      k.line(label, { width: nW, marginLeft: 20 + push, fontSize: fitSize(label, nW, big ? 34 : 30, 0, 24), fontWeight: mine ? 900 : 700, color: mine ? "#ffffff" : W(0.85) }),
+      two
+        ? k.box(
+            { width: nW, marginLeft: 20 + push, flexDirection: "column", lineHeight: 1.2, whiteSpace: "nowrap", fontSize: Math.min(26, fitSize(two[0], nW, 26, 0, 16), fitSize(two[1], nW, 26, 0, 16)), fontWeight: 900, color: "#ffffff" },
+            two.map((t) => k.box({}, t))
+          )
+        : k.line(label, { width: nW, marginLeft: 20 + push, fontSize: fitSize(label, nW, big ? 34 : 30, 0, 24), fontWeight: mine ? 900 : 700, color: mine ? "#ffffff" : W(0.85) }),
       k.box(
         { width: LV_W, alignItems: "center", justifyContent: "flex-end" },
         k.img(svgUri(emblemSvg(ti, 30)), 30, 30),
@@ -1248,8 +1276,8 @@ function rankBoardCard(k, kind, d, text) {
       ),
       k.box(
         { width: XP_W, justifyContent: "flex-end", alignItems: "flex-end", whiteSpace: "nowrap" },
-        k.box({ fontSize: big ? 32 : 28, fontWeight: 900, letterSpacing: -0.5, color: mine ? "#ffffff" : W(0.9) }, voice ? voiceTimeText(p.voiceSeconds) : num(p.xp)),
-        voice ? null : k.box({ fontSize: 22, fontWeight: 700, color: W(0.45), marginLeft: 8, marginBottom: 2 }, "XP")
+        k.box({ fontSize: big ? 32 : 28, fontWeight: 900, letterSpacing: -0.5, color: mine ? "#ffffff" : W(0.9) }, voice ? voiceTimeText(p.voiceSeconds) : attend ? `${num(p.days)}일` : num(p.xp)),
+        voice || attend ? null : k.box({ fontSize: 22, fontWeight: 700, color: W(0.45), marginLeft: 8, marginBottom: 2 }, "XP")
       )
     );
   };
@@ -1286,8 +1314,8 @@ function rankBoardCard(k, kind, d, text) {
           k.box(
             { alignItems: "center" },
             k.box(
-              { height: 36, paddingLeft: 16, paddingRight: 16, marginRight: 18, borderRadius: 18, backgroundColor: ACCENT, alignItems: "center", fontSize: 22, fontWeight: 900, color: "#ffffff", flexShrink: 0 },
-              "나"
+              { width: ME_PILL, flexShrink: 0 },
+              k.box({ height: 36, paddingLeft: 16, paddingRight: 16, borderRadius: 18, backgroundColor: ACCENT, alignItems: "center", fontSize: 22, fontWeight: 900, color: "#ffffff", flexShrink: 0 }, "나")
             ),
             row(me, 0, true, true)
           )
@@ -1626,112 +1654,149 @@ function questCard(k, kind, d, text) {
   );
 }
 
-// /인벤토리 — 머리(이름 · 인벤토리 · 보유 n개) → 가방 BAG_COLS × 2줄. 사이트 가방 칸(app/components/Inventory.js InvSlot)과 같은 말:
-//   칸 바탕은 아이템 색 결, 아이콘 · 이름, 그 아래 상태 줄(착용 · ×N · 지급 대기 · D-n — 3일 이하 빨강). 착용 중(카드 스킨 · 단 배지)이면 칸 테두리 강조색.
-//   남는 칸은 빈 칸, 보유가 칸보다 많으면 마지막 칸에 "+n". 칸에 들어갈 아이템 고르기 · 순서는 부르는 쪽(봇 views/inventory.js)이 정한다
-//   📌 2026-10-17 희귀도(운영자 A안 "인벤토리와 같게") — rarity 가 있는 칸(아이템 문서가 있는 것)은 칸 바탕 · 테 · 아래 띠가 등급 색(rarityOf — 단색).
-//      rarity 가 없는 칸(시즌 보상 등)은 예전 모습(아이템 색 결). 지급 대기는 장식 없이, 착용 칸 테는 강조색 그대로. 아이콘은 아이템 색 그대로
 export const BAG_SLOTS = 12;
+const CREAM = "#fff4dc";
+// 📌 옛 이름 머리말(카드 테두리 · · 배지 · 등) — lib/itemName.js ITEM_NAME_HEAD_RE 와 같은 글자
+const NAME_HEAD = /^(카드\s*배경|레벨바|카드\s*테두리|카드\s*스킨|프로필\s*테두리|아바타\s*테두리|프로필\s*배지|배지|테두리)\s*·\s*/;
+// /인벤토리 — 📌 2026-12-25 사이트 인벤토리 창(app/components/InventoryWindow.js)과 같은 남색 판 · 칸(RAMP · tileBg · 아래 등급 줄 · 착용 세모). 운영자 "현재 웹사이트에 있는 디자인과 다르다는 게 문제"
+//   머리(이름 · 인벤토리 + 보유 수) → 가방 BAG_COLS × 2줄. 칸 = 도트 아이콘 · 이름(길면 두 줄) · 상태 줄(시계 n일 — 3일 이하 빨강 · ×N · 지급 대기). 착용 중이면 오른쪽 위 크림 세모 체크.
+//   남는 칸은 빈 칸, 보유가 칸보다 많으면 마지막 칸에 "+n". 칸에 들어갈 아이템 고르기 · 순서는 부르는 쪽(봇 views/inventory.js)이 정한다
+//   칸 색은 희귀도(rarityOf). rarity 가 없는 칸(시즌 보상 등)은 아이템 색과 가까운 계단(bagRampOf)
+const BAG_BG = "#0d1526";
+const BAG_TILE = "#17223b";
+const BAG_RAMP = {
+  relic: ["#12303f", "#154651", "#1a5f66"],
+  mythic: ["#1f1b3d", "#381c49", "#561f55"],
+  legendary: ["#1f203b", "#33263f", "#523342"],
+  epic: ["#1c1f4a", "#281f60", "#382979"],
+  rare: ["#142a4c", "#17375f", "#1a4a78"],
+  uncommon: ["#132d40", "#164046", "#1b5249"],
+  common: ["#1a2439", "#222e47", "#2b3957"],
+};
+const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const midHex = (a, b, t) => `rgb(${hexRgb(a).map((v, i) => Math.round(v + (hexRgb(b)[i] - v) * t)).join(",")})`;
+// 희귀도가 없는 칸은 제 색과 가까운 계단으로(사이트 rampByColor)
+function bagRampOf(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex || "")) return BAG_RAMP.common;
+  const [r, g, b] = hexRgb(hex).map((v) => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  if (d < 0.12) return BAG_RAMP.common;
+  const h = 60 * (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4);
+  return h < 14 || h >= 300 ? BAG_RAMP.mythic : h < 65 ? BAG_RAMP.legendary : h < 160 ? BAG_RAMP.uncommon : h < 192 ? BAG_RAMP.relic : h < 238 ? BAG_RAMP.rare : BAG_RAMP.epic;
+}
 const BAG_COLS = 6;
 const BAG_W = 160;
-const BAG_H = 190; // 아이콘 64 + 이름 두 줄 + 상태 한 줄 — 사이트 인벤토리 「홈 칸」처럼 거의 정사각(2026-10-17)
+const BAG_H = 194;
 const BAG_GAP = 19; // (1056 - 160 × 6) / 5
+const BAG_R = 17;
+const BAG_PLATE = 64;
+// 📌 카드 테두리를 입으면 테 그림(안쪽 40px 안팎)에 글 · 칸이 닿지 않게 카드를 늘리고 내용을 내린다 — /인벤토리 · 새 /시즌패스
+const SKIN_PAD = 58;
+const SKIN_DY = 14;
+const skinPad = (d) => (cardSkinOf(d?.skin) ? SKIN_PAD : 0);
+const padded = (k, ...children) => k.box({ position: "absolute", left: 0, top: k.skin ? SKIN_DY : 0, width: k.size.width, height: k.size.height }, children);
+const BAG_CK = 38;
+function bagTileSvg({ ramp, c, dead, worn }) {
+  const w = BAG_W, h = BAG_H, r = BAG_R, s = BAG_CK;
+  const g = dead ? "#141d33" : "url(#g)";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs><linearGradient id="g" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${midHex(ramp[1], ramp[2], 0.55)}"/><stop offset="0.22" stop-color="${ramp[1]}"/><stop offset="0.48" stop-color="${ramp[0]}"/><stop offset="0.78" stop-color="${BAG_TILE}"/></linearGradient></defs>
+${dead ? "" : `<rect y="${h / 2}" width="${w}" height="${h / 2}" rx="${r}" fill="${c}"/>`}<rect width="${w}" height="${dead ? h : h - 5}" rx="${r}" fill="${g}"/>
+${worn ? `<path d="M${w - s} 0H${w - r}A${r} ${r} 0 0 1 ${w} ${r}V${s}Z" fill="${CREAM}"/><path d="M${w - 19} 13.2l4.2 4.2L${w - 7} 8.6" fill="none" stroke="#1a2440" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>` : ""}</svg>`;
+}
+const CLOCK_SVG = (c) => `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 6.8V12l3.6 2.2"/></svg>`;
+// 도트 그림 — 칸이 고르게 보이는 크기로(정수 배). 32칸부터는 그대로
+const evenSize = (svg, size) => {
+  const n = Number((/viewBox="0 0 (\d+)/.exec(svg || "") || [])[1]) || 0;
+  return n && n <= 24 ? Math.max(1, Math.round(size / n)) * n : size;
+};
+// 두 줄로 — 폭이 비슷하게 띄어쓰기에서 나누고, 띄어쓰기가 없으면 글자 가운데에서
+const twoLines = (s) => {
+  const w = String(s).split(" ");
+  if (w.length < 2) { const c = Array.from(String(s)), h = Math.ceil(c.length / 2); return [c.slice(0, h).join(""), c.slice(h).join("")]; }
+  let best = null;
+  for (let i = 1; i < w.length; i++) { const a = w.slice(0, i).join(" "), b = w.slice(i).join(" "), m = Math.max(emWidth(a), emWidth(b)); if (!best || m < best.m) best = { m, a, b }; }
+  return [best.a, best.b];
+};
+const nameLines = (k, name, W, fs1, fs2, min, style = {}) => {
+  const one = Math.floor(W / Math.max(emWidth(name), 0.1));
+  if (one >= Math.min(fs1, fs2 + 1)) return { n: 1, el: k.box({ fontSize: Math.min(fs1, one), fontWeight: 900, lineHeight: 1.18, whiteSpace: "nowrap", ...style }, name) };
+  const two = twoLines(name), fs = Math.max(min, Math.min(fs2, Math.floor(W / Math.max(emWidth(two[0]), emWidth(two[1]), 0.1))));
+  return { n: 2, el: k.box({ flexDirection: "column", alignItems: "center", fontSize: fs, fontWeight: 900, lineHeight: 1.18, whiteSpace: "nowrap", ...style }, two.map((t) => k.box({}, t))) };
+};
+// 받은 보상 — 회색으로(사이트 grayscale)
+const grayArt = (svg) => String(svg).replace(/^(<svg[^>]*>)/, '$1<filter id="gy" x="0" y="0" width="1" height="1"><feColorMatrix type="saturate" values="0"/></filter><g filter="url(#gy)" opacity="0.5">').replace(/<\/svg>\s*$/, "</g></svg>");
+const artIconEl = (k, it, size, text, art, dim) => {
+  const ic = String(it?.icon || "");
+  return itemIconEl(k, it, !it?.image && ic.startsWith("art:") && art ? evenSize(art(ic.slice(4)), size) : Math.round(size * (it?.image ? 1 : 0.8)), text, art, dim);
+};
 function bagCard(k, kind, d, text, art) {
   const items = Array.isArray(d.items) ? d.items : [];
   const total = Math.max(items.length, int(d.total));
   const over = total > BAG_SLOTS;
   const shown = items.slice(0, over ? BAG_SLOTS - 1 : BAG_SLOTS);
-  const cell = (style, ...children) => k.box({ width: BAG_W, height: BAG_H, flexShrink: 0, position: "relative", overflow: "hidden", ...style }, ...children);
-  // 📌 2026-10-17 사이트 인벤토리 「홈 칸」과 같은 칸(운영자 "봇 카드 디자인 좀 바꿔라 · 인벤토리 지금 형식이랑도 맞지도 않는데") —
-  //    각진 칸 · 판보다 어두운 바닥(#0c0c0c) · 위 · 왼쪽 안쪽 그늘 + 아래 · 오른쪽 밝은 선 · 바깥 1px 선(#262626),
-  //    아래 띠 = 희귀도 색(없으면 아이템 색) · 희귀부터 안쪽 아래 빛 · 영웅부터 테가 등급 색, 착용은 네 모서리 꺾쇠(아이템 색 — 글자 없이)
-  const HOME_BG = "#0c0c0c";
-  // 📌 이름은 앞머리(카드 테두리 · · 배지 · 등)를 뗀 것 — 사이트 인벤토리 invShortName 과 같은 규칙(lib/itemName.js ITEM_NAME_HEAD_RE 와 같은 글자). 떼면 비는 이름은 그대로
-  const bagName = (n) => { const raw = String(n || ""); const cut = raw.replace(/^(카드\s*배경|카드\s*테두리|카드\s*스킨|프로필\s*테두리|아바타\s*테두리|프로필\s*배지|배지|테두리)\s*·\s*/, ""); return cut.trim() ? cut : raw; };
-  const shade = (edge) => [
-    k.box({ position: "absolute", left: 0, top: 0, right: 0, height: 4, backgroundColor: "rgba(0,0,0,0.55)" }),
-    k.box({ position: "absolute", left: 0, top: 0, bottom: 0, width: 4, backgroundColor: "rgba(0,0,0,0.55)" }),
-    edge ? k.box({ position: "absolute", left: 0, right: 0, bottom: 0, height: 2, backgroundColor: "rgba(255,255,255,0.06)" }) : null,
-    edge ? k.box({ position: "absolute", top: 0, bottom: 0, right: 0, width: 2, backgroundColor: "rgba(255,255,255,0.06)" }) : null,
-  ];
-  const corners = (c) => {
-    const L = 18, T = 4, o = 6;
-    return [
-      k.box({ position: "absolute", left: o, top: o, width: L, height: L, borderTop: `${T}px solid ${c}`, borderLeft: `${T}px solid ${c}` }),
-      k.box({ position: "absolute", right: o, top: o, width: L, height: L, borderTop: `${T}px solid ${c}`, borderRight: `${T}px solid ${c}` }),
-      k.box({ position: "absolute", left: o, bottom: o + 6, width: L, height: L, borderBottom: `${T}px solid ${c}`, borderLeft: `${T}px solid ${c}` }),
-      k.box({ position: "absolute", right: o, bottom: o + 6, width: L, height: L, borderBottom: `${T}px solid ${c}`, borderRight: `${T}px solid ${c}` }),
-    ];
-  };
+  const sc = !!k.scene;
+  // 📌 이름은 앞머리(카드 테두리 · · 배지 · 등)를 뗀 것 — 사이트 인벤토리 invShortName 과 같은 규칙(NAME_HEAD). 떼면 비는 이름은 그대로
+  const bagName = (n) => { const raw = String(n || ""), cut = raw.replace(NAME_HEAD, ""); return cut.trim() ? cut : raw; };
+  const cell = (style, ...children) => k.box({ width: BAG_W, height: BAG_H, flexShrink: 0, position: "relative", overflow: "hidden", borderRadius: BAG_R, ...style }, ...children);
   const slot = (it) => {
-    const accent = itemAccent(it);
     const dead = !!it.pending;
-    // 희귀도 — rarity 가 문자열인 칸만(""은 일반). 지급 대기는 띠 · 빛 없이 흐리게
-    const rar = typeof it.rarity === "string" && !dead ? rarityOf(it.rarity) : null;
+    const rar = typeof it.rarity === "string" ? rarityOf(it.rarity) : null;
+    const c = rar ? rar.c : itemAccent(it);
+    const ramp = rar ? BAG_RAMP[rar.v] || BAG_RAMP.common : bagRampOf(c);
     const days = it.days == null || it.days === "" ? null : Math.max(0, int(it.days));
-    // 📌 2026-10-25 운영자 "인벤토리 오른 아래에 몇 개인지 적어" — 수량은 상태 줄이 아니라 칸 오른쪽 아래(쌓이는 묶음이면 1개여도)
     const qty = it.stack || int(it.count) > 1 ? int(it.count) : 0;
-    let status = [
-      dead ? { k: "pending", t: "지급 대기", c: W(0.45) } : null,
-      days != null ? { k: "days", t: `D-${days}`, c: days <= 3 ? "#ff5c77" : W(0.55) } : null,
+    const sub = [
+      dead ? { t: "지급 대기", c: "#c0cde8" } : null,
+      days != null && !dead ? { t: `${num(days)}일`, c: days <= 3 ? "#ff8a9c" : "#c0cde8", clock: true } : null,
+      qty > 0 ? { t: `×${num(qty)}`, c: "#c0cde8" } : null,
     ].filter(Boolean);
-    const statusW = (list) => list.reduce((a, x, j) => a + emWidth(x.t) * 22 * 0.95 + (j ? 8 : 0), 0);
-    const wide = () => statusW(status) > BAG_W - 24;
-    if (wide() && dead) status = status.map((x) => (x.k === "pending" ? { ...x, t: "대기" } : x));
-    while (status.length > 1 && wide()) status = status.slice(0, -1);
-    const band = dead ? null : rar ? rar.c : accent;
+    const name = text(bagName(it.name)) || "아이템";
+    const W1 = BAG_W - 14;
+    const nm = nameLines(k, name, W1, 22, sub.length ? 18 : 21, 13, { color: CREAM });
+    const plate = nm.n === 2 && sub.length ? BAG_PLATE + 14 : BAG_PLATE;
     return cell(
-      {
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        paddingLeft: 10,
-        paddingRight: 10,
-        paddingBottom: 6,
-        backgroundColor: HOME_BG,
-        ...(rar && rar.glow > 0 ? { backgroundImage: `linear-gradient(0deg, ${rgba(rar.c, rar.glow)} 0%, ${rgba(rar.c, 0)} 58%)` } : null),
-        border: `2px solid ${rar && rar.edge ? rar.c : "#262626"}`,
-      },
-      ...shade(true),
-      it.worn && !dead ? k.box({ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundImage: `linear-gradient(0deg, ${rgba(accent, 0.2)} 0%, ${rgba(accent, 0)} 62%)` }) : null,
-      ...(it.worn && !dead ? corners(accent) : []),
-      band ? k.box({ position: "absolute", left: 0, right: 0, bottom: 0, height: 6, backgroundColor: band }) : null,
-      qty > 0 ? k.box({ position: "absolute", right: 12, bottom: 14, fontSize: 21, fontWeight: 900, lineHeight: 1, color: dead ? W(0.4) : W(0.9) }, `×${num(qty)}`) : null,
-      itemIconEl(k, it, 64, text, art, dead),
-      k.para(text(bagName(it.name)) || "아이템", 2, { marginTop: 10, width: BAG_W - 24, textAlign: "center", justifyContent: "center", fontSize: 22, fontWeight: 900, lineHeight: 1.15, color: dead ? W(0.4) : W(0.88) }),
-      status.length
-        ? k.box(
-            { marginTop: 4, maxWidth: BAG_W - 24, overflow: "hidden", whiteSpace: "nowrap", fontSize: 19, fontWeight: 700 },
-            status.map((s, j) => k.box({ color: s.c, marginLeft: j ? 8 : 0, flexShrink: 0 }, s.t))
-          )
-        : null
+      {},
+      k.img(svgUri(bagTileSvg({ ramp, c, dead, worn: !!it.worn && !dead })), BAG_W, BAG_H, { position: "absolute", left: 0, top: 0 }),
+      k.box({ position: "absolute", left: 0, right: 0, top: 0, height: BAG_H - plate, alignItems: "center", justifyContent: "center", paddingTop: 8 }, artIconEl(k, it, 80, text, art, dead)),
+      k.box(
+        { position: "absolute", left: 0, right: 0, bottom: 0, height: plate, paddingBottom: 12, flexDirection: "column", alignItems: "center", justifyContent: "center" },
+        nm.el,
+        sub.length
+          ? k.box(
+              { marginTop: 1, alignItems: "center", whiteSpace: "nowrap", fontSize: 20, fontWeight: 900, lineHeight: 1.15 },
+              sub.map((s, j) => k.box({ alignItems: "center", color: s.c, marginLeft: j ? 11 : 0 }, s.clock ? k.img(svgUri(CLOCK_SVG(s.c)), 19, 19, { marginRight: 5 }) : null, s.t))
+            )
+          : null
+      )
     );
   };
   const cells = Array.from({ length: BAG_SLOTS }, (_, i) => {
     if (i < shown.length) return slot(shown[i] || {});
-    if (over && i === BAG_SLOTS - 1) {
-      return cell(
-        { alignItems: "center", justifyContent: "center", backgroundColor: HOME_BG, border: "2px solid #1f1f1f", fontSize: 40, fontWeight: 900, color: W(0.55) },
-        ...shade(false),
-        `+${num(total - shown.length)}`
-      );
-    }
-    return cell({ backgroundColor: HOME_BG, border: "2px solid #1f1f1f" }, ...shade(false));
+    if (over && i === BAG_SLOTS - 1) return cell({ alignItems: "center", justifyContent: "center", backgroundColor: BAG_TILE, fontSize: 38, fontWeight: 900, color: "#aebcdb" }, `+${num(total - shown.length)}`);
+    return cell({ backgroundColor: sc ? "rgba(13,21,38,0.6)" : "#0f1930" });
   });
-  const rows = [cells.slice(0, BAG_COLS), cells.slice(BAG_COLS, BAG_COLS * 2)];
+  const name = text(d.name);
+  k.flat = BAG_BG;
   return frame(
-    k,
-    kind,
-    ACCENT,
-    cardHead(k, nameCaption(k, text(d.name)), "인벤토리", headStat(k, num(total), "개")),
+    k, kind, BAG_BG,
+    padded(k,
+    sc || k.skin ? null : k.box({ position: "absolute", left: 0, right: 0, top: 158, bottom: 0, backgroundColor: "#0a1120", borderTop: "2px solid #1c2a46" }),
     k.box(
-      { position: "absolute", left: 72, right: 72, top: 190, flexDirection: "column" },
-      rows.map((r, i) => k.box({ marginTop: i ? 20 : 0 }, r.map((c, j) => k.box({ marginLeft: j ? BAG_GAP : 0 }, c))))
-    )
+      { position: "absolute", left: 72, right: 72, top: 40, flexDirection: "column" },
+      name ? k.line(name, { fontSize: 26, fontWeight: 900, color: "#9fb0d0", lineHeight: 1.2 }) : null,
+      k.box(
+        { marginTop: 2, alignItems: "flex-end" },
+        k.box({ fontSize: 56, fontWeight: 900, letterSpacing: -1, lineHeight: 1.1, color: CREAM }, "인벤토리"),
+        k.box({ marginLeft: 14, fontSize: 56, fontWeight: 900, letterSpacing: -1, lineHeight: 1.1, color: "#6f80a8" }, num(total))
+      )
+    ),
+    k.box(
+      { position: "absolute", left: 72, right: 72, top: 188, flexDirection: "column" },
+      [cells.slice(0, BAG_COLS), cells.slice(BAG_COLS, BAG_COLS * 2)].map((r, i) => k.box({ marginTop: i ? BAG_GAP : 0 }, r.map((c, j) => k.box({ marginLeft: j ? BAG_GAP : 0 }, c))))
+    ))
   );
 }
 
-// /시즌패스 — 머리(SEASON n · 이름 · 시즌 패스 · 프리미엄 알약) → 티어(지금 / 전체) · 다음 티어까지 · 받을 보상(무료 · 프리미엄)
+// /시즌패스(시즌 2까지 — 시즌 3부터는 아래 passWindowCard) — 머리(SEASON n · 이름 · 시즌 패스 · 프리미엄 알약) → 티어(지금 / 전체) · 다음 티어까지 · 받을 보상(무료 · 프리미엄)
 //   → 막대(지금 티어 → 다음 티어 — 이번 시즌에 번 XP 기준) → 다음 보상(다음 티어 하나의 무료 → 프리미엄 전부 — XP · 빙옥은 글자만, 역할 · 아이템은 아이콘 + 이름).
 //   📌 다음 보상 머리에 티어를 한 번만 적고("다음 보상 · T8"), 칸은 한 줄 PASS_SHOW 칸 — 넘으면 무료 줄 · 프리미엄 줄 두 줄(사이트 티어 표의 트랙 결)로
 //      카드가 길어진다(cardSizeOf). 색은 사이트 시즌 패스 창의 보라 → 분홍 결. 칸 머리는 사이트 티어 표와 같은 말(무료 · 왕관 프리미엄), 해금 전이면 자물쇠 + 흐리게
@@ -1751,7 +1816,7 @@ const passRows = (d) => {
   const all = [...free, ...paid];
   return !all.length ? [] : all.length <= PASS_SHOW ? [all] : [free, paid];
 };
-const passHeight = (d) => PASS_H1 + (passRows(d).length > 1 ? PASS_TILE_H + PASS_GAP : 0);
+const passHeight = (d) => passNew(d) ? PW_H + skinPad(d) : PASS_H1 + (passRows(d).length > 1 ? PASS_TILE_H + PASS_GAP : 0);
 const PASS_A = "#9b6bff";
 const PASS_B = "#e05bb5";
 const PASS_GRAD = `linear-gradient(90deg, ${PASS_A} 0%, ${PASS_B} 100%)`;
@@ -1915,13 +1980,125 @@ function passCard(k, kind, d, text, art) {
   );
 }
 
+// 📌 2026-12-25 시즌 3부터 — 사이트 새 시즌 패스 창(app/level/PassWindow.js — NEW_PASS_FROM)과 같은 모습. 하늘 · 제목 그림 위에
+//    왼쪽 단계 · 패스 경험치 · 업그레이드 | 가운데 앞으로 받을 가장 좋은 보상(hero) | 아래 보상 칸(지금 단계부터 PASS_CELLS 칸) + 단계 줄. 카드 배경은 깔지 않는다(카드 테두리는 그대로)
+//    d.steps: [{ level, reached, rewards: [{ kind, amount, label, cat, type, icon, image, color, rarity, days, free, claimed }] }] · d.hero: 보상 하나 · cur · span: 이번 단계 경험치
+export const PASS_NEW_FROM = 3;
+const passNew = (d) => int(d?.season) >= PASS_NEW_FROM && Array.isArray(d?.steps);
+export const PASS_CELLS = 6;
+const PW = { bg: "#190d22", sub: "#b9a8d8", gold: "#f2b544", line: "#3a2a52", ink: "#24152f" };
+const PW_TONE = { epic: ["#9b52f5", "#ffffff", "#fde9ff"], legendary: ["#ffb020", "#2a1206", "#6a3c06"], mythic: ["#e0409a", "#ffffff", "#fde9ff"], relic: ["#3fe0d0", "#0d2b28", "#1f5a54"] };
+const PW_RAR = { epic: "#b98cff", mythic: "#ff5fb4", legendary: "#ffb020", relic: "#3fe0d0" };
+const PW_MONEY = { xp: "XP", point: "빙옥", fuel: "연료", tank: "연료 탱크" };
+const PW_H = 800;
+const PW_CWM = 162, PW_CH = 222, PW_CG = 10, PW_Y = 482;
+const passArtEl = (k, r, size, text, art) => {
+  const money = PW_MONEY[r.kind] && typeof art === "function" ? art(r.kind === "xp" ? "xp-bolt" : `money:${r.kind}`) : "";
+  if (money) return k.img(svgUri(money), evenSize(money, size), evenSize(money, size), { flexShrink: 0 });
+  if (r.kind === "role") return glyph(k, "shieldCheck", "currentColor", size, {});
+  return artIconEl(k, r, size, text, art, false);
+};
+function passWindowCard(k, kind, d, text, art) {
+  const max = Math.max(0, int(d.maxTier)), tier = Math.max(0, int(d.tier)), maxed = max > 0 && tier >= max, up = !!d.premium;
+  const pic = (typeof k.passArt === "function" && k.passArt(int(d.season))) || {}; // 시즌 그림 — buildCard opts.pass
+  // 재화 그림은 시즌 그림 묶음에 있다(도트 아이콘 목록에는 없다)
+  const itemArt = art;
+  art = (key) => (String(key).startsWith("money:") ? pic.coins?.[key.slice(6)] || "" : itemArt ? itemArt(key) : "");
+  const steps = (Array.isArray(d.steps) ? d.steps : []).filter((s) => s && Array.isArray(s.rewards) && s.rewards.length);
+  const n = steps.reduce((a, s) => a + s.rewards.length, 0);
+  // 칸 폭 — 여섯 칸까지는 크게, 한 단계 보상이 그보다 많으면 좁힌다. 남는 폭은 단계 사이로
+  const PW_CW = Math.min(PW_CWM, Math.floor((1056 - (n - steps.length) * PW_CG - (steps.length - 1) * 16) / Math.max(1, n)));
+  const Q = PW_CW / PW_CWM;
+  const free = 1056 - n * PW_CW - (n - steps.length) * PW_CG;
+  const SG = steps.length > 1 ? Math.min(130, Math.floor(free / (steps.length - 1))) : 0;
+  const claim = Math.max(0, int(d.claimFree)) + Math.max(0, int(d.claimPaid));
+  const short = (r) => String(r.label || "").replace(NAME_HEAD, "");
+  const cellOf = (r) => {
+    const got = !!r.claimed, lock = !r.free && !up && !got, money = PW_MONEY[r.kind];
+    const [bg, fg, sub] = got ? ["#2b2140", "#8a7aa8", "#6d5f87"] : r.kind === "item" && PW_TONE[r.rarity] ? PW_TONE[r.rarity] : [CREAM, PW.ink, "#8b6f9c"];
+    const t1 = money ? (r.kind === "tank" ? `+${num(r.amount)}칸` : num(r.amount)) : text(short(r)) || (r.kind === "role" ? "역할" : "아이템");
+    const t2 = money || (r.kind === "role" ? "역할" : text(r.cat) || "아이템");
+    const cw = PW_CW - 12, IC = Q > 0.8 ? 80 : 64;
+    const mark = got || lock, chip = { top: 0, height: 34, alignItems: "center", fontSize: 21, fontWeight: 900 };
+    return k.box(
+      { position: "relative", width: PW_CW, height: PW_CH, borderRadius: 16, overflow: "hidden", backgroundColor: bg, color: fg, flexDirection: "column", alignItems: "center", paddingTop: 40, flexShrink: 0 },
+      k.box({ width: IC, height: IC, alignItems: "center", justifyContent: "center" }, passArtEl(k, r, IC, text, got ? (x) => { const s = art(x); return s ? grayArt(s) : s; } : art)),
+      k.box({ marginTop: 5, height: 54, flexDirection: "column", alignItems: "center", justifyContent: "center" }, money ? k.box({ fontSize: fitSize(t1, cw, 32, 0, 18), fontWeight: 900, lineHeight: 1.1, whiteSpace: "nowrap" }, t1) : nameLines(k, t1, cw, 27, 23, 14, { lineHeight: 1.12 }).el),
+      k.box({ marginTop: 0, fontSize: fitSize(t2, cw, 22, 0, 14), fontWeight: 900, lineHeight: 1.2, whiteSpace: "nowrap", color: sub }, t2),
+      r.free ? k.box({ position: "absolute", left: 0, ...chip, paddingLeft: 13, paddingRight: 14, borderBottomRightRadius: 13, backgroundColor: got ? "#4a3c64" : "#d9ccff", color: got ? PW.sub : "#2b1a4a" }, "무료") : null,
+      int(r.days) > 0 && !mark ? k.box({ position: "absolute", right: 0, ...chip, paddingLeft: 13, paddingRight: 12, borderBottomLeftRadius: 13, backgroundColor: PW.ink, color: CREAM }, `${int(r.days)}일`) : null,
+      mark ? k.img(svgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 42"><path d="M0 0H42V42Z" fill="${got ? CREAM : PW.ink}"/>${got ? `<path d="M23 12.4l4.4 4.4L35 8.6" fill="none" stroke="#2b2140" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>` : `<rect x="23.5" y="12.5" width="12" height="9.4" rx="2" fill="${CREAM}"/><path d="M26.3 13v-2.4a3.2 3.2 0 016.4 0V13" fill="none" stroke="${CREAM}" stroke-width="2.4"/>`}</svg>`), 50, 50, { position: "absolute", right: 0, top: 0 }) : null
+    );
+  };
+  // 자리 — 칸 묶음 가운데 아래에 마름모 · 단계 숫자
+  let x = 72;
+  const groups = steps.map((s, i) => { const w = s.rewards.length * PW_CW + (s.rewards.length - 1) * PW_CG, g = { s, x, w, mid: x + w / 2 }; x += w + SG; return g; });
+  const last = groups.filter((g) => g.s.reached).pop(), nextG = groups.find((g) => !g.s.reached);
+  const pct = maxed ? 1 : clamp01(d.progress);
+  const fill = !groups.length ? 0 : maxed || !nextG ? 1056 : last ? last.mid - 72 + (nextG.mid - last.mid) * pct : (nextG.mid - 72) * pct;
+  const railY = PW_Y + PW_CH + 22;
+  // 고른 보상 — 앞으로 받을 가장 좋은 보상(사이트 처음 화면과 같게)
+  const hero = d.hero && typeof d.hero === "object" ? d.hero : null;
+  const hr = hero && hero.kind === "item" ? rarityOf(hero.rarity || "") : null;
+  const heroName = hero ? (PW_MONEY[hero.kind] ? `${num(hero.amount)} ${PW_MONEY[hero.kind]}` : text(short(hero)) || "아이템") : "";
+  k.flat = PW.bg;
+  k.pic = pic.sky ? { src: pic.sky, w: pic.skyW, h: pic.skyH, y: k.skin ? SKIN_DY : 0, top: "#07060c" } : null; // 카드 테두리가 하늘 위에 오게 frame 이 바탕에 깐다
+  k.scene = null; // 창 전체가 시즌 그림 — 카드 배경은 깔지 않는다(카드 테두리는 그대로)
+  const barW = 372;
+  return frame(
+    k, kind, PW.bg,
+    padded(k,
+    k.box(
+      { position: "absolute", left: 72, top: 40, fontSize: 26, fontWeight: 900, lineHeight: 1.2 },
+      k.box({ color: PW.sub }, "시즌 패스"),
+      d.ended || d.dday != null ? k.box({ marginLeft: 12, color: PW.gold }, d.ended ? "종료" : `${num(d.dday)}일 남음`) : null
+    ),
+    pic.title ? k.img(pic.title, pic.titleW, pic.titleH, { position: "absolute", left: 72, top: 80 }) : k.box({ position: "absolute", left: 72, top: 78, fontSize: 60, fontWeight: 900, color: CREAM }, text(d.seasonName) || `SEASON ${int(d.season)}`),
+    k.box({ position: "absolute", left: 70, top: 184, alignItems: "flex-end", color: CREAM }, k.box({ fontSize: 118, fontWeight: 900, lineHeight: 0.9, letterSpacing: -3 }, String(tier)), k.box({ marginLeft: 8, marginBottom: 6, fontSize: 34, fontWeight: 900 }, "단계")),
+    k.box(
+      { position: "absolute", left: 72, top: 316, width: barW, flexDirection: "column" },
+      k.box(
+        { justifyContent: "space-between", fontSize: 24, fontWeight: 700, color: PW.sub, whiteSpace: "nowrap" },
+        k.box({}, "패스 경험치"),
+        !max ? null : maxed ? k.box({ fontWeight: 900, color: CREAM }, "MAX") : k.box({}, k.box({ fontWeight: 900, color: CREAM }, num(d.cur)), k.box({ marginLeft: 7 }, `/ ${num(d.span)}`))
+      ),
+      k.box({ marginTop: 10, width: barW, height: 22, borderRadius: 11, backgroundColor: "#0e0915", border: "3px solid #0e0915", overflow: "hidden" }, pct > 0 ? k.box({ width: Math.max(16, Math.round((barW - 6) * pct)), height: 16, borderRadius: 8, backgroundColor: PW.gold }) : null),
+      up
+        ? k.box({ marginTop: 18, alignItems: "center", fontSize: 26, fontWeight: 900, color: CREAM }, k.img(svgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 7 5" shape-rendering="crispEdges"><path d="M0 0h1v1H0zM3 0h1v1H3zM6 0h1v1H6zM0 1h2v1H0zM3 1h1v1H3zM5 1h2v1H5zM0 2h7v3H0z" fill="${PW.gold}"/></svg>`), 35, 25, { marginRight: 13 }), "패스 업그레이드")
+        : null
+    ),
+    hero
+      ? [
+          k.img(svgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 26"><ellipse cx="115" cy="13" rx="115" ry="13" fill="#0b0610"/></svg>`), 230, 26, { position: "absolute", left: 535, top: 398 }),
+          k.box({ position: "absolute", left: 535, top: 170, width: 230, height: 216, alignItems: "center", justifyContent: "center", color: CREAM }, passArtEl(k, hero, 192, text, art)),
+          k.box({ position: "absolute", left: 806, top: 292, width: 322, flexDirection: "column" },
+            nameLines(k, heroName, 322, 40, 32, 18, { alignItems: "flex-start", lineHeight: 1.15, letterSpacing: -0.5, color: CREAM }).el,
+            k.box({ marginTop: 8, fontSize: 25, fontWeight: 900, whiteSpace: "nowrap" }, hr ? k.box({ color: PW_RAR[hr.v] || hr.c, marginRight: 9 }, hr.l) : null, k.box({ color: PW.sub }, [PW_MONEY[hero.kind] || text(hero.cat) === hr?.l ? "" : text(hero.cat), int(hero.days) > 0 ? `${int(hero.days)}일` : ""].filter(Boolean).join(" ")))
+          ),
+        ]
+      : null,
+    claim > 0
+      ? k.box({ position: "absolute", left: 500, width: 460, top: 36, justifyContent: "center" }, k.box({ height: 52, borderRadius: 14, paddingLeft: 22, paddingRight: 24, alignItems: "center", backgroundColor: CREAM, fontSize: 25, fontWeight: 900, color: PW.ink }, `받을 보상 ${num(claim)}개`))
+      : null,
+    groups.map((g) => k.box({ position: "absolute", left: g.x, top: PW_Y }, g.s.rewards.map((r, i) => k.box({ marginLeft: i ? PW_CG : 0 }, cellOf(r))))),
+    groups.length
+      ? [
+          k.box({ position: "absolute", left: 72, top: railY, width: 1056, height: 8, borderRadius: 4, backgroundColor: PW.line }, k.box({ width: Math.round(fill), height: 8, borderRadius: 4, backgroundColor: PW.gold })),
+          groups.map((g) => k.img(svgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30"><path d="M15 3L27 15L15 27L3 15Z" fill="${g.s.reached ? PW.gold : g === nextG ? PW.bg : "#2f2244"}" stroke="${g.s.reached ? PW.gold : g === nextG ? CREAM : PW.line}" stroke-width="3"/></svg>`), 30, 30, { position: "absolute", left: g.mid - 15, top: railY - 11 })),
+          groups.map((g) => k.box({ position: "absolute", left: g.mid - 40, top: railY + 21, width: 80, justifyContent: "center", fontSize: 24, fontWeight: 900, color: g.s.reached || g === nextG ? CREAM : "#7d6c9c" }, num(g.s.level))),
+        ]
+      : null)
+  );
+}
+
 // 📌 카드 크기 — /퀘스트는 칸에 든 퀘스트 수에 따라 높이가 준다(가장 긴 칸 기준, CARD_SIZE 가 최대).
-//    /시즌패스는 다음 보상이 한 줄이면 PASS_H1, 두 줄이면 CARD_SIZE. 나머지는 CARD_SIZE 그대로.
+//    /시즌패스는 다음 보상이 한 줄이면 PASS_H1, 두 줄이면 CARD_SIZE, 시즌 3부터는 PW_H. /인벤토리 · 새 /시즌패스는 카드 테두리를 입으면 SKIN_PAD 만큼 길다. 나머지는 CARD_SIZE 그대로.
 //    봇 renderCard · 사이트 미리보기가 그릴 때 이 값을 쓴다
 export function cardSizeOf(kind, data) {
   const base = CARD_SIZE[kind];
   if (kind === "cmdQuest" && base) return { width: base.width, height: Math.min(base.height, questHeight(data)) };
-  if (kind === "cmdPass" && base) return { width: base.width, height: Math.min(base.height, passHeight(data)) };
+  if (kind === "cmdPass" && base) return { width: base.width, height: passNew(data) ? passHeight(data) : Math.min(base.height, passHeight(data)) };
+  if (kind === "cmdInventory" && base) return { width: base.width, height: base.height + skinPad(data) };
   if (kind === "cmdRank" && base) return { width: base.width, height: base.height + rankExtra(data) }; // 테두리 낀 줄만큼 길게
   return base;
 }
@@ -1931,6 +2108,7 @@ export function cardSizeOf(kind, data) {
  * opts.has(codePoint): 글꼴에 있는 글자인지(fontCoverage) — 주면 없는 글자를 빼고 그린다
  * opts.art(key): 도트 아이콘 SVG 문자열("art:<키>" 아이템 아이콘 — 사이트 lib/itemArt.js itemArtSvg, 봇은 그 사본). 없으면 유형 기본 모양
  * opts.scene(key, w, h, { clear }): 카드 배경 그림 자리 { src, x, y, width, height } — lib/cardScenes/art.js sceneLayer(봇은 그 사본). 없으면 배경 바탕색 · 등급 빛만
+ * opts.pass(season): /시즌패스 시즌 그림 { sky, skyW, skyH, title, titleW, titleH, coins } — lib/passCardArt.js passCardArt(봇은 그 사본). 없으면 단색 바탕 · 글자 제목
  * data.skin: 카드 테두리 키(CARD_SKINS) · data.scene: 카드 배경 키(CARD_SCENES) — SKIN_CARD_KINDS 에만(배경 위에 테두리)
  */
 export function buildCard(kind, data, h, opts = {}) {
@@ -1947,17 +2125,18 @@ export function buildCard(kind, data, h, opts = {}) {
   if (k.relic) { k.skin = null; k.scene = null; k.bar = ""; }
   k.relicGif = !!opts.relicGif; // 유물 GIF — 글 · 사진만 그린다(renderRelicGif)
   k.sceneArt = typeof opts.scene === "function" ? opts.scene : null;
+  k.passArt = opts.pass;
   k.size = cardSizeOf(kind, d);
   const text = (s) => cardText(s, opts.has);
   const art = typeof opts.art === "function" ? opts.art : null;
   if (kind === "levelUp") return levelUpCard(k, kind, d, text);
   if (kind === "roleGrant") return roleGrantCard(k, kind, d, text);
-  if (kind === "cmdLevel") return profileCard(k, kind, d, text);
+  if (kind === "cmdLevel") return profileCard(k, kind, d, text, art);
   if (kind === "cmdRank") return rankBoardCard(k, kind, d, text);
   if (kind === "cmdAttend" || kind === "autoAttend") return attendCard(k, kind, d, text);
   if (kind === "cmdQuest") return questCard(k, kind, d, text);
   if (kind === "cmdInventory") return bagCard(k, kind, d, text, art);
-  if (kind === "cmdPass") return passCard(k, kind, d, text, art);
+  if (kind === "cmdPass") return (passNew(d) ? passWindowCard : passCard)(k, kind, d, text, art);
   return rankerCard(k, kind, d, text);
 }
 
@@ -2056,6 +2235,31 @@ export function sampleCardData(kind, tierIndex = 1, avatar = null, skin = "", sc
         { kind: "role", label: "개척자", premium: true },
         { kind: "xp", amount: 50000, premium: true },
         { kind: "item", label: "로켓", icon: "art:pass-rocket", type: "item", premium: true },
+      ],
+      // 📌 시즌 3부터의 카드(passWindowCard) — season 이 PASS_NEW_FROM 이상이면 이쪽을 그린다
+      cur: 4200,
+      span: 10000,
+      dday: 87,
+      hero: { kind: "item", label: "개기일식", cat: "카드 배경", icon: "art:scene-ec-eclipse", type: "cosmetic", rarity: "mythic", free: false },
+      steps: [
+        {
+          level: 7,
+          reached: true,
+          rewards: [
+            { kind: "xp", amount: 3000, free: true, claimed: true },
+            { kind: "item", label: "보석 사슬", cat: "레벨바", icon: "art:bar-ec-gem", type: "cosmetic", rarity: "epic", free: false },
+            { kind: "xp", amount: 30000, free: false },
+          ],
+        },
+        {
+          level: 8,
+          reached: false,
+          rewards: [
+            { kind: "point", amount: 2, free: true },
+            { kind: "item", label: "고리의 섬광", cat: "프로필 테두리", icon: "art:deco-ec-glint", type: "cosmetic", rarity: "legendary", days: 14, free: false },
+            { kind: "xp", amount: 50000, free: false },
+          ],
+        },
       ],
     };
   }
@@ -2159,7 +2363,7 @@ export async function renderCard(kind, data, { timeoutMs = 3000 } = {}) {
   const work = (async () => {
     const { fonts, has } = loadFonts();
     const { width, height } = cardSizeOf(kind, data);
-    const svg = await satori(buildCard(kind, data, h, { has, art, scene: sceneLayer }), { width, height, fonts });
+    const svg = await satori(buildCard(kind, data, h, { has, art, scene: sceneLayer, pass: passCardArt }), { width, height, fonts });
     if (ctrl.signal.aborted) return null;
     // 📌 시스템 글꼴을 읽지 않는다 — 글자는 satori 가 이미 도형으로 바꿨고, 윈도우에서는 글꼴 목록을 훑느라 2초가 걸린다
     const img = await renderAsync(svg, { fitTo: { mode: "width", value: width }, font: { loadSystemFonts: false } }, ctrl.signal);

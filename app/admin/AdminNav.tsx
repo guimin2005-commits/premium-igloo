@@ -31,7 +31,7 @@ export default function AdminNav() {
   const open = openAt === loc;
   const [searchOpen, setSearchOpen] = useState(false);
   const [counts, setCounts] = useState<AdminCounts>(EMPTY_COUNTS);
-  // 📌 세션(방) 안이면 「세션」 칸에 불만 켠다 — 2026-11-14 메뉴를 그 방 메뉴로 바꾸던 것(길을 잃음)을 그만두고, 화면 머리에 경로 줄(AdminPage)
+  // 📌 세션(방) 안이면 「시즌/이벤트」 칸에 불만 켠다 — 2026-11-14 메뉴를 그 방 메뉴로 바꾸던 것(길을 잃음)을 그만두고, 화면 머리에 경로 줄(AdminPage)
   const room = useAdminRoom();
 
   // 확인할 것 개수 — 처리하고 오면 줄어 있게 다시 센다

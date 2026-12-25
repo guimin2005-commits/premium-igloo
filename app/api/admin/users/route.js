@@ -5,9 +5,12 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { requireAdmin } from "@/lib/apiAuth";
 import { currentSeason } from "@/lib/season";
-import { checkServerBooster } from "@/lib/seasonPass";
+import { checkServerBooster, passXpFor } from "@/lib/seasonPass";
+import { usesPassXp } from "@/lib/passXp";
 import UserXp from "@/models/UserXp";
 import Purchase from "@/models/Purchase";
+import { FREE_ITEM_IDS } from "@/lib/purchaseSource";
+import { spendRows } from "@/lib/adminOrders";
 import Payout from "@/models/Payout";
 import UserCoupon from "@/models/UserCoupon";
 import Coupon from "@/models/Coupon";
@@ -20,14 +23,16 @@ import { xpStopRecord } from "@/lib/xpStop";
 import Item from "@/models/Item";
 import ShopItem from "@/models/ShopItem";
 import Sanction from "@/models/Sanction";
+import { sanctionsOfUser } from "@/lib/sanctions";
+import { VC_KINDS } from "@/lib/sanctionKinds";
 import { SANCTIONED_QUERY } from "@/lib/afkCheck";
 import { fetchGuildMember, roleInfoOf } from "@/lib/discordMember";
 import { memberModState } from "@/lib/discordModeration";
 import { serverMemberCount } from "@/lib/serverMembers";
-import { rankTotalOf } from "@/lib/rankBoards";
+import { rankTotalOf, rankToday } from "@/lib/rankBoards";
 import { ownedItems } from "@/lib/ownedItems";
 import { VOICE_TIERS } from "@/lib/voiceTiers";
-import { OWN_PURCHASE_QUERY, OWN_PURCHASE_FIELDS, PERK_ITEM_FIELDS, withDraftBadgeLook } from "@/lib/itemPerks";
+import { OWN_PURCHASE_QUERY, OWN_PURCHASE_FIELDS, PERK_ITEM_FIELDS, withDraftBadgeLook, streakShieldHolders } from "@/lib/itemPerks";
 import { perksOfItems, pickCardSkin, pickCardScene, pickCardBar, pickAvatarFrame, pickBadges, withSeasonFrame, withSeasonSkin } from "@/lib/itemEffects";
 import { pickCardIcons } from "@/lib/cardIcons";
 
@@ -95,7 +100,6 @@ const LIST_CMP = {
 const SANCTIONED_MAX = 2000;
 // 살아 있는 디스코드 제재 — 타임아웃(끝나기 전 · 해제 안 함) · 차단(해제 안 함). 경고 · 추방은 기록만
 // 📌 2026-11-15 음성채널 생성 금지(vcban — 끝 없음이거나 끝 전)도 살아 있는 제재
-const VC_KINDS = ["vcban", "vcpanel", "vcjoin"]; // 음성채널 제재 셋(app/api/admin/sanctions)
 const liveModQuery = (now) => ({ liftedAt: null, $or: [{ kind: "ban" }, { kind: "timeout", until: { $gt: new Date(now) } }, { kind: { $in: VC_KINDS }, until: null }, { kind: { $in: VC_KINDS }, until: { $gt: new Date(now) } }] });
 // 📌 2026-11-14 제재 칩 — 음성 XP 정지 · XP 획득 중단은 XP 문서에서(상세와 같은 판정 lib/xpStop xpStopRecord, ended 포함),
 //    타임아웃 · 차단은 그 쪽 사람들의 살아 있는 Sanction 을 한 번에 읽어 채운다(타임아웃 여러 건이면 가장 늦은 끝 시각). XP 기록 없음 줄도 같은 모양
@@ -244,6 +248,15 @@ const avatarOf = (userId, r) => {
     return null;
   }
 };
+// 📌 지금 이어지는 연속 출석(2026-12-25) — attendStreak 은 다음 출석 때까지 옛 값 그대로라, 끊긴 사람은 0. 판정은 내 정보(/api/xp/me) · 랭킹(attendBoard)과 같다:
+//    마지막 출석이 오늘 · 어제, 그제면 보호막이 있을 때만
+async function liveStreakOf(u) {
+  const back = (n) => new Date(Date.parse(`${rankToday()}T00:00:00Z`) - n * DAY).toISOString().slice(0, 10);
+  const last = u?.lastAttendDate || "";
+  const alive = last === back(0) || last === back(1) || (last === back(2) && (await streakShieldHolders([u.userId])).has(u.userId));
+  return alive ? Math.max(1, Math.floor(Number(u.attendStreak) || 0)) : 0;
+}
+
 async function profileOf(userId, doc, memberP) {
   const xp = doc?.xp || 0;
   const [r, above, docCount, members, purchases, items, shopItems] = await Promise.all([
@@ -271,21 +284,6 @@ async function profileOf(userId, doc, memberP) {
     total: rankTotalOf(docCount, members),
   };
 }
-// 디스코드 제재 한 줄 — app/api/admin/sanctions 의 SanctionRow 와 같은 모양
-const modRow = (s, now) => ({
-  id: String(s._id),
-  userId: String(s.userId || ""),
-  name: String(s.name || s.userId || ""),
-  kind: String(s.kind || ""),
-  from: iso(s.from),
-  until: iso(s.until),
-  reason: String(s.reason || ""),
-  by: String(s.by || ""),
-  createdAt: iso(s.createdAt),
-  liftedAt: iso(s.liftedAt),
-  active: !s.liftedAt && (s.kind === "ban" || ((s.kind === "timeout" || VC_KINDS.includes(s.kind)) && !!s.until && new Date(s.until).getTime() > now) || (VC_KINDS.includes(s.kind) && !s.until)),
-  notice: { sent: !!s.notice?.sent, dmSent: !!s.notice?.dmSent },
-});
 const MOD_UNKNOWN = { present: false, timeoutUntil: null, banned: false, unknown: true };
 
 // 📌 이름 폴백 — 예전 문서(알림 · 문의 · 지원서 · 지급)는 ID 없이 닉네임만 담겼다.
@@ -304,7 +302,11 @@ async function detail(userId) {
   const [user, purchases, userCoupons, seasons] = await Promise.all([
     UserXp.findOne({ userId }).lean(),
     // 수령 정보(contact)는 구매 내역 화면에서만 본다
-    Purchase.find({ userId }, { contact: 0 }).sort({ createdAt: -1 }).limit(LIMIT).lean(),
+    // 📌 2026-12-23 값을 낸 것만 + 상품 밖 사용(이벤트 코인 · 강화 · 패스 · 이벤트 상점) — 관리 구매 내역과 같은 기준. 보상 · 뽑기로 받은 건은 인벤토리 탭에 있다
+    Promise.all([
+      Purchase.find({ userId, itemId: { $nin: FREE_ITEM_IDS } }, { contact: 0 }).sort({ createdAt: -1 }).limit(LIMIT).lean(),
+      spendRows({ userId, limit: LIMIT }),
+    ]).then(([a, b]) => [...a, ...b].sort((x, y) => new Date(y.createdAt || 0) - new Date(x.createdAt || 0)).slice(0, LIMIT)),
     UserCoupon.find({ userId }).sort({ issuedAt: -1 }).limit(LIMIT).lean(),
     SeasonResult.find({ "top.userId": userId }, { season: 1, name: 1, settledAt: 1, top: 1 }).sort({ season: -1 }).lean(),
   ]);
@@ -344,11 +346,11 @@ async function detail(userId) {
     // 📌 2026-11-14 상세 맨 위 프로필 카드 · 디스코드 상태 · 디스코드 제재 기록(최근 20) — 못 읽으면 그 칸만 비운다(나머지 상세는 그대로)
     profileOf(userId, user, memberP).catch((e) => { console.error("유저 조회 프로필 카드 실패:", e); return null; }),
     discordP,
-    Sanction.find({ userId }).sort({ createdAt: -1 }).limit(MOD_LIMIT).lean()
-      .then((rows) => rows.map((s) => modRow(s, now)))
+    sanctionsOfUser(userId, user, { limit: MOD_LIMIT, now }) // 📌 2026-12-24 관리 › 제재와 같은 모양(lib/sanctions.js)
       .catch((e) => { console.error("유저 조회 제재 기록 실패:", e); return []; }),
   ]);
 
+  const attendStreak = user ? await liveStreakOf(user).catch((e) => { console.error("연속 출석 판정 실패:", e); return user.attendStreak || 0; }) : 0;
   const couponById = new Map(coupons.map((c) => [String(c._id), c]));
   const premiumBy = !passCurrent ? null : user.passUnlocked ? "purchase" : booster === true ? "booster" : null;
   // 📌 ×N 묶음(1회 소모권 · 소모품) — [{ thing, name, count, pending }]. 구매 탭에서 "1개 사용"(app/api/admin/users/consume)으로 쓴다
@@ -372,7 +374,7 @@ async function detail(userId) {
           chatEnhance: user.chatEnhance || 0,
           voiceEnhance: user.voiceEnhance || 0,
           attendCount: user.attendCount || 0,
-          attendStreak: user.attendStreak || 0,
+          attendStreak,
           attendBestStreak: user.attendBestStreak || 0,
           lastAttendDate: user.lastAttendDate || "",
           voiceSeconds: user.voiceSeconds || 0,
@@ -393,7 +395,8 @@ async function detail(userId) {
             unlocked: !!premiumBy, // 프리미엄이 열려 있나 (구매 또는 부스터)
             premiumBy, // "purchase" | "booster" | null
             boosterUnknown: passCurrent && booster === null, // 디스코드 장애로 부스터인지 확인 못 함
-            seasonXp: passCurrent ? Math.max(0, (user.xp || 0) - (user.passBaseXp || 0)) : null,
+            // 시즌 3 부터는 패스 경험치(lib/passXp.js), 그 전은 시즌 XP — 화면 이름표도 season 으로 가른다
+            seasonXp: !passCurrent ? null : usesPassXp(user.passSeason) ? await passXpFor(userId, user, currentSeason(), !!premiumBy || !!user.passFast) : Math.max(0, (user.xp || 0) - (user.passBaseXp || 0)),
             claimed: passCurrent ? [...(user.passClaimedFree || []), ...(user.passClaimedPaid || [])].filter((t) => !String(t).includes("#")).length : 0,
           },
         }

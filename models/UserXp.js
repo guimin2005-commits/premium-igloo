@@ -78,6 +78,12 @@ const UserXpSchema = new mongoose.Schema({
   passSeason: { type: Number, default: 0 },        // SEASON.number 와 다르면 새 시즌 — 조회 시점에 다시 스냅샷한다
   passBaseXp: { type: Number, default: 0 },        // 시즌 시작 시점의 누적 XP
   passUnlocked: { type: Boolean, default: false }, // 프리미엄 트랙 해금 여부 (시즌마다 초기화)
+  // 📌 패스 경험치 출발점(시즌 3 부터 — lib/passXp.js · bot/src/passXp.js) — 시즌이 시작될 때의 통산 음성 초 · 출석 수. null 이면 아직 안 찍힘(사이트가 조회 때 찍는다)
+  //    passFast: 이번 시즌에 패스가 열린 적 있음(20% 더 — 부스트를 멈춰도 쌓은 값이 줄지 않게). models/UserXp.js · bot/src/db.js 와 같은 칸
+  passVoiceBase: { type: Number, default: null },
+  passAttendBase: { type: Number, default: null },
+  passBoostXp: { type: Number, default: 0 }, // 이번 시즌에 가속(아이템 효과 passBoost)으로 더 받은 패스 경험치 — 음성 · 출석 몫, 봇 xp.js 가 쌓는다
+  passFast: { type: Boolean, default: false },
   // 📌 고른 카드 스킨 — "" 안 고름(기본 카드 — 2026-10-04 자동 착용 없음) · "none" 끔(기본 카드) · 스킨 키. 인벤토리에서 착용 · 해제 (app/api/xp/card-skin)
   //    봇(bot/src/db.js)도 같은 칸 — 이미지 카드를 그릴 때 읽는다
   cardSkinPick: { type: String, default: "" },
@@ -104,6 +110,8 @@ const UserXpSchema = new mongoose.Schema({
   // 📌 시즌 티어 테두리 — 시즌이 끝나면 봇(seasonSettle settleFrames)이 「시즌 끝 순간 등급」을 적는다(아이언은 ""). 다음 결산이 덮어쓴다 = 회수.
   //    가진 테두리로 친다(lib/itemEffects withSeasonFrame). 봇(bot/src/db.js)도 같은 칸 · default: undefined — 봇 upsert 가 빈 값을 만들지 않게
   seasonFrame: { type: new mongoose.Schema({ season: Number, frame: String, at: Date }, { _id: false }), default: undefined },
+  // 📌 시즌 XP 초기화 — 봇(features/seasonSettle.js resetEnded)이 결산 뒤 모두의 XP 를 0 으로 돌릴 때 { 끝난 시즌, 그때 지운 XP, 시각 }. 사람마다 한 번만 하게 하는 표시이자 되살릴 때 쓰는 값
+  seasonReset: { type: new mongoose.Schema({ season: Number, xp: Number, at: Date }, { _id: false }), default: undefined },
   // 📌 지난 시즌 기록 — 시즌 결산(봇 seasonSettle settleFrames)이 seasonFrame 과 같은 차례에 한 줄씩 붙인다(같은 시즌은 한 번 · 최근 20개).
   //    { season, name, level(그 순간 레벨), tier(등급 키 — 아이언은 "iron"), rank(xp 내림차순 · userId 오름차순, 1부터), total(전체 문서 수), at }.
   //    📌 2026-11-02 시즌 탭 「내 시즌 기록」과 같은 값도 — seasonXp(누적 XP) · seasonRank(누적 순위, 0 = 순위 없음) · maxLevel(그 시즌 최고 레벨) · passTier / passMax(시즌 패스 단계, passMax 0 = 패스 꺼짐).

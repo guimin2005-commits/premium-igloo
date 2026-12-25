@@ -12,10 +12,41 @@ export const COCKPIT_RADAR = () => null; // 11/19 계기판 배치(승인) — �
 export const DASH = (dw, dh, phone) => {
   if (phone) return null;
   const u = Math.min(dw / 1440, dh / 900);
-  return { u, D1: 18 * u, D2: 84 * u, hx0: dw * 0.345, hx1: dw * 0.655, ult: { x: dw * 0.5, y: dh - 46 * u, r: 38 * u }, ks: 48 * u, keys: [{ x: dw * 0.566, y: dh - 38 * u }, { x: dw * 0.61, y: dh - 38 * u }], gx0: dw * 0.378, gx1: dw * 0.452, ga: dh - 56 * u, gb: dh - 30 * u, gh: 11 * u };
+  const cx = dw / 2;
+  return { u, ult: { x: cx, y: dh - 62 * u, r: 45 * u }, ks: 52 * u };
 };
 // 흔들려도 가장자리가 비지 않게 사방으로 M 만큼 크게 굽는다
 export const COCKPIT_M = 40;
+
+// 12/24 PC 계기판 — 총과 같은 재료: 남색 몸통 · 밝은 장갑판(면마다 다른 색) · 하늘색 줄 · 잉크 이음선 · 파인 화면. 가운데 아래가 원점(1 = u)
+function bakeDash(x, dw, dh, DS, craft) {
+  const u = DS.u, L = -dw / 2 / u, sh = craft === "shadow";
+  const K = sh ? { n0: "#12141f", n1: "#1b1e30", n2: "#262a40", n3: "#3c425e", a1: "#6b7090", a2: "#4d5272", a3: "#5c4a68", cy: "#ff5fae" } : { n0: "#14172a", n1: "#1d2138", n2: "#2a3050", n3: "#4a5279", a1: "#c2b6bf", a2: "#8d849f", a3: "#b0937c", cy: "#7fe9ff" };
+  const INKC = "#05040c", SCR = "#070a1c", M2 = COCKPIT_M / u + 2;
+  x.save(); x.translate(dw / 2, dh); x.scale(u, u); x.lineJoin = "round";
+  const path = (p) => { x.beginPath(); p.forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b))); x.closePath(); };
+  const P = (p, col) => { path(p); x.fillStyle = col; x.fill(); };
+  const S = (p, col, w, close = false) => { x.beginPath(); p.forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b))); if (close) x.closePath(); x.strokeStyle = col; x.lineWidth = w; x.stroke(); };
+  const part = (p, col) => { P(p, col); S(p, INKC, 2, true); };
+  const bolt = (a, b) => { x.fillStyle = INKC; x.beginPath(); x.arc(a, b, 3, 0, 7); x.fill(); x.fillStyle = K.n3; x.beginPath(); x.arc(a, b, 1.9, 0, 7); x.fill(); S([[a - 1.4, b + 1], [a + 1.4, b - 1]], INKC, 0.9); };
+  // 파인 화면 — 바깥 잉크 · 위는 그늘 턱 · 아래는 빛 받는 턱
+  const screen = (x0, y0, x1, y1, c = 8) => { const f = (d) => [[x0 - d, y0 - d + c], [x0 - d + c, y0 - d], [x1 + d - c, y0 - d], [x1 + d, y0 - d + c], [x1 + d, y1 + d - c], [x1 + d - c, y1 + d], [x0 - d + c, y1 + d], [x0 - d, y1 + d - c]]; P(f(5), INKC); P(f(3.6), K.n0); x.save(); path(f(3.6)); x.clip(); P([[x0 - 9, y1], [x1 + 9, y1], [x1 + 9, y1 + 9], [x0 - 9, y1 + 9]], K.n3); P([[x1, y0 + 4], [x1 + 9, y0 - 5], [x1 + 9, y1 + 9], [x1, y1]], K.n2); x.restore(); P(f(0.6), INKC); P(f(-0.6), SCR); };
+  const vent = (a, b, n, w = 13) => { for (let i = 0; i < n; i++) { P([[a + i * 6, b], [a + i * 6 + 3, b], [a + i * 6 + 3 - w * 0.35, b + w], [a + i * 6 - w * 0.35, b + w]], INKC); } };
+  // 얇은 받침 — 가운데만 살짝 솟아 궁극기 원을 받침
+  const R = -L, F = [[L - M2, -14], [-176, -14], [-112, -34], [112, -34], [176, -14], [R + M2, -14]], back = ([a, b]) => [a * 0.965, b - 9];
+  P([...F, [R + M2, M2], [L - M2, M2]], K.n1);
+  const TOP = [K.a2, K.a2, K.a1, K.a3, K.a2]; F.slice(0, -1).forEach((a, n) => { const b = F[n + 1]; part([a, b, back(b), back(a)], TOP[n]); });
+  for (const s of [-1, 1]) { for (const a of [260, 420, 580]) S([[s * a, -14], back([s * a, -14])], INKC, 1.6); part([[s * 300, -14], [s * 380, -14], back([s * 380, -14]), back([s * 300, -14])], K.a1); bolt(s * 96, -20); }
+  P([[L - M2, -5], [R + M2, -5], [R + M2, M2], [L - M2, M2]], K.n0);
+  S(F.map(([a, b]) => [a, b + 5]), K.cy, 1.6); S(F, INKC, 2.2); S(F.map(back), INKC, 2.4);
+  // 일식 원
+  { const y = -62, r = 45, C = (rr, col) => { x.fillStyle = col; x.beginPath(); x.arc(0, y, rr, 0, 7); x.fill(); };
+    C(r + 13, INKC); C(r + 11.4, K.n2); x.save(); x.beginPath(); x.rect(-80, y - 80, 160, 66); x.clip(); C(r + 11.4, K.n3); x.restore(); C(r + 7.5, INKC); C(r + 6.3, K.n1);
+    for (const a of [-Math.PI / 2, Math.PI * 0.94, Math.PI * 0.06]) { const w = 0.27, q = [[r + 15, a - w], [r + 15, a - w / 3], [r + 15, a + w / 3], [r + 15, a + w], [r + 5, a + w * 0.86], [r + 5, a - w * 0.86]].map(([rr, t]) => [Math.cos(t) * rr, y + Math.sin(t) * rr]); part(q, K.a1); P([q[2], q[3], q[4], [(q[4][0] + q[5][0]) / 2, (q[4][1] + q[5][1]) / 2]], K.a2); S(q, INKC, 1.8, true); }
+    C(r + 2.5, INKC); C(r + 1, SCR);
+  }
+  x.restore();
+}
 
 export function bakeCockpit(dw, dh, phone = false, craft = "silver") {
   const M = COCKPIT_M, c = document.createElement("canvas"); c.width = dw + M * 2; c.height = dh + M * 2;
@@ -40,6 +71,7 @@ export function bakeCockpit(dw, dh, phone = false, craft = "silver") {
   x.setTransform(1, 0, 0, 1, M, M);
   x.fillStyle = P.deep; x.fillRect(-M, dh - 2, dw + M * 2, M + 2); // 아래 여백
   // ── 계기판 — 낮은 띠 + 가운데 덮개 ──
+  if (!phone) { bakeDash(x, dw, dh, DASH(dw, dh, false), craft); x.setTransform(1, 0, 0, 1, 0, 0); return c; }
   const DS = DASH(dw, dh, phone), D1 = DS ? DS.D1 : 10 * u, D2 = DS ? DS.D2 : 22 * u, hx0 = DS ? DS.hx0 : dw * 0.38, hx1 = DS ? DS.hx1 : dw * 0.62;
   const dash = [[0, dh - D1], [hx0 - dw * 0.05, dh - D1], [hx0, dh - D2], [hx1, dh - D2], [hx1 + dw * 0.05, dh - D1], [dw, dh - D1]];
   x.fillStyle = P.lo; x.beginPath(); x.moveTo(0, dh); dash.forEach(([a, b]) => x.lineTo(a, b)); x.lineTo(dw, dh); x.closePath(); x.fill();
@@ -57,14 +89,6 @@ export function bakeCockpit(dw, dh, phone = false, craft = "silver") {
     x.restore();
   }
   line(dash, P.ink, 4 * u); line(dash.map(([a, b]) => [a, b + 1.5 * u]), P.hi, 2 * u);
-  // 계기판 홈 — 궁극기 원(가운데 · 위로 솟음) · 스킬 칸 둘(오른쪽) · 탄 · 부스터 띠 홈(왼쪽). 내용은 bossHud
-  if (DS) {
-    const U = DS.u, sock = (col, f) => { x.fillStyle = col; x.beginPath(); f(); x.fill(); };
-    sock(P.ink, () => x.arc(DS.ult.x, DS.ult.y, DS.ult.r + 7 * U, 0, Math.PI * 2)); sock(P.face, () => x.arc(DS.ult.x, DS.ult.y, DS.ult.r + 5 * U, 0, Math.PI * 2)); sock("#070a1c", () => x.arc(DS.ult.x, DS.ult.y, DS.ult.r + 1 * U, 0, Math.PI * 2));
-    x.strokeStyle = P.hi; x.lineWidth = 2 * U; x.beginPath(); x.arc(DS.ult.x, DS.ult.y, DS.ult.r + 5 * U, Math.PI * 1.1, Math.PI * 1.9); x.stroke();
-    for (const k of DS.keys.slice(0, 2)) { const h = DS.ks / 2; x.fillStyle = P.ink; x.fillRect(k.x - h - 3 * U, k.y - h - 3 * U, DS.ks + 6 * U, DS.ks + 6 * U); x.fillStyle = "#070a1c"; x.fillRect(k.x - h, k.y - h, DS.ks, DS.ks); x.fillStyle = P.hi; x.fillRect(k.x - h - 3 * U, k.y - h - 3 * U, DS.ks + 6 * U, 2 * U); } // 11/22 Q · F 두 칸
-    for (const gy of [DS.ga, DS.gb]) { x.fillStyle = P.ink; x.fillRect(DS.gx0 - 3 * U, gy - DS.gh / 2 - 3 * U, DS.gx1 - DS.gx0 + 6 * U, DS.gh + 6 * U); x.fillStyle = "#070a1c"; x.fillRect(DS.gx0, gy - DS.gh / 2, DS.gx1 - DS.gx0, DS.gh); }
-  }
   x.setTransform(1, 0, 0, 1, 0, 0);
   return c;
 }

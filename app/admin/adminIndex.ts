@@ -46,14 +46,20 @@ const PAGE_DEFS: PageDef[] = [
   { key: "economy", group: "허브", label: "통계", href: "/admin/economy", icon: "trend", keywords: "재화 통계 경제 XP 발행 XP 사용 순증 빙옥 유통 일별 상품별 판매 서버 활동 골든타임 멤버 증감 statistics" },
   // 운영
   // 📌 2026-11-14 전체 유저 목록 · 프로필 카드 · 디스코드 제재(경고 · 타임아웃 · 추방 · 차단) — 찾을 말에 더했다
-  { key: "users", group: "운영", label: "유저 조회", href: "/admin/users", icon: "user", keywords: "유저 목록 전체 유저 유저 검색 회원 닉네임 디스코드 ID 프로필 카드 디스코드 상태 인벤토리 구매 기록 역할 회수 XP 내역 지급 제재 경고 타임아웃 추방 차단 밴 킥 member" },
-  { key: "sanctions", group: "운영", label: "제재 · 잠수", href: "/admin/sanctions", also: ["/admin/activity"], icon: "eye", keywords: "제재 기록 잠수 기록 이상 활동 음성 XP 정지 XP 획득 중단 해제 경고 타임아웃 추방 차단 밴 킥 알림 타임아웃 해제 차단 해제 잠수 확인 이동 횟수 AFK" },
+  { key: "users", group: "운영", label: "유저 조회", href: "/admin/users", icon: "user", keywords: "유저 목록 전체 유저 유저 검색 회원 닉네임 디스코드 ID 프로필 카드 디스코드 상태 인벤토리 구매 기록 역할 회수 XP 내역 제재 경고 타임아웃 추방 차단 밴 킥 member" },
+  // 📌 2026-12-23 지급 — 레벨 설정 › 지급·내역, 유저 조회, 상점 쿠폰, 이벤트 코인에 흩어져 있던 지급을 한 화면으로(app/admin/grant)
+  { key: "grant", group: "운영", label: "지급", href: "/admin/grant", icon: "gift", keywords: "지급 회수 XP 빙옥 아이템 세트 쿠폰 코인 수동 지급 지급 내역 여러 명 전체 유저 grant" },
+  // 📌 2026-12-24 내역 — 구매 · 뽑기 · 봇 자동을 한 화면으로(app/admin/ledger). 운영진이 준 것은 「지급」
+  { key: "ledger", group: "운영", label: "내역", href: "/admin/ledger", count: "orders", icon: "receipt", keywords: "내역 구매 내역 뽑기 내역 주문 환불 취소 발송 처리 기프트카드 봇 자동 XP 로그 추첨 기록 산타 주머니 ledger" },
+  { key: "sanctions", group: "운영", label: "제재", href: "/admin/sanctions", also: ["/admin/activity"], icon: "eye", keywords: "제재 기록 제재하기 잠수 기록 이상 활동 음성 XP 정지 XP 획득 중단 해제 경고 타임아웃 추방 차단 밴 킥 알림 타임아웃 해제 차단 해제 생성 금지 조작판 금지 입장 금지 잠수 확인 이동 횟수 AFK" },
   // 📌 2026-11-15 음성채널 — 봇이 TempVoice 대신 만드는 채널 · 기록 · 생성 금지 · 권한 상품 · 설정(app/admin/voice-channels · bot/src/features/voiceRooms.js)
   { key: "voiceChannels", group: "운영", label: "음성채널", href: "/admin/voice-channels", icon: "speaker", keywords: "음성채널 음성 채널 만들기 CREATING TempVoice 방장 조작판 잠금 숨김 이름 인원 채널 닫기 생성 금지 금칙어 권한 상품 voice channel" },
-  { key: "inquiry", group: "운영", label: "1:1 문의", href: "/support?admin=1", need: { admin: "1" }, count: "inquiry", icon: "chat", keywords: "문의 답변 미답변 접수 중 고객 센터 inquiry" },
-  { key: "apply", group: "운영", label: "구인 지원자", href: "/recruit?admin=1", need: { admin: "1" }, count: "apply", icon: "briefcase", keywords: "지원서 심사 중 지원자 합격 불합격 구인 apply" },
-  { key: "notify", group: "운영", label: "알림 발송", href: "/admin/notify", icon: "bell", keywords: "회원 통지 통지서 발송 경고 제재 안내 축하 일반 DM 알림함 발송 이력" },
-  { key: "supporters", group: "운영", label: "서포터즈", href: "/admin/supporters", count: "supportReports", icon: "shieldCheck", keywords: "서포터즈 평가 신고 피드백 월 정산 서포터즈 일정 서포터즈 제재 서포터즈 설정" },
+  { key: "inquiry", group: "운영", label: "1:1 문의", href: "/admin/inquiry", count: "inquiry", icon: "chat", keywords: "문의 답변 미답변 접수 중 고객 센터 inquiry" },
+  { key: "apply", group: "운영", label: "구인 지원자", href: "/admin/apply", count: "apply", icon: "briefcase", keywords: "지원서 심사 중 지원자 합격 불합격 구인 apply" },
+  { key: "notify", group: "운영", label: "알림 발송", href: "/admin/notify", icon: "bell", keywords: "회원 통지 통지서 발송 경고 제재 안내 축하 일반 DM 알림함 보낸 알림 발송 이력 홍보 DM 단체 발송 전체 발송 서버 전체" },
+  // 📌 2026-12-24 일정 — LEVEL 「일정」 · 「현황」 · 서포터즈 「일정」 탭을 한 화면으로(app/admin/schedule). 시즌/이벤트는 달력에 보기만
+  { key: "schedule", group: "운영", label: "일정", href: "/admin/schedule", icon: "calendar", keywords: "일정 달력 캘린더 핫타임 핫 타임 배수 2배 시간대 기간 예약 기간제 부스트 서버 일정 서포터즈 일정 이벤트 일정 현황 진행 중 예정 hot time schedule overview" },
+  { key: "supporters", group: "운영", label: "서포터즈", href: "/admin/supporters", count: "supportReports", icon: "shieldCheck", keywords: "서포터즈 평가 신고 피드백 월 정산 서포터즈 일정 서포터즈 설정" },
   // 콘텐츠
   { key: "write", group: "콘텐츠", label: "글쓰기", href: "/write?category=공지사항", path: "/write", icon: "megaphone", keywords: "글 작성 공지 이벤트 구인 대회 서포터즈 공지 post notice" },
   // 📌 2026-12-07 글 목록 — 쓴 글 전부(가린 글 · 예약 글 포함), 줄 누르면 수정 · ⋮ 보기 · 가리기 · 삭제(app/admin/posts)
@@ -62,13 +68,9 @@ const PAGE_DEFS: PageDef[] = [
   { key: "honors", group: "콘텐츠", label: "명예의 전당", href: "/admin/honors", icon: "trophy", keywords: "수동 기록 대회 우승 우승자 hall of fame" },
   { key: "room", group: "콘텐츠", label: "대회 룸", href: "/admin/room", icon: "users", keywords: "팀 로스터 스크림 매칭 대회 공지 룸 설정 Nudge DM 미제출자 경기 tournament" },
   // SYSTEM : LEVEL
-  // 📌 2026-11-14 현황 — SYSTEM : LEVEL 들어오면 처음 보는 화면: 진행 중 · 예정 · 준비 중 + 바로잡을 것(빨간 숫자 levelAlerts — app/admin/overview · lib/levelOverview)
-  { key: "overview", group: "SYSTEM : LEVEL", label: "현황", href: "/admin/overview", count: "levelAlerts", icon: "bolt", keywords: "현황 지금 진행 중 예정 준비 중 바로잡을 것 어긋남 공개 중 종료 대시보드 overview" },
-  // 📌 2026-11-14 일정 — 핫타임 일정(여러 개 예약 · 시간대) 달력 + 목록(app/admin/schedule · app/api/admin/hot-times). 기간제 부스트 · 세션은 달력에 보기만
-  { key: "schedule", group: "SYSTEM : LEVEL", label: "일정", href: "/admin/schedule", icon: "calendar", keywords: "일정 핫타임 핫 타임 배수 2배 시간대 기간 예약 미리 달력 기간제 부스트 hot time schedule" },
-  { key: "bot", group: "SYSTEM : LEVEL", label: "레벨 설정", href: "/admin/bot", icon: "chart", keywords: "봇 설정 XP 설정 레벨 정책 역할 퀘스트 지급 내역 bot" },
+  { key: "bot", group: "SYSTEM : LEVEL", label: "레벨 설정", href: "/admin/bot", icon: "chart", keywords: "봇 설정 XP 설정 레벨 정책 역할 퀘스트 bot" },
   // 📌 2026-11-07 세션(방) — 시즌 · 이벤트 부품(시즌 패스 · 이벤트 패스 · 괴담회 · 친구 초대 · 항해 · 시즌 전환)은 세션 안으로 들어갔다(hidden). lib/levelSessions.js
-  { key: "sessions", group: "SYSTEM : LEVEL", label: "세션", href: "/admin/sessions", icon: "flag", keywords: "세션 방 방 만들기 새 세션 이벤트 세션 시즌 세션 시즌 3 홀리 나이트 할로윈 session room" },
+  { key: "sessions", group: "SYSTEM : LEVEL", label: "시즌/이벤트", href: "/admin/sessions", count: "levelAlerts", icon: "flag", keywords: "시즌 이벤트 기간 공개 세션 방 방 만들기 새 세션 이벤트 세션 시즌 세션 시즌 3 홀리 나이트 할로윈 session room" },
   { key: "pass", hidden: true, group: "SYSTEM : LEVEL", label: "시즌 패스", href: "/admin/pass", icon: "star", keywords: "시즌 패스 티어 보상 무료 트랙 프리미엄 트랙 season pass" },
   { key: "eventPass", hidden: true, group: "SYSTEM : LEVEL", label: "이벤트 패스", href: "/admin/event-pass", icon: "ticket", keywords: "이벤트 패스 유령 펭귄의 초대 단계 미션 기간 한정 event pass" },
   // 📌 2026-12-17 이벤트 코인 — 세션 › 홀리 나이트 「코인」(app/admin/event-coin/page.tsx · lib/eventCoin.js)
@@ -86,7 +88,7 @@ const PAGE_DEFS: PageDef[] = [
   { key: "season", hidden: true, group: "SYSTEM : LEVEL", label: "시즌 전환", href: "/admin/role-migration", icon: "arrowRight", keywords: "역할 이전 지난 시즌 역할 역할 떼기 RANKER 랭커 시즌 결산 시즌 역할" },
   { key: "messages", group: "SYSTEM : LEVEL", label: "봇 메시지", href: "/admin/messages", icon: "sparkles", keywords: "봇 메시지 임베드 문구 디자인 테스트 발송 기본값 변수 카드 이미지 알림 채널 보내는 곳" },
   // ARCTIC
-  { key: "shop", group: "ARCTIC", label: "상점 관리", href: "/admin/shop", count: "orders", icon: "bag", keywords: "상점 ARCTIC 아이템 상품 배너 쿠폰 구매 내역 카탈로그 초안 실사이트 반영 shop" },
+  { key: "shop", group: "ARCTIC", label: "상점 관리", href: "/admin/shop", icon: "bag", keywords: "상점 ARCTIC 아이템 상품 배너 쿠폰 카탈로그 초안 실사이트 반영 shop" },
 ];
 
 export const ADMIN_PAGES: AdminNavPage[] = PAGE_DEFS.map(({ key, path, ...p }) => ({
@@ -115,19 +117,27 @@ const SUBS: SubDef[] = [
   ["economy", "tab", "서버 활동", "/admin/economy?tab=server", "활동 골든타임 멤버 증감 최근 7일 문의 Discord 서버 현황 콘텐츠 활동 현황"],
 
   // 유저 조회 — 상세 탭은 유저를 고른 뒤라 주소로 바로 가지 않는다(찾을 말로만)
-  ["users", "action", "XP · 빙옥 지급", "/admin/users", "한 명 XP 지급 XP 제거 빙옥 지급 빙옥 제거 개별 지급 쿠폰 지급 아이템 지급 POINT", "지급"],
-  ["users", "action", "음성 정지 · XP 중단", "/admin/users", "제재 걸기 음성 XP 정지 정지 해제 XP 획득 중단 경고 타임아웃 추방 차단 밴 킥 알림 알림 발송 DM 사유 timeout kick ban", "제재"],
+  ["grant", "section", "지급하기", "/admin/grant?open=grant", "XP 지급 XP 회수 XP 제거 빙옥 지급 빙옥 회수 아이템 지급 세트 지급 세트 상품 쿠폰 지급 코인 지급 이벤트 코인 여러 명 전체 유저에게 지급 POINT 불러오기 역할 음성 채널 지난 지급 자주 쓰는 지급 사람마다 랭커 보상 DM 알림"],
+  ["grant", "tab", "운영진 지급", "/admin/grant", "지급 내역 원장 수동 아이템 지급 세트 지급 아이템 회수 쿠폰 지급 내역 코인 지급 내역 되돌리기 다시 지급 사유 수정"],
+  ["grant", "section", "대기 중인 지급", "/admin/grant?filter=pending", "대기 처리 중 payout 지급 취소 지급 완료 대기열"],
+  ["grant", "section", "실패한 지급", "/admin/grant?filter=failed", "실패 payout 지급 취소 오류"],
+  // 내역 — 탭 셋(구매 · 뽑기 · 봇 자동 — 2026-12-24)
+  ["ledger", "tab", "구매", "/admin/ledger", "구매 내역 주문 구매 관리 처리 대기 완료 취소 환불 만료 발송 처리 기프트카드 운송장 XP 사용 빙옥 사용 이벤트 코인 강화 시즌 패스 해금"],
+  ["ledger", "tab", "뽑기", "/admin/ledger?tab=draws", "뽑기 내역 산타 주머니 괴담회 추첨 추첨 기록 당첨 나온 것 코드"],
+  ["ledger", "section", "미지급", "/admin/ledger?tab=draws&kind=fail", "미지급 다시 지급 지급 실패 추첨 괴담회", "뽑기"],
+  ["ledger", "tab", "봇 자동", "/admin/ledger?tab=bot", "XP 로그 XpLog 채팅 음성 출석 효과 봇 자동 지급 내역"],
+  ["users", "action", "유저 한 명에게 지급", "/admin/users", "한 명 개별 지급 XP 지급 빙옥 지급 쿠폰 지급 아이템 지급 코인 지급", "지급"],
+  ["notify", "action", "알림 보내기", "/admin/notify?open=send", "알림 발송 DM 보내기 공지 통지 단체 서버 전체 역할 음성 채널 홍보 DM 괴담회 홍보"],
+  ["users", "action", "제재하기", "/admin/users", "제재 걸기 음성 XP 정지 정지 해제 XP 획득 중단 경고 타임아웃 추방 차단 밴 킥 사유 timeout kick ban", "제재"],
 
-  // 제재 · 잠수
-  ["sanctions", "tab", "제재 중", "/admin/sanctions?tab=sanctioned", "제재 중 음성 XP 정지 XP 획득 중단 예약 해제 기간 끝남 타임아웃 차단 밴 타임아웃 해제 차단 해제 경고 추방 킥 알림 제재 기록 디스코드 상태"],
-  ["sanctions", "tab", "잠수 이동", "/admin/sanctions?tab=moved", "잠수 채널 이동 횟수 지우기 이동 기록 AfkLog AFK"],
-  ["sanctions", "tab", "이상 활동", "/admin/sanctions?tab=activity", "잠수 의심 AFK 혼자 음소거 헤드셋 최장 연속 무활동 화면 캠 음성 XP 오늘 7일 30일"],
+  // 제재 — 📌 2026-12-24 음성채널 · 서포터즈의 「제재」 탭을 합쳤다
+  ["sanctions", "tab", "제재", "/admin/sanctions", "제재 중 음성 XP 정지 XP 획득 중단 예약 해제 기간 끝남 타임아웃 차단 밴 타임아웃 해제 차단 해제 경고 추방 킥 알림 제재 기록 기록만 남기기 음성채널 제재 생성 금지 조작판 금지 입장 금지 서포터즈 제재 서포터즈에게 보이기 사유 vcban vcpanel vcjoin sanction"],
+  ["sanctions", "tab", "잠수", "/admin/sanctions?tab=afk", "잠수 이동 잠수 채널 이동 횟수 지우기 이동 기록 AfkLog AFK 이상 활동 잠수 의심 혼자 음소거 헤드셋 최장 연속 무활동 화면 캠 음성 XP 오늘 7일 30일"],
 
   // 음성채널
   ["voiceChannels", "tab", "지금 열린 채널", "/admin/voice-channels", "열린 채널 방장 인원 잠김 숨김 채널 닫기 이름 되돌리기 잠금 숨김 풀기"],
   ["voiceChannels", "tab", "기록", "/admin/voice-channels?tab=logs", "음성채널 기록 만듦 닫힘 이름 바꿈 방장 바뀜 생성 막힘"],
   ["voiceChannels", "tab", "통계", "/admin/voice-channels?tab=stats", "음성채널 통계 만든 채널 평균 이용 시간 시간대 많이 만든 사람 막힌 입장 자동 금지"],
-  ["voiceChannels", "tab", "제재", "/admin/voice-channels?tab=bans", "음성채널 제재 생성 금지 조작판 금지 입장 금지 기간 사유 해제 vcban vcpanel vcjoin", undefined, "lock"],
   ["voiceChannels", "tab", "권한 상품", "/admin/voice-channels?tab=access", "권한 상품 음성채널 이름 바꾸기 인원 정하기 잠금 숨김 아이템 효과 부스터 혜택"],
   ["voiceChannels", "tab", "설정", "/admin/voice-channels?tab=settings", "음성채널 사용 만들기 채널 기본 이름 새 채널 인원 빈 채널 지우기 금칙어"],
 
@@ -135,11 +145,13 @@ const SUBS: SubDef[] = [
   ["supporters", "tab", "평가", "/admin/supporters?tab=eval", "서포터즈 평가 월 정산 보상 지급 달성률 등급 코멘트 이번 달 지난 달"],
   // 탭 이름 「신고·피드백」 → 「신고」(2026-11-10 — 탭 글에 가운데 점 금지). 찾을 말에는 피드백을 그대로 둔다
   ["supporters", "tab", "신고", "/admin/supporters?tab=reports", "서포터즈 신고 피드백 신고·피드백 답변 미처리 처리됨 제출 건 삭제"],
-  // 📌 2026-11-10 서포터즈 홈 달력의 서버 일정 · 서포터즈에게 보이는 제재 기록(관리자가 직접 쓴다)
-  ["supporters", "tab", "일정", "/admin/supporters?tab=schedule", "서포터즈 일정 서버 일정 달력 캘린더 일정 추가 이벤트 핫타임 서포터즈 홈 예정 schedule", undefined, "calendar"],
-  ["supporters", "tab", "제재", "/admin/supporters?tab=sanctions", "서포터즈 제재 제재 기록 기록 추가 경고 타임아웃 추방 차단 사유 공개 숨김 서포터즈에게 보이기 sanction"],
   ["supporters", "tab", "설정", "/admin/supporters?tab=settings", "서포터즈 역할 월 기본 XP 월 목표 채팅 월 목표 음성 서포터즈 설정"],
   ["supporters", "action", "공지 확인 현황", "/supporters?tab=notice", "서포터즈 공지 읽음 확인 현황"],
+
+  // 일정
+  ["schedule", "action", "새 핫타임", "/admin/schedule?new=hot", "핫타임 추가 핫타임 예약 새 핫타임 배수 시간대 XP 이벤트 평일 금토일", "일정"],
+  ["schedule", "action", "새 부스트", "/admin/schedule?new=boost", "기간제 부스트 부스트 추가 XP 기간 한정 이벤트 버프 대상 역할 XP 이벤트", "일정"],
+  ["schedule", "action", "새 서버 일정", "/admin/schedule?new=srv", "서버 일정 추가 이벤트 일정 서포터즈 일정 대회 일정 서포터즈 홈 달력", "일정"],
 
   // 글쓰기
   ["write", "tab", "공지사항", "/write?category=공지사항", "공지 작성 notice 디스코드 공지 보내기 멘션"],
@@ -165,10 +177,6 @@ const SUBS: SubDef[] = [
   ["bot", "section", "음소거 처리", "/admin/bot?tab=policy&sec=muting", "음소거 마이크 헤드셋 감소 비율 차단 적용 기준", "정책"],
   ["bot", "section", "AFK 방지 시스템", "/admin/bot?tab=policy&sec=afk", "잠수 확인 AFK 잠수 채널 첫 확인 다음 확인 응답 시간 제재 이력 분", "정책"],
   ["bot", "section", "강화", "/admin/bot?tab=policy&sec=enhance", "강화 단계당 XP 최대 단계 1단계 비용 비용 상승", "정책"],
-  // 📌 2026-11-14 핫타임은 「일정」으로 옮겼다(레벨 설정 정책 탭에서 뺌)
-  ["schedule", "action", "새 핫타임", "/admin/schedule?new=1", "핫타임 추가 핫타임 예약 새 핫타임 배수 시간대 XP 이벤트 평일 금토일", "일정"],
-  // 📌 2026-11-14 기간제 부스트도 「일정」으로 옮겼다
-  ["schedule", "action", "새 기간제 부스트", "/admin/schedule?new=boost", "기간제 부스트 부스트 추가 XP 기간 한정 이벤트 버프 대상 역할 XP 이벤트", "일정"],
   ["bot", "section", "채널 정책", "/admin/bot?tab=policy&sec=channels", "채널 Boost XP 지급 제외 카테고리 채널별 XP", "정책"],
   // 📌 2026-11-14 공개 · 퇴장 초기화 · 승급 미리보기 · XP 초기화는 레벨 설정 머리 ⋯ 메뉴 — 검색하면 그 창이 열린다
   ["bot", "action", "SYSTEM : LEVEL 공개", "/admin/bot?open=levelPublic", "SYSTEM LEVEL 공개 비공개 준비 중 화면 예고 화면", "레벨 설정"],
@@ -180,23 +188,20 @@ const SUBS: SubDef[] = [
   ["bot", "action", "승급 화면 미리보기", "/admin/bot?tab=roles&open=promo", "승급 연출 승급 화면 재생 promo 등급 선택", "레벨 설정"],
   // 레벨 설정 › 퀘스트(옛 「콘텐츠」 탭)
   ["bot", "tab", "퀘스트", "/admin/bot?tab=quests", "퀘스트 일일 주간 월간 노출 방식 노출 개수 무료 바꾸기 유료 바꾸기 리롤 추천 퀘스트 quest"],
-  // 레벨 설정 › 지급·내역
-  ["bot", "tab", "지급·내역", "/admin/bot?tab=ledger", "지급 내역 원장"],  ["bot", "section", "수동 지급", "/admin/bot?tab=ledger&sec=grant", "XP 지급 빙옥 지급 아이템 지급 여러 명 전체 유저에게 지급 XP 제거 최근 아이템 지급 아이템 회수 POINT 불러오기 역할 음성 채널 지난 지급 자주 쓰는 지급 사람마다 랭커 보상 DM 알림", "지급·내역"],
-  ["bot", "section", "지급 내역", "/admin/bot?tab=ledger&sec=logs", "지급 내역 XP 로그 XpLog 원장 채팅 음성 출석 효과 수동 아이템 지급 대기 payout 지급 취소 지급 완료", "지급·내역"],
-  ["bot", "action", "XP 초기화", "/admin/bot?tab=ledger&open=reset", "XP 초기화 리셋 전체 유저 초기화", "레벨 설정"],
+  // 레벨 설정 › ⋯
+  ["bot", "action", "XP 초기화", "/admin/bot?open=reset", "XP 초기화 리셋 전체 유저 초기화", "레벨 설정"],
   ["bot", "action", "랭킹 보기", "/level?tab=rank", "랭킹 순위 리더보드 leaderboard"],
 
-  // 세션
-  ["sessions", "action", "새 세션", "/admin/sessions?new=1", "세션 만들기 방 만들기 이벤트 세션 시즌 세션 새로 만들기 복사"],
+  // 시즌/이벤트(세션)
+  ["sessions", "action", "새로 만들기", "/admin/sessions?new=1", "새 이벤트 새 시즌 새 세션 세션 만들기 방 만들기 이벤트 세션 시즌 세션 새로 만들기 복사"],
 
   // 시즌 패스
   ["pass", "section", "기본 설정", "/admin/pass?sec=basic", "시즌 패스 사용 운영 중 멈춤 프리미엄 트랙 해금가 빙옥"],
   ["pass", "section", "티어 구성", "/admin/pass?sec=tiers", "티어 추가 필요 XP 필요 XP 일괄 무료 보상 프리미엄 보상 티어 편집 티어 삭제 정렬"],
 
-  // 괴담회 — 탭 넷(구성 · 명단 · 추첨 기록 · 그룹 지원 — 2026-10-25 게임 그룹 지원)
+  // 괴담회 — 탭(구성 · 명단 · 그룹 지원 — 2026-10-25 게임 그룹 지원)
   ["goedam", "tab", "구성", "/admin/goedam", "괴담회 사용 스테이지 채널 ID 추첨권 아이템 추첨 기간 회차 상영 일정 장 수 완청 비율 상품 수량 비중 확률 희귀도 코드"],
   ["goedam", "tab", "명단", "/admin/goedam?tab=watch", "회차 명단 머문 시간 완청 지급 여부 수동 지급 추첨권 지급"],
-  ["goedam", "tab", "추첨 기록", "/admin/goedam?tab=draws", "추첨 기록 당첨 코드 미지급 다시 지급"],
   ["goedam", "tab", "게임 그룹 지원", "/admin/goedam?tab=groups", "게임 그룹 지원 그룹 지원 그룹 모집 그룹 심사 심사 중 승인 반려 반려 사유 문화상품권 상품권 번호 번호 추가 번호 배정 최소 인원 최대 인원 멤버 확인 부계정 새 계정 참여 코드 group", undefined, "users"],
 
   // 친구 초대 — 탭 둘(구성 · 초대 기록)
@@ -243,12 +248,11 @@ const SUBS: SubDef[] = [
   ["shop", "action", "새 아이템", "/admin/shop?tab=items&new=1", "아이템 만들기 아이템 추가 새로 만들기", "아이템"],
   ["shop", "action", "추천 아이템", "/admin/shop?tab=items&open=preset", "추천 아이템 프리셋 한 번에 등록", "아이템"],
   ["shop", "action", "그룹 관리", "/admin/shop?tab=items&open=groups", "그룹 관리 상위 그룹 그룹 이름 바꾸기 그룹 추가 그룹 삭제 자동 정렬", "아이템"],
-  ["shop", "tab", "상품", "/admin/shop?tab=products", "상품 판매 중 숨김 가격 할인율 할인 종료 판매 종료 세트 구성 재고 기간제 빙옥 전용 1개 단위 아이템 순서대로"],
+  ["shop", "tab", "상품", "/admin/shop?tab=products", "상품 판매 중 숨김 가격 할인율 할인 종료 판매 시작 판매 종료 세트 구성 재고 기간제 빙옥 전용 1개 단위 아이템 순서대로"],
   ["shop", "action", "새 상품", "/admin/shop?tab=products&new=1", "상품 등록 상품 만들기 새로 만들기 세트 만들기", "상품"],
   ["shop", "action", "테마 관리", "/admin/shop?tab=products&open=themes", "테마 관리 이벤트 테마 할로윈 탭 테마 추가 켜기", "상품"],
-  ["shop", "tab", "배너", "/admin/shop?tab=banners", "배너 등록 배너 이미지 모바일 이미지 노출 위치 홈 시즌 탭 클릭 시 이동 슬라이드"],
+  ["shop", "tab", "배너", "/admin/shop?tab=banners", "배너 등록 배너 이미지 모바일 이미지 노출 위치 노출 시작 노출 종료 홈 시즌 탭 클릭 시 이동 슬라이드"],
   ["shop", "tab", "쿠폰", "/admin/shop?tab=coupons", "쿠폰 발급 쿠폰 지급 할인형 보상형 쿠폰 코드 만료 전체 유저에게 지급"],
-  ["shop", "tab", "구매 내역", "/admin/shop?tab=orders", "구매 내역 주문 구매 관리 처리 대기 완료 취소 환불 만료 발송 처리 기프트카드 운송장"],
   ["shop", "action", "상점 설정", "/admin/shop?open=settings", "ARCTIC 상점 공개 비공개 결제 캐시백 캐시백 합 상한 빙옥 결제분 상점 설정"],
   ["shop", "action", "효과 문구", "/admin/shop?open=fxtext", "효과 문구 자동 문구 효과 설명 문구 틀 매크로 채팅 XP 음성 XP 출석 레벨업 강화 비용 캐시백 쿨타임"],
 ];

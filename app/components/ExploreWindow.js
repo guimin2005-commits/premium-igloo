@@ -81,7 +81,7 @@ const SPIN = { base: 4.8, obs: 4.8, gem: 6, rogue: 7.2, moons: 7.2, dawn: 6, met
 const SCENE_RISE = { base: 104, obs: 136, gem: 132, rogue: 110, moons: 80, dawn: 107, meteor: 131, eclipse: 108, crystal: 80, lens: 120, swirl: 102, horizon: 80 };
 // 📌 장 수를 늘린 행성(11/8 운영자 일곱 달 "툭툭툭 끊기는 느낌") — 한 줄은 늘 SHEET_F 장, 넘치면 아래 줄로 쌓는다(띠 폭을 그대로 둬 폰 그림 한도에 안 걸리게).
 //    _port_explore.mjs FRAMES 와 같아야 한다. 정적 파일이라 서버 부담은 없고, 늘어나는 건 내려받는 크기 · 폰 메모리뿐 → 크게 움직이는 행성만
-const FRAMES = { moons: 72, crystal: 72, rogue: 72, lens: 72, obs: 48 };
+const FRAMES = { moons: 72, crystal: 72, rogue: 72, lens: 72, obs: 48, dawn: 72, swirl: 72, horizon: 72, meteor: 72 };
 const rowsOf = (k) => Math.ceil((FRAMES[k] || SHEET_F) / SHEET_F);
 // 장 수를 늘린 띠는 파일 이름을 따로(<키>-f<장>) — 이름이 같으면 새로고침 안 한 창이 옛 코드(한 줄)로 새 그림(여러 줄)을 그려 행성이 눌려 셋으로 보였다(11/8)
 const sheetFile = (k) => (FRAMES[k] ? `${k}-f${FRAMES[k]}` : k);
@@ -1357,6 +1357,8 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     }, 28);
     return () => clearTimeout(id);
   }, [phase, typed, evText]);
+  // 창(폰 · 태블릿)에서 아래 글상자가 떠 있는 동안 — 음악 · 연습 도구 단추를 닫기 아래로 올린다(고르기 · 「계속」을 덮지 않게, 12/23)
+  const iconsUp = !stage && (phase === "event" || phase === "story");
   const typing = (phase === "event" || phase === "story") && typed < evText.length;
 
   const choose = useCallback(async (i) => {
@@ -2513,13 +2515,13 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
           return (
             <>
               {badge && <div style={{ position: "absolute", left: phone ? 17 : "50%", top: phone ? 68 : 20, transform: phone ? "none" : "translateX(-50%)" }}>{badge}</div>}
-              <div style={{ position: "absolute", right: 17, bottom: 17, display: "flex", gap: 10 }}>{tools}{music}</div>
+              <div style={{ position: "absolute", right: 14, ...(iconsUp ? { top: 68 } : { right: 17, bottom: 17 }), display: "flex", gap: 10 }}>{tools}{music}</div>
             </>
           );
         })()}
         {/* 음악 칸 — 끄기 단추 + 크기 10칸(누르거나 끌기 · 방향키) */}
         {live && help === "bgm" && (
-          <Frame cut={10} data-pop="bgm" style={{ position: "absolute", right: 20, ...(stage ? { top: 72 } : { bottom: 70 }), animation: calm ? "none" : "explore-in .15s ease both" }} inner={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 14px 8px 8px" }}>
+          <Frame cut={10} data-pop="bgm" style={{ position: "absolute", right: 20, ...(stage ? { top: 72 } : iconsUp ? { top: 118 } : { bottom: 70 }), animation: calm ? "none" : "explore-in .15s ease both" }} inner={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 14px 8px 8px" }}>
             <button type="button" onClick={toggleBgm} aria-label={bgmOff ? "배경 음악 켜기" : "배경 음악 끄기"} aria-pressed={!bgmOff} style={{ width: 34, height: 34, display: "flex", alignItems: "center", justifyContent: "center", background: bgmOff ? SP.soft : "transparent", border: 0, color: bgmOff ? SP.dim : SP.text, outline: "none", cursor: "pointer" }}>
               <svg aria-hidden viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M4 9h4l5-4v14l-5-4H4z" />
@@ -2566,7 +2568,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
           );
           const ic = (d) => <svg aria-hidden viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
           return (
-            <Frame cut={12} data-pop="tools" style={{ position: "absolute", right: stage ? 72 : 17, ...(stage ? { top: 72 } : { bottom: 70 }), width: 260, maxHeight: H - 100, animation: calm ? "none" : "explore-in .15s ease both" }} inner={{ overflowY: "auto" }}>
+            <Frame cut={12} data-pop="tools" style={{ position: "absolute", right: stage ? 72 : 17, ...(stage ? { top: 72 } : iconsUp ? { top: 118 } : { bottom: 70 }), width: 260, maxHeight: H - (iconsUp ? 135 : 100), animation: calm ? "none" : "explore-in .15s ease both" }} inner={{ overflowY: "auto" }}>
               <p style={{ padding: "12px 14px 10px", fontSize: 12, fontWeight: 900, color: SP.amber }}>연습 도구</p>
               {row("fill", "연료 채우기", "", false, ic(<><rect x="7" y="5" width="10" height="16" /><path d="M10 2.5h4M7 11h10" /></>), () => testTool("fill"))}
               {row("arrive", "바로 도착", view.travel ? "" : "항행 중일 때", false, ic(<path d="M13 2 4 14h7l-1 8 9-12h-7z" />), () => testTool("arrive"), !view.travel)}

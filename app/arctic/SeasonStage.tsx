@@ -8,6 +8,7 @@ import { ICON_PATHS } from "../components/Icons";
 import { EquipCard } from "../components/Inventory";
 import AvatarFrame from "../components/AvatarFrame";
 import ItemIcon from "../components/ItemIcon";
+import { IconPackArt, iconPackOf } from "./CardArt";
 import { EcBar, GhostTrailBar, CloverVineBar, barStyleOfKey } from "../components/SceneBack";
 import { openLogin, LOGIN_CTX } from "../components/LoginPrompt";
 import { toast } from "../components/Toast";
@@ -33,7 +34,7 @@ import { StageFrame, StageRail, StageTitleArt, type StageKey, type StageTitle } 
 type Part = {
   itemId: string; name: string; shortName?: string; categoryLabel?: string; value?: number; days?: number; qty?: number; consumable?: boolean; rarity?: string | null;
   icon?: string; imageUrl?: string; color?: string; type?: string; cardIcon?: string; badge?: boolean;
-  cosmeticKeys?: { scene?: string; skin?: string; frame?: string; bar?: string };
+  cosmeticKeys?: { scene?: string; skin?: string; frame?: string; bar?: string; icon?: string };
 };
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type StageSet = { it: any; stage: { key: StageKey; season: number; title: StageTitle; front: boolean } };
@@ -72,6 +73,7 @@ function PartArt({ p, who }: { p: Part; who: Who }) {
     const st = String(barStyleOfKey(c.bar) || "");
     return <span className="lift bar block">{st === "ghostTrail" ? <GhostTrailBar pct={45} /> : st === "cloverVine" ? <CloverVineBar pct={45} /> : <EcBar kind={st} pct={45} />}</span>;
   }
+  if (iconPackOf(p)) return <span className="lift"><IconPackArt pack={iconPackOf(p)} size={62} gap={4} /></span>; // 아이콘 한 벌은 네 개 다(2026-12-25)
   return <span className="lift"><ItemIcon icon={p.icon || ""} imageUrl={p.imageUrl || ""} color={p.color || ""} type={p.type || "cosmetic"} size={64} /></span>;
 }
 
@@ -193,7 +195,7 @@ function Stage({ s, items, orders, who, wished, onWish, isLoggedIn, myPoint }: {
           {gear.map((p) => {
             const x = singleOf(items, p), body = (
               <>
-                <ItemIcon icon={p.icon || ""} imageUrl={p.imageUrl || ""} color={p.color || ""} type={p.type || "item"} size={40} />
+                {iconPackOf(p) ? <IconPackArt pack={iconPackOf(p)} size={42} gap={2} /> : <ItemIcon icon={p.icon || ""} imageUrl={p.imageUrl || ""} color={p.color || ""} type={p.type || "item"} size={40} />}
                 <span className="nm">{p.shortName || p.name}</span>
                 <span className="ss-k"><RarityWord v={p.rarity} /><span>{p.days ? `${p.days}일` : p.consumable || (p.qty || 1) > 1 ? `${p.qty || 1}개` : "영구"}</span></span>
               </>

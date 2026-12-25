@@ -39,7 +39,8 @@ export async function GET(request) {
 
     // 건수는 탭 배지용이라 필터와 무관하게 항상 둘 다 센다
     const [rows, open, done] = await Promise.all([
-      SupporterReport.find(filter).sort({ createdAt: -1 }).limit(200).lean(),
+      // status -1 = open(미처리) 먼저 — 전체로 봐도 오래된 미처리 건이 200건 밖으로 밀리지 않는다
+      SupporterReport.find(filter).sort({ status: -1, createdAt: -1 }).limit(200).lean(),
       SupporterReport.countDocuments({ status: "open" }),
       SupporterReport.countDocuments({ status: "done" }),
     ]);

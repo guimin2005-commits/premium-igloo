@@ -5,7 +5,7 @@ import { RewardLines, RewardChips } from "../RewardLines";
 import { playTone } from "@/lib/sfx";
 import { useSearchParams } from "next/navigation";
 import { docKeyOf } from "@/lib/levelSessions";
-import { FollowSessionBtn, SessionPeriodLine, useSessionSpan } from "../sessionBits";
+import { FollowSessionBtn, SessionPeriodLine, useRoomChange, useSessionSpan, useShowsUse } from "../sessionBits";
 import {
   DateTimeInput,
   AdminPage,
@@ -436,6 +436,7 @@ export default function AdminEventPassPage() {
   const span = useSessionSpan();
   const [ownPeriod, setOwnPeriod] = useState(false);
   const followsSession = !!span && !ownPeriod && startsAt === span.s && endsAt === span.e;
+  const showsUse = useShowsUse();
   // 불러온(저장한) 한 벌 — 변경 목록 · 빨간 점 · 되돌리기의 기준
   const [base, setBase] = useState<Cfg | null>(null);
   // 불러온 시각 — 상태(시작 전 · 진행 중 · 종료) 판정용. 렌더 중에 Date.now() 를 부르지 않는다
@@ -569,6 +570,7 @@ export default function AdminEventPassPage() {
   useEffect(() => {
     if (isAdmin) load();
   }, [isAdmin, load]);
+  useRoomChange(fetchAll);
 
   // 단계 추가 · 삽입 뒤 — 새 줄의 필요 패스 XP 칸에 커서를 둔다(PC). 모바일 줄 카드에는 칸이 없어 건너뛴다
   useEffect(() => {
@@ -1030,11 +1032,6 @@ export default function AdminEventPassPage() {
           />
         }
       >
-        {live === false && (
-          <div className="mb-5">
-            <NoteLine tone="neutral">세션을 공개하면 유저 화면에 열립니다.</NoteLine>
-          </div>
-        )}
         {(loadFailed || (rolesFailed && !isLoading)) && (
           <div className="mb-5 space-y-3">
             {loadFailed && (
@@ -1053,7 +1050,7 @@ export default function AdminEventPassPage() {
         {/* 기본 설정 + 요약 — 넓은 화면에서 두 열, 좁으면 위아래 */}
         <PanelGrid className="mb-5">
           <Panel title="기본 설정" flush>
-            {live === true && (
+            {live === true && !isLoading && showsUse(enabled, enabledChanged) && (
               <FieldRow label="이벤트 패스 사용" hint="끄면 유저 화면에 단계가 표시되지 않으며 수령할 수 없습니다" changed={enabledChanged}>
                 {/* 📌 켜기 잠금 — 꺼져 있을 때만 스위치를 잠근다(켜져 있으면 끄기는 늘 된다). 이유는 스위치 옆에 같은 문구로 */}
                 <Inline>
@@ -1108,7 +1105,7 @@ export default function AdminEventPassPage() {
 
           {/* 구성 요약 — 옆 칸(xl 반 폭)에서는 네 칸이 좁아 2×2 로 */}
           <StatRow
-            className="xl:grid-cols-2"
+            twoOnXl
             items={[
               { label: "단계 수", value: tiers.length.toLocaleString() },
               { label: "최종 단계 패스 XP", value: maxNeed.toLocaleString() },

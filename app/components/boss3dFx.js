@@ -42,7 +42,7 @@ void main(){
   vec3 P = mix(aA, aB, s), dir = normalize(aB - aA + vec3(1e-5)), toC = normalize(uC - P), perp = normalize(cross(dir, toC) + vec3(1e-6));
   float w = aP.x * mix(aP.z, 1., s);
   // 화면 굵기 상한 · 하한(가까이 오면 지나치게 굵어지지 않게) — 탄 0.007 · 예고선 0.004 · 레이저 0.05 · 일식 광선 0.05 · 엔진 불꽃 0.25 · 미사일 연기 0.02(화면 반폭 비율)
-  float zc = max(dot(P - uC, uF), 1.), wmax = aP.y > 23.5 && aP.y < 24.5 ? .05 : (aP.y > 26.5 && aP.y < 27.5) || (aP.y > 70.5 && aP.y < 71.5) ? .25 : (aP.y > 71.5 && aP.y < 73.5) ? .014 : aP.y > 27.5 && aP.y < 28.5 ? .012 : aP.y > 22.5 && aP.y < 23.5 ? .02 : aP.y >= 20. ? .007 : aP.y >= 10. ? .004 : .05, wmin = aP.y >= 10. && aP.y < 20. ? .0018 : .0012; // 28 = 일식 어뢰 꼬리(11/22)
+  float zc = max(dot(P - uC, uF), 1.), wmax = aP.y > 23.5 && aP.y < 24.5 ? .05 : (aP.y > 26.5 && aP.y < 27.5) || (aP.y > 70.5 && aP.y < 71.5) ? .25 : (aP.y > 71.5 && aP.y < 73.5) || (aP.y > 21.5 && aP.y < 22.5) ? .022 : aP.y > 27.5 && aP.y < 28.5 ? .012 : aP.y > 22.5 && aP.y < 23.5 ? .02 : aP.y >= 20. ? .007 : aP.y >= 10. ? .004 : .05, wmin = aP.y >= 10. && aP.y < 20. ? .0018 : .0012; // 28 = 일식 어뢰 꼬리(11/22)
   w = clamp(w, wmin * zc / uFxy.x, wmax * zc / uFxy.x); vWid = w; // 11/22 레이저 머리(<====) 길이를 굵기에 맞추려고 넘김
   vec3 W = P + perp * side * w, d = W - uC; float z = dot(d, uF);
   gl_Position = vec4(dot(d, uRt) * uFxy.x, dot(d, uUp) * uFxy.y, z * uZab.x + uZab.y, z);
@@ -93,7 +93,14 @@ void main(){
     if (!solid && fract(u / 36. - uTime * (1.4 + 6. * kk)) > .55) discard;
     o = vec4(v < .45 ? c2 : c1, 1.); return;
   }
-  if (st == 29) { // 11/22 심연 포격 둘레 나선 가닥 — 가는 분홍 줄 · 흰 심 · 흐르며 끊김
+  if (st == 75) { float B = clamp((1. - v) / pxv + .5, 0., 1.); o = vec4((v > .5 ? vec3(1., .34, .66) : vec3(1., .84, .93)) * B, B); return; } // 12/24 조준 길 고정
+  if (st == 74) { float B = clamp((1. - v) / pxv + .5, 0., 1.); o = vec4((v > .6 ? vec3(.3, .1, .06) : vec3(1., .78, .3)) * B, B); return; } // 12/24 쓸고 가는 길 = 테 두른 금 선
+  if (st == 29) { // 12/24 두 톤 · 흐르는 빛
+    float A = clamp((1. - v) / pxv + .5, 0., 1.); if (A <= 0.) discard; float q = fract(u / 150. - uTime * 3.);
+    vec3 k = v > .72 ? vec3(.45, .06, .3) : (q < .3 && v < .4) ? vec3(1., .93, .98) : sv > 0. ? vec3(1., .42, .76) : vec3(.82, .24, .6);
+    o = vec4(k * A, A); return;
+  }
+  if (st == 129) { // 11/22 심연 포격 둘레 나선 가닥 — 가는 분홍 줄 · 흰 심 · 흐르며 끊김
     float A = clamp((1. - v) / pxv + .5, 0., 1.); if (A <= 0.) discard;
     o = vec4((v < .4 ? vec3(1., .93, .98) : vec3(1., .42, .76)) * A, A); return;
   }
@@ -143,6 +150,20 @@ void main(){
     o = vec4(col * A, A); return;
   }
   if (st >= 20) { // 탄 — 머리 쪽이 밝고 꼬리로 갈수록 바깥 색
+    if (st == 22 || st == 72 || st == 73) {
+      float W = max(vWid, 1e-3), x = (1. - vUV.x) * vLen / W, T = min(vLen / W, 26.);
+      if (T > 5.) {
+        // 머리 = 앞이 뾰족하고 뒤가 갈라진 빛 촉 · 뒤로 꼬이는 두 가닥
+        float hw = x < 4. ? pow(x / 4., .85) : 1. - smoothstep(4., 8.5, x) * .55, notch = (x - 6.) * .28, hd = min(hw - v, v - notch);
+        if (x > 9.5) hd = -1.;
+        float tl = clamp((x - 6.) / max(T - 6., 1.), 0., 1.), tw = x * .75 + uTime * 22., am = .55 * (1. - .6 * tl), th = .32 * (1. - tl * .8), sd = min(abs(sv - am * sin(tw)), abs(sv + am * sin(tw)));
+        float st2 = x > 5. ? th - sd : -1., core = x > 3. ? .24 * (1. - tl) - v : -1., B = clamp(max(hd, max(st2, core)) / pxv + .5, 0., 1.);
+        if (B <= 0.) discard;
+        vec3 k = core > st2 ? c2 : c1;
+        if (hd > -pxv * .5) { float q = v / max(hw, .05); k = q < .3 ? vec3(1.) : q < .56 ? c2 : sv > 0. ? c1 : mix(c1, c0, .75); k = mix(c0 * .25, k, clamp((hd - .1) / pxv + .5, 0., 1.)); }
+        o = vec4(k * B, B); return;
+      }
+    }
     float h = vUV.x, A = clamp((1. - v) / pxv + .5, 0., 1.);
     if (st == 22 || st == 72 || st == 73) { float hd = clamp((1. - h) * vLen / max(vWid * 5., 1e-3), 0., 1.); A *= clamp((hd - v) / pxv + .5, 0., 1.); if (A <= 0.) discard; } // 11/22 운영자 "레이저 ===== 말고 <==== 로" — 적 레이저 머리를 뾰족하게
     vec3 col = v > .66 ? c0 : v > .3 ? c1 : (h > .55 ? vec3(1.) : c2);
@@ -405,6 +426,13 @@ export function makeFx(gl, { prog, mkVao, P_FLAG, PAL, LIGHT, BH, EYE, camU }) {
   const CYL = (() => { const N = 28, P = [], Nn = [], M = [], G = [], V = [], C = [], F = [], push = (x, y, z, nx, ny) => { P.push(x, y, z); Nn.push(nx, ny, 0); M.push(5); G.push(32); V.push(0, 0, 0); C.push(0, 0, 0.5); F.push(48000); };
     for (let i = 0; i < N; i++) { const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1); push(c0, s0, 0, c0, s0); push(c1, s1, 0, c1, s1); push(c1, s1, 1, c1, s1); push(c0, s0, 0, c0, s0); push(c1, s1, 1, c1, s1); push(c0, s0, 1, c0, s0); }
     const m = { pos: new Float32Array(P), nrm: new Float32Array(Nn), mat: new Float32Array(M), grp: new Float32Array(G), piv: new Float32Array(V), cen: new Float32Array(C), fid: new Float32Array(F), count: P.length / 3 }; return { m, vao: mkVao(m) }; })();
+  const CYL2 = (() => { const N = 24, Z = [[0, 0.06], [0.02, 0.42], [0.05, 0.78], [0.1, 1], [1, 1]], P = [], Nn = [], M = [], G = [], V = [], C = [], F = [], push = (a, k) => { const c = Math.cos(a), s = Math.sin(a), [z, rr] = Z[k]; P.push(c * rr, s * rr, z); Nn.push(c, s, 0); M.push(5); G.push(32); V.push(0, 0, 0); C.push(0, 0, 0.5); F.push(48001); };
+    for (let k = 0; k < Z.length - 1; k++) for (let i = 0; i < N; i++) { const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2; push(a0, k); push(a1, k); push(a1, k + 1); push(a0, k); push(a1, k + 1); push(a0, k + 1); }
+    const m = { pos: new Float32Array(P), nrm: new Float32Array(Nn), mat: new Float32Array(M), grp: new Float32Array(G), piv: new Float32Array(V), cen: new Float32Array(C), fid: new Float32Array(F), count: P.length / 3 }; return { m, vao: mkVao(m) }; })();
+  const PINK = (() => { const F = new Float32Array(CYL2.m.count).fill(48003), m = { ...CYL2.m, fid: F }; return { m, vao: mkVao(m) }; })(); // 12/24 조준 빔(레일포 · 노려보기 · 감시자) = 분홍 통
+  const SHELL = (() => { const NA = 40, NB = 20, P = [], Nn = [], M = [], G = [], V = [], C = [], F = [], push = (i, j) => { const a = (i / NA) * Math.PI * 2, b = (j / NB) * Math.PI, x = Math.sin(b) * Math.cos(a), y = Math.cos(b), z = Math.sin(b) * Math.sin(a); P.push(x, y, z); Nn.push(x, y, z); M.push(5); G.push(32); V.push(0, 0, 0); C.push(0, 0, 0); F.push(48002); };
+    for (let j = 0; j < NB; j++) for (let i = 0; i < NA; i++) { push(i, j); push(i + 1, j); push(i + 1, j + 1); push(i, j); push(i + 1, j + 1); push(i, j + 1); }
+    const m = { pos: new Float32Array(P), nrm: new Float32Array(Nn), mat: new Float32Array(M), grp: new Float32Array(G), piv: new Float32Array(V), cen: new Float32Array(C), fid: new Float32Array(F), count: P.length / 3 }; return { m, vao: mkVao(m) }; })(); // 12/24 충격파 = 부풀어 오르는 공
   // 인스턴스 버퍼
   const ribVao = gl.createVertexArray(), ribBuf = gl.createBuffer();
   gl.bindVertexArray(ribVao); gl.bindBuffer(gl.ARRAY_BUFFER, ribBuf);
@@ -452,7 +480,15 @@ export function makeFx(gl, { prog, mkVao, P_FLAG, PAL, LIGHT, BH, EYE, camU }) {
     }
     if (u.uWarp) gl.uniform4f(u.uWarp, 0, 0, 0, 0);
     { const beam3 = (O, dir, L, r) => { const [F, Lf, U] = basis(dir); draw(CYL.vao, CYL.m.count, O, [mul(Lf, r), mul(U, r), mul(F, L)], 1); }, b = g.boss || {};
+      const pink = (O, dir, L, rr, env) => { if (env < 0.02) return; const q = rr * (0.25 + 0.75 * env), [F, Lf, U] = basis(dir); draw(PINK.vao, PINK.m.count, O, [mul(Lf, q), mul(U, q), mul(F, L)], 1); };
+      if (b.rail && b.rail.t > 0 && b.rail.t < 0.5 && b.rail.nose && b.rail.dir) pink(b.rail.nose, b.rail.dir, b.rail.len || 2800, 24, Math.min(clamp01((0.5 - b.rail.t) / 0.06), clamp01(b.rail.t / 0.14)));
+      if (g.bossKind === "eye" && b.gaze && b.gaze.t > 0 && b.gaze.t <= 0.6) { const gd = b.gaze.dir || [0, 0, 1]; pink(add([b.x, b.y, b.z], mul(gd, 112)), gd, 2500, 26, Math.min(clamp01((0.6 - b.gaze.t) / 0.07), clamp01(b.gaze.t / 0.16))); }
+      for (const e of g.eb || []) if (e.kind === "watcher" && e.life > 0 && e.aim && e.shotT > 0) pink([e.x, e.y, e.z], e.aim, 2600, 24, clamp01(e.shotT / 0.08));
+      const ball = (c, R) => { if (R > 1) draw(SHELL.vao, SHELL.m.count, c, [[R, 0, 0], [0, R, 0], [0, 0, R]], 1); };
+      if (b.rwave && b.rwave.t >= 0) ball(b.rwave.c, b.rwave.R);
+      if (b.suck && b.suck.ph === "spit" && b.suck.R > 0) ball([b.x, b.y, b.z], b.suck.R);
       if (b.abyss && b.abyss.on && b.abyss.O && b.abyss.L > 1) beam3(b.abyss.O, b.abyss.dir, b.abyss.L, 95 * (0.94 + 0.06 * Math.sin(t * 31)));
+      for (const bm of g.beams || []) { if (bm.sweep || bm.warn || !bm.oPos || !bm.dir) continue; const bt = bm.t ?? 9, wt = bm.warnT ?? 0, swT = bm.swT ?? 99, env = Math.min(clamp01((bt - wt) / 0.07), clamp01((wt + swT - bt) / 0.16)), ex = clamp01((bt - wt) / 0.38), L = 2600 * (0.04 + 0.96 * (1 - (1 - ex) * (1 - ex))); if (env > 0.02) { const rr = 36 * (0.25 + 0.75 * env), [F, Lf, U] = basis(bm.dir); draw(CYL2.vao, CYL2.m.count, bm.oPos, [mul(Lf, rr), mul(U, rr), mul(F, L)], 1); } } // 12/24 회전 레이저도 통(반지름 36 = 맞는 크기)
       for (const bm of g.beams || []) { if (!bm.sweep || bm.warn || !bm.oPos || !bm.dir) continue; const bt = bm.t ?? 9, wt = bm.warnT ?? 0, swT = bm.swT ?? 99, on = clamp01((bt - wt) / 0.07), off = clamp01((wt + swT - bt) / 0.16), env = Math.min(on, off), ex = clamp01((bt - wt) / 0.38), L = 2600 * (0.04 + 0.96 * (1 - (1 - ex) * (1 - ex))); if (env > 0.02) beam3(bm.oPos, bm.dir, L, 46 * (0.3 + 0.7 * env)); } } // 11/22 눈 빛 기둥 = 원통
     for (const m of g.pm || []) { const P = [m.x, m.y, m.z], vv = m.v && Math.hypot(...m.v) > 1 ? m.v : m.trail && m.trail.length ? sub(P, m.trail[m.trail.length - 1]) : [0, 0, 1]; if (dot(sub(P, cam.C), cam.F) > 8) draw(VA.mis, MS.mis.count, P, basis(vv, [0, 1, 0], t * 5 + (m.id || 0)), 1.7); } // 11/22 Q 미사일 3D 모형
     for (const gn of g.gens || []) if (gn.hp > 0 && gn.pos) { const a = t * 1.1 + gn.a; draw(VA.gen, MS.gen.count, gn.pos, [[0, 1, 0], [Math.cos(a), 0, Math.sin(a)], [Math.sin(a), 0, -Math.cos(a)]], 1); } // 11/22 발생기 등대 — 세워서 긴 축으로 돎
@@ -499,9 +535,18 @@ export function makeFx(gl, { prog, mkVao, P_FLAG, PAL, LIGHT, BH, EYE, camU }) {
     };
     const plane = (C0, a, rr) => add(C0, add(mul(cam.Rt, Math.cos(a) * rr), mul(cam.Up, Math.sin(a) * rr))); // 화면과 나란한 판 위 한 점
     const b = g.boss;
+    const lane = (A, dir, R, L, k, lk) => { const [F, Lf, U] = basis(dir); for (let i = 0; i < 4; i++) { const a = Math.PI / 4 + (i * Math.PI) / 2, o = add(A, add(mul(Lf, Math.cos(a) * R), mul(U, Math.sin(a) * R))); seg(o, add(o, mul(F, L)), lk ? 3.4 : 1.4 + 1.2 * k, lk ? 75 : 11, 1, k); } };
     // 보스 레이저 — 회전 레이저(금) · 시선 쓸기(분홍) · 빛 기둥(금) + 나오는 자리 섬광
     // 📌 11/21 레이저 연출 다시(운영자 "레이저나.. 공격 모션들 제발") — 충전(예고선이 점점 빨리 흐르고 굵어짐 · 끝 무렵 깜빡이며 이어짐 + 나오는 자리에 빛이 모여듦)
     //   → 발사(빛줄기가 0.1초에 뻗어 나감 · 켜지는 순간 포구 섬광 크게 · 굵기가 맥박치며 달림) → 꺼짐(0.16초에 가늘어지며 사라짐)
+    // 12/24 쓸고 가는 길 — 맞는 폭(위아래 36)만큼 두 줄 레일 + 쓸고 가는 쪽으로 달리는 갈매기. 부채 하나에 한 번(가운데 빛줄기 off 0)
+    for (const bm of g.beams || []) {
+      if (bm.sweep || bm.off || !bm.n0 || !bm.oPos || !bm.warn) continue;
+      const A = bm.oPos, D = Math.max(220, Math.hypot(...sub(cam.C, A)) * 0.7), bt = bm.t ?? 0, wt = bm.warnT, k = clamp01(bt / wt), sw = clamp01((bt - wt) / bm.swT), sg = Math.sign(bm.a1 - bm.a0), at = (a, o, q = 1) => add(A, add(mul(add(mul(bm.n0, Math.cos(a)), mul(bm.ax, Math.sin(a))), D * q), mul(bm.side, o * 0.7)));
+      const from = bm.warn ? bm.a0 - 0.55 * sg : bm.a0 + (bm.a1 - bm.a0) * sw - 0.55 * sg, to = bm.a1 + 0.55 * sg; if ((to - from) * sg < 0.05) continue;
+      const n = 26; for (const o of [-36, 36]) { let pv = null; for (let i = 0; i <= n; i++) { const q = at(from + ((to - from) * i) / n, o); if (pv) seg(pv, q, bm.warn ? 2.2 + 1.4 * k : 2, 74, 1); pv = q; } }
+      const gap = 0.2, ph = (t * (bm.warn ? 1.2 + 1.6 * k : 1.6)) % 1; for (let i = 0; i < 16; i++) { const a = from + sg * (i + ph) * gap; if ((to - a) * sg < 0.06) break; for (const o of [-20, 20]) seg(at(a - sg * 0.045, o), at(a, 0), bm.warn ? 4 : 2.6, 74, 1); }
+    }
     for (const bm of g.beams || []) {
       const A = bm.oPos || [b.x, b.y, b.z], dir = bm.dir || [0, 0, 1], st = bm.sweep ? 1 : 0, bt = bm.t ?? 9, wt = bm.warnT ?? 0, swT = bm.swT ?? 99;
       if (bm.warn) {
@@ -510,30 +555,36 @@ export function makeFx(gl, { prog, mkVao, P_FLAG, PAL, LIGHT, BH, EYE, camU }) {
         chargeFx(A, k, 44, st === 1, 1 + (bm.off || 0) * 3);
         continue;
       }
-      const on = clamp01((bt - wt) / 0.07), off = clamp01((wt + swT - bt) / 0.16), env = Math.min(on, off), ex = clamp01((bt - wt) / 0.38), L = 2600 * (0.04 + 0.96 * (1 - (1 - ex) * (1 - ex))); // 11/22 운영자 "레이저 나올 때 <=== 로 안 나온다니까" — 0.1초에 다 뻗어 뾰족한 머리가 화면 밖에만 있었음 → 0.38초에 걸쳐 머리가 앞장섬
-      if (!bm.sweep) seg(add(A, mul(dir, 20)), add(A, mul(dir, 20 + L)), 32 * (0.2 + 0.8 * env), st, 0.55, bm.off || 0); // 11/22 눈 쓸기는 원통(G 판)
+      const on = clamp01((bt - wt) / 0.07), off = clamp01((wt + swT - bt) / 0.16), env = Math.min(on, off), ex = clamp01((bt - wt) / 0.38), L = 2600 * (0.04 + 0.96 * (1 - (1 - ex) * (1 - ex))); void L; // 11/22 운영자 "레이저 나올 때 <=== 로 안 나온다니까" — 0.1초에 다 뻗어 뾰족한 머리가 화면 밖에만 있었음 → 0.38초에 걸쳐 머리가 앞장섬
       dotP(A, ((bm.sweep ? 80 : 58) * (0.88 + 0.12 * Math.sin(t * 40)) * (0.55 + 0.45 * env) + (1 - on) * 40), st ? 61 : 60, 0.999); // 11/22 나오는 자리 = 둥근 원판 대신 가는 빛살 별
     }
     // 📌 11/22 눈 새 패턴 겉 빛
     { const bb = g.boss || {}, A = bb.abyss, Sk = bb.suck, E0 = [bb.x || 0, bb.y || 0, bb.z || 0], fwE = norm(bb.face || [0, 0, 1]), Pu = add(E0, mul(fwE, 112));
-      if (A && A.O && !A.on) { const k = clamp01(A.t / 1.4); chargeFx(A.O, k, 70 + 70 * k, true, 7); seg(A.O, add(A.O, mul(A.dir, 2600)), 1.6 + 3.4 * k * k, 11, 1, k); }
-      if (A && A.on && A.O) { dotP(A.O, 150 * (0.9 + 0.1 * Math.sin(t * 40)), 61, 0.999); const [F, Lf, U] = basis(A.dir), Lh = Math.min(A.L || 0, 2600); const Lx = Math.min(Lh, 1100); for (let k = 0; k < 2; k++) { let prev = null; for (let sI = 0; sI <= 64; sI++) { const sd = (Lx * sI) / 64, th = (sd / 330) * Math.PI * 2 - t * 8 + k * Math.PI, R = 122 + 8 * Math.sin(sd * 0.012 + t * 6), Q = add(add(A.O, mul(F, sd)), add(mul(Lf, Math.cos(th) * R), mul(U, Math.sin(th) * R))); if (prev) seg(prev, Q, 3.6 * (1 - (0.6 * sd) / 1100), 29, 1, k * 0.5); prev = Q; } } for (let j = 0; j < 3; j++) { const ph = (t * 1.6 + j / 3) % 1; dotP(add(A.O, mul(A.dir, 60 + ph * 520)), 130 + 60 * ph, 42, 40 + j + Math.min(0.999, ph)); } } // 11/22 둘레 나선 가닥 셋 · 앞으로 밀려 나가는 충격 고리
+      if (A && A.O && !A.on) { const k = clamp01(A.t / 1.4); chargeFx(A.O, k, 70 + 70 * k, true, 7); seg(A.O, add(A.O, mul(A.dir, 2600)), 1.6 + 3.4 * k * k, 11, 1, k); lane(A.O, A.dir, 103, 2200, k, A.t > 0.9); }
+      const inA = A && A.on && A.O && (() => { const q = sub(cam.C, A.O), h = dot(q, A.dir); return h > 0 && Math.hypot(...sub(q, mul(A.dir, h))) < 100; })(); // 빛기둥 안에서는 큰 고리 · 나선을 안 그림(화면이 통째로 분홍이 됨)
+      if (A && A.on && A.O && !inA) { dotP(A.O, 150 * (0.9 + 0.1 * Math.sin(t * 40)), 61, 0.999); const [F, Lf, U] = basis(A.dir), Lh = Math.min(A.L || 0, 2600); const Lx = Math.min(Lh, 1100); for (let k = 0; k < 2; k++) { let prev = null; for (let sI = 0; sI <= 64; sI++) { const sd = (Lx * sI) / 64, th = (sd / 330) * Math.PI * 2 - t * 8 + k * Math.PI, R = 122 + 8 * Math.sin(sd * 0.012 + t * 6), Q = add(add(A.O, mul(F, sd)), add(mul(Lf, Math.cos(th) * R), mul(U, Math.sin(th) * R))); if (prev) seg(prev, Q, 3.6 * (1 - (0.6 * sd) / 1100), 29, 1, k * 0.5); prev = Q; } } for (let j = 0; j < 3; j++) { const ph = (t * 1.6 + j / 3) % 1; dotP(add(A.O, mul(A.dir, 60 + ph * 520)), 130 + 60 * ph, 42, 40 + j + Math.min(0.999, ph)); } } // 11/22 둘레 나선 가닥 셋 · 앞으로 밀려 나가는 충격 고리
       if (Sk && Sk.ph === "pull") { const k = clamp01(Sk.t / 3); dotP(Pu, 130 + 70 * k, 57, Math.min(0.999, k * 0.6));
         for (let i = 0; i < 26; i++) { const a = i * 2.39996 + t * 0.6, ph = (t * (0.8 + 0.6 * k) + i / 26) % 1, r0 = 170 + 820 * (1 - ph), d = add(mul(cam.Rt, Math.cos(a + (1 - ph) * 1.2)), mul(cam.Up, Math.sin(a + (1 - ph) * 1.2))), d2 = add(mul(cam.Rt, Math.cos(a + (1 - ph) * 1.2 + 0.25)), mul(cam.Up, Math.sin(a + (1 - ph) * 1.2 + 0.25))); seg(add(Pu, mul(d2, r0 + 200)), add(Pu, mul(d, r0)), 3 + 3 * k, i % 3 ? 22 : 73, 1); } }
-      if (Sk && Sk.ph === "spit" && Sk.R > 0) dotP(E0, Sk.R / 0.86, 42, 21 + Math.min(0.999, Sk.R / 2600)); }
+      const arc3 = (c, X1, Y1, R, a0, a1, n, w, st, sd) => { let pv = null; for (let i = 0; i <= n; i++) { const a = a0 + ((a1 - a0) * i) / n, q = add(c, add(mul(X1, Math.cos(a) * R), mul(Y1, Math.sin(a) * R))); if (pv) seg(pv, q, w, st, 1, sd); pv = q; } };
+      if (Sk && Sk.ph === "pull") arc3(E0, cam.Rt, cam.Up, 300, 0, Math.PI * 2, 40, 3, 11, 0.5); // 12/23 이 선 안으로 들어가면 맞음
+      const Gl = bb.guil; if (Gl && Gl.Aw && Gl.t < 1.25) { const k = clamp01(Gl.t / 1.25); arc3(E0, Gl.dW, Gl.Aw, Gl.R, -0.45, 0.45, 16, Gl.lk ? 6 : 1.8 + 2.4 * k, 11, Gl.lk ? 1 : k); } // 고리가 지나갈 자리(고정되면 굵어짐)
+    }
     // 레일포 — 충전(포구에 빛이 모여듦 + 내 쪽 겨눔 줄이 점점 빨리 · 굵게, 11/21) → 쏘는 동안 분홍 굵은 줄 + 포구 섬광
-    if (b.rail && b.rail.t > 0.5 && b.rail.chargeAt) { const kc = clamp01(1 - (b.rail.t - 0.5) / 1.4); chargeFx(b.rail.chargeAt, kc, 56, true, 2); if (b.rail.target) seg(b.rail.chargeAt, b.rail.target, 1.2 + 2.6 * kc * kc, 11, 1, kc); }
-    if (b.rail && b.rail.t < 0.5 && b.rail.nose && b.rail.dir) { const on = clamp01((0.5 - b.rail.t) / 0.06), off = clamp01(b.rail.t / 0.14), env = Math.min(on, off); seg(b.rail.nose, add(b.rail.nose, mul(b.rail.dir, b.rail.len || 2800)), 24 * (0.2 + 0.8 * env), 1, 0.5, 0.7); dotP(b.rail.nose, 64 * (0.6 + 0.4 * env) + (1 - on) * 40, 61, 0.999); }
+    if (b.rail && b.rail.t > 0.5 && b.rail.chargeAt) { const kc = clamp01(1 - (b.rail.t - 0.5) / 1.4); chargeFx(b.rail.chargeAt, kc, 56, true, 2); if (b.rail.target) seg(b.rail.chargeAt, b.rail.target, 1.2 + 2.6 * kc * kc, 11, 1, kc); if (b.rail.target) { const rd = sub(b.rail.target, b.rail.chargeAt); lane(b.rail.chargeAt, norm(rd), 30, Math.hypot(...rd) + 500, kc, b.rail.t < 0.9); } }
+    if (b.rail && b.rail.t < 0.5 && b.rail.nose && b.rail.dir) { const on = clamp01((0.5 - b.rail.t) / 0.06), off = clamp01(b.rail.t / 0.14), env = Math.min(on, off); dotP(b.rail.nose, 64 * (0.6 + 0.4 * env) + (1 - on) * 40, 61, 0.999); }
     // 들이받기 예고(11/21) — 기함 앞으로 분홍 예고선(점점 빨리 · 굵게, 0.35초 전부터 깜빡이며 이어짐)
-    if (g.bossKind !== "eye" && b.ram && b.ram.ph === "warn" && b.ram.dir) { const k = clamp01(1 - b.ram.t), A0 = [b.x, b.y, b.z]; seg(A0, add(A0, mul(b.ram.dir, 2200)), 1.8 + 3 * k * k, 11, 1, k); }
+    if (g.bossKind !== "eye" && b.ram && b.ram.ph === "warn" && b.ram.dir) { const k = clamp01(1 - b.ram.t), A0 = [b.x, b.y, b.z]; seg(A0, add(A0, mul(b.ram.dir, 2200)), 1.8 + 3 * k * k, 11, 1, k);
+      const W = b.ram.w || 110, lk = !!b.ram.lk, [F, Lf, U] = basis(b.ram.dir); for (let i = 0; i < 4; i++) { const a = Math.PI / 4 + (i * Math.PI) / 2, o = add(A0, add(mul(Lf, Math.cos(a) * W), mul(U, Math.sin(a) * W))); seg(o, add(o, mul(F, 748 + W)), lk ? 4.5 : 2, 11, 1, lk ? 1 : k); }
+      for (let j = 1; j <= 3; j++) { let pv = null; const c = add(A0, mul(F, (748 * j) / 3)); for (let i = 0; i <= 28; i++) { const a = (i / 28) * Math.PI * 2, q = add(c, add(mul(Lf, Math.cos(a) * W), mul(U, Math.sin(a) * W))); if (pv) seg(pv, q, lk ? 3.6 : 1.6, 11, 1, lk ? 1 : k); pv = q; } } } // 12/23 들이받는 길 = 실제로 맞는 굵기
+    if (b.rwave) { const w = b.rwave; if (w.t < 0) { if (Math.hypot(...sub(w.c, cam.C)) > 220) chargeFx(w.c, clamp01(1 + w.t / 0.7), 60, true, 9); } }
     // 노려보기(11/21) — 충전(눈동자 앞에 빛이 모여듦 + 겨눔 줄) → 빛줄기(0.07초 켜짐 · 0.16초 꺼짐)
     if (g.bossKind === "eye" && b.gaze) {
       const gt = b.gaze.t, E = [b.x, b.y, b.z], gd = b.gaze.dir || [0, 0, 1];
-      if (gt > 0.6) { const kc = clamp01((2 - gt) / 1.4), O = add(E, mul(gd, 120)); chargeFx(O, kc, 74, true, 3); seg(O, add(E, mul(gd, 2600)), 1.4 + 2.8 * kc * kc, 11, 1, kc); }
-      else { const on = clamp01((0.6 - gt) / 0.07), off = clamp01(gt / 0.16), env = Math.min(on, off); seg(add(E, mul(gd, 112)), add(E, mul(gd, 2600)), 26 * (0.2 + 0.8 * env), 1, 0.7, 0.4); } // 11/22 눈동자에서 나감 · 둥근 빛 덩이 뺌
+      if (gt > 0.6) { const kc = clamp01((2 - gt) / 1.4), O = add(E, mul(gd, 120)); chargeFx(O, kc, 74, true, 3); seg(O, add(E, mul(gd, 2600)), 1.4 + 2.8 * kc * kc, 11, 1, kc); lane(O, gd, 34, 2000, kc, gt < 1.0); }
+      else dotP(add(E, mul(gd, 116)), 90 * clamp01(gt / 0.16), 61, 0.999); // 11/22 눈동자에서 나감 · 둥근 빛 덩이 뺌
     }
     // 감시자 눈 — 예고선(분홍 점선) · 쏠 때 짧은 줄
-    for (const e of g.eb || []) if (e.kind === "watcher" && e.life > 0 && e.aim) { const o = [e.x, e.y, e.z]; if (e.shotT > 0) seg(o, add(o, mul(e.aim, 2400)), 16, 1, 0.6); else seg(o, add(o, mul(e.aim, 2400)), e.aimT < 0.3 ? 3.5 : 1.8, 11); }
+    for (const e of g.eb || []) if (e.kind === "watcher" && e.life > 0 && e.aim) { const o = [e.x, e.y, e.z]; if (e.shotT > 0) dotP(o, 60, 61, 0.999); else lane(o, e.aim, 32, 1600, clamp01(1 - e.aimT), e.aimT < 0.3), seg(o, add(o, mul(e.aim, 2400)), e.aimT < 0.3 ? 3.5 : 1.8, 11); }
     // 📌 11/22 일식 어뢰(6초 광선 자리 · 운영자 "궁극기 좀 제발 그냥 바꿔라") — 모음: 두 포구 앞 한 점에 검은 해가 맺힘 + 포구에서 가는 줄 둘 + 안으로 모여드는 빛 줄기
     //   날아감: 흑요석 어뢰(G 판) + 꼬리 검은 해 엔진 + 금 불꽃 + 지나온 길 금 꼬리 / 블랙홀: 지평선 · 광자 테 · 감겨 드는 강착 팔(57) + 빨려 드는 빛 줄기
     //   폭발: 블랙홀이 0.1초에 한 점으로 오그라든 뒤 섬광 별 · 끊기는 고리 · 일식 물결(51 크게) · 터짐 여섯(BossFight)
@@ -579,14 +630,14 @@ export function makeFx(gl, { prog, mkVao, P_FLAG, PAL, LIGHT, BH, EYE, camU }) {
         const ci = e.col === 2 ? 2 : e.col === 1 ? 1 : 0, age = e.born != null ? t - e.born : 1, pop = age < 0.14 ? 0.3 + 0.7 * (age / 0.14) : 1, sp = Math.hypot(e.vx, e.vy, e.vz);
         if (e.kind === "orb") { // 11/22 운영자 "기함이 쏠 때 나오는 동그라미 물방울 디자인 집어치워" → 둥근 구슬 · 나올 때 둥근 섬광 대신 뾰족한 빛 탄(<===, 보라 72 · 분홍 22 · 금 73)
           const v = sp > 40 ? [e.vx / sp, e.vy / sp, e.vz / sp] : norm(sub(P, [b.x, b.y, b.z])), L = Math.max((e.r || 9) * 5.5, Math.min(120, sp * 0.12)) * pop;
-          seg(sub(P, mul(v, L)), add(P, mul(v, (e.r || 9) * 0.6)), (e.r || 9) * 0.85 * pop, ci === 1 ? 22 : ci === 2 ? 73 : 72, 0.35);
+          seg(sub(P, mul(v, L)), add(P, mul(v, (e.r || 9) * 0.6)), (e.r || 9) * 0.85 * pop, ci === 1 ? 22 : ci === 2 ? 73 : 72, 0.8);
         } else {
         if (sp > 40) { const v = [e.vx / sp, e.vy / sp, e.vz / sp]; seg(sub(P, mul(v, Math.min(80, sp * 0.14))), P, (e.r || 9) * 0.95 * pop, 25, 0.08, ci); }
         if (age < 0.08) dotP(P, (e.r || 9) * 2.6 * (1 - age / 0.08) + 4, ci === 1 ? 11 : 12, e.spin || 0);
         dotP(P, (e.r || 9) * 1.15 * pop, ci, e.spin || 0);
         }
       }
-      else if (e.kind === "dart" || e.kind === "shard") { const v = norm([e.vx, e.vy, e.vz]); seg(sub(P, mul(v, 34)), P, 4.5, 22, 0.3); }
+      else if (e.kind === "dart" || e.kind === "shard") { const v = norm([e.vx, e.vy, e.vz]); seg(sub(P, mul(v, 46)), P, 4.5, 22, 0.8); }
       else if (e.kind === "missile") { const v = norm([e.vx, e.vy, e.vz]); seg(P, sub(P, mul(v, 64)), 5.5, 27, 1, 10 + (e.id % 9)); dotP(P, 7, 1); }
     }
     // 내 탄 — 시안 빛 탄(과부하면 굵은 금빛 탄 + 긴 꼬리) · 미사일(연기 줄 — 오래된 쪽이 굵고 구멍 나며 흩어짐 + 짧은 불꽃 + 시안 머리)

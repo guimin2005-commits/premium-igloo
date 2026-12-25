@@ -294,43 +294,79 @@ html[data-voyage="on"]:has(.lv-space) header, html[data-voyage="on"] .lv-space :
 /* 퀘스트 바꾼 줄을 잠깐 비추는 옅은 노랑 — 우주 바탕에선 밝힌 글자가 노랑에 묻혔다(11/14 운영자 "적절하지 않은 색상") → 옅은 흰 유리 */
 .lv-space .bg-\[\#fff6dc\] { background-color: rgba(255, 255, 255, 0.1); }/* 시즌 3 항해 바탕(lv-space)일 때만 — 사이트 맨 위 줄도 우주 톤(운영자 "상단 탭도 적용되게 해", 시즌이 바뀌면 lv-space 가 빠져 흰 톤으로 돌아간다).
    맨 위 줄 아래로 펼쳐지는 콘텐츠 메뉴판 · 알림 · 프로필 창까지 같이(운영자 캡처 — 흰 메뉴판이 남아 있었다) */
-:is(body:has(.lv-space), html.lv-space-pre body) header { background-color: rgba(8, 7, 20, 0.74); border-color: rgba(255, 255, 255, 0.08); }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#131313\] { color: #f2f2f4; }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#5a5a5a\] { color: #c6c6cc; }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#8a8a8a\] { color: #a9a9b2; }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#a3a3a3\] { color: #9a9aa4; }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#c4c4c4\] { color: #85858f; }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .hover\:text-\[\#131313\]:hover { color: #ffffff; }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .bg-\[\#d4d4d4\] { background-color: rgba(255, 255, 255, 0.22); }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .bg-\[\#131313\] { background-color: rgba(255, 255, 255, 0.14); }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) :is(.hover\:bg-\[\#f2f2f2\], .hover\:bg-\[\#f7f7f7\]):hover { background-color: rgba(255, 255, 255, 0.08); }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .border-\[\#a3a3a3\] { border-color: rgba(255, 255, 255, 0.3); }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .border-\[\#131313\] { border-color: rgba(255, 255, 255, 0.8); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) header { background-color: rgba(8, 7, 20, 0.74); border-color: rgba(255, 255, 255, 0.08); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#131313\] { color: #f2f2f4; }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#5a5a5a\] { color: #c6c6cc; }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#8a8a8a\] { color: #a9a9b2; }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#a3a3a3\] { color: #9a9aa4; }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .text-\[\#c4c4c4\] { color: #85858f; }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .hover\:text-\[\#131313\]:hover { color: #ffffff; }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .bg-\[\#d4d4d4\] { background-color: rgba(255, 255, 255, 0.22); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .bg-\[\#131313\] { background-color: rgba(255, 255, 255, 0.14); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) :is(.hover\:bg-\[\#f2f2f2\], .hover\:bg-\[\#f7f7f7\]):hover { background-color: rgba(255, 255, 255, 0.08); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .border-\[\#a3a3a3\] { border-color: rgba(255, 255, 255, 0.3); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .border-\[\#131313\] { border-color: rgba(255, 255, 255, 0.8); }
 /* 이벤트 알약 — 흰 알약 대신 우주에 비치는 유리 알약(운영자 "이벤트 버튼도 좀 어우러지게") */
 .lv-space .lv-ev.lv-ev { background-color: rgba(255, 255, 255, 0.07); color: #ffffff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 .lv-space .lv-ev.lv-ev:hover { background-color: rgba(255, 255, 255, 0.13); }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header :is(.bg-white\/97, .bg-white\/95), .hdr-pop:is(.bg-white\/97, .bg-white\/95)) { background-color: rgba(13, 11, 30, 0.95); border-color: rgba(255, 255, 255, 0.09); box-shadow: 0 28px 56px -28px rgba(0, 0, 0, 0.7); }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .border-\[\#ededed\] { border-color: rgba(255, 255, 255, 0.09); }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .bg-white { background-color: rgba(255, 255, 255, 0.06); }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .bg-\[\#f2f2f2\] { background-color: rgba(255, 255, 255, 0.08); }
-:is(body:has(.lv-space), html.lv-space-pre body) :is(header, .hdr-pop) .hover\:bg-\[\#e91e3f\]\/\[0\.06\]:hover { background-color: rgba(233, 30, 63, 0.16); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header :is(.bg-white\/97, .bg-white\/95), .hdr-pop:is(.bg-white\/97, .bg-white\/95)) { background-color: rgba(13, 11, 30, 0.95); border-color: rgba(255, 255, 255, 0.09); box-shadow: 0 28px 56px -28px rgba(0, 0, 0, 0.7); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .border-\[\#ededed\] { border-color: rgba(255, 255, 255, 0.09); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .bg-white { background-color: rgba(255, 255, 255, 0.06); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .bg-\[\#f2f2f2\] { background-color: rgba(255, 255, 255, 0.08); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) :is(header, .hdr-pop) .hover\:bg-\[\#e91e3f\]\/\[0\.06\]:hover { background-color: rgba(233, 30, 63, 0.16); }
 /* 📌 2026-11-13 운영자 "LEVEL 탭이 우주 배경이니까 프로필, 알림창도 맞춰서" — 프로필 · 알림 창(.hdr-pop, body 로 빼서 그린다)도 위 header 규칙을 같이 받는다. 아래는 창 안에만 있는 색 */
-:is(body:has(.lv-space), html.lv-space-pre body) .hdr-pop svg[stroke="#131313"] { stroke: #f2f2f4; }
-:is(body:has(.lv-space), html.lv-space-pre body) .hdr-pop .divide-\[\#f0f0f0\] > :not(:last-child) { border-color: rgba(255, 255, 255, 0.07); }
-:is(body:has(.lv-space), html.lv-space-pre body) .hdr-pop .text-\[\#2f6fa3\] { color: #7db4df; }
-:is(body:has(.lv-space), html.lv-space-pre body) .hdr-pop .text-\[\#c2189b\] { color: #ff6fdc; }
-:is(body:has(.lv-space), html.lv-space-pre body) .hdr-pop .text-\[\#d01634\] { color: #ff5c77; }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) .hdr-pop svg[stroke="#131313"] { stroke: #f2f2f4; }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) .hdr-pop .divide-\[\#f0f0f0\] > :not(:last-child) { border-color: rgba(255, 255, 255, 0.07); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) .hdr-pop .text-\[\#2f6fa3\] { color: #7db4df; }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) .hdr-pop .text-\[\#c2189b\] { color: #ff6fdc; }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) .hdr-pop .text-\[\#d01634\] { color: #ff5c77; }
 /* 📌 2026-12-06 카테고리 판(애플 상단 메뉴 결 · ClientLayout gnb-sheet)도 우주 톤(운영자 "항해 들어갔을 때 고려") —
    판이 열리면 바와 판이 한 장의 짙은 남색으로 이어지고, 뒤 흐림은 밝은 안개 대신 어둡게. 글자는 어두운 화면 판과 같은 값 */
-:is(body:has(.lv-space), html.lv-space-pre body) header.gnb-hd-on,
-:is(body:has(.lv-space), html.lv-space-pre body) .gnb-pane { background-color: #0c0a1c; border-color: transparent; }
-:is(body:has(.lv-space), html.lv-space-pre body) .gnb-dim { background-color: rgba(3, 2, 10, 0.55); }
-:is(body:has(.lv-space), html.lv-space-pre body) .gnb-sheet .text-\[\#8a8a8a\] { color: rgba(255, 255, 255, 0.45); }
-:is(body:has(.lv-space), html.lv-space-pre body) .gnb-sheet .text-\[\#2a2a2a\] { color: #e8e8ed; }
-:is(body:has(.lv-space), html.lv-space-pre body) .gnb-sheet .text-\[\#3a3a3a\] { color: rgba(255, 255, 255, 0.7); }
-:is(body:has(.lv-space), html.lv-space-pre body) .gnb-sheet :is(.text-\[\#2a2a2a\], .text-\[\#3a3a3a\]):is(:hover, :focus-visible) { color: #ffffff; }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) header.gnb-hd-on,
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) .gnb-pane { background-color: #0c0a1c; border-color: transparent; }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) .gnb-dim { background-color: rgba(3, 2, 10, 0.55); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) .gnb-sheet .text-\[\#8a8a8a\] { color: rgba(255, 255, 255, 0.45); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) .gnb-sheet .text-\[\#2a2a2a\] { color: #e8e8ed; }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) .gnb-sheet .text-\[\#3a3a3a\] { color: rgba(255, 255, 255, 0.7); }
+:is(body:has(.lv-space), body:has(.sea-page), html.lv-space-pre body) .gnb-sheet :is(.text-\[\#2a2a2a\], .text-\[\#3a3a3a\]):is(:hover, :focus-visible) { color: #ffffff; }
 /* 항해에 들어가면(머리 줄이 위로 빠질 때) 판 · 흐림도 같이 걷는다 */
 html:is([data-voyage="go"], [data-voyage="on"]):has(.lv-space) :is(.gnb-sheet, .gnb-dim) { visibility: hidden; opacity: 0; pointer-events: none; }
+
+/* 📌 2026-12-25 ARCTIC 시즌 탭 밤 바탕(세트 무대가 설 때만 — app/arctic/ArcticShopBody night). 운영자 "시즌탭에 들어오면 흰 바탕이 아니어도 좋을 거 같기도 하고" → "이대로 만들기"
+      sea-page = 화면 뿌리(바탕 · 전역 머리 줄을 위 lv-space 규칙과 같이 어둡게), sea-night = 어둡게 칠할 구역(상점 줄 · 접힌 줄 · 상품 판 · 꼬리말), sea-top = 그중 맨 위 줄들(하늘색).
+      구역마다 따로 달아 구매 창 · 지갑 · 인벤토리 같은 창은 흰 바탕 그대로. 구역 안에서도 필터 시트(role=dialog) · 상품 그림 칸 · 흰 동그라미 단추는 원래 색(revert-layer) */
+html:has(.sea-page), body:has(.sea-page), .min-h-screen:has(.sea-page), .site-wrap:has(.sea-page), .sea-page.sea-page { background-color: #2f2150; }
+html body:has(.sea-page) header { background-color: rgba(28, 21, 71, 0.96); border-color: rgba(255, 255, 255, 0.1); }
+html body:has(.sea-page) header.gnb-hd-on, html body:has(.sea-page) .gnb-pane { background-color: #1c1547; }
+html body:has(.sea-page) :is(header :is(.bg-white\/97, .bg-white\/95), .hdr-pop:is(.bg-white\/97, .bg-white\/95)) { background-color: rgba(34, 26, 82, 0.97); }
+
+.sea-top:not(.fixed), .sea-top .bg-white.border-b { background-color: #1c1547; }
+.sea-night.border-b { border-color: rgba(255, 255, 255, 0.16); z-index: 5; }
+.sea-top .backdrop-blur-md { background-color: rgba(28, 21, 71, 0.95); }
+.sea-night .text-\[\#131313\] { color: #ffffff; }
+.sea-night .text-\[\#5a5a5a\] { color: #d9cff6; }
+.sea-night :is(.text-\[\#8a8a8a\], .text-\[\#a3a3a3\], .placeholder\:text-\[\#8a8a8a\]::placeholder) { color: #c3b6ea; }
+.sea-night .text-\[\#c4c4c4\] { color: #9d8ecb; }
+.sea-night .text-\[\#e91e3f\] { color: #ff6b81; }
+.sea-night .text-\[\#131313\]::placeholder { color: #c3b6ea; }
+.sea-night :is(.hover\:text-\[\#131313\]:hover, .focus-visible\:text-\[\#131313\]:focus-visible) { color: #ffffff; }
+.sea-night .bg-\[\#e91e3f\].h-\[2px\], .sea-night .bg-\[\#e91e3f\].h-px { background-color: #ff4d67; }
+.sea-night :is(.border-\[\#ededed\], .border-\[\#e0e0e0\]) { border-color: rgba(255, 255, 255, 0.18); }
+.sea-night .border-\[\#131313\] { border-color: #ffffff; }
+.sea-night :is(.hover\:border-\[\#a3a3a3\]:hover, .hover\:border-\[\#131313\]:hover) { border-color: rgba(255, 255, 255, 0.6); }
+.sea-night :is(.bg-\[\#ededed\], .bg-\[\#e0e0e0\]) { background-color: rgba(255, 255, 255, 0.2); }
+.sea-night .bg-\[\#f2f2f2\] { background-color: rgba(255, 255, 255, 0.11); }
+.sea-night .hover\:bg-\[\#ebebeb\]:hover { background-color: rgba(255, 255, 255, 0.16); }
+.sea-night .bg-white { background-color: transparent; }
+.sea-night .focus-within\:bg-white:focus-within { background-color: rgba(255, 255, 255, 0.11); box-shadow: inset 0 0 0 1.5px #ffffff; }
+.sea-night :is(.hover\:bg-black\/\[0\.03\], .hover\:bg-black\/\[0\.05\]):hover, .sea-night .focus-visible\:bg-black\/\[0\.05\]:focus-visible { background-color: rgba(255, 255, 255, 0.12); }
+.sea-night :is(.bg-black\/\[0\.06\], .\!bg-black\/\[0\.04\].\!bg-black\/\[0\.04\]) { background-color: rgba(255, 255, 255, 0.12) !important; }
+.sea-night .bg-\[\#131313\] { background-color: #ffffff; }
+.sea-night .bg-\[\#131313\].text-white { color: #131313; }
+/* 줄 아래로 뜨는 판(최근 검색어 · 가격 · 정렬 목록 · 카테고리 칩 판)은 비치지 않는 짙은 판 */
+.sea-night :is(.absolute.top-full.bg-white, .absolute.top-full .bg-white.rounded-2xl) { background-color: #2a2160; }
+/* 창 · 상품 그림 · 흰 단추 안은 원래 색 */
+.sea-night :is(.sea-keep, [role="dialog"], [class*="fixed inset-0"], .bg-\[\#f2f2f2\].aspect-square), .sea-night :is(.sea-keep, [role="dialog"], [class*="fixed inset-0"], .bg-\[\#f2f2f2\].aspect-square) :is([class*="text-["], [class*="bg-["], [class*="border-["], [class*="bg-white"], [class*="bg-black"]) { color: revert-layer; background-color: revert-layer; border-color: revert-layer; }
 
 /* 📌 2026-11-14 관리 값 칸 바뀜 점(app/admin/ui.tsx HintLabel) — 톡 튀어나온다. 움직임 줄이기를 켠 사람은 그대로 */
 @keyframes adminPop { from { transform: scale(0); } }

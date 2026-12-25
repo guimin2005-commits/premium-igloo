@@ -98,6 +98,10 @@ uniform vec3 uC, uL, uK; uniform vec3 uPal[100]; uniform float uLid, uIris, uGaz
 uniform float uTime, uHot, uCore, uPort, uFlash, uStun, uBurn, uTurHot, uBossLit, uGunLit, uRingEyes; uniform mat3 uM, uVW; uniform vec4 uWarp; uniform vec3 uWarpAx;
 layout(location=0) out vec4 oC; layout(location=1) out vec4 oN; layout(location=2) out vec4 oI;
 ${FS_COMMON}
+// 12/23 깨진 조각 — 가까운 점 둘까지 거리(x 금까지 · y 조각 번호). 여덟 칸만 봄
+vec2 shardCell(vec3 p){ vec3 i = floor(p - .5); float a = 9., b = 9., id = 0.;
+  for (int k = 0; k < 8; k++) { vec3 o = i + vec3(float(k & 1), float((k >> 1) & 1), float((k >> 2) & 1)); vec3 q = o + .5 + (vec3(h3(o), h3(o + 17.), h3(o + 43.)) - .5) * .8 - p; float d = dot(q, q); if (d < a) { b = a; a = d; id = h3(o + 5.); } else if (d < b) b = d; }
+  return vec2(sqrt(b) - sqrt(a), id); }
 // 강착 원반 색(하늘 블랙홀과 같은 단 — 11/20 크림 → 옅은 금 → 살구 → 장미 → 자홍 → 보라)
 vec3 dcol(float v){ return v > .86 ? vec3(1., .97, .9) : v > .72 ? vec3(1., .87, .62) : v > .58 ? vec3(1., .71, .56) : v > .45 ? vec3(.95, .5, .6) : v > .33 ? vec3(.73, .3, .62) : v > .22 ? vec3(.45, .2, .54) : vec3(.24, .12, .37); }
 float lidHole(float x){ return .3 * uLid * pow(max(0., 1. - pow(abs(x) / 1.44, 1.8)), .8); }
@@ -120,6 +124,7 @@ void main(){
   if (uWarp.x > .5) { float wp = uWarp.x - 1.; if (wp < 1.) { float hp = (dot(vQ, uWarpAx) - uWarp.y) / max(uWarp.z, 1e-3) + (h3(vec3(vFid, 4., 1.)) - .5) * .16, dW = wp * 1.22 - .12 - hp; if (dW < 0.) discard; wE = 1. - smoothstep(0., .13, dW); } else wE = clamp(1. - (wp - 1.) / .08, 0., 1.); }
   if (gi == 20 && vQ.z > 0. && abs(vQ.y) < lidHole(vQ.x)) discard; // 눈꺼풀 구멍
   if (uCraft > .5) { if (m == 1) m = 0; else if (m == 0) m = 2; } // 그림자 기체 — 한 단 어둡게
+  float dq = max(length(fwidth(vQ)), 1e-4); // 한 칸(px)이 모형 자로 얼마인가 — 갈림 밖에서 구한다
   vec3 n = normalize(vN);
   bool emit = m >= 5 && m < 18, glow = false; // 18 결정 = 칠하는 재질 · glow = 칠하는 재질인데 빛남(작은 눈)
   // 11/22 운영자 "뒷면에 어두운 보라 거친 노이즈(범프 · 거칠기)" — 눈 껍데기 · 장갑판 법선을 잡음 기울기로 흔듦(모형 좌표 두 겹 → 세계 좌표)
@@ -134,7 +139,31 @@ void main(){
   vec3 c;
   if (emit) {
     c = uPal[m*5];
-    if (gi == 32) { vec3 Vb = normalize(uC - vW); float fb = 1. - abs(dot(normalize(vN), Vb)), an = atan(vQ.y, vQ.x), uu = vQ.z * 26., pulse = pow(.5 + .5 * sin(uu * 1.4 - uTime * 18.), 8.), strand = abs(fract(uu * .35 - uTime * 4.5 + an / 6.2832 * 3.) - .5), vv = fb * (1.08 - .12 * pulse); c = vv > .92 ? vec3(.36, .05, .24) : vv > .74 ? vec3(.86, .16, .56) : vv > .34 ? (strand < .14 ? vec3(1., .86, .96) : vec3(1., .4, .74)) : vv > .13 ? vec3(1., .8, .94) : vec3(1.); } // 11/22 다시(운영자 "그래픽도 구려") — 레이저 결 D 와 같은 층: 잉크 테 · 자홍 · 흐르는 빛 가닥(세 갈래 나선) · 분홍 · 흰 심 + 앞으로 달려 나가는 맥박 // 11/22 눈 빛 기둥(통) — 운영자 "2d로 레이저 쏘는 게 아니라 통으로": 원통 · 정면 흰 심 → 분홍 → 가장자리 자홍 · 비틀려 흐르는 띠
+    if (gi == 32 && vFid > 48001.5 && vFid < 48002.5) { // 12/24 충격파 공 — 둘레 테 + 겉을 타고 번지는 갈라진 빛 물결, 나머지는 비침
+      vec3 p = normalize(vQ); float fb = 1. - abs(dot(normalize(vN), normalize(uC - vW)));
+      float an = atan(p.z, p.x), y = asin(clamp(p.y, -1., 1.)) * 4.4 + .3 * sin(an * 3. + uTime * 2.) + .16 * sin(an * 7. - uTime * 3.), id = floor(y), v2 = abs(fract(y) - .5) * 2.;
+      float seg2 = .5 + .5 * sin(an * (2. + mod(abs(id), 2.)) + id * 2.4 + uTime * (mod(abs(id), 2.) < .5 ? 2.6 : -2.2)), th = max(0., seg2 - .28) * (.5 + .5 * fb);
+      if (fb < .86 && v2 > th) discard;
+      c = fb > .95 ? vec3(.7, .14, .46) : fb > .86 ? vec3(1., .8, .93) : v2 < th * .3 ? vec3(1., .93, .97) : v2 < th * .68 ? vec3(.95, .42, .7) : vec3(.62, .12, .46);
+    }
+    else if (gi == 32 && (vFid < 48000.5 || vFid > 48002.5) && dot(normalize(vN), uC - vW) >= 0.) { // 12/24 분홍 빔 — 금빛 회전 레이저와 같은 결(가운데는 흰빛)
+      float an = atan(vQ.y, vQ.x) / 6.2832, L = vQ.z * 2600., fb = 1. - abs(dot(normalize(vN), normalize(uC - vW)));
+      float s1 = abs(fract(an * 3. + L * .0042 - uTime * 3.4) - .5), s2 = abs(fract(an * 7. - L * .009 + uTime * 5.2) - .5), s3 = abs(fract(an * 4. + L * .016 - uTime * 7.) - .5), vv = fb * (1.06 - .1 * pow(.5 + .5 * sin(L * .02 - uTime * 20.), 6.));
+      c = vv > .9 ? vec3(.26, .04, .2) : vv > .68 ? vec3(.68, .12, .46) : vv > .3 ? vec3(.86, .3, .62) : vec3(.93, .54, .78);
+      if (vv < .9) { if (s2 < .09) c = mix(c, vec3(.6, .1, .44), .8); if (s1 < .15) c = vec3(.97, .74, .88); if (s1 < .075) c = vec3(1., .96, .98); if (s3 < .035 && vv < .68) c = vec3(1., .85, .94); }
+    }
+    else if (gi == 32 && vFid > 48000.5 && vFid < 48001.5) { // 12/24 회전 레이저 통 — 잉크 테 · 주황 · 금 · 크림 심, 겉을 감고 달리는 굵고 가는 가닥(가까이서도 결이 보이게)
+      float an = atan(vQ.y, vQ.x) / 6.2832, L = vQ.z * 2600., fb = 1. - abs(dot(normalize(vN), normalize(uC - vW)));
+      float s1 = abs(fract(an * 3. + L * .0042 - uTime * 3.4) - .5), s2 = abs(fract(an * 7. - L * .009 + uTime * 5.2) - .5), s3 = abs(fract(an * 4. + L * .016 - uTime * 7.) - .5), pul = pow(.5 + .5 * sin(L * .02 - uTime * 20.), 6.);
+      if (dot(normalize(vN), uC - vW) < 0.) { if (s1 > .06) discard; c = vec3(.85, .4, .1); }
+      else {
+        float vv = fb * (1.06 - .1 * pul);
+        c = vv > .9 ? vec3(.3, .08, .05) : vv > .68 ? vec3(.78, .3, .1) : vv > .3 ? vec3(.9, .5, .17) : vec3(.93, .63, .33);
+        if (vv < .9) { if (s2 < .09) c = mix(c, vec3(.74, .3, .12), .8); if (s1 < .15) c = vec3(.95, .74, .48); if (s1 < .075) c = vec3(1., .98, .88); if (s3 < .035 && vv < .68) c = vec3(1., .95, .75); }
+      }
+    }
+    else if (gi == 32 && dot(normalize(vN), uC - vW) < 0.) { float an = atan(vQ.y, vQ.x), uu = vQ.z * 26., st2 = abs(fract(uu * .35 - uTime * 4.5 + an / 6.2832 * 3.) - .5), k0 = 0.; if (st2 > .035) discard; float q2 = fract(uu * .9 - uTime * 6.); c = st2 > .026 ? vec3(.36, .06, .26) : (q2 < .3 && st2 < .014) ? vec3(1., .92, .97) : st2 > .012 ? vec3(.66, .18, .48) : vec3(.86, .36, .63); }
+    else if (gi == 32) { vec3 Vb = normalize(uC - vW); float fb = 1. - abs(dot(normalize(vN), Vb)), an = atan(vQ.y, vQ.x), uu = vQ.z * 26., pulse = pow(.5 + .5 * sin(uu * 1.4 - uTime * 18.), 8.), strand = abs(fract(uu * .35 - uTime * 4.5 + an / 6.2832 * 3.) - .5), vv = fb * (1.08 - .12 * pulse); c = vv > .92 ? vec3(.36, .05, .24) : vv > .74 ? vec3(.86, .16, .56) : vv > .34 ? (strand < .14 ? vec3(1., .86, .96) : vec3(1., .4, .74)) : vv > .13 ? vec3(1., .8, .94) : vec3(1.); } // 11/22 다시(운영자 "그래픽도 구려") — 레이저 결 D 와 같은 층: 잉크 테 · 자홍 · 흐르는 빛 가닥(세 갈래 나선) · 분홍 · 흰 심 + 앞으로 달려 나가는 맥박 // 11/22 눈 빛 기둥(통) — 운영자 "2d로 레이저 쏘는 게 아니라 통으로": 원통 · 정면 흰 심 → 분홍 → 가장자리 자홍 · 비틀려 흐르는 띠
     if (vDead > .5) c = vec3(.1, .08, .12);
     else if (m == 7) c = fract(uTime * 1.6) < .5 ? c : c * .45; // 포탑 경고등 깜빡
     if (gi == 7 || gi == 9) { c = mix(c, uPal[16*5 + 1], uHot); if (uStun > 0. && fract(uTime * 9. + vFid * .37) < .5) c *= .25; }
@@ -161,8 +190,10 @@ void main(){
         float f1 = vnoise(vec3(cs * 9. + 5., tt * 2.2)), f2 = vnoise(vec3(cs * 26. + 9., tt * 5. + 3.)), f3 = vnoise(vec3(cs * 60. + 2., tt * 9. + 7.));
         float fib = f1 * .45 + f2 * .33 + f3 * .22;
         c = dcol(.97 - tt * .78 + (fib - .5) * .34);
-        float cr = vnoise(vec3(cs * 5. + 1., tt * 4. + 2.));
-        if (cr > .7 && tt > .18 && tt < .84) c = mix(c, vec3(.1, .03, .13), .72); // 홍채 움
+        float cr = vnoise(vec3(cs * 7. + 1., tt * 2.6 + 2.)), f4 = vnoise(vec3(cs * 120. + 4., tt * 5.));
+        if (f4 > .68) c *= .8; else if (f4 < .24) c = min(c * 1.14 + .02, vec3(1.)); // 12/23 실처럼 가는 결
+        if (cr > .72 && tt > .18 && tt < .84) c = mix(c, vec3(.2, .05, .26), .7); else if (cr > .69 && tt > .18 && tt < .84) c = mix(c, vec3(1., .93, .96), .5); // 홍채 움 + 밝은 가장자리
+        if (abs(tt - .34 - (f1 - .5) * .12) < .014) c = mix(c, vec3(1., .98, .92), .7); // 안쪽 물결 테
         if (tt > .9) c = vec3(.1, .035, .13);
         c = mix(c, vec3(1., .3, .42), uGaze * .6);
       }
@@ -210,8 +241,26 @@ void main(){
     } else if (uBossLit > .5 && m == 19) {
       // 11/22 "금속이 아니라 플라스틱" → 금 = 비친 하늘 × 금빛(바탕색 거의 없음) + 또렷한 주광 반짝임 · 고리가 돌면 빛 줄이 표면을 타고 미끄러짐
       vec3 R = reflect(-V, n); float fr = pow(1. - max(dot(n, V), 0.), 4.);
-      c = skyRefl(R) * mix(vec3(1., .74, .36), vec3(1., .92, .75), fr) * (.85 + .15 * vnoise(vec3(atan(vQ.y, vQ.x) * 40., length(vQ.xy) * 240., 1.))) + vec3(.045, .025, .01);
-      c += vec3(1., .95, .82) * smoothstep(.45, .7, pow(max(0., dot(n, H)), 220.));
+      c = skyRefl(R) * mix(vec3(1., .74, .36), vec3(1., .92, .75), fr) * (gi >= 26 ? .94 : .85 + .15 * vnoise(vec3(atan(vQ.y, vQ.x) * 40., length(vQ.xy) * 240., 1.))) + vec3(.045, .025, .01);
+      if (gi >= 26) {
+        // 12/23 눈의 금 — 비친 빛이 없는 곳도 새까맣지 않게 묵은 금 네 단을 밑에 깔고, 한 번 더 흐리게 비친 띠를 겹침
+        float lg = max(dot(n, uL), 0.) * .8 + max(kd, 0.) * .3 + dot(n, V) * .22;
+        vec3 gb = mix(vec3(.09, .055, .06), vec3(.185, .115, .085), smoothstep(.27, .4, lg)); gb = mix(gb, vec3(.36, .225, .12), smoothstep(.52, .68, lg)); gb = mix(gb, vec3(.66, .44, .21), smoothstep(.78, .92, lg));
+        c = mix(c, dot(c, vec3(.35, .5, .15)) * vec3(1.42, 1.02, .5), .6); // 붉은 주황 조각 대신 한 가지 금빛
+        float ry = abs(R.y); gb = mix(gb, vec3(.8, .55, .28), (1. - smoothstep(.15, .3, ry)) * .3);
+        c = max(c, gb * (.94 + .12 * h3(vec3(vFid, 2., 9.))));
+        float vis = 1. - smoothstep(.006, .02, dq), an = atan(vQ.y, vQ.x), rr = length(vQ.xy), e = 9.;
+        if (gi == 31 && rr < .62 && vFid < 490.5) e = abs(fract(an / 6.2832 * 48.) - .5) * 6.2832 / 48. * rr - .004;           // 받침 고리 — 빗살
+        else if (gi == 26 && vFid < 471.5 && rr > .465) e = abs(fract(an / 6.2832 * 60.) - .5) * 6.2832 / 60. * rr - .003;      // 홍채 테 — 톱니 새김
+        else if (gi >= 28 && gi <= 30 && vFid < 486.) { float Rk = gi == 28 ? 1. : gi == 29 ? 1.32 : 1.64, hh = gi == 28 ? .045 : gi == 29 ? .04 : .035, zz = abs(vQ.z) / hh; if (zz < .2) e = abs(fract(an / 6.2832 * (gi == 28 ? 90. : gi == 29 ? 120. : 150.)) - .5) * 6.2832 / 90. - .012; }
+        c = mix(c, c * .5, (1. - smoothstep(0., dq * 1.2, e)) * vis);
+        if (gi == 31 && vFid > 490.5 && rr > .7) { // 후광 가시 — 검은 결정: 면마다 비친 하늘, 등줄은 가는 금빛, 끝은 보라로 비침
+          float bk = an / 6.2832 * 16. - .5, sd = (fract(bk + .5) - .5) * 6.2832 / 16. * rr, Lb = mod(floor(bk + .5), 2.) < .5 ? 1.26 : .98, tb = clamp((rr - .7) / (Lb - .7), 0., 1.);
+          c = vec3(.05, .032, .075) * (.7 + 1.1 * max(lg, 0.)) + skyRefl(R) * vec3(.6, .5, .66) * (.4 + .5 * fr) + vec3(.2, .08, .3) * tb * tb * .7;
+          c = mix(c, vec3(.86, .62, .32), (1. - smoothstep(.0025, .0025 + dq, abs(sd))) * vis * (1. - tb * .6));
+        }
+      }
+      c += vec3(1., .95, .82) * smoothstep(.45, .7, pow(max(0., dot(n, H)), 220.)) * (gi == 31 && vFid > 490.5 ? .3 : 1.);
     } else {
       if (sp > .55) c = mix(c, vec3(1.), mm == 1 ? .42 : .3); else if (sp > .22) c = mix(c, vec3(1.), mm == 1 ? .16 : .1);
       if (uGunLit > .5) { vec3 Rg = uVW * reflect(-V, n); float frg = pow(1. - max(dot(n, V), 0.), 4.); vec3 tg = mm == 1 ? vec3(.88, .89, .98) : mm == 2 ? vec3(.34, .35, .47) : vec3(.6, .63, .8); c = c * .4 + skyRefl(Rg) * tg * (.6 + .4 * frg) + vec3(.02, .02, .035); c += vec3(1., .98, .95) * smoothstep(.45, .7, pow(max(0., dot(n, H)), mm == 1 ? 160. : 220.)) * .55; } // 11/22 운영자 "총구도 마찬가지" — 내 총도 비친 하늘 금속
@@ -249,11 +298,21 @@ void main(){
     // 11/22 시안 고리의 문지기 — 눈알: 홍채에서 뻗는 가는 자홍 핏줄(빛남) / 고리 앞뒤 면: 짙은 법랑 + 박힌 작은 눈(빛남) · 금빛 룬 · 새긴 테
     if (gi == 27) {
       // 11/22 "플라스틱 · 조잡" — 얼룩 무늬 없앰: 매끈한 흑요석(짙은 바탕 + 하늘 비침 + 가장자리 보라 빛 + 또렷한 반짝임) · 굵은 빛 핏줄 일곱(가운데 밝고 가장자리 짙게)
+      // 12/23 깎인 흑요석 — 조각마다 살짝 기운 면이라 비친 하늘이 조각나고, 사이엔 가는 금
+      vec2 sc = shardCell(vQ * 5.2 + (vnoise(vQ * 7.) - .5) * .5); float ck = sc.x / 5.2, cw = dq * 1.1;
+      n = normalize(n + (vec3(fract(sc.y * 7.3), fract(sc.y * 31.7), fract(sc.y * 91.1)) - .5) * .2);
       vec3 R3 = reflect(-V, n); float fr3 = pow(1. - max(dot(n, V), 0.), 2.5);
       c = vec3(.04, .026, .07) + skyRefl(R3) * (.12 + .7 * fr3) + vec3(.5, .38, 1.) * fr3 * .18;
       c += vec3(1., .96, 1.) * smoothstep(.5, .75, pow(max(dot(n, H), 0.), 260.)) * .9;
+      c *= .86 + .3 * sc.y;
+      c = mix(c, vec3(.42, .34, .66), (1. - smoothstep(cw * .5, cw * 1.5, abs(ck - .012 - cw))) * .4 * (.35 + .65 * max(dot(n, uL), 0.)));  // 금 옆 깎인 모서리 빛
+      c = mix(c, vec3(.012, .006, .025), 1. - smoothstep(.006, .006 + cw, ck));
       vec3 nd = normalize(vQ); float va = atan(nd.y, nd.x), vv = abs(sin(va * 3.5 + vnoise(vQ * 3.) * 3.)), vw = .07 * smoothstep(-.9, .2, nd.z);
       if (vv < vw) { c = mix(vec3(.5, .07, .32), vec3(1., .5, .82), 1. - vv / vw); glow = uBossLit > .5 && vv < vw * .45; }
+      else { // 12/23 굵은 핏줄에서 갈라진 잔 핏줄 — 금을 따라 스미고, 홍채에서 바깥으로 맥이 흐름
+        float nr = smoothstep(.42, .0, vv) * smoothstep(-.6, .3, nd.z), pl = .55 + .45 * sin(nd.z * 9. + uTime * 2.6);
+        if (nr > .05 && ck < .009 + cw * .5) c = mix(c, vec3(.95, .26, .62), nr * (.35 + .5 * pl));
+      }
       if (nd.z < -.35) {
         float rb = length(nd.xy), pu = .82 + .18 * sin(uTime * 3.4);
         if (rb < .15) { c = mix(vec3(1., .92, .98), vec3(.95, .28, .66), rb / .15) * pu; glow = uBossLit > .5; }
@@ -268,10 +327,20 @@ void main(){
       { vec3 R2 = reflect(-V, n); c = skyRefl(R2) * vec3(.5, .47, .62) * .75 + vec3(.035, .03, .05) + vec3(.9, .88, 1.) * smoothstep(.45, .7, pow(max(0., dot(n, H)), 160.)) * .6; } // 11/22 쇳빛 = 비친 하늘
       float bl = fract(uTime * (.13 + .04 * mod(k, 3.)) + k * .37 + float(gi)), op = bl < .06 ? abs(bl - .03) / .03 : 1.;
       float lh = .6 * op * max(0., 1. - q.x * q.x), lo = .76 * max(0., 1. - q.x * q.x);
-      if (abs(q.y) < lh && abs(q.x) < 1.) { float pd = length((q - uLook * .3) * vec2(2.2, 1.)); c = pd < .22 ? vec3(.03, .01, .04) : pd < .52 ? vec3(1., .3, .42) : vec3(1., .94, .9); if (uRingEyes > 0.) c = mix(c, pd < .22 ? vec3(1., .96, .98) : pd < .52 ? vec3(1., .85, .9) : vec3(1., .16, .36), uRingEyes); glow = uBossLit > .5; } // 11/22 고리 눈 일제 사격 예고 — 고리 눈이 붉게 뜸
+      if (abs(q.y) < lh && abs(q.x) < 1.) { float pd = length((q - uLook * .3) * vec2(2.2, 1.)); c = pd < .22 ? vec3(.03, .01, .04) : pd < .52 ? vec3(1., .3, .42) : vec3(1., .94, .9);
+        { vec2 qe = q - uLook * .3; float pa = atan(qe.y, qe.x * 2.2), vs = 1. - smoothstep(.02, .06, dq / hw); // 12/23 홍채 결 · 짙은 테 · 눈꺼풀 그늘 · 눈빛
+          if (pd >= .22 && pd < .52) c = mix(c, pd > .45 ? vec3(.5, .06, .2) : fract(pa * 3.5) < .4 ? vec3(1., .56, .5) : vec3(.86, .16, .34), vs);
+          else if (pd >= .52) { if (abs(qe.y + .12 * sin(qe.x * 9.)) < .03 && abs(q.x) > .55) c = mix(c, vec3(.9, .4, .5), vs * .8); }
+          if (q.y > lh - .16) c = mix(c, c * vec3(.62, .45, .6), vs);
+          if (length((qe - vec2(-.09, .16)) * vec2(1.4, 1.)) < .075) c = mix(c, vec3(1.), vs); }
+        if (uRingEyes > 0.) c = mix(c, pd < .22 ? vec3(1., .96, .98) : pd < .52 ? vec3(1., .85, .9) : vec3(1., .16, .36), uRingEyes); glow = uBossLit > .5; } // 11/22 고리 눈 일제 사격 예고 — 고리 눈이 붉게 뜸
       else if (abs(q.y) < lo + .16 && abs(q.x) < 1.12) c = vec3(.05, .02, .08);
+      else if (abs(q.y) < lo + .3 && abs(q.x) < 1.3) c = q.y > 0. ? vec3(.93, .7, .36) : vec3(.5, .3, .15); // 12/23 눈 둘레 금테(위는 밝고 아래는 그늘)
       else if (L < 1.3) { c = mix(c, vec3(.035, .015, .07), .55); if (q.y > 0. && L > 1.08) c = mix(c, vec3(.75, .6, 1.), .25); }
       else { float ph = fract(cell * 5.), hq = h3(vec3(floor(cell * 5.), float(gi), 3.)), yy = (rr - Rc) / hw, yc = (h3(vec3(floor(cell * 5.), float(gi), 7.)) - .5) * .6; bool st = (abs(ph - .5) < .03 && abs(yy) < .5) || (abs(yy - yc) < .06 && abs(ph - .5) < .13) || (hq > .5 && abs((ph - .5) - (yy - yc) * .12) < .025 && abs(yy) < .45); if (st) { c = hq > .72 ? vec3(1., .62, .86) : vec3(.78, .58, .3); glow = uBossLit > .5 && hq > .72; } } // 11/22 룬 = 새긴 글자(세로 획 · 가로 획 · 빗금), 몇 개만 분홍으로 빛남
+      { float vs = 1. - smoothstep(.006, .02, dq), y2 = abs(rr - Rc) / hw, cg = abs(fract(cell * 5.) - .5), jn = (.5 - cg) / 5. / N * 6.2832 * Rc; // 12/23 판 이음 홈 + 안쪽 눈금
+        if (L > 1.45 && y2 < .74) { c = mix(c, c * .3, (1. - smoothstep(.002, .002 + dq, jn)) * vs); c = mix(c, c + vec3(.12, .1, .17), (1. - smoothstep(0., dq, abs(jn - .006))) * vs);
+          if (y2 > .62 && fract(cell * 40.) < .3) c = mix(c, vec3(.55, .4, .22), vs * .8); } }
       if (abs(abs(rr - Rc) - hw * .8) < hw * .045) c = vec3(.9, .7, .36); // 가는 금 상감 둘
     }
     // 기수 칠(11/20 밤) — 옆면 한 톤 어둡게 · 윗면 능선 양옆 짙은 통풍 판(가로 결 · 밝은 모서리) · 끝 쪽 가는 금색 띠
@@ -283,6 +352,21 @@ void main(){
         if (dE > 0.) { c = dE < .55 ? vec3(.07, .06, .14) : mix(vec3(.15, .16, .27), vec3(.22, .24, .38), step(.55, fract(ax / 6.5))); if (dE > .55 && dE < 1.05 && ay > (4.6 + yo) * .5) c = vec3(.44, .47, .64); }
         if (ax > 100. && ax < 103.5 && ay < wx * .62) c = mix(c, vec3(.96, .74, .24), .9);
       }
+    }
+    // 기함 겉면(12/23 디테일) — 판마다 다른 톤 · 이음 홈 · 못 · 뒤로 흐른 그을음. 화면에서 가늘어지면(dq) 저절로 옅어져 멀리서 지저분하지 않다
+    if (uDecal > 2.5 && m <= 2) {
+      vec3 an = abs(vNM); vec2 pq = an.y > an.z && an.y > an.x ? vQ.xz : an.z > an.x ? vQ.xy : vQ.yz;
+      c *= .9 + .2 * h3(vec3(vFid, 5., 2.));
+      // 큰 판 — 줄마다 폭이 다르고, 변마다 홈이 있기도 없기도(벽돌담처럼 보이지 않게)
+      float rowH = 3.6, row = floor(pq.y / rowH), wd = 6. + 7. * h3(vec3(row, 8., 2.)), px = pq.x + h3(vec3(row, 3., 1.)) * 9., col = floor(px / wd), fx = px - col * wd, fy = pq.y - row * rowH, vis = 1. - smoothstep(.18, .55, dq);
+      float hx = h3(vec3(col, row, 4.)), dV = min(fx, 9.), dHz = h3(vec3(floor(pq.x / 11.), row, 6.)) > .55 ? fy : 9.;
+      if (gi == 12) { dV = 9.; dHz = 9.; }
+      float dE = min(dV, dHz);
+      c *= mix(1., .9 + .2 * hx, 1. - smoothstep(.6, 1.6, dq));
+      c = mix(c, c * .58, (1. - smoothstep(.05, .05 + dq, dE)) * vis);
+      c = mix(c, c * 1.3 + .015, (1. - smoothstep(.04, .04 + dq, abs(dE - .16))) * vis * .5);
+      if (hx > .72 && fx > 1. && fx < 3.2 && fy > 1. && fy < 2.5) { float dB = min(min(fx - 1., 3.2 - fx), min(fy - 1., 2.5 - fy)); c = mix(c, c * (dB < .12 ? .55 : .8), vis); } // 점검 덮개
+      c *= 1. - .22 * smoothstep(.52, .8, vnoise(vec3(vQ.x * .1, vQ.y * .9, vQ.z * .9))) * (1. - smoothstep(.8, 2., dq));
     }
     // 기함 창 줄(11/20 밤) — 옆면(강철 · 짙은 판)에 작은 창이 줄지어 켜짐(따뜻한 크림 · 가끔 시안) · 많이 맞을수록(uBurn) 꺼짐
     if (uDecal > 2.5 && gi == 0 && (m == 0 || m == 2) && abs(vNM.y) > .62) {
@@ -298,6 +382,24 @@ void main(){
         if (abs(vNM.y) > .5 && vQ.x > -47.5 && vQ.x < -45. && vQ.z > -.3 && vQ.z < 1.1) c = mix(c, vec3(.96, .74, .24), .9);
       }
       if (m == 2 && fract(vQ.x / 1.15) < .28) c *= .68;
+    }
+    // 12/23 잡몹 · 내 총 겉면 — 판 이음 · 면마다 톤 · 모서리 닳음 · 그을음(가늘어지면 저절로 옅어짐). 묶음 번호: 총 · 기수 30000~ / 함재기 40000 · 드론 41000 · 기뢰 42000 · 잔해 45000
+    if (uBossLit < 2. && gi < 20 && m <= 4 && ((vFid >= 30000. && vFid < 31500.) || (vFid >= 40000. && vFid < 43000.) || (vFid >= 45000. && vFid < 46000.))) {
+      bool gun = vFid < 40000.; float nose = gun && uDecal < 1.5 ? 1. : 0.;
+      vec3 an = abs(vNM); vec2 pq = an.y > an.z && an.y > an.x ? vQ.xz : an.z > an.x ? vQ.xy : vQ.yz; if (gun) pq = vQ.xy * vec2(1., 1.) + vec2(0., an.y > .75 ? vQ.z : 0.);
+      if (nose > .5) pq = vec2(vQ.x, abs(vQ.y)); float S = nose > .5 ? 7. : gun ? 2.6 : 3.2; vec2 pp2 = pq / S; float du = dq / S, vis = 1. - smoothstep(.05, .16, du);
+      float row = floor(pp2.y), wd = 1.5 + 1.8 * h3(vec3(row, 8., 2.)), px = pp2.x + h3(vec3(row, 3., 1.)) * 5., col = floor(px / wd), fx = px - col * wd, fy = pp2.y - row, hx = h3(vec3(col, row, 4.));
+      float dV = min(fx, wd - fx), dH = h3(vec3(floor(pp2.x / 3.), row, 6.)) > .5 ? fy : 9., dE = min(dV, dH);
+      if (nose < .5 || vNM.z > .3) {
+        if (nose < .5) c *= .92 + .15 * h3(vec3(vFid, 5., 2.)); c *= mix(1., .93 + .14 * hx, vis);
+        c = mix(c, c * .55, (1. - smoothstep(.014, .014 + du, dE)) * vis * (nose > .5 ? .7 : 1.));
+        c = mix(c, c * 1.28 + .02, (1. - smoothstep(.01, .01 + du, abs(dE - .055))) * vis * .45);
+        vec2 bt = vec2(dV, min(fy, 1. - fy)) - .16; if (hx > .45 && nose < .5) c = mix(c, c * .5, (1. - smoothstep(.035, .035 + du, length(bt))) * vis); // 못
+        float wr = vnoise(vQ * (gun ? 1.6 : 1.1) + 7.); if (m == 1 && !gun) c = mix(c, vec3(.34, .33, .44), smoothstep(.7, .74, wr) * .3 * vis); // 칠 벗겨짐(잡몹만)
+        c *= 1. - .2 * smoothstep(.5, .8, vnoise(vec3(vQ.x * .12, vQ.y * .8, vQ.z * .8) + 3.)) * (nose > .5 ? 0. : gun ? .5 : 1.);
+      }
+      if (gun && nose < .5) c *= mix(1., .5, smoothstep(-6., -.5, vQ.x) * .7); // 총구 쪽 그을림
+      if (vFid >= 45000. && vNM.z < 0.) c *= .8;
     }
     // 가시 — 결정 조각 면마다 밝기 들쭉날쭉 · 금빛 바늘 — 반짝임 크림
     if (gi == 22) {
@@ -619,8 +721,24 @@ vec3 vortexWall(vec3 col, vec3 d){
     float K = L == 0 ? 30. : L == 1 ? 110. : 400., q = (el + wob) * K, li = floor(q + .5), dl = abs(q - li), fq = max(fwidth(q), 1e-4);
     float hh = vh1(li + float(L) * 71.), wl = (L == 2 ? .05 + .18 * hh : .04 + .14 * hh) * (L == 0 ? .3 + .7 * band : 1.) + hot * .1;
     float Nl = 5. + floor(vh1(li + 13.) * 9.), u = fract((az - w * ((L == 2 ? 2.4 : 1.6) + hh)) / 6.2831853 * (L == 2 ? Nl * 4. : Nl) + vh1(li + 29.)), duty = .35 + .45 * band;
-    float m = (1. - smoothstep(wl - fq, wl + fq, dl)) * step(u, duty);
+    // 12/23 빛줄기 — 흐르는 앞쪽은 둥글게 모이고 뒤는 길게 풀리는 꼬리. 가늘어지면 굵기 대신 옅어져서 깜빡이지 않음
+    float sg2 = q - li, tq = clamp(u / duty, 0., 1.), id2 = vh1(li * 1.7 + floor((az - w * ((L == 2 ? 2.4 : 1.6) + hh)) / 6.2831853 * (L == 2 ? Nl * 4. : Nl) + vh1(li + 29.)) * 3.1 + float(L) * 9.);
+    float pr = pow(smoothstep(0., .62 + .2 * id2, tq), 1.25) * sqrt(clamp((1. - tq) / .13, 0., 1.)) * (.72 + .5 * id2);
+    float wd = wl * pr, cv = min(1., wd / (fq * .75)), wd2 = max(wd, fq * .75);
+    float m = (1. - smoothstep(wd2 - fq * .7, wd2 + fq * .7, dl)) * cv * step(u, duty) * smoothstep(0., .3, tq);
+    float x = clamp(sg2 / max(wd2, 1e-4), -1., 1.), see = smoothstep(2.5, 6., wd / fq); // 굵게 보일 때만 속결
     vec3 lc = hh > .88 ? vec3(.95, .86, .72) : hh > .5 ? vec3(.93, .55, .6) : vec3(.66, .28, .58);
+    vec3 lo = hh > .88 ? vec3(.72, .5, .46) : hh > .5 ? vec3(.6, .25, .46) : vec3(.36, .14, .42);
+    float fib = vn(vec3(x * 3.2 + li * 5., tq * 7. + id2 * 20., float(L) * 3.)), edge = abs(x + .22 * sin(tq * 9. + id2 * 6.));
+    vec3 lc2 = mix(lc, lo, smoothstep(.45, .62, edge) * .75);                                     // 가장자리는 한 단 짙게
+    lc2 = mix(lc2, lo, step(.56, fib) * (1. - tq * .6) * .6);                                       // 뒤로 갈수록 갈라지는 결
+    lc2 = mix(lc2, min(lc * 1.12 + .06, vec3(1.)), (1. - smoothstep(.1, .24, edge)) * smoothstep(.35, .8, tq)); // 앞쪽 심
+    lc = mix(mix(lo, lc, smoothstep(.0, .55, tq)), lc2, see);
+    m *= mix(1., smoothstep(.62, .5, fib) * .55 + .45, see * (1. - smoothstep(.25, .6, tq)));       // 꼬리는 올이 풀림
+    if (L == 0) { // 굵은 줄 곁을 따라가는 실 하나
+      float of = (id2 > .5 ? 1. : -1.) * (wl + .1 + .08 * id2) , dh = abs(sg2 - of - .03 * sin(tq * 7.)), hw = max(.012, fq * .6);
+      m = max(m, (1. - smoothstep(hw - fq * .6, hw + fq * .6, dh)) * step(u, duty) * smoothstep(.15, .5, tq) * (1. - smoothstep(.6, .92, tq)) * .5 * step(.35, id2));
+    }
     lc = mix(lc, vec3(1., .78, .5), hot * .75);
     float lw = L == 0 ? (.18 + .6 * band) * (1. - smoothstep(.9, 1.45, ael)) * smoothstep(80., 400., tt) : L == 1 ? .6 * nr * smoothstep(15., 90., tt) : .7 * (1. - smoothstep(120., 420., tt));
     o2 = mix(o2, lc, m * lw);
@@ -701,7 +819,7 @@ export function makeBoss3D(canvas, { phone = false } = {}) {
     const P_FLAG = prog(VS_FLAG, FS_FLAG), P_EYE = prog(VS_EYE, FS_EYE), P_POST = prog(VS_FULL, FS_POST), P_FINAL = prog(VS_FULL, FS_FINAL), P_SHIELD = prog(VS_SHIELD, FS_SHIELD), P_BLSRC = prog(VS_FULL, FS_BLSRC), P_BLUR = prog(VS_FULL, FS_BLUR);
 
     // 기함 모형
-    const M = flagMesh();
+    const M = flagMesh(true);
     const vaoFlag = gl.createVertexArray(); gl.bindVertexArray(vaoFlag);
     [[0, M.pos, 3], [1, M.nrm, 3], [2, M.mat, 1], [3, M.grp, 1], [4, M.piv, 3], [5, M.cen, 3], [6, M.fid, 1]].forEach(([loc, arr, n]) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, gl.FLOAT, false, 0, 0); });
     // 공(위도 · 경도)
@@ -908,7 +1026,7 @@ export function makeBoss3D(canvas, { phone = false } = {}) {
         else if (craftOn) post([0, 0, FW, Math.ceil(FH * (phone ? 0.3 : 0.36))]);
         if (bossOn && !fxAny) {
           const C0 = [b.x, b.y, b.z], d = sub(C0, cam.C), z = dot(d, cam.F), Rb = eye ? EYE_R * 2.3 : 80 * FLAG_S * (g.chain > 0 ? 1.6 : 1);
-          if (z > Rb * 1.25) { const sx = iw / 2 + (dot(d, cam.Rt) * f) / z, syy = ih / 2 - (dot(d, cam.Up) * f) / z, k = FW / iw, rp = (Rb * f) / z * k * 1.15 + 16 * uU; const x0 = Math.floor(sx * k - rp), y0 = Math.floor((ih - syy) * k - rp); gl.enable(gl.SCISSOR_TEST); gl.scissor(clamp(x0, 0, FW), clamp(y0, 0, FH), clamp(Math.ceil(rp * 2), 0, FW), clamp(Math.ceil(rp * 2), 0, FH)); }
+          if (z > Rb * 1.25 && !(eye && ((g.guilS || 0) > 0 || (g.barrelK || 0) > 0.02))) { const sx = iw / 2 + (dot(d, cam.Rt) * f) / z, syy = ih / 2 - (dot(d, cam.Up) * f) / z, k = FW / iw, rp = (Rb * f) / z * k * 1.15 + 16 * uU; const x0 = Math.floor(sx * k - rp), y0 = Math.floor((ih - syy) * k - rp); gl.enable(gl.SCISSOR_TEST); gl.scissor(clamp(x0, 0, FW), clamp(y0, 0, FH), clamp(Math.ceil(rp * 2), 0, FW), clamp(Math.ceil(rp * 2), 0, FH)); }
           gl.useProgram(P_POST.p); const u = P_POST.u;
           [0, 1, 2, 3].forEach((i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, G.tex[i]); });
           gl.uniform1i(u.tC, 0); gl.uniform1i(u.tN, 1); gl.uniform1i(u.tI, 2); gl.uniform1i(u.tD, 3);
