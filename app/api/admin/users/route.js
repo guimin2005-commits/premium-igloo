@@ -266,6 +266,7 @@ async function profileOf(userId, doc, memberP) {
     avatarFrame: pickAvatarFrame(withSeasonFrame(perks.avatarFrames, doc), doc?.avatarFramePick || ""),
     cardIcons: pickCardIcons(perks.cardIcons, doc?.cardIconPick), // 카드 단추 아이콘(2026-12-25) — /api/xp/me 와 같다
     badges: await withDraftBadgeLook(pickBadges(perks.allBadges, doc?.badgePick)),
+    maxLevel: Math.max(0, Math.floor(Number(doc?.maxLevel) || 0)), // 카드 「최고 레벨」(2026-12-25) — 카드가 지금 레벨과 큰 쪽을 쓴다
     rank: above + 1,
     total: rankTotalOf(docCount, members),
   };
