@@ -5,12 +5,17 @@
 //          배너 누르면 그 이벤트 창 · 「오늘 하루 보지 않기」 = 그날 밤 12시(KST)까지 안 뜸(기기 저장) · 닫기 = 다음 접속 때 다시
 //          PC(640~) = 배너 오른쪽 위 X, 폰 = 아래 줄 오른쪽 「닫기」
 //    📌 2026-12-25 운영자 「팝업에도 추가할 거야」 — 배너가 여럿이면 한 창에서 넘겨 본다(6초마다 · 올려 두면 멈춤 · 아래 점 · 폰은 밀어 넘김). 「오늘 하루 보지 않기」는 보이는 것 모두
+//    📌 2026-12-25 운영자 「그 팝업은 좀 나중에 뜨게」 — 들어오자마자 · 선물 연출 바로 뒤가 아니라, 창이 하나도 없는 채로 QUIET_MS 지난 뒤에.
+//          그사이 창을 열면 다시 처음부터 센다(보던 창 위로 뜨지 않게). 뜨는 순간의 헛누름은 TAP_MS 동안 받지 않는다
 import { useEffect, useRef, useState } from "react";
 import { ICON_PATHS } from "../components/Icons";
 
 const LEAVE_MS = 160;
 const TURN_MS = 6000;
+const QUIET_MS = 5000;
+const TAP_MS = 400;
 const WAIT_MS = 8000; // 첫 그림을 이만큼 기다려도 못 받으면 이번 접속은 안 띄움(한참 뒤 불쑥 뜨지 않게)
+const windowOpen = () => [...document.querySelectorAll('[role="dialog"], [class*="fixed inset-0"]')].some((el) => el.checkVisibility?.({ visibilityProperty: true }) ?? el.getClientRects().length > 0);
 const todayKst = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
 const keyOf = (k) => `lv-evpop-${k}`;
 const hiddenToday = (k) => {
@@ -67,7 +72,9 @@ export default function EventPopup({ pops, ready, skip, onGo, tone }) {
 
   const n = list?.length || 0, pick = list?.[at], first = list?.[0]?.src;
   const [got, setGot] = useState(false); // 첫 그림을 받은 뒤에 띄운다 — 느린 폰에서 빈 창이 먼저 뜨던 것(2026-12-25)
-  const show = !!pick && ready && !done && got;
+  const [due, setDue] = useState(false); // 조용히 QUIET_MS 지났는지
+  const shownAt = useRef(0);
+  const show = !!pick && ready && !done && got && due;
   const turn = (k) => setAt(((k % n) + n) % n);
   const leave = (then) => {
     if (out) return;
@@ -80,7 +87,8 @@ export default function EventPopup({ pops, ready, skip, onGo, tone }) {
     tone?.(520, 0.04, "sine", 0.025);
     leave();
   };
-  const go = () => { if (!swiped.current) leave(() => onGo?.(pick)); };
+  const early = () => Date.now() - shownAt.current < TAP_MS;
+  const go = () => { if (!swiped.current && !early()) leave(() => onGo?.(pick)); };
 
   useEffect(() => {
     if (!first) return;
@@ -90,6 +98,18 @@ export default function EventPopup({ pops, ready, skip, onGo, tone }) {
     im.src = first;
     return () => { clearTimeout(t); im.onload = null; };
   }, [first]);
+
+  useEffect(() => {
+    if (!first || !ready || due) return;
+    let quiet = 0;
+    const t = setInterval(() => {
+      quiet = document.hidden || windowOpen() ? 0 : quiet + 250;
+      if (quiet >= QUIET_MS) setDue(true);
+    }, 250);
+    return () => clearInterval(t);
+  }, [first, ready, due]);
+
+  useEffect(() => { if (show) shownAt.current = Date.now(); }, [show]);
 
   useEffect(() => {
     if (!show || n < 2 || hold) return;
@@ -106,7 +126,7 @@ export default function EventPopup({ pops, ready, skip, onGo, tone }) {
 
   if (!show) return null;
   return (
-    <div className={`evp-dim${out ? " out" : ""}`} onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
+    <div className={`evp-dim${out ? " out" : ""}`} onClick={(e) => { if (e.target === e.currentTarget && !early()) close(); }}>
       <style>{CSS}</style>
       <div className={`evp${n > 1 ? " evp-many" : ""}`} role="dialog" aria-modal="true" aria-label={pick.alt} data-fit-pop="1" onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)}>
         <div
