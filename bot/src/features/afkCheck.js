@@ -9,6 +9,8 @@
 //       대상인 채로 경우만 바뀌면(혼자 ↔ 2인 이상 마이크 끔) 이어서 세고, 첫 확인 전이면 첫 확인 시각만 그 경우 값으로 다시 잡는다
 //       (혼자 · 마이크 끔으로 10분 있다 누가 들어오면 30분까지 20분 남음). 대상이 아니게 되면 멈추고, 다시 대상이 되면 처음부터 센다.
 //       제재 중 첫 확인은 그 경우 값과 30분 중 짧은 쪽에서 이동마다 −5분 · 10분 바닥(afkFirstMin)
+//    📌 2026-12-27 제재 중이 아니어도 최근 24시간 안에 잠수 채널로 옮겨졌으면 한 번마다 첫 확인 −5분(10분 바닥) · 응답 시간 −1분(2분 바닥) — afkFirstMin · afkReplyMin.
+//       옮겨진 시각은 AfkLog 에서 읽어(5분마다) 봇이 다시 켜져도 이어진다. 24시간이 지나면 저절로 빠지고, 관리자가 횟수를 지우면 0 부터
 //    📌 2026-10-04 운영자: "음성 채널에서 혼자 있는 인원 대상으로만 장시간 접속하면 확인 버튼 누르게 하자" · "최소 시간 1시간" ·
 //       "그 후는 랜덤하게" · "안 누르면 잠수 채널로 이동" · 버튼은 그 음성 채널 채팅(본인만 누를 수 있음).
 //    · 대상: (12/7 바뀜 — 위 표) 같은 음성 채널에 봇 말고 아무도 없는 사람. 잠수 채널 · XP 제외 채널은 원래 XP · 음성 시간이 없어 보지 않는다.
@@ -50,9 +52,28 @@ const state = new Map();
 // 제재받은 사람 — userId → 제재 중 잠수 채널 이동 횟수. 5분마다 다시 읽는다. 읽기 전 · 실패 때는 예전 목록을 그대로 쓴다
 let sanctioned = new Map();
 let sanctionedAt = 0;
+// 최근 24시간 안에 잠수 채널로 옮겨진 사람 — userId → { times: [옮겨진 시각], moves: 전체 이동 횟수(XP 기록이 없으면 null) }. 제재 목록과 같이 다시 읽는다
+let recent = new Map();
+const recentOf = (userId, now = Date.now()) => { const r = recent.get(userId); return r ? afkRecentMoves(r.times, r.moves, now) : 0; };
+async function refreshRecent() {
+  try {
+    const logs = await AfkLog.find({ createdAt: { $gt: new Date(Date.now() - REPEAT_HOURS * 3600_000) } }, { userId: 1, createdAt: 1 }).lean();
+    const docs = logs.length ? await UserXp.find({ userId: { $in: [...new Set(logs.map((l) => l.userId))] } }, { userId: 1, afkMoves: 1 }).lean() : [];
+    const moves = new Map(docs.map((d) => [d.userId, Math.max(0, Number(d.afkMoves) || 0)]));
+    const next = new Map();
+    for (const l of logs) {
+      if (!next.has(l.userId)) next.set(l.userId, { times: [], moves: moves.has(l.userId) ? moves.get(l.userId) : null });
+      next.get(l.userId).times.push(new Date(l.createdAt).getTime());
+    }
+    recent = next;
+  } catch (e) {
+    console.error("잠수 확인: 최근 이동 기록 읽기 실패:", e?.message || e);
+  }
+}
 async function refreshSanctioned() {
   if (Date.now() - sanctionedAt < 5 * 60_000) return;
   sanctionedAt = Date.now();
+  await refreshRecent();
   try {
     const docs = await UserXp.find({ $or: [{ voiceXpOff: true }, { xpStopUntil: { $ne: null } }] }, { userId: 1, afkSanctionMoves: 1 }).lean();
     sanctioned = new Map(docs.map((d) => [d.userId, Math.max(0, Number(d.afkSanctionMoves) || 0)]));
@@ -72,11 +93,27 @@ export function afkSanctionWaitMin(baseMin, moves) {
 // 📌 2026-12-07 운영자 「잠수의 기준」 표 — 첫 확인(분)은 경우마다: "alone" 혼자(마이크 켬 · 마이크만 끔) afkCheckFirstMin(15) ·
 //    "muted" 다른 사람과 같이 있는데 마이크만 끔 afkCheckMutedMin(30). 제재 중(sanctionMoves 가 숫자)이면 그 값과 afkCheckSanctionMin(30) 중
 //    짧은 쪽에서 제재 중 이동 횟수 × 5분을 빼고 10분 바닥(afkSanctionWaitMin) — 제재받은 사람이 일반보다 늦게 확인받지 않게
-export function afkFirstMin(s, kind, sanctionMoves) {
+export function afkFirstMin(s, kind, sanctionMoves, recentMoves = 0) {
   const pos = (v, d) => Math.max(1, Number(v) || d);
   const base = kind === "muted" ? pos(s?.afkCheckMutedMin, 30) : pos(s?.afkCheckFirstMin, 15);
-  if (sanctionMoves == null) return base;
-  return afkSanctionWaitMin(Math.min(base, pos(s?.afkCheckSanctionMin, 30)), sanctionMoves);
+  const repeat = afkSanctionWaitMin(base, recentMoves);
+  if (sanctionMoves == null) return repeat;
+  return Math.min(repeat, afkSanctionWaitMin(Math.min(base, pos(s?.afkCheckSanctionMin, 30)), sanctionMoves));
+}
+// 📌 2026-12-27 운영자 「제재 중이 아니어도 짧은 시간 내에 계속 반복성으로 잠수 행위로 옮겨질 경우에도 확인 메시지 시간 간격을 단축」 ·
+//    「AFK 방지 시스템 시간도 같이 줄이자」 — 최근 24시간 안에 잠수 채널로 옮겨진 횟수(recentMoves)마다 첫 확인 −5분(10분 바닥, 위 afkFirstMin),
+//    메시지에 적히는 응답 시간 −1분(5 → 4 → 3 → 2분 바닥). 24시간이 지난 이동은 저절로 빠진다. 제재 중이면 두 규칙 중 짧은 쪽
+export const REPEAT_HOURS = 24;
+export const REPLY_STEP_MIN = 1;
+export const REPLY_FLOOR_MIN = 2;
+export function afkReplyMin(s, recentMoves = 0) {
+  const base = Math.max(1, Number(s?.afkCheckReplyMin) || 5);
+  return Math.max(Math.min(base, REPLY_FLOOR_MIN), base - Math.max(0, Number(recentMoves) || 0) * REPLY_STEP_MIN);
+}
+// times 옮겨진 시각(ms) · moves 전체 이동 횟수(UserXp.afkMoves) — 관리자가 「횟수 지우기」를 하면 0 이라 기록(AfkLog)이 남아 있어도 다시 센다. XP 기록이 없으면 null
+export function afkRecentMoves(times, moves, now) {
+  const n = (times || []).filter((t) => t > now - REPEAT_HOURS * 3600_000).length;
+  return moves == null ? n : Math.min(n, Math.max(0, Number(moves) || 0));
 }
 let guildRef = null;
 let started = false;
@@ -112,14 +149,13 @@ async function deletePrompt(p) {
   await ch.messages.delete(p.messageId).catch(() => {});
 }
 
-async function sendPrompt(userId, vs, s) {
+async function sendPrompt(userId, vs, s, reply) {
   const ch = vs.channel;
   const me = vs.guild.members.me;
   if (!ch?.isTextBased?.() || !me) return null;
   const perms = ch.permissionsFor(me);
   if (!perms?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) return null;
   const nonce = Math.random().toString(36).slice(2, 10);
-  const reply = Math.max(1, Number(s.afkCheckReplyMin) || 5);
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`${PREFIX}${userId}:${nonce}`).setLabel("확인").setStyle(ButtonStyle.Primary)
   );
@@ -163,11 +199,12 @@ async function moveToAfk(userId, st) {
     const moves = Number(doc?.afkMoves) || 0;
     const sMoves = Number(doc?.afkSanctionMoves) || 0;
     if (wasSanctioned) sanctioned.set(userId, sMoves);
+    recent.set(userId, { times: [...(recent.get(userId)?.times || []), Date.now()], moves: doc ? moves : null });
     const s = getSettings();
     await AfkLog.create({
       userId, displayName: name, channelId: from.id, channelName: from.name,
       sanctioned: wasSanctioned, waitMin: Math.round((st?.firstMs || 0) / 60_000), moves, sanctionMoves: sMoves,
-      nextWaitMin: afkFirstMin(s, "alone", wasSanctioned ? sMoves : null), // 다음 첫 확인(혼자 기준)
+      nextWaitMin: afkFirstMin(s, "alone", wasSanctioned ? sMoves : null, recentOf(userId)), // 다음 첫 확인(혼자 기준)
     });
   } catch (e) {
     console.error(`잠수 채널 이동 기록 실패 (${userId}):`, e?.message || e);
@@ -209,15 +246,16 @@ async function runTick() {
     if (!kind) continue;
     seen.add(userId);
     const moves = sanctioned.has(userId) ? sanctioned.get(userId) : null;
+    const again24 = recentOf(userId, now); // 최근 24시간 안에 옮겨진 횟수
     let st = state.get(userId);
     if (!st) {
-      const first = afkFirstMin(s, kind, moves) * 60_000;
+      const first = afkFirstMin(s, kind, moves, again24) * 60_000;
       state.set(userId, (st = { kind, since: now, dueAt: now + first, firstMs: first, confirmed: false, prompt: null }));
     } else if (st.kind !== kind) {
       // 대상인 채로 경우만 바뀜(혼자 ↔ 2인 이상 마이크 끔) — 이어서 세고, 첫 확인 전이면 첫 확인 시각만 그 경우 값으로
       st.kind = kind;
       if (!st.confirmed && !st.prompt) {
-        st.firstMs = afkFirstMin(s, kind, moves) * 60_000;
+        st.firstMs = afkFirstMin(s, kind, moves, again24) * 60_000;
         st.dueAt = st.since + st.firstMs;
       }
     }
@@ -231,7 +269,7 @@ async function runTick() {
       continue;
     }
     if (now >= st.dueAt) {
-      const p = await sendPrompt(userId, vs, s);
+      const p = await sendPrompt(userId, vs, s, afkReplyMin(s, again24));
       // 보낼 수 없는 채널(권한 없음 등)이면 옮기지 않는다 — 버튼을 못 본 사람을 내보내지 않게. 다음 주기에 다시
       if (p) st.prompt = p;
       else st.dueAt = now + randomGap(s);
