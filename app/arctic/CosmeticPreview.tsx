@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import SkinFrame from "../components/SkinFrame";
+import { isOutSkin } from "@/lib/cardSkins/outKeys";
 import { cardIconsOf, cardIconArtOf } from "@/lib/cardIcons";
 import { SceneBack, barStyleOfKey, GhostTrailBar, CloverVineBar, EcBar } from "../components/SceneBack";
 import { sceneMetaOf } from "@/lib/cardScenes";
@@ -205,16 +206,16 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame, relic, c
   const icons: [string, string][] = [["bag", "인벤토리"], ["star", "시즌 패스"], ["bolt", "강화"], ...(ACHIEVEMENTS_ON ? [["trophy", "업적"] as [string, string]] : [])];
   return (
     <div
-      className="relative rounded-3xl overflow-hidden shadow-[0_30px_70px_-30px_rgba(0,0,0,0.5)] text-left"
+      className={`relative rounded-3xl ${!relic && isOutSkin(skin) ? "" : "overflow-hidden"} shadow-[0_30px_70px_-30px_rgba(0,0,0,0.5)] text-left`}
       style={{
         width: 360,
         background: `${glow}, linear-gradient(180deg, #1b1b1b 0%, #131313 55%)`,
       }}
     >
-      {relic ? <RelicLayers pick={relic} pct={max ? 1 : pct / 100} flat /> : sceneOn ? <SceneBack scene={scene} glow={glow} /> : <div className="absolute inset-0 opacity-70 pointer-events-none" style={GRID_DARK}></div>}
+      {relic ? <RelicLayers pick={relic} pct={max ? 1 : pct / 100} flat /> : sceneOn ? <div className="absolute inset-0 rounded-3xl overflow-hidden pointer-events-none"><SceneBack scene={scene} glow={glow} /></div> : <div className="absolute inset-0 rounded-3xl opacity-70 pointer-events-none" style={GRID_DARK}></div>}
       {skin && !relic && <SkinFrame skin={skin} scene={scene} />}
       {/* 레벨 페이지 카드와 같이 — 배경을 끼우면 뒤 큰 레벨 숫자는 뺀다(2026-11-15) */}
-      {!sceneOn && !relic && <span className="absolute -right-3 -bottom-10 text-[150px] font-black text-white/[0.035] leading-none tracking-tighter tabular-nums select-none pointer-events-none">{who.level}</span>}
+      {!sceneOn && !relic && <span className="absolute inset-0 rounded-3xl overflow-hidden pointer-events-none"><span className="absolute -right-3 -bottom-10 text-[150px] font-black text-white/[0.035] leading-none tracking-tighter tabular-nums select-none">{who.level}</span></span>}
 
       <div className="relative z-10 p-7">
         {/* 정체성 — 아바타(진행 링) 옆에 이름 · 배지 */}

@@ -34,6 +34,7 @@ import {
   MAX_BADGES, badgeSlotsOf, badgeOrderOf, firstEmptySlot, pickSlot, nextEmptySlot, putBadgeAt, takeBadgeAt,
   AUTO_SCOPE, scopeLabelOfKeys, scopeLabelOfKind, describeEffect, SKINS, SCENES, FRAMES,
 } from "@/lib/itemEffects";
+import { isOutSkin } from "@/lib/cardSkins/outKeys";
 
 // 📌 장착 판 미리보기의 카드 테두리 · 카드 배경 그림(SkinFrame → lib/cardSkins, 그림 코드가 크다) — 꾸미기 탭을 열 때만 받는다(ARCTIC 목록 화면 짐을 늘리지 않게)
 const SkinFrame = dynamic(() => import("./SkinFrame"), { ssr: false });
@@ -830,11 +831,12 @@ export function EquipCard({ w, skin, scene, bar, frame, relic = null, cardIcons 
   const k = w / CARD_W;
   const sceneBar = barStyleOfKey(bar || "");
   const pct = info ? Math.max(0, Math.min(100, Number(info.pct) || 0)) : 42;
+  const out = !relic && isOutSkin(skin); // 카드 밖으로 나오는 테두리 — 상자가 자르지 않고 배경 겹만 둥글게 자른다
   // 📌 유물(2026-11-02) — 입으면 배경 · 테두리 · 막대 · 프로필 테두리를 통째로 그린다(다른 꾸미기 겹은 감춘다)
   return (
-    <div className="relative overflow-hidden" style={{ width: w, height: Math.round(CARD_H * k), borderRadius: 24 * k, boxShadow: "0 0 0 1px rgba(255,255,255,0.12), 0 18px 40px -18px rgba(0,0,0,0.85)" }}>
-      <div className="absolute left-0 top-0 overflow-hidden" style={{ width: CARD_W, height: CARD_H, transform: `scale(${k})`, transformOrigin: "0 0", background: "linear-gradient(180deg, #1b1b1b 0%, #131313 55%)" }}>
-        {relic ? <RelicLayers pick={relic} pct={pct / 100} preview still={bare} /> : sceneMetaOf(scene) ? <SceneBack scene={scene} /> : <div aria-hidden className="absolute inset-0 lux-grid-bg-dark opacity-70 pointer-events-none"></div>}
+    <div className={`relative ${out ? "" : "overflow-hidden"}`} style={{ width: w, height: Math.round(CARD_H * k), borderRadius: 24 * k, boxShadow: "0 0 0 1px rgba(255,255,255,0.12), 0 18px 40px -18px rgba(0,0,0,0.85)" }}>
+      <div className={`absolute left-0 top-0 ${out ? "" : "overflow-hidden"}`} style={{ width: CARD_W, height: CARD_H, borderRadius: 24, transform: `scale(${k})`, transformOrigin: "0 0", background: "linear-gradient(180deg, #1b1b1b 0%, #131313 55%)" }}>
+        {relic ? <RelicLayers pick={relic} pct={pct / 100} preview still={bare} /> : sceneMetaOf(scene) ? <div aria-hidden className="absolute inset-0 overflow-hidden pointer-events-none" style={{ borderRadius: 24 }}><SceneBack scene={scene} /></div> : <div aria-hidden className="absolute inset-0 lux-grid-bg-dark opacity-70 pointer-events-none"></div>}
         {skin && !relic && <SkinFrame skin={skin} scene={scene} />}
         <div className="absolute flex items-center justify-center" style={{ left: 28, top: 28, width: 96, height: 96 }}>
           {!frame && !relic && <span aria-hidden className="absolute inset-0 rounded-full" style={{ boxShadow: "inset 0 0 0 6px rgba(255,255,255,0.12)" }}></span>}

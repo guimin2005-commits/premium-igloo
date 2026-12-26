@@ -2,6 +2,8 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { STRING_SKINS } from "@/lib/cardSkins";
+import { OUT_SKINS, OUT_PAD } from "@/lib/cardSkins/out";
+import { isOutSkin } from "@/lib/cardSkins/outKeys";
 import { sceneMetaOf } from "@/lib/cardScenes";
 import LiveSkin from "./LiveSkin";
 const dia = (x, y, r) => `M${x} ${y - r}L${x + r} ${y}L${x} ${y + r}L${x - r} ${y}Z`;
@@ -155,7 +157,9 @@ export function deco(skin, w, h, ctx = {}) {
 // 📌 skin — 카드 테두리 키(예전 「카드 스킨」 전부). scene — 카드 배경 키(2026-10-15 — 카드 바탕 그림 전체, 테두리는 그 위).
 //    부르는 쪽(레벨 페이지 카드 · 인벤토리 장착 판 · 적용 미리보기)은 둘 다 넘긴다. 배경 그림은 부르는 쪽이 맨 아래 겹에 깐다(SceneBack) —
 //    여기서는 배경을 꼈는지만 테두리 그림에 알린다(ctx.onScene — 카드 전체 바탕 결을 빼고 테 · 장식만, lib/cardSkins)
+// 📌 밖으로 나오는 테두리(lib/cardSkins/out — 2026-12-26 골드 · 오로라 · 아이스 · 크림슨)는 그림 판이 카드보다 사방 OUT_PAD 만큼 크다. 부르는 카드가 isOutSkin 이면 카드 상자의 overflow-hidden 을 풀어 둔다
 export default function SkinFrame({ skin, scene = "" }) {
+  const spill = isOutSkin(skin), out = (spill && OUT_SKINS[skin]) || null; // out — 새로 그린 넷(캔버스). 그 밖의 밖으로 나오는 테두리는 원래 그림이 카드 밖 칸까지 그린다(ctx.out)
   const ref = useRef(null);
   const [box, setBox] = useState(null);
   useEffect(() => {
@@ -188,7 +192,11 @@ export default function SkinFrame({ skin, scene = "" }) {
   }, []);
   // 📌 그림은 스킨 · 카드 크기 · 자리가 바뀔 때만 다시 만든다 — 등급 카드 스킨(랭크 깃발)은 한 번에 수십 ms 라 부모가 다시 그릴 때마다 만들면 화면이 버벅인다
   const onScene = !!sceneMetaOf(scene);
-  const body = useMemo(() => (box && box.w > 60 && box.h > 60 ? deco(skin, box.w, box.h, onScene ? { ...box, onScene } : box) : null), [skin, box, onScene]);
+  const ctx = useMemo(() => (box ? { ...box, onScene, out: spill } : null), [box, onScene, spill]);
+  const body = useMemo(() => (!out && ctx && ctx.w > 60 && ctx.h > 60 ? deco(skin, ctx.w, ctx.h, ctx) : null), [out, skin, ctx]);
+  const over = spill ? { overflow: "visible" } : undefined;
+  const bw = box?.w || 0, bh = box?.h || 0;
+  const outBox = useMemo(() => (out && bw > 60 && bh > 60 ? { w: bw + OUT_PAD * 2, h: bh + OUT_PAD * 2 } : null), [out, bw, bh]);
   const split = body && !React.isValidElement(body) && body.base ? body : null;
   // 📌 칸이 장마다 바뀌는 테두리(lib/cardSkins live — 시즌 3 다이아몬드 링) — 움직임 줄이기가 아니면 캔버스로, 그 밖에는 멈춘 그림
   const live = Object.prototype.hasOwnProperty.call(STRING_SKINS, skin) ? STRING_SKINS[skin].live : null;
@@ -204,17 +212,28 @@ export default function SkinFrame({ skin, scene = "" }) {
     <>
       <div ref={ref} aria-hidden data-scene={scene || undefined} className="absolute inset-0 pointer-events-none">
         {body && (live && motionOk ? (
-          <LiveSkin live={live} box={box} />
+          <LiveSkin live={live} box={ctx} pad={spill ? OUT_PAD : 0} />
         ) : (
-          <svg width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} className="absolute inset-0 block">
+          <svg width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} className="absolute inset-0 block" style={over}>
             {split ? split.base : body}
           </svg>
         ))}
+        {outBox && (
+          <div className="absolute" style={{ left: -OUT_PAD, top: -OUT_PAD, width: outBox.w, height: outBox.h }}>
+            {motionOk ? (
+              <LiveSkin live={out} box={outBox} />
+            ) : (
+              <svg width={outBox.w} height={outBox.h} viewBox={`0 0 ${outBox.w} ${outBox.h}`} shapeRendering="crispEdges" className="absolute inset-0 block">
+                {out.still(outBox.w, outBox.h).map(([c, d]) => <path key={c} d={d} fill={c} />)}
+              </svg>
+            )}
+          </div>
+        )}
       </div>
       {/* 글자 겹(relative z-10) 위 · 로그인 전 덮개(z-20) 아래 */}
       {split && (
         <div aria-hidden className="absolute inset-0 pointer-events-none" style={{ zIndex: 15 }}>
-          <svg width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} className="absolute inset-0 block">
+          <svg width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} className="absolute inset-0 block" style={over}>
             {split.top}
           </svg>
         </div>

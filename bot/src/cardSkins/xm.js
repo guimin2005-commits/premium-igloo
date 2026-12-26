@@ -34,12 +34,12 @@ function svgOf(m, P, ox, oy) {
 
 // 칸 판 잡기 — 폰 판: 시안 규칙(카드 120칸 미만 — 1024 창의 좁은 PC 카드도) + 글자 시작(ctx.lineX0 · goalLeft — SkinFrame 이 잰다)이 27px 안쪽(폰 레벨 카드 26px)
 function boardOf(w, h, S, site, ctx) {
-  const P = site ? 3 : Math.max(3, Math.round(2.25 * S));
-  const cw = Math.floor(w / P), ch = Math.floor(h / P);
+  const P = site ? 3 : Math.max(3, Math.round(2.25 * S)), K = site && ctx.out ? 2 : 0; // K — 카드 밖으로(2026-12-27) 판을 사방 2칸 크게
+  const cw = Math.floor(w / P) + K * 2, ch = Math.floor(h / P) + K * 2;
   const ox = Math.floor((w - cw * P) / 2), oy = Math.floor((h - ch * P) / 2);
   const tx = site ? [ctx.lineX0, ctx.goalLeft].find((v) => Number.isFinite(v)) : undefined;
   // 📌 12/17 좁은 PC 카드(1024 · 1180 창 — 120칸 미만인데 글자 시작 28px · 알약 두 줄)는 pcNarrow — 가랜드를 이름 뒤에서 · 썰매를 작게
-  setCard(cw, ch, { thin: site && (cw < 120 || (Number.isFinite(tx) && tx < 27)), pcNarrow: site && cw < 120 && Number.isFinite(tx) && tx >= 27 });
+  setCard(cw, ch, { out: K > 0, thin: site && (cw - K * 2 < 120 || (Number.isFinite(tx) && tx < 27)), pcNarrow: site && cw - K * 2 < 120 && Number.isFinite(tx) && tx >= 27 });
   return { P, ox, oy };
 }
 

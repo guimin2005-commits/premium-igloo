@@ -2,6 +2,8 @@
 //   ⚠️ .claude/mockups/season3 합격 시안 코드를 옮겨 온 것(_port_ec.mjs) — 그림을 고치면 시안에서 고치고 다시 옮긴다. 손으로 고치지 말 것
 //   lib/cardSkins/ec_art.js 와 bot/src/cardSkins/ec_art.js 는 같은 파일이다. 화면 · 봇이 같이 쓰므로 DOM · 파일 의존이 없어야 한다
 //   칸 판 크기(CW · CH)와 폰 여부(THIN)는 setCard 로 넣고 곧바로 그린다(그리는 동안만 쓰는 값 — 비동기 없음)
+//   setCard 의 edge — 판 밖으로 넘어가도 되는 칸(카드 밖으로 나온 「열두 항구」, 2026-12-27). 없으면 판 안만
+import { roundRing } from "./round.js";
 export let CW = 120, CH = 185, THIN = 0, CFG = {};
 export const setCard = (w, h, o = {}) => { CW = w; CH = h; THIN = o.thin ? 1 : 0; CFG = o; };
 export const S3 = {
@@ -13,11 +15,11 @@ export const S3 = {
 
 
 function grid(w, h) {
-  const m = new Map();
+  const m = new Map(), E = CFG.edge || 0;
   const key = (x, y) => x + "," + y;
   const g = {
     w, h, m,
-    put(x, y, c) { x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < w && y < h && c) m.set(key(x, y), c); },
+    put(x, y, c) { x = Math.round(x); y = Math.round(y); if (x >= -E && y >= -E && x < w + E && y < h + E && c) m.set(key(x, y), c); },
     get(x, y) { return m.get(key(x, y)); },
     del(x, y) { m.delete(key(x, y)); },
     has(x, y) { return m.has(key(x, y)); },
@@ -26,7 +28,7 @@ function grid(w, h) {
     // 빈 칸 중 채워진 칸과 4방향으로 닿는 칸에 외곽
     outline(c, diag = false) {
       const add = [];
-      for (let y = -1; y <= h; y++) for (let x = -1; x <= w; x++) {
+      for (let y = -1 - E; y <= h + E; y++) for (let x = -1 - E; x <= w + E; x++) {
         if (g.has(x, y)) continue;
         const n = [[1, 0], [-1, 0], [0, 1], [0, -1]].concat(diag ? [[1, 1], [1, -1], [-1, 1], [-1, -1]] : []);
         if (n.some(([a, b]) => g.has(x + a, y + b))) add.push([x, y]);
@@ -94,13 +96,14 @@ export function ellipsePath(cx, cy, a, b, tilt) {
 }
 const wob = (t, seed) => 0.5 + 0.22 * Math.sin(3 * t + seed) + 0.16 * Math.sin(7 * t + seed * 2.3) + 0.12 * Math.sin(13 * t + seed * 0.7);
 
-function corona(g, cx, cy, r, { seed = 1, base = 2.4, spread = 2.6, rays = [] } = {}) {
+function corona(g, cx, cy, r, { seed = 1, base = 2.4, spread = 2.6, rays = [], slim = 1 } = {}) {
   const R = r + base + spread + 9;
   for (let y = Math.floor(cy - R); y <= cy + R; y++) for (let x = Math.floor(cx - R); x <= cx + R; x++) {
     const d = hyp(x + 0.5 - cx, y + 0.5 - cy), q = d - r;
     if (q < 0 || q > R - r) continue;
     const t = Math.atan2(y + 0.5 - cy, x + 0.5 - cx);
     let T = base + spread * wob(t, seed);
+    if (slim < 1) T *= 1 - (1 - slim) * Math.max(0, Math.min(1, 0.5 + 0.9 * (Math.cos(t) - Math.sin(t)))); // slim — 위 오른쪽 빛만 얇게
     for (const [ang, len, w] of rays) { const da = Math.abs(((t * 57.3 - ang + 540) % 360) - 180); if (da < w) T += len * (1 - da / w); }
     const k = q / T;
     const c = q < 1 ? "h4" : k < 0.42 ? "h3" : k < 0.7 ? "h2" : k < 1 ? ((x + y) % 2 === 0 ? "h1" : k < 0.85 ? "h2" : null) : null; // 바깥 흩어진 점은 뺌
@@ -112,8 +115,8 @@ export function borderDiamond(opt = {}) {
   const g = grid(CW, CH);
   // 검은 달 — 위 오른쪽 모서리에 걸쳐 크게(카드 밖으로 잘림). 실제 카드는 「상위 %」 알약을 덮지 않게 모서리로 더 붙이고, 폰은 작게
   //    CFG.small — 봇 가로 카드 중 위 오른쪽에 글이 있는 카드(/레벨 등): 달을 모서리에 작게, 빛 갈래도 짧게(「LEVEL」 · 큰 숫자를 덮지 않게)
-  const SM = CFG.small ? 0.55 : 1;
-  const MR = CFG.small ? 8 : THIN ? 12 : 14, MX = CW - (CW === 120 && CH === 185 ? 9 : CFG.small ? 5 : THIN ? 6 : 7), MY = CFG.small ? 6 : THIN ? 9 : 12;
+  const SM = CFG.small ? 0.55 : 1, OUT = CFG.edge > 0; // OUT — 카드 밖으로(2026-12-27): 달이 잘리지 않고 모서리에 걸쳐 뜬다
+  const MR = CFG.small ? 8 : THIN ? 12 : 14, MX = CW - (OUT ? MR : CW === 120 && CH === 185 ? 9 : CFG.small ? 5 : THIN ? 6 : 7), MY = OUT ? MR - 1 : CFG.small ? 6 : THIN ? 9 : 12;
   const BA = (152 * Math.PI) / 180;                        // 터지는 자리 — 달의 왼쪽 아래 가장자리
   const FX = Math.round(MX + (MR + 0.5) * Math.cos(BA)), FY = Math.round(MY + (MR + 0.5) * Math.sin(BA));
   //   두 칸 띠(바깥 짙게 · 안 밝게) + 한 칸 띄운 실선. 달에서 멀어질수록 금 → 주황 → 자주 → 짙은 보라(단색 계단 — 체크 점선은 끊긴 점처럼 보여 뺌)
@@ -128,12 +131,17 @@ export function borderDiamond(opt = {}) {
     if (meet > 0 && hyp(x - 3, y - (CH - 4)) < 22 * meet) return "h3";
     return base;
   };
-  frameLine(g, 2, 4, (x, y) => lit(x, y, tone(dd(x, y), x, y, "h2", "h1", "#5a2a48", "e2")));
-  frameLine(g, 3, 3, (x, y) => lit(x, y, tone(dd(x, y), x, y, "h4", "h3", "#8a4a5a", "e3")));
-  frameLine(g, 5, 2, (x, y) => { const c = lit(x, y, null); return c === "w" || c === "h4" ? "h3" : c ? "h1" : tone(dd(x, y) + 6, x, y, "h2", "h1", "#3a1f45", "#2a1640"); });
+  const f0 = (x, y) => lit(x, y, tone(dd(x, y), x, y, "h2", "h1", "#5a2a48", "e2")), f1 = (x, y) => lit(x, y, tone(dd(x, y), x, y, "h4", "h3", "#8a4a5a", "e3"));
+  if (!OUT) { frameLine(g, 2, 4, f0); frameLine(g, 3, 3, f1); }
+  const f3 = (x, y) => { const c = lit(x, y, null); return c === "w" || c === "h4" ? "h3" : c ? "h1" : tone(dd(x, y) + 6, x, y, "h2", "h1", "#3a1f45", "#2a1640"); };
+  if (OUT) roundRing(CW, CH, 0, 10, 4, (x, y, e) => { const c = e === 0 ? f0(x, y) : e === 1 ? f1(x, y) : e === 2 ? "#0d0912" : f3(x, y); if (c) g.put(x, y, c); });
+  else frameLine(g, 5, 2, f3);
   // 코로나 — 기운 축(위 왼쪽 ↔ 아래 오른쪽)으로 긴 줄기
-  corona(g, MX, MY, MR, { seed: 2.1, base: 2.2 * cor * SM, spread: 2.4 * cor * SM, rays: [[150, 5 * cor * SM, 14], [-30, 5 * cor * SM, 12], [110, 3 * cor * SM, 9], [190, 3 * cor * SM, 8], [70, 2 * cor * SM, 8]] });
+  // 밖으로 나온 달 — 위 · 오른쪽은 카드 밖 4칸까지만 새어 나오게 빛을 얇게(slim), 왼쪽 아래는 원래 두께 · 갈래 그대로
+  if (OUT) corona(g, MX, MY, MR, { seed: 2.1, base: 2.2 * cor, spread: 2.4 * cor, slim: 0.62, rays: [[150, 5 * cor, 14], [110, 3 * cor, 9], [190, 3 * cor, 8], [70, 2 * cor, 8]] });
+  else corona(g, MX, MY, MR, { seed: 2.1, base: 2.2 * cor * SM, spread: 2.4 * cor * SM, rays: [[150, 5 * cor * SM, 14], [-30, 5 * cor * SM, 12], [110, 3 * cor * SM, 9], [190, 3 * cor * SM, 8], [70, 2 * cor * SM, 8]] });
   // 검은 달
+  if (OUT) for (let y = MY - MR - 1; y <= MY + MR; y++) for (let x = MX - MR - 1; x <= MX + MR; x++) if (hyp(x + 0.5 - MX, y + 0.5 - MY) < MR) g.put(x, y, "e0"); // 달과 빛 사이 빈칸으로 카드 밖 화면이 비치지 않게
   for (const [x, y] of discPts(MX, MY, MR)) g.put(x, y, "e0");
   if (flash > 0) {
     // 베일리의 구슬 — 터지는 자리 양옆 가장자리 작은 빛
@@ -159,8 +167,9 @@ export function borderCrystal() {
   const g = grid(CW, CH);
   // 실제 카드 — 「상위 %」 알약 줄을 비키게 결정 · 고리를 모서리로(폰은 작게). 옛 카드 값은 그대로
   //    CFG.small — 봇 가로 카드 중 위 오른쪽에 글이 있는 카드: 결정을 모서리에 작게(「LEVEL」을 덮지 않게), 떨어져 나온 덩어리는 뺀다
-  const OLD = CH === 185, KS = CFG.small ? 0.5 : THIN ? 0.66 : 0.8, RA = CFG.small ? 5 : THIN ? 8 : 11;
-  const KX = CW - (OLD ? 16 : CFG.small ? 6 : 11), KY = OLD ? 22 : CFG.small ? 11 : THIN ? 18 : 19;
+  const OUT = CFG.edge > 0; // 카드 밖으로(2026-12-27)
+  const OLD = CH === 185 && !OUT, KS = CFG.small ? 0.5 : THIN ? 0.66 : 0.8, RA = CFG.small ? 5 : THIN ? 8 : 11;
+  const KX = CW - (OUT ? (THIN ? 6 : 9) : OLD ? 16 : CFG.small ? 6 : 11), KY = OUT ? (THIN ? 13 : 15) : OLD ? 22 : CFG.small ? 11 : THIN ? 18 : 19;
   const BREAK_X = CW - 40, BREAK_Y = 46;
   // 테 — 보랏빛 한 줄(위 · 왼쪽 밝게). 위 오른쪽 모서리는 깨져 나감
   //   세 칸 띠 — 위 · 왼쪽은 [밝음 · 보통 · 그늘], 아래 · 오른쪽은 한 단씩 어둡게. 깨진 자리 가까이는 시안 기운
@@ -173,11 +182,13 @@ export function borderCrystal() {
     if ((y <= 6 && x > bx - 6) || (x >= CW - 7 && y < by + 6)) return ["z3", "z4", "z2"][i];
     return topL ? ["e4", "e3", "e2"][i] : ["e3", "e2", "e1"][i];
   };
-  frameLine(g, 2, 4, bevel(0)); frameLine(g, 3, 3, bevel(1)); frameLine(g, 4, 3, bevel(2));
+  if (OUT) roundRing(CW, CH, 0, 10, 4, (x, y, e) => { const c = e === 0 ? bevel(1)(x, y) && "e2" : bevel(e - 1)(x, y); if (c) g.put(x, y, c); });
+  else { frameLine(g, 2, 4, bevel(0)); frameLine(g, 3, 3, bevel(1)); frameLine(g, 4, 3, bevel(2)); }
   // 깨진 끝 — 금 간 계단 + 떨어져 나가는 부스러기(결정 쪽으로)
   const chunk = (x0, y0, rows) => rows.forEach((r, j) => [...r].forEach((ch, i) => { if (ch !== ".") g.put(x0 + i, y0 + j, { a: "e4", b: "e3", c: "e2", z: "z3", o: "e0" }[ch]); }));
-  chunk(BREAK_X + 5, 1, ["..oooo", ".oaaazo", "obbbbo.", "occco.."]);
-  chunk(CW - 9, BREAK_Y - 11, ["..oo", ".oao", "oabo", "obco", "ozco", ".oo."]);
+  chunk(BREAK_X + 5, OUT ? -3 : 1, ["..oooo", ".oaaazo", "obbbbo.", "occco.."]);
+  if (OUT) { chunk(BREAK_X + 14, -1, [".oo", "oao", "obz", ".o."]); chunk(CW - 2, BREAK_Y - 4, [".oo.", "oabo", "obzo", ".oo."]); }
+  chunk(OUT ? CW - 1 : CW - 9, BREAK_Y - (OUT ? 13 : 11), ["..oo", ".oao", "oabo", "obco", "ozco", ".oo."]);
   // 기운 고리 — 뒤 반쪽(어둡게)
   const RING = ellipsePath(KX + 1, KY + Math.round((9 * KS) / 0.8), RA, 2.4, 0);
   for (const p of RING) if (!p.front) g.put(p.x, p.y, "e2");
@@ -201,7 +212,7 @@ export function borderCrystal() {
     crystal(g, 18, CH - 6 + LOW, 0.2, -0.5);
     crystal(g, 6, CH - 5 + LOW, 0.17, -0.12);
   }
-  [[KX - 11, KY - 9, "z3"], [KX + 12, KY - 4, "e5"], [KX + 9, KY + 16, "z3"]].forEach(([x, y, c]) => g.put(x, y, c));
+  [[KX - 11, KY - 9, "z3"], [KX + (OUT ? 8 : 12), KY - (OUT ? 11 : 4), "e5"], [KX + 9, KY + 16, "z3"]].forEach(([x, y, c]) => g.put(x, y, c));
   return g;
 }
 export const RP = { s0: "#08070f", s1: "#141026", s2: "#241b42", s3: "#3a2c66", v1: "#2c1f4f", v2: "#4d3787", z1: "#05788a", z2: "#00bccf", z3: "#00f0ff", z4: "#c8feff", w: "#ffffff" };
@@ -332,10 +343,10 @@ function planet2(g, cx, cy, R, { n = 8, storm = R > 9 } = {}) {
 function moon2(g, cx, cy, r) { // 충돌구 난 작은 달
   for (let y = fl(cy - r - 1); y <= cy + r + 1; y++) for (let x = fl(cx - r - 1); x <= cx + r + 1; x++) { const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = hyp(dx, dy); if (d > r) continue; const l = (dx * LN[0] + dy * LN[1]) / r; let c = l > 0.72 ? "z4" : l > 0.45 ? "z3" : l > 0.2 ? "z1" : l > -0.25 ? "#3a2c66" : "#241b42"; if (r > 2.4 && hyp(dx - r * 0.25, dy - r * 0.2) < r * 0.3) c = "#171230"; g.put(x, y, c); }
 }
-function borderRogue(W = CW, H = CH, { py = null, rc = 5, r: rIn = null } = {}) {
-  const g = grid(W, H), rnd = seeded(29), R = rIn ?? Math.round(W * 0.14), cx = W - 2, cy = py ?? Math.round(H * 0.34), inP = (x, y) => hyp(x + 0.5 - cx, y + 0.5 - cy) <= R + 2.5;
+function borderRogue(W = CW, H = CH, { py = null, rc = 5, r: rIn = null, out = false } = {}) { // out — 카드 밖으로(2026-12-27)
+  const g = grid(W, H), rnd = seeded(29), R = rIn ?? Math.round(W * 0.14), cx = out ? W + 3 - R : W - 2, cy = py ?? Math.round(H * (out ? 0.3 : 0.34)), inP = (x, y) => hyp(x + 0.5 - cx, y + 0.5 - cy) <= R + 2.5;
   const edge = (x, y) => { const ex = Math.min(x, W - 1 - x), ey = Math.min(y, H - 1 - y); return ex < rc && ey < rc ? rc - hyp(rc - ex - 0.5, rc - ey - 0.5) : Math.min(ex, ey); };
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const e = edge(x, y); if (e < -0.3 || e >= 3 || inP(x, y)) continue; g.put(x, y, e < 0.9 ? RP.v1 : e < 1.9 ? RP.v2 : null); }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const e = edge(x, y); if (e < -0.3 || e >= 3 || (!out && inP(x, y))) continue; g.put(x, y, e < 0.9 ? RP.v1 : e < 1.9 ? RP.v2 : out ? RP.s1 : null); }
   let s = 0; const walk = []; for (let x = rc; x < W - rc; x++) walk.push([x, 1]); for (let y = rc; y < H - rc; y++) walk.push([W - 2, y]); for (let x = W - rc - 1; x >= rc; x--) walk.push([x, H - 2]); for (let y = H - rc - 1; y >= rc; y--) walk.push([1, y]);
   for (const [x, y] of walk) { if (!inP(x, y) && !(x > W - 16 && y > cy - R - 16 && y < cy - R + 2)) { if (s % 6 === 0) g.put(x, y, s % 24 === 0 ? RP.z3 : RP.z1); } s++; }
   // 뒤따르는 얼음 부스러기 — 중력에 끌려 줄지어 온다

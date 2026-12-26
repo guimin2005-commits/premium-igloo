@@ -3,6 +3,8 @@
 //   + 모서리 · 가장자리에 떠 있는 도트 공중섬(풀 윗면 · 계단처럼 뾰족한 흙/바위 밑면 · 나무 · 폭포 · 개척 깃발)
 //   + 섬 사이 작은 새 · 바닥을 흐르는 도트 뭉게구름(모서리는 높게, 가운데는 낮게 — 글자 자리 비움)
 //   등급 빛과 헷갈리지 않게 카드를 칠하거나 번지게 하지 않는다 — 도트 칸만. 글자 자리(봇 카드 x 65~1135)는 피한다
+import { roundRing } from "./round.js";
+
 export const meta = { key: "newworld", label: "새로운 세계", grid: "line", tint: "#ffe3c4", gridOp: 0.045 };
 
 const PAL = {
@@ -175,7 +177,7 @@ function star() {
 }
 
 // ── 뭉게구름 — 원 여러 개를 칸으로 채운다. 위가 비면 밝은 칸, 원의 오른쪽 아래는 그늘 ──
-function clouds(circles, base, P, w) {
+function clouds(circles, base, P, w, E = 0) { // E — 카드 양옆 밖으로 더 그리는 칸
   const n = Math.ceil(w / P);
   const inC = (x, y) => {
     for (const [cx, cy, r] of circles) { const dx = x + 0.5 - cx, dy = y + 0.5 - cy; if (dx * dx + dy * dy <= r * r) return [cx, cy, r]; }
@@ -183,7 +185,7 @@ function clouds(circles, base, P, w) {
   };
   const by = { c: "", u: "", C: "", s: "" };
   const rows = Math.ceil(Math.max(...circles.map(([, cy, r]) => r - cy)) + 1);
-  for (let x = 0; x < n; x++) {
+  for (let x = -E; x < n + E; x++) {
     for (let y = -rows; y < 0; y++) {
       const hit = inC(x, y);
       if (!hit) continue;
@@ -226,7 +228,8 @@ export function deco(w, h, S, site, ctx = {}) {
   const lineY = site && Number.isFinite(ctx?.lineY) ? ctx.lineY : null;
   const id = "newworld";
   const P = site ? 2 : Math.round(2 * S); // 도트 한 칸
-  const o = site ? 12 : 14;
+  const out = !!(site && ctx.out); // 카드 밖으로(2026-12-27): 지도 테 · 문장 · 구름 · 큰 섬만 밖으로, 스탯 선 위 섬 둘은 제자리
+  const o = out ? -6 : site ? 12 : 14;
   const t = site ? 4 : Math.round(4 * S); // 눈금 띠 두께
   const seg = site ? 18 : Math.round(18 * S);
   const inL = o + t; // 테 안쪽 시작
@@ -237,7 +240,7 @@ export function deco(w, h, S, site, ctx = {}) {
   const defs = site
     ? `<pattern id="${id}-gr" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M0 0h1v1h-1zM4 0h1v1h-1zM8 0h1v1h-1zM12 0h1v1h-1zM0 4h1v1h-1zM0 8h1v1h-1zM0 12h1v1h-1z" fill="#ffe3c4" fill-opacity="0.16"/></pattern>`
     : "";
-  let under = site && !ctx.onScene ? `<rect width="${w}" height="${h}" fill="url(#${id}-gr)"/>` : "";
+  let under = site && !ctx.onScene ? `<rect width="${w}" height="${h}"${out ? ` rx="24"` : ""} fill="url(#${id}-gr)"/>` : "";
 
   // ── 구름 — 칸 단위 원(cx, cy, r) · cy 는 바닥(base) 기준 칸(양수 = 아래로 묻힘). 모서리는 높게 피어오르고 가운데는 낮게 ──
   const nC = Math.ceil(w / P);
@@ -252,9 +255,9 @@ export function deco(w, h, S, site, ctx = {}) {
   }
   for (let x = c0 + cH * 1.5; x < nC - c0 - cH * 1.5; x += (site ? 6 : 8) + R() * 5) cl.push([x, 2, (site ? 4.2 : 5.4) + R() * 1.6]);
   if (site) cl.push([Math.round(nC * 0.3), 3, 8], [Math.round(nC * 0.42), 2, 9.5], [Math.round(nC * 0.54), 3, 7.5], [Math.round(nC * 0.36), -3, 5]);
-  const cc = clouds(cl, base, P, w);
+  const cc = clouds(cl, base, P, w, out ? 8 : 0);
   const cloudSvg =
-    `<path d="${cc.C}" fill="${PAL.C}" fill-opacity="0.68"/><path d="${cc.s}" fill="${PAL.s}" fill-opacity="0.62"/><path d="${cc.u}" fill="#ffffff" fill-opacity="0.78"/><path d="${cc.c}" fill="#ffffff" fill-opacity="0.95"/>`;
+    `<path d="${cc.C}" fill="${PAL.C}" fill-opacity="${out ? 1 : 0.68}"/><path d="${cc.s}" fill="${PAL.s}" fill-opacity="${out ? 1 : 0.62}"/><path d="${cc.u}" fill="${out ? "#f0f5fb" : "#ffffff"}" fill-opacity="${out ? 1 : 0.78}"/><path d="${cc.c}" fill="#ffffff" fill-opacity="0.95"/>`;
 
   // ── 섬들 ──
   let isles = "";
@@ -267,7 +270,7 @@ export function deco(w, h, S, site, ctx = {}) {
     g.map(BUSH, 17, -2);
     g.outline();
     fall(g, W - 1, 0, site ? 20 : 17);
-    const x = site ? inR - (W + 3) * P : Math.round(w * 0.68 - (W / 2) * P);
+    const x = out ? w + 12 - W * P : site ? inR - (W + 3) * P : Math.round(w * 0.68 - (W / 2) * P);
     const y = site ? 46 : 10 + TREE.length * P;
     isles += draw(g, x, y, P, 0.95);
   }
@@ -332,15 +335,22 @@ export function deco(w, h, S, site, ctx = {}) {
   // ── 테 · 문장 ──
   const nl = neatline(w, h, o, t, seg);
   const hair = site ? 1 : 2;
-  let frame = `<path d="${nl.a}" fill="${PAL.k}" fill-opacity="0.8"/><path d="${nl.b}" fill="${PAL.c}" fill-opacity="0.8"/>` +
+  let ring = "";
+  if (out) { // 둥근 테 — 눈금은 위아래 · 좌우 거울, 모서리 가운데만 살굿빛
+    const g = grid(), NC = Math.floor(w / P), NR = Math.floor(h / P);
+    roundRing(NC, NR, 3, 15, 4, (x, y, e) => { const mx = Math.min(x, NC - 1 - x), my = Math.min(y, NR - 1 - y), k = mx - my; g.set(x, y, e === 0 || e === 3 ? "o" : Math.max(mx, my) < 9 && Math.abs(k) < 5 ? "f" : Math.floor((k + 904) / 9) % 2 ? "c" : "k"); });
+    ring = draw(g, 0, 0, P, 1);
+  }
+  let frame = out ? ring : `<path d="${nl.a}" fill="${PAL.k}" fill-opacity="0.8"/><path d="${nl.b}" fill="${PAL.c}" fill-opacity="0.8"/>` +
     `<path d="${nl.corners.map(([x, y]) => rp(x, y, t, t)).join("")}" fill="${PAL.f}"/>` +
     `<rect x="${inL + hair * 2 + hair / 2}" y="${inL + hair * 2 + hair / 2}" width="${w - 2 * (inL + hair * 2) - hair}" height="${h - 2 * (inL + hair * 2) - hair}" fill="none" stroke="${PAL.F}" stroke-opacity="0.2" stroke-width="${hair}"/>`;
   const cx = Math.round(w / 2 - 5.5 * P);
   const cy = Math.round(o + t / 2 - 5.5 * P + (site ? 0 : P));
-  let crests = `<rect x="${cx - P}" y="${o - 2}" width="${13 * P}" height="${t + 4}" fill="${PAL.n}"/>` + draw(compass(), cx, cy, P, 1);
+  const cst = (g) => { if (out) g.outline(); return g; };
+  let crests = (out ? "" : `<rect x="${cx - P}" y="${o - 2}" width="${13 * P}" height="${t + 4}" fill="${PAL.n}"/>`) + draw(cst(compass()), cx, cy, P, 1);
   const sx = Math.round(w / 2 - 4.5 * P);
   const sy = Math.round(h - o - t / 2 - 3.5 * P);
-  crests += `<rect x="${sx - P}" y="${h - o - t - 2}" width="${11 * P}" height="${t + 4}" fill="${PAL.n}"/>` + draw(star(), sx, sy, P, 1);
+  crests += (out ? "" : `<rect x="${sx - P}" y="${h - o - t - 2}" width="${11 * P}" height="${t + 4}" fill="${PAL.n}"/>`) + draw(cst(star()), sx, sy, P, 1);
 
   return {
     defs,

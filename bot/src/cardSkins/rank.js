@@ -490,7 +490,7 @@ function sparkAt(bd, x, y, L) {
   bd.set(x, y, "#ffffff");
   for (const [a, b] of N4) { bd.set(x + a, y + b, L); bd.set(x + 2 * a, y + 2 * b, L + "|0.55"); }
 }
-function frameGlow(key, frBd, GW, GH, P, site, uid) {
+function frameGlow(key, frBd, GW, GH, P, site, uid, E = 0) { // E — 판 밖으로 번질 칸(밖으로 나온 테)
   const J = gemOfT(key, 0), lit = key === "grandmaster" ? TB.grandmaster.J.l : key === "challenger" ? TB.challenger.J.l : null;
   // ① 빛무리 — 반투명 칸(안쪽 가는 줄) 빼고 금속 칸 둘레 8방향 두 겹(안 0.5 · 바깥 0.22), 카드 안쪽만
   //    한 겹 0.32 는 어두운 카드 바탕에 묻혀 흐린 회색 띠로만 보였다(2026-10-11 실측)
@@ -503,7 +503,7 @@ function frameGlow(key, frBd, GW, GH, P, site, uid) {
     const next = [];
     for (const [x, y] of edge) for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
       const X = x + a, Y = y + b, kk = X + "," + Y;
-      if (X < 0 || Y < 0 || X >= GW || Y >= GH || seen.has(kk) || frBd.get(X, Y)) continue;
+      if (X < -E || Y < -E || X >= GW + E || Y >= GH + E || seen.has(kk) || frBd.get(X, Y)) continue;
       seen.add(kk); next.push([X, Y]);
     }
     ring.push(...next);
@@ -542,7 +542,7 @@ function frameGlow(key, frBd, GW, GH, P, site, uid) {
   //    끝자리를 카드 폭만 보고 잡아(0.9W) 세로로 긴 카드에선 띠가 오른쪽 아래 모서리에 남아 쉬는 동안 내내 보였다 → 귀퉁이 너머(띠 폭만큼 더)에서 시작 · 끝
   const Wp = GW * P, Hp = GH * P, id = `rkm-${key}-${uid}`, A = (24 * Math.PI) / 180;
   const ext = Math.ceil((Wp / 2) * Math.cos(A) + (Hp / 2) * Math.sin(A)) + 14, bx = Wp / 2;
-  const shine = `<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="${Wp}" height="${Hp}">${mask.svg(P)}</mask>`
+  const shine = `<mask id="${id}" maskUnits="userSpaceOnUse" x="${-E * P}" y="${-E * P}" width="${Wp + E * P * 2}" height="${Hp + E * P * 2}">${mask.svg(P)}</mask>`
     + `<g mask="url(#${id})"><g transform="rotate(24 ${Wp / 2} ${Hp / 2})"><g class="rksh" style="--rk0:${-ext}px;--rk1:${ext}px">`
     + `<rect x="${bx - 7}" y="${-Hp}" width="5" height="${Hp * 3}" fill="#ffffff" fill-opacity="0.22"/><rect x="${bx - 2}" y="${-Hp}" width="7" height="${Hp * 3}" fill="#ffffff" fill-opacity="0.55"/><rect x="${bx + 5}" y="${-Hp}" width="5" height="${Hp * 3}" fill="#ffffff" fill-opacity="0.22"/>`
     + `</g></g></g>`;
@@ -564,24 +564,26 @@ function makeSkin(key) {
     // deco(w, h, S, site, ctx) → { defs, under, over, top } — 다른 문자열 스킨(lib/cardSkins)과 같은 꼴(top: 사이트 깃발 — SkinFrame 이 카드 글자 겹 위에 그린다). ctx.frame(0 · 1 · 2)을 주면 그 장면만(미리보기 · 시험용),
     //   ctx.flag === false 면 테만(봇 카드 중 오른쪽 위까지 글이 찬 카드 — lib/botCards RANK_FLAG_KINDS)
     deco(w, h, S = 1, site = true, ctx = {}) {
-      const P = 2 * S, GW = Math.round(w / P), GH = Math.round(h / P);
-      const dx = GW - 180, dy = site ? 0 : BOT_DY;
+      // 📌 ctx.out(2026-12-27 운영자 "랭크 애들도 빼는 게 예뻐보임") — 사이트 카드에서 테를 카드보다 사방 5칸(10px) 크게 그려 밖으로 뺀다. 돌려주는 그림은 카드 기준 자리(SkinFrame 이 svg 넘침을 보이게 둔다). 봇 카드는 그대로
+      const P = 2 * S, K = site && ctx.out ? 5 : 0, GW = K ? Math.floor(w / P) + K * 2 : Math.round(w / P), GH = K ? Math.floor(h / P) + K * 2 : Math.round(h / P);
+      const at = (s) => (K && s ? `<g transform="translate(${-K * P} ${-K * P})">${s}</g>` : s);
+      const dx = GW - 180, dy = site ? K : BOT_DY;
       // 📌 등급 줄 오른쪽에 단추가 있는 카드(SkinFrame ctx.avoidLeft · goalY — 예전 레벨 페이지 "등급 안내")는 깃발이 단추 위에서 끝나게 줄인다
       const avoidRight = site && ctx.avoidLeft != null && ctx.goalY != null && ctx.avoidLeft > w - 150;
       // 📌 2026-10-11 레벨 페이지 등급 안내 단추를 뺐다(등급 줄을 눌러 연다) — 단추가 없으면 레벨 막대(ctx.barY · barBottom) 위 10px 에서 끝나게만 줄인다
       const barTop = ctx.barY != null ? (ctx.barBottom != null ? 2 * ctx.barY - ctx.barBottom : ctx.barY - 5) : null;
-      const limit = !site ? null : avoidRight ? ctx.goalY - 8 : barTop != null ? barTop - 10 : null;
+      const limit = !site ? null : avoidRight ? ctx.goalY - 8 + K * P : barTop != null ? barTop - 10 + K * P : null;
       const fit = limit != null ? Math.max(0, flagBottom(key) - (Math.floor(limit / P) - dy)) : 0;
       const frBd = frameCorner(key, GW, GH);
       // 테 빛(그마부터) — 빛무리는 테 아래, 빛 훑기 · 반짝이는 테 위. 사이트는 움직임, 봇 카드는 빛무리만
-      const gl = FL[key] >= 6 ? frameGlow(key, frBd, GW, GH, P, site, `${GW}x${GH}`) : { defs: "", under: "", over: "" };
+      const gl = FL[key] >= 6 ? frameGlow(key, frBd, GW, GH, P, site, `${GW}x${GH}`, K) : { defs: "", under: "", over: "" };
       const fr = gl.under + frBd.svg(P) + gl.over;
-      if (ctx.flag === false) return { defs: gl.defs, under: fr, over: "" };
+      if (ctx.flag === false) return { defs: gl.defs, under: at(fr), over: "" };
       const flag = (f) => shiftBd(banner(key, f, fit), dx, dy);
       const shadowOf = (bd) => { const s = new Bd(); for (const k of bd.m.keys()) { const i = k.indexOf(","); s.set(Number(k.slice(0, i)) + 1, Number(k.slice(i + 1)) + 2, "#000000|0.45"); } return s.svg(P); };
       // 📌 사이트는 깃발을 top(카드 글자보다 위 겹 — SkinFrame)으로 돌려준다. 2026-10-11 운영자 "카드 스킨 위에 선 같은 게 올라와 있다" —
       //    레벨 칸 위 구분선(border-t)이 글자 겹이라 깃발 위를 가로질렀다. 깃발이 걸린 자리(카드 오른쪽 위)에 글 · 단추는 없다(등급 안내 단추는 fit 으로 피함)
-      const put = (defs, under, flagSvg) => (site ? { defs, under, over: "", top: flagSvg } : { defs, under, over: flagSvg });
+      const put = (defs, under, flagSvg) => (site ? { defs, under: at(under), over: "", top: at(flagSvg) } : { defs, under, over: flagSvg });
       const anim = SPEC[key].wave && site && ctx.frame == null;
       if (!anim) {
         const bd = flag(ctx.frame ?? 0);

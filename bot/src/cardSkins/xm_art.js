@@ -2,8 +2,9 @@
 //   ⚠️ .claude/mockups/christmas 시안 코드를 옮겨 온 것(_port_xm.mjs) — 그림을 고치면 시안에서 고치고 다시 옮긴다. 손으로 고치지 말 것
 //   lib/cardSkins/xm_art.js 와 bot/src/cardSkins/xm_art.js 는 같은 파일이다. 화면 · 봇이 같이 쓰므로 DOM · 파일 의존이 없어야 한다
 //   칸 판 크기(CW · CH)와 폰 여부(THIN)는 setCard 로 넣고 곧바로 그린다(그리는 동안만 쓰는 값 — 비동기 없음)
-export let CW = 126, CH = 218, THIN = false, PCN = false;
-export const setCard = (w, h, o = {}) => { CW = w; CH = h; THIN = o.thin ?? w < 120; PCN = !!o.pcNarrow; };
+import { roundRing } from "./round.js";
+export let CW = 126, CH = 218, THIN = false, PCN = false, OUT = false; // OUT — 카드 밖으로(2026-12-27): 판이 카드보다 사방 2칸 크고 그 밖 4칸까지 그린다
+export const setCard = (w, h, o = {}) => { CW = w; CH = h; THIN = o.thin ?? w < 120; PCN = !!o.pcNarrow; OUT = !!o.out; };
 // 폰 카드(안쪽 여백이 좁다) — 테를 얇게 · 종 0.78배 · 썰매 1.05배
 const thin = () => THIN;
 // 좁은 PC 카드(1024 창 — 글자 시작 28px · 알약 두 줄) — 가랜드를 이름 뒤에서 시작 · 썰매를 작게
@@ -25,11 +26,11 @@ const isTone = (c) => typeof c === "string" && /^[a-z][0-4]$/.test(c) && XM[c];
 const tone = (c, d) => (isTone(c) ? c[0] + Math.max(1, Math.min(4, +c[1] + d)) : c);
 const K = (x, y) => x + "," + y;
 export function grid(w, h) {
-  const m = new Map();
+  const m = new Map(), E = OUT ? 4 : 0;
   const key = (x, y) => x + "," + y;
   const g = {
     w, h, m,
-    put(x, y, c) { x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < w && y < h && c) m.set(key(x, y), c); },
+    put(x, y, c) { x = Math.round(x); y = Math.round(y); if (x >= -E && y >= -E && x < w + E && y < h + E && c) m.set(key(x, y), c); },
     get(x, y) { return m.get(key(x, y)); },
     del(x, y) { m.delete(key(x, y)); },
     has(x, y) { return m.has(key(x, y)); },
@@ -38,7 +39,7 @@ export function grid(w, h) {
     // 빈 칸 중 채워진 칸과 4방향으로 닿는 칸에 외곽
     outline(c, diag = false) {
       const add = [];
-      for (let y = -1; y <= h; y++) for (let x = -1; x <= w; x++) {
+      for (let y = -1 - E; y <= h + E; y++) for (let x = -1 - E; x <= w + E; x++) {
         if (g.has(x, y)) continue;
         const n = [[1, 0], [-1, 0], [0, 1], [0, -1]].concat(diag ? [[1, 1], [1, -1], [-1, 1], [-1, -1]] : []);
         if (n.some(([a, b]) => g.has(x + a, y + b))) add.push([x, y]);
@@ -61,8 +62,8 @@ const sphere = (px, py, cx, cy, r, L, { hi = true } = {}) => {
   return L + (hi && lit > 0.93 ? 4 : lit > 0.62 ? 3 : lit > 0.2 ? 2 : 1);
 };
 function obj(w, h, test, { bevel = true, outline = true, by = "any", ox = 0, oy = 0 } = {}) {
-  const g = grid(w, h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = test(x + 0.5 - ox, y + 0.5 - oy, x - ox, y - oy); if (c) g.put(x, y, c); }
+  const g = grid(w, h), E = OUT ? 4 : 0;
+  for (let y = -E; y < h + E; y++) for (let x = -E; x < w + E; x++) { const c = test(x + 0.5 - ox, y + 0.5 - oy, x - ox, y - oy); if (c) g.put(x, y, c); }
   if (bevel) shadeEdges(g, { by });
   if (outline) outlineAll(g);
   return g;
@@ -207,9 +208,9 @@ function garlandPath(path, offs = [0, 2.6, -2.2], len = [3.8, 3.4, 3.2]) {
 }
 export function borderBells2() {
   const g = grid(CW, CH);
-  const IN = thin() ? 1 : 2;
-  band(g, IN, 1, 5, () => "y3");
-  band(g, IN + 2, 1, 4, () => "y1");
+  const IN = OUT || thin() ? 1 : 2;
+  if (OUT) roundRing(CW, CH, 0, 10, 5, (x, y, e) => g.put(x, y, ["y0", "y3", "y0", "y1", "y0"][e])); // 두 줄 사이 · 바깥을 짙은 금으로(흰 화면에서도 또렷하게)
+  else { band(g, IN, 1, 5, () => "y3"); band(g, IN + 2, 1, 4, () => "y1"); }
   // ㄱ자 가랜드 — 위 테 오른쪽 절반 → 모서리 → 오른쪽 테 위쪽
   //   📌 12/17 실제 카드 맞춤 — 알약이 두 줄로 꺾이는 좁은 폰(카드 115칸 미만)은 이름이 위로 올라와, 가랜드를 이름 뒤(66칸)부터 시작
   //   좁은 PC 카드(pcNarrow — 1024 창)는 이름이 더 길게 뻗어(71칸까지) 75칸부터
@@ -220,7 +221,7 @@ export function borderBells2() {
   //   📌 12/17 실제 순위 글(「랭크 #152 / 1,284」)이 길면 「상위 %」 알약 끝이 PC 112칸 · 폰 107칸까지 와서, 곧게 늘어진 끈이 알약 뒤를 지났다 → 끈을 알약 줄 오른쪽(가랜드 밑)으로
   const T = thin(), BS = T ? 0.78 : 1;
   const KX = CW - (T ? 11 : 15), KY = IN + (T ? 6 : 8), YD = T ? 33 : 37;
-  const BX1 = CW - (T ? 15 : 20), BY1 = T ? 46 : 51, BX2 = CW - (T ? 6 : 9), BY2 = T ? 41 : 46;
+  const BX1 = CW - (T ? 15 : 20), BY1 = T ? 46 : 51, BX2 = CW - (OUT ? (T ? 6 : 8) : T ? 6 : 9), BY2 = T ? 41 : 46;
   const strap = (pts) => obj(CW, CH, (px, py) => {
     let best = 9, side = 0;
     for (let i = 1; i < pts.length; i++) {
@@ -317,13 +318,14 @@ export function sleighBig(sx, sy, s) {
 }
 export function borderSleigh2() {
   const g = grid(CW, CH);
-  const IN = thin() ? 1 : 2;
-  band(g, IN, 1, 5, () => "i1");
+  const IN = OUT || thin() ? 1 : 2;
+  if (OUT) roundRing(CW, CH, 0, 10, 4, (x, y, e, lit) => g.put(x, y, ["i0", lit ? "i3" : "i2", "i1", "i0"][e]));
+  else band(g, IN, 1, 5, () => "i1");
   const S = pcNarrow() ? 0.9 : thin() ? 1.05 : 1.25;
   // 자리 — 알약 줄 아래 오른쪽 띠, 오른쪽으로 살짝 올라가며 남(루돌프 코 · 뿔까지 카드 안)
   //   📌 12/17 PC 는 두 칸 내림(66) — 긴 순위 글에서 루돌프 뿔 끝이 「상위 %」 알약 아래 끝(36칸)에 닿았다
   //   좁은 PC 카드(pcNarrow — 1024 창)는 작게(0.9배) — 두 줄로 꺾인 알약 아래 · 「120」 오른쪽 빈자리에
-  const RX = Math.round(CW - IN - 4 - 14 * S), SX = RX - Math.round(24 * (S / 1.25)), SY = pcNarrow() ? 58 : thin() ? 56 : 66, RY = SY - Math.round(10 * S);
+  const RX = Math.round(CW - IN - 4 - 14 * S) + (OUT ? 7 : 0), SX = RX - Math.round(24 * (S / 1.25)), SY = pcNarrow() ? 58 : thin() ? 56 : 66, RY = SY - Math.round(10 * S);
   // 별가루 꼬리 — 썰매 뒤에서 왼쪽 아래로 짧게, 갈수록 성기게
   const x0 = SX - 12 * S, y0 = SY + 3 * S;
   //   📌 12/17 좁은 PC 카드(pcNarrow)는 꼬리를 짧게(7칸) — 「120」 오른쪽 위 끝에 닿았다

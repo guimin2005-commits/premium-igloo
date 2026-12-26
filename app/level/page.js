@@ -35,6 +35,7 @@ import { useSeason3Look } from "../components/useSeason3Look";
 import { buildInvGroups, mergeMyItems, keepSavedSkin, keepSavedScene, keepSavedBar, keepSavedPet, keepSavedIcons, keepSavedBadges, keepSavedFrame, applyTrial, invTierOf, invIconType, invAccentOf } from "../components/Inventory";
 import PetPerch from "../components/PetPerch";
 import SkinFrame from "../components/SkinFrame";
+import { isOutSkin } from "@/lib/cardSkins/outKeys";
 import dynamic from "next/dynamic";
 // 📌 유물 「사건의 지평선」 카드 겹(2026-11-02) — 그림 코드가 커서 따로 실어 온다
 const RelicLayers = dynamic(() => import("../components/RelicLayers"), { ssr: false });
@@ -3774,6 +3775,7 @@ export default function LevelPage() {
   const cardBarStyle = barStyleOfKey(shownBarOf(me?.cardBarPick || "", me?.cardBar || ""));
   // 📌 유물(2026-11-02) — 입으면 카드 배경 · 테두리 · 레벨바 · 프로필 테두리를 통째로 RelicLayers 가 그린다(다른 꾸미기 겹 · 사진 고리 · 막대는 감춘다)
   const relicOn = !guest && !!me?.relic;
+  const skinOut = !relicOn && isOutSkin(me?.cardSkin); // 카드 밖으로 나오는 테두리(lib/cardSkins/out) — 카드 상자가 자르지 않고 배경 겹만 둥글게 자른다
   relicSfxRef.current = relicOn;
   // 카드 단추 아이콘 — 유물을 입고 「아이콘」을 1~3 으로 골랐을 때만 바꾼다(0 기본 = 지금 선 아이콘)
   const relicIco = relicOn ? me.relic.icon || 0 : 0;
@@ -5197,8 +5199,8 @@ export default function LevelPage() {
         .lv-space :is(.lv-keep, [class*="fixed inset-0"]) .focus-visible\\:ring-\\[\\#131313\\]\\/25:focus-visible { --tw-ring-color: rgba(19,19,19,0.25); }
         /* 📌 2026-11-02 대시보드 ↔ 넓은 판(랭킹 · 안내) — 들어오는 판은 살짝 올라오며, 카드는 왼쪽에서(늦춤은 붙는 쪽에서 [--desk-d:…] — 줄임말 animation 이 animation-delay 를 0 으로 덮어서 변수로 넘긴다) */
         @keyframes deskIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-        @keyframes deskCardOut { from { clip-path: inset(0 0 0 0 round 24px); max-height: var(--card-h, 900px); opacity: 1; } to { clip-path: inset(0 0 100% 0 round 24px); max-height: 0; opacity: 0.35; } }
-        @keyframes deskCardIn { from { clip-path: inset(0 0 100% 0 round 24px); max-height: 0; opacity: 0.35; } to { clip-path: inset(0 0 0 0 round 24px); max-height: var(--card-h, 900px); opacity: 1; } }
+        @keyframes deskCardOut { from { clip-path: inset(var(--card-o, 0px) var(--card-o, 0px) var(--card-o, 0px) var(--card-o, 0px) round 24px); max-height: var(--card-h, 900px); opacity: 1; } to { clip-path: inset(var(--card-o, 0px) var(--card-o, 0px) 100% var(--card-o, 0px) round 24px); max-height: 0; opacity: 0.35; } }
+        @keyframes deskCardIn { from { clip-path: inset(var(--card-o, 0px) var(--card-o, 0px) 100% var(--card-o, 0px) round 24px); max-height: 0; opacity: 0.35; } to { clip-path: inset(var(--card-o, 0px) var(--card-o, 0px) var(--card-o, 0px) var(--card-o, 0px) round 24px); max-height: var(--card-h, 900px); opacity: 1; } }
         .desk-in { animation: deskIn 0.34s cubic-bezier(0.2,0.8,0.2,1) var(--desk-d, 0s) both; }
         .desk-card-out { animation: deskCardOut 0.3s cubic-bezier(0.55,0,0.7,0.25) forwards; }
         .desk-card-in { animation: deskCardIn 0.38s cubic-bezier(0.2,0.8,0.2,1) var(--desk-d, 0s) backwards; }
@@ -5514,28 +5516,28 @@ export default function LevelPage() {
                     <div
                       ref={dashCardRef}
                       className={`lv-keep order-first relative isolate lg:sticky lg:z-20 ${PETS_ON && !guest && me?.pet ? "max-lg:mt-6" : ""} ${deskWide ? "lg:hidden" : ""} ${deskWide ? "" : deskOut ? "desk-card-out" : deskEnter ? "desk-card-in [--desk-d:140ms] max-lg:[--desk-d:40ms]" : ""}`}
-                      style={{ top: fixTop ?? undefined, "--card-h": deskCardH ? `${deskCardH}px` : undefined }}
+                      style={{ top: fixTop ?? undefined, "--card-h": deskCardH ? `${deskCardH}px` : undefined, "--card-o": skinOut ? "-20px" : undefined }}
                     >
                     {/* 📌 펫(2026-11-07 운영자 "일단 카드위") — 카드 윗선 오른쪽에 걸터앉는다. 카드가 overflow-hidden 이라 카드 바깥에. 폰은 위 칸이 좁아 낀 사람만 카드를 조금 내린다.
                            ⚠ 카드 안 겹(글자 z-10 · 테두리 z-15 · 덮개 z-20)보다 위(z-30) — 카드에 z 가 없어 그 겹들과 같은 판에서 겨룬다(운영자 "펫이 카드 아래 있잖아"). 위 칸의 isolate 가 이 z 를 묶음 안에 가둔다(폰 메뉴 줄을 덮지 않게) */}
-                    {PETS_ON && !guest && me?.pet && <PetPerch pet={me.pet} className="absolute z-30 -top-[41px] right-[26px] lg:right-[34px]" />}
+                    {PETS_ON && !guest && me?.pet && <PetPerch pet={me.pet} className={`absolute z-30 ${skinOut ? "-top-[47px]" : "-top-[41px]"} right-[26px] lg:right-[34px]`} />}
                     {/* 프로필 카드 — 위에서 아래로: 정체성 → 레벨 → 등급 → 경험치 → 인벤토리 · 시즌 패스 · 강화 → 스탯 */}
                     <div
-                      className="relative rounded-3xl overflow-hidden shadow-[0_30px_70px_-30px_rgba(0,0,0,0.5)]"
+                      className={`relative rounded-3xl ${skinOut ? "" : "overflow-hidden"} shadow-[0_30px_70px_-30px_rgba(0,0,0,0.5)]`}
                       style={{ background: `radial-gradient(420px 320px at 86% 30%, ${hexA(tierCur.c, guest ? 0.1 : 0.26)} 0%, ${hexA(tierCur.c, 0)} 72%), linear-gradient(180deg, #1b1b1b 0%, #131313 55%)` }}
                     >
                       {/* 📌 카드 배경(2026-10-15) — 맨 아래 겹에 장면 · 그 위 등급 빛(옅게). 배경이 있으면 바둑판 무늬는 뺀다 */}
                       {relicOn ? (
                         <RelicLayers pick={me.relic} pct={progPct / 100} levelUpAt={relicLvAt} xpAt={relicXpAt} />
                       ) : !guest && me?.cardScene ? (
-                        <SceneBack scene={me.cardScene} glow={`radial-gradient(420px 320px at 86% 30%, ${hexA(tierCur.c, 0.26)} 0%, ${hexA(tierCur.c, 0)} 72%)`} />
+                        <div aria-hidden className="absolute inset-0 rounded-3xl overflow-hidden pointer-events-none"><SceneBack scene={me.cardScene} glow={`radial-gradient(420px 320px at 86% 30%, ${hexA(tierCur.c, 0.26)} 0%, ${hexA(tierCur.c, 0)} 72%)`} /></div>
                       ) : (
-                        <div aria-hidden className="absolute inset-0 lux-grid-bg-dark opacity-70 pointer-events-none"></div>
+                        <div aria-hidden className="absolute inset-0 rounded-3xl lux-grid-bg-dark opacity-70 pointer-events-none"></div>
                       )}
                       {/* 📌 착용한 카드 테두리 — 봇 이미지 카드와 같은 액자를 옅게(등급 색과 헷갈리지 않게 색이 아니라 테두리 · 무늬로) */}
                       {me?.cardSkin && !relicOn && <SkinFrame skin={me.cardSkin} scene={me?.cardScene || ""} />}
                       {/* 📌 2026-11-15 운영자 "카드 배경 적용 시는 뒤에 레벨이 안 나오면" — 뒤 큰 레벨 숫자는 배경(유물 포함)이 없을 때만 */}
-                      {!guest && !relicOn && !me?.cardScene && <span aria-hidden className="hidden lg:block absolute -right-3 -bottom-10 text-[150px] font-black text-white/[0.035] leading-none tracking-tighter tabular-nums select-none pointer-events-none">{me.level}</span>}
+                      {!guest && !relicOn && !me?.cardScene && <span aria-hidden className="hidden lg:block absolute inset-0 rounded-3xl overflow-hidden pointer-events-none"><span className="absolute -right-3 -bottom-10 text-[150px] font-black text-white/[0.035] leading-none tracking-tighter tabular-nums select-none">{me.level}</span></span>}
 
                       {/* 📌 로그인 전 — 카드는 그대로 두고 흐리게, 위에 자물쇠 + 로그인 하나(누르면 사이트 공통 로그인 창) */}
                       {guest && (
@@ -5813,8 +5815,8 @@ export default function LevelPage() {
                            진행 중인 이벤트가 없으면 빠진다. 빨간 숫자 = 이벤트마다 숫자의 합(글자 줄 높이 = 높이 22 — 반 픽셀 쏠림 없게)
                            📌 2026-10-25 PC 는 오른쪽 「현황」 탭 줄 아래로 옮겼다(eventBtn) — 여기는 폰만 */}
                     {/* 📌 2026-10-25 핫타임 띠 — 카드 바로 아래(PC 카드 폭 · 폰 전체 폭, 폰은 이벤트 단추 위). 기간 안일 때만, 누르면 진행도 창(./HotTime.js) */}
-                    {!guest && hotShown(me?.hotTime) && <HotTimeStrip hot={me.hotTime} onOpen={openHot} className="mt-3 flex" />}
-                    {evItems.length > 0 && eventBtn("mt-3 flex lg:hidden")}
+                    {!guest && hotShown(me?.hotTime) && <HotTimeStrip hot={me.hotTime} onOpen={openHot} className={`${skinOut ? "mt-5" : "mt-3"} flex`} />}
+                    {evItems.length > 0 && eventBtn(`${skinOut && !hotShown(me?.hotTime) ? "mt-5" : "mt-3"} flex lg:hidden`)}
                     </div>
 
                 </div>

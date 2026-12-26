@@ -5,6 +5,7 @@
 //    ⚠️ lib/cardSkins/ec.js 와 bot/src/cardSkins/ec.js 는 같은 파일이다
 import { setCard, borderDiamond, borderRogue, borderCrystal, borderVoyage, borderAt, barGem, barOrbit, barBand, barVein, barMeteor, CW, CH, S3 } from "./ec_art.js";
 import { borderCloud, barWake } from "./dawn_art.js"; // 여명의 운해 세트(2026-12-25)
+import { borderCloudOut } from "./cloud_out.js"; // 꽃구름 — 카드 밖으로 풀려 사라지는 판(2026-12-27)
 import { borderCorona } from "./corona_art.js"; // 개기일식 세트 카드 테두리(2026-12-25 다시 그림)
 import { BARS as MYTH_BARS } from "./myth/bars.js"; // 신화의 새해 레벨바 넷(2026-12-25)
 
@@ -58,20 +59,23 @@ function boardOf(w, h, S, site, ctx, cells = null) {
   // cells — 봇 카드 칸 크기 { small 글 많은 카드, big 레벨업 · 역할 지급 }(작을수록 장식이 작아진다 — 신화의 새해)
   const own = ctx.kind === "levelUp" || ctx.kind === "roleGrant" ? cells?.big : cells?.small;
   const P = site ? 3 : own || Math.max(3, Math.round(2.25 * S));
-  const cw = Math.floor(w / P), ch = Math.floor(h / P);
+  const K = site && ctx.out ? 2 : 0; // 📌 밖으로(열두 항구 2026-12-27) — 판을 카드보다 사방 2칸 크게, 행성은 거기서 4칸 더 밖까지(SkinFrame 이 svg 넘침을 보이게 둔다)
+  const cw = Math.floor(w / P) + K * 2, ch = Math.floor(h / P) + K * 2;
   const ox = Math.floor((w - cw * P) / 2), oy = Math.floor((h - ch * P) / 2);
   const tx = site ? [ctx.lineX0, ctx.goalLeft].find((v) => Number.isFinite(v)) : undefined;
   // small — 봇 가로 카드 중 위 오른쪽에 글이 있는 카드(/레벨 등): 큰 장식이 「LEVEL」 · 큰 숫자를 덮지 않게 모서리에 작게. 가운데 정렬 카드(레벨업 · 역할 지급)는 사이트처럼 크게
   const small = !site && ctx.kind !== "levelUp" && ctx.kind !== "roleGrant";
   const thin = site && (Number.isFinite(tx) ? tx < 27 : w < 365);
-  setCard(cw, ch, { thin, small });
-  return { P, ox, oy, small, thin, cw, ch };
+  setCard(cw, ch, K ? { thin, small, edge: 4 } : { thin, small });
+  return { P, ox, oy, small, thin, cw, ch, out: K > 0, done: () => { if (K) setCard(cw, ch, { thin, small }); } }; // done — 넘침 허용은 이 그림에서만
 }
 export const skin = (key, label, draw, extra = {}) => ({
   meta: { key, label, grid: "line", tint: "#ffffff", gridOp: 0.05 },
   deco(w, h, S = 1, site = true, ctx = {}) {
-    const { P, ox, oy, small, thin, cw, ch } = boardOf(w, h, S, site, ctx, extra.cells);
-    return { defs: "", under: "", over: svgOf(cellsOf(draw(P, small, site, thin, cw, ch)), P, ox, oy) };
+    const { P, ox, oy, small, thin, cw, ch, out, done } = boardOf(w, h, S, site, ctx, extra.cells);
+    const g = draw(P, small, site, thin, cw, ch, out);
+    done();
+    return { defs: "", under: "", over: svgOf(cellsOf(g), P, ox, oy) };
   },
   ...extra,
 });
@@ -82,10 +86,12 @@ export const loop = (n, ms, draw) => {
   return {
     n, ms,
     frame(w, h, ctx, f) {
-      const { P, ox, oy, thin } = boardOf(w, h, 1, true, ctx), key = `${CW}x${CH}/${thin}`;
+      const { P, ox, oy, thin, out, done } = boardOf(w, h, 1, true, ctx), key = `${CW}x${CH}/${thin}${out ? "/out" : ""}`;
       if (!kept.has(key)) { if (kept.size >= 6) kept.delete(kept.keys().next().value); kept.set(key, []); }
       const L = kept.get(key);
-      return { P, ox, oy, runs: (L[f] ||= runsOf(cellsOf(draw(f / n, thin, CW, CH)))) };
+      L[f] ||= runsOf(cellsOf(draw(f / n, thin, CW, CH, out)));
+      done();
+      return { P, ox, oy, runs: L[f] };
     },
   };
 };
@@ -95,25 +101,27 @@ export const ec_ring = skin("ec_ring", "다이아몬드 링", () => borderDiamon
     n: 120,
     ms: 110,
     frame(w, h, ctx, f) {
-      const { P, ox, oy } = boardOf(w, h, 1, true, ctx);
+      const { P, ox, oy, done } = boardOf(w, h, 1, true, ctx);
       const o = borderAt(f);
       // 흐르는 빛 위치는 시안 카드 길이(305칸) 기준 — 이 카드 둘레에 맞춰 늘린다(아래 왼쪽에서 만나도록)
       if (o.pulse != null) o.pulse = (o.pulse * (CW + CH)) / 305;
-      return { P, ox, oy, runs: runsOf(borderDiamond(o).m) };
+      const m = borderDiamond(o).m;
+      done();
+      return { P, ox, oy, runs: runsOf(m) };
     },
   },
 });
 // 📌 2026-12-25 다시 그림 — 카드가 달, 뒤에서 새는 초승 햇빛(예전 그림은 ec_art.js borderTotality)
-export const ec_multi = skin("ec_multi", "다중 노출", (P, small, site, thin) => borderCorona({ W: CW, H: CH, thin, scale: site ? 1 : small ? 0.6 : 0.8 }), {
-  live: loop(56, 110, (t, thin) => borderCorona({ W: CW, H: CH, thin, t })),
+export const ec_multi = skin("ec_multi", "다중 노출", (P, small, site, thin, cw, ch, out) => borderCorona({ W: CW, H: CH, thin, scale: site ? 1 : small ? 0.6 : 0.8, out }), {
+  live: loop(56, 110, (t, thin, cw, ch, out) => borderCorona({ W: CW, H: CH, thin, t, out })),
 });
-export const ec_rogue = skin("ec_rogue", "떠도는 행성", (P, small) => borderRogue(CW, CH, small ? { rc: Math.round(24 / P), r: 14, py: 62 } : { rc: Math.round(24 / P) }));
+export const ec_rogue = skin("ec_rogue", "떠도는 행성", (P, small, site, thin, cw, ch, out) => borderRogue(CW, CH, out ? { rc: 10, r: thin ? 14 : 16, out } : small ? { rc: Math.round(24 / P), r: 14, py: 62 } : { rc: Math.round(24 / P) }));
 export const ec_crystal = skin("ec_crystal", "각성 결정", () => borderCrystal());
 // 📌 2026-11-07 항해 도착 기록 12곳 전용 — 상점 · 패스에 없다
-export const ec_voyage = skin("ec_voyage", "열두 항구", (P, small) => borderVoyage(CW, CH, { rc: Math.round(24 / P), small }));
+export const ec_voyage = skin("ec_voyage", "열두 항구", (P, small, site, thin, cw, ch, out) => borderVoyage(CW, CH, { rc: out ? 10 : Math.round(24 / P), small }));
 // 📌 2026-12-25 시즌 상점 「여명의 운해 세트」 — 구름이 네 모서리에 걸린 테. 봇 가로 카드는 구름을 줄인다(small — 글이 많은 카드는 더 작게)
-export const ec_cloud = skin("ec_cloud", "꽃구름", (P, small, site, thin) => borderCloud({ W: CW, H: CH, thin, scale: site ? 0 : small ? 0.5 : 0.8 }), {
-  live: loop(56, 130, (t, thin) => borderCloud({ W: CW, H: CH, thin, t })),
+export const ec_cloud = skin("ec_cloud", "꽃구름", (P, small, site, thin, cw, ch, out) => out ? borderCloudOut({ W: cw, H: ch, thin }) : borderCloud({ W: CW, H: CH, thin, scale: site ? 0 : small ? 0.5 : 0.8 }), {
+  live: loop(56, 130, (t, thin, cw, ch, out) => (out ? borderCloudOut : borderCloud)({ W: cw, H: ch, thin, t })),
 });
 
 // 📌 레벨바 넷 — kind: "ecGem" 보석 사슬(패스) · "ecOrbit" 일식 궤도(개기일식 세트) · "ecBand" 행성 띠(떠도는 행성) · "ecVein" 결정 맥(각성 결정) · "ecMeteor" 유성 꼬리(패스 무료) · "ecWake" 고래의 항적(여명의 운해 세트). 칸 3px 기준(s 배로 키움 — 봇 카드 2).

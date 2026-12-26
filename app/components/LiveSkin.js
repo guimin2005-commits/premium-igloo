@@ -29,19 +29,21 @@ export function runFrames(el, n, ms, draw) {
 
 // 📌 칸이 장마다 바뀌는 카드 테두리(lib/cardSkins live — 다이아몬드 링) — 캔버스에 칸을 찍는다. SVG 로 장마다 바꾸면 칸이 많아 무겁고, 칸 수가 적어 다시 계산해도 1~2ms 라 저장해 두지 않는다.
 //    창이 안 보이면 건너뛴다. 움직임 줄이기는 부르는 쪽(SkinFrame)이 멈춘 SVG 를 그린다. 글자 겹 아래 — SkinFrame 의 그림 자리 그대로
-export default function LiveSkin({ live, box }) {
+//    pad — 카드 밖으로 나오는 테두리(2026-12-27 다이아몬드 링 · 다중 노출)는 캔버스를 카드보다 사방 pad 만큼 크게 둔다
+export default function LiveSkin({ live, box, pad = 0 }) {
   const ref = useRef(null);
   useEffect(() => {
     const cv = ref.current;
     const c = cv?.getContext("2d");
     if (!c) return undefined;
     const dpr = Math.min(3, window.devicePixelRatio || 1);
-    cv.width = Math.round(box.w * dpr);
-    cv.height = Math.round(box.h * dpr);
+    cv.width = Math.round((box.w + pad * 2) * dpr);
+    cv.height = Math.round((box.h + pad * 2) * dpr);
     return runFrames(cv, live.n, live.ms, (f) => {
       c.clearRect(0, 0, cv.width, cv.height);
-      paintRuns(c, live.frame(box.w, box.h, box, f), dpr);
+      const r = live.frame(box.w, box.h, box, f);
+      paintRuns(c, pad ? { ...r, ox: r.ox + pad, oy: r.oy + pad } : r, dpr);
     });
-  }, [live, box]);
-  return <canvas ref={ref} aria-hidden className="absolute inset-0 block" style={{ width: box.w, height: box.h }} />;
+  }, [live, box, pad]);
+  return <canvas ref={ref} aria-hidden className="absolute inset-0 block" style={{ left: -pad, top: -pad, width: box.w + pad * 2, height: box.h + pad * 2 }} />;
 }

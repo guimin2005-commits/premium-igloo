@@ -20,6 +20,7 @@ import { InventoryItemPreview } from "../../components/Inventory";
 import EffectTemplatesSheet, { useEffectTemplates } from "./EffectTemplatesSheet";
 import { useSession } from "next-auth/react";
 import { FitBox, ProfileCardPreview, badgeQuery, whoOf, useTodayXp } from "../../arctic/CosmeticPreview";
+import { isOutSkin } from "@/lib/cardSkins/outKeys";
 import { BACKDROP_OF } from "@/lib/itemBackdrops";
 import { ITEM_TYPE_OPTIONS, STORE_TYPE_OPTIONS, itemTypeLabel, itemTypeColor, normalizeItemGroup, ITEM_GROUP_MAX, ITEM_NAME_MAX, DESCRIPTION_MAX, copyNameOf } from "@/lib/items";
 import { CATEGORY_OPTIONS, CATEGORY_MAX, normalizeCategory, resolveCategory, shortNameOf } from "@/lib/itemCategory";
@@ -648,7 +649,7 @@ function WearPreview({ skin, scene, bar, frame }: { skin: string; scene: string;
     <div className="bg-[#f2f2f2] p-3 flex flex-wrap items-start justify-center gap-3">
       <div className="shrink-0">
         <div className="relative w-[136px] h-[200px] overflow-hidden">
-          <FitBox pad={1} max={1}>
+          <FitBox pad={isOutSkin(skin) ? 0.92 : 1} max={1}>
             <ProfileCardPreview who={who} skin={skin} scene={scene} bar={bar} frame={frame} />
           </FitBox>
         </div>
