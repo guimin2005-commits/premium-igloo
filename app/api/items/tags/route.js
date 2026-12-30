@@ -16,6 +16,7 @@ import { cardPick, priceText } from "@/lib/shopPricing";
 import { BUNDLE_TYPE } from "@/lib/bundle";
 import { ITEM_TAG_MAX } from "@/lib/itemTag";
 import { channelNamesFor } from "@/lib/channelNames";
+import { noticePreviewOf } from "@/lib/noticePreview";
 
 // 📌 글 속 아이템 태그(lib/itemTag)의 지금 값 — 공지 · 이벤트 · 대회 · 서포터즈 글을 그릴 때(app/components/FormattedText) 누구나 읽는다.
 //    GET ?ids=<id>,<id>… (최대 ITEM_TAG_MAX) → data: { [id]: { name, category, icon, imageUrl, color, type, rarity, effect: [줄 ≤2], scope, product } }
@@ -70,6 +71,7 @@ export async function GET(request) {
         product: p && pick ? { id: String(p._id), price: priceText(p, pick.price), days: Number(pick.days) || 0 } : null,
       };
     }
+    Object.assign(data, noticePreviewOf(ids)); // 시즌 3 안내 글 — 0시 전에는 새 아이템 표시를 미리 적어 둔 값으로
     return NextResponse.json({ success: true, data });
   } catch (e) {
     console.error("아이템 태그 조회 오류:", e);
