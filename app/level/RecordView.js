@@ -2,10 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import WalletHistory from "../components/WalletHistory";
-import { usePresence, useHeld, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
+import { usePresence, useHeld, useFocusTrap } from "../components/usePresence";
 import TierEmblem from "../components/TierEmblem";
-import AvatarFrame from "../components/AvatarFrame";
-import { EquipCard } from "../components/Inventory";
+import PastSeason from "./PastSeason";
 import { whoOf } from "../arctic/CosmeticPreview";
 import { VOICE_TIERS, getTierIndex, tierText } from "@/lib/voiceTiers";
 import { SEASONS, currentSeason } from "@/lib/season";
@@ -55,8 +54,7 @@ const hm = (min) => {
   const h = Math.floor(m / 60), r = m % 60;
   return r ? [[h.toLocaleString(), "시간"], [String(r), "분"]] : [[h.toLocaleString(), "시간"]];
 };
-// 창 닫힘 — 폰(~639)은 아래 시트라 아래로, 그 위는 내려가며 흐려진다. 바탕막은 색만 걷힌다(판의 움직임과 따로)
-const sheetNow = () => typeof window !== "undefined" && !!window.matchMedia?.("(max-width: 639.98px)").matches;
+// 창 닫힘 — 바탕막은 색만 걷힌다(판의 움직임은 PastSeason 이 따로)
 const BG_OUT_CSS = "@keyframes lvBgOut { to { background-color: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }";
 const BG_OUT = "lvBgOut .22s ease-in forwards";
 const Parts = ({ parts, size }) => (
@@ -362,18 +360,9 @@ export default function RecordView({ me, user, todayTotal = null, rec: recIn, re
     const t = VOICE_TIERS.find((x) => x.key === h.tier) || VOICE_TIERS[getTierIndex(h.level || 0)];
     const sn = SEASONS.find((x) => x.number === h.season);
     const period = seasonPeriod(sn);
-    const rk = h.seasonRank > 0 ? h.seasonRank : h.rank;
-    const lvTop = Math.max(Number(h.maxLevel) || 0, Number(h.level) || 0);
-    const cells = [
-      { l: "시즌 누적 XP", v: h.seasonXp > 0 ? Number(h.seasonXp).toLocaleString() : "—" },
-      { l: "최고 레벨", v: `Lv ${lvTop.toLocaleString()}` },
-      { l: "순위", v: rk > 0 ? `#${rk.toLocaleString()}` : "—", u: rk > 0 && h.total > 0 ? `/ ${h.total.toLocaleString()}` : "" },
-      { l: "시즌 패스", v: h.passMax > 0 ? Number(h.passTier || 0).toLocaleString() : "—", u: h.passMax > 0 ? `/ ${Number(h.passMax).toLocaleString()}` : "" },
-    ];
-    const frame = t.key !== "iron" ? t.key : "";
     const close = () => { setPastOpen(0); onTone?.(); };
     return (
-      // 스크롤 잠금은 루트의 fixed inset-0 + z-[120] 을 보고 전역 ScrollLock 이 건다
+      // 스크롤 잠금은 루트의 fixed inset-0 + z-[120] 을 보고 전역 ScrollLock 이 건다. 판은 PastSeason 이 화면에 맞춰 줄인다(스크롤 없음)
       <div
         role="dialog"
         aria-modal="true"
@@ -383,63 +372,7 @@ export default function RecordView({ me, user, todayTotal = null, rec: recIn, re
         onClick={close}
       >
         <style>{BG_OUT_CSS}</style>
-        <div
-          ref={pastBoxRef}
-          className={`${pastLeaving ? "" : "desk-in "}w-full sm:w-[520px] max-h-[92dvh] overflow-y-auto bg-white text-[#131313] text-left rounded-t-3xl sm:rounded-3xl p-5 pb-7 sm:p-7`}
-          style={pastLeaving ? { animation: sheetNow() ? OUT_DOWN : OUT_ANIM } : undefined}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-[19px] sm:text-[20px] font-black tracking-tight truncate"><span className="text-[#e91e3f] mr-1">S{h.season}</span>{sn?.name || h.name || ""}</p>
-              {period && <p className="mt-1 text-[12px] font-extrabold text-[#8a8a8a] tabular-nums">{period}</p>}
-            </div>
-            <button ref={pastCloseRef} type="button" onClick={close} aria-label="닫기" className="shrink-0 w-9 h-9 -mr-1.5 -mt-1 rounded-full flex items-center justify-center text-[#8a8a8a] hover:text-[#131313] hover:bg-[#f2f2f2] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40">
-              <svg aria-hidden viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
-            </button>
-          </div>
-          <div className="mt-5 mb-5 flex items-center gap-2.5">
-            <TierEmblem tier={t} size={44} />
-            <b className="text-[20px] font-black tracking-tight" style={tierText(t)}>{t.name}</b>
-            <span className="text-[12px] font-extrabold text-[#a3a3a3]">종료 등급</span>
-          </div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-4">
-            {cells.map((c) => (
-              <div key={c.l} className="min-w-0">
-                <p className="text-[12px] font-extrabold text-[#8a8a8a]">{c.l}</p>
-                <p className="mt-1 text-[24px] font-black tracking-tight tabular-nums whitespace-nowrap leading-tight">
-                  {c.v}
-                  {c.u && <span className="ml-1 text-[13px] font-extrabold text-[#a3a3a3] tracking-normal">{c.u}</span>}
-                </p>
-              </div>
-            ))}
-          </div>
-          {frame && (
-            <>
-              <p className="mt-6 mb-2 text-[13px] font-black text-[#5a5a5a]">시즌 보상</p>
-              <div className="grid grid-cols-2 gap-2.5">
-                <figure className="m-0 min-w-0">
-                  <span className="relative flex items-center justify-center h-[130px] rounded-2xl bg-[#151515] overflow-hidden">
-                    {who?.image ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={who.image} alt="" draggable={false} className="relative rounded-full object-cover" style={{ width: 60, height: 60 }} />
-                    ) : (
-                      <span className="relative rounded-full bg-white/10 flex items-center justify-center font-black text-white/60" style={{ width: 60, height: 60, fontSize: 22 }}>{String(who?.name || "?").slice(0, 1)}</span>
-                    )}
-                    <AvatarFrame frame={frame} px={60} />
-                  </span>
-                  <figcaption className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5"><b className="text-[13px] font-black">프로필 테두리</b><span className="text-[11px] font-extrabold text-[#8a8a8a]">{t.name} 등급</span></figcaption>
-                </figure>
-                <figure className="m-0 min-w-0">
-                  <span className="flex justify-center h-[130px] rounded-2xl bg-[#f4f4f5] overflow-hidden">
-                    <span className="pt-3"><EquipCard w={150} skin={`rank_${frame}`} frame="" image={who?.image} name={who?.name} bare /></span>
-                  </span>
-                  <figcaption className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5"><b className="text-[13px] font-black">카드 테두리</b><span className="text-[11px] font-extrabold text-[#8a8a8a]">랭크 깃발</span></figcaption>
-                </figure>
-              </div>
-            </>
-          )}
-        </div>
+        <PastSeason h={h} tier={t} season={sn} period={period} who={who} leaving={pastLeaving} onClose={close} boxRef={pastBoxRef} closeRef={pastCloseRef} />
       </div>
     );
   })();

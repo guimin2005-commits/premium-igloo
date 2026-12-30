@@ -45,6 +45,10 @@ const SeasonPassSchema = new mongoose.Schema({
   // 프리미엄 트랙 해금가 — XP 단위로 저장한다(다른 가격 계산과 단위를 맞추려고). 결제는 빙옥만:
   //    xpToPoint(unlockPrice) 빙옥(lib/pointRate.js). 서버 부스터는 사지 않아도 자동으로 열린다(lib/seasonPass.js)
   unlockPrice: { type: Number, default: 50000 },
+  // 이벤트 할인 — salePrice(XP 단위) · saleUntil(이 시각이 되면 끝). 둘 다 있고 정가보다 싸야 적용된다(lib/seasonPass.js passPriceOf)
+  //    2026-12-31 운영자 "이벤트로 시즌 패스 할인 해서 50개 · 3월달까지"(시즌 3 정가 100 빙옥)
+  salePrice: { type: Number, default: 0 },
+  saleUntil: { type: Date, default: null },
   // 티어는 need 오름차순으로만 저장된다 (정렬·검증은 lib/seasonPass.js 의 normalizeTiers)
   tiers: { type: [TierSchema], default: [] },
   // 다음에 발급할 tid 번호 — 삭제된 티어의 tid 를 재사용하지 않으려고 문서에 들고 다닌다.

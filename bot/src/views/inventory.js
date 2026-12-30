@@ -4,6 +4,7 @@
 import { Item, ShopItem, Purchase, UserXp } from "../db.js";
 import { ownedItemList, pickBadgeIds, pickCardSkin, pickCardScene, pickCardBar, barsOf, scenesOf, pickAvatarFrame, framesOf, withSeasonFrame, seasonFrameOf, skinsOf, seasonSkinOf, withSeasonSkin } from "../itemEffects.js";
 import { isBoosterMember } from "../booster.js";
+import { offNow } from "../roleWear.js";
 import { formatUntil } from "../botMessages.js";
 import { goedamTicketInfo } from "../goedamTicket.js";
 import { SEASONS, seasonEndMs, currentSeason } from "../leveling.js";
@@ -68,7 +69,7 @@ async function wornOf(userId, owned) {
 export async function inventoryView(member) {
   // 📌 길드가 캐시에 없으면 interaction.member 가 날것(API) 모양이라 id 가 user.id 에, 역할이 id 배열에 있다
   const userId = member?.id || member?.user?.id;
-  const [purchases, items, shopItems] = await Promise.all([
+  const [purchases, items, shopItems, wear] = await Promise.all([
     Purchase.find(
       { userId, status: { $in: ["pending", "completed"] }, consumedAt: null }, // 다 쓴 보호막은 목록에서 뺀다
       { status: 1, itemRef: 1, itemId: 1, roleId: 1, itemType: 1, expiresAt: 1 }
@@ -78,17 +79,22 @@ export async function inventoryView(member) {
       .sort({ sortOrder: 1, createdAt: 1 })
       .lean(),
     ShopItem.find({}, { itemId: 1, type: 1, roleId: 1, unitSale: 1, durations: 1 }).lean(),
+    UserXp.findOne({ userId }, { roleWear: 1 }).lean(), // 벗어 둔 역할(2026-12-28 ../roleWear.js)
   ]);
   const roles = member?.roles?.cache;
   const heldRoles = roles ? [...roles.keys()] : Array.isArray(member?.roles) ? member.roles.map(String) : null;
   // 서버 부스터면 부스터 혜택 아이템(boosterPerk)도 — 사이트 인벤토리 (C) 와 같다(../booster.js)
-  const owned = ownedItemList({ purchases, items, shopItems, heldRoles, booster: isBoosterMember(member) });
+  // 벗어 둔 역할도 가진 것 — 구매 기록이 없는 것(kept)은 역할을 든 것처럼 넣어 한 칸으로. 착용 중 판정(배지 등)에서는 뺀다
+  const heldSet = new Set(heldRoles || []);
+  const kept = offNow(wear?.roleWear?.kept, heldSet);
+  const off = new Set([...kept, ...offNow(wear?.roleWear?.off, heldSet)]);
+  const owned = ownedItemList({ purchases, items, shopItems, heldRoles: heldRoles || kept.size ? [...heldSet, ...kept] : null, booster: isBoosterMember(member) });
   // 📌 2026-10-25 괴담회 추첨권은 추첨 마감에 끝난다(../goedamTicket.js — 사이트 lib/inventory.js 와 같다). 만료가 없거나 더 늦으면 마감으로 읽는다(DB 는 그대로)
   const tk = await goedamTicketInfo().catch(() => null);
   if (tk?.id && tk.closesAt) for (const o of owned) if (String(o.item?._id) === tk.id && (!o.expiresAt || new Date(o.expiresAt) > tk.closesAt)) o.expiresAt = tk.closesAt;
   // 마감이 지난 추첨권은 목록에서 뺀다(사이트 인벤토리와 같다 — 2026-12-25)
   for (let i = owned.length - 1; i >= 0; i--) if (tk?.id && String(owned[i].item?._id) === tk.id && owned[i].expiresAt && new Date(owned[i].expiresAt).getTime() < Date.now()) owned.splice(i, 1);
-  const worn = await wornOf(userId, owned).catch(() => ({ skin: "", scene: "", bar: "", frame: "", badges: new Set(), season: null, seasonSkin: null }));
+  const worn = await wornOf(userId, off.size ? owned.filter((o) => !(o.item?.type === "role" && off.has(String(o.item.roleId)))) : owned).catch(() => ({ skin: "", scene: "", bar: "", frame: "", badges: new Set(), season: null, seasonSkin: null }));
   // 📌 시즌 티어 테두리(UserXp.seasonFrame) — 아이템이 아니어도 가진 것으로 한 줄(사이트 인벤토리의 꾸미기 카드와 같다). 다음 시즌 끝(그 결산이 덮어쓴다)
   if (worn.season) {
     const [label, color] = FRAME_LABEL[worn.season.key];
@@ -133,6 +139,7 @@ export async function inventoryView(member) {
     hwf_mummy: "deco-mummy", hwf_window: "deco-haunted-window", hwf_blackcat: "deco-black-cat", hwf_patch: "deco-pumpkin-patch", hwf_party: "deco-ghost-party", hwf_witch: "deco-witch-night", hwf_shop: "deco-candy-shop", hwf_grave: "deco-moon-grave", nwf_world: "deco-new-world", nwf_chart: "deco-sea-chart", nwf_airship: "deco-airship",
     evf_ghost: "deco-ghost-tail", evf_clover: "deco-clover", bsf_aura: "deco-booster-aura", evf_rec: "deco-rec", ecf_glint: "deco-ec-glint", ecf_moons: "deco-ec-moons", ecf_ring: "deco-ec-ring", ecf_crystal: "deco-ec-crystal", ecf_voyage: "deco-ec-voyage", ecf_meteor: "deco-ec-meteor", ecf_sunrise: "deco-ec-sunrise",
     myf_gold: "deco-gold", myf_aurora: "deco-aurora", myf_ice: "deco-ice", myf_crimson: "deco-crimson",
+    lionf_gold: "deco-lion-gold", lionf_silver: "deco-lion-silver", lionf_bronze: "deco-lion-bronze",
   };
   const legacyFrameArt = (url) => {
     const m = /^\/avatar-borders\/([a-z0-9_]+)\.svg$/i.exec(String(url || "").trim());

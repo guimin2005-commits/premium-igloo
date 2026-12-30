@@ -6,6 +6,7 @@ import { requireAdmin } from "@/lib/apiAuth";
 import { fetchGuildMember, forgetGuildMember } from "@/lib/discordMember";
 import RoleConfig from "@/models/RoleConfig";
 import Purchase from "@/models/Purchase";
+import UserXp from "@/models/UserXp";
 
 // 📌 관리 › 유저 조회 › 역할 — 한 사람의 디스코드 역할을 보고 하나씩 뗀다(관리자 전용).
 //    GET  ?userId=  → 지금 가진 역할(높은 순) + 출처 꼬리(레벨 보상 · 보유 아이템). 디스코드에 새로 묻는다(멤버 캐시 건너뜀)
@@ -94,7 +95,11 @@ export async function POST(request) {
       headers: { Authorization: `Bot ${TOKEN()}`, "X-Audit-Log-Reason": encodeURIComponent("관리자 회수 (유저 조회)") },
     });
     forgetGuildMember(uid);
-    if (res.status === 204 || res.ok) return NextResponse.json({ success: true, message: `${role.name} 역할을 회수했습니다.` });
+    if (res.status === 204 || res.ok) {
+      // 벗어 둔 역할(UserXp.roleWear)이면 그 보유 기록도 지운다 — 안 지우면 다시 착용할 수 있다
+      await UserXp.updateOne({ userId: uid }, { $pull: { "roleWear.off": rid, "roleWear.kept": rid } });
+      return NextResponse.json({ success: true, message: `${role.name} 역할을 회수했습니다.` });
+    }
     const body = await res.json().catch(() => null);
     if (body?.code === 50013) return NextResponse.json({ success: false, message: "봇 역할보다 높은 역할이라 뗄 수 없습니다." }, { status: 403 });
     if (body?.code === 10007) return NextResponse.json({ success: false, message: "서버에 없는 유저입니다." }, { status: 404 });

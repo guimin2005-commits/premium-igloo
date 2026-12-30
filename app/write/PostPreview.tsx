@@ -2,6 +2,7 @@
 
 import React, { useLayoutEffect, useRef } from "react";
 import { RenderFormattedText } from "../components/FormattedText";
+import NoticeHead from "../components/NoticeHead";
 import { EsportsStyles, STATUS_META } from "../components/Esports";
 import { PHASES, phaseOf, statusOf } from "@/lib/tournamentPhase";
 
@@ -70,7 +71,7 @@ const articleWidth = (category: string, vw: number) => {
   const pad = padOf(vw);
   if (category === "대회") return (vw >= 1280 ? 828 : Math.min(vw - pad * 2, 1180)) + pad * 2; // xl = ABOUT 칸(1180 - 320 - 32). 머리도 이 폭
   if (category === "서포터즈") return Math.min(vw, 1024); // max-w-5xl(여백 포함)
-  return Math.min(vw, 820 + pad * 2); // 공지 · 이벤트 max-w-[820px]
+  return Math.min(vw, (category === "이벤트" ? 820 : 860) + pad * 2); // 이벤트 max-w-[820px] · 공지 max-w-[860px]
 };
 // 본문 칸만(여백 뺀 폭) — 표 창 미리보기
 const bodyWidth = (category: string, vw: number) => articleWidth(category, vw) - padOf(vw) * 2;
@@ -146,31 +147,23 @@ function NoticeArticle({ p }: { p: PreviewPost }) {
   const important = p.noticeTag === "중요" || p.noticeTag === "필독";
   return (
     <div className="w-full px-5 md:px-8 pt-10 pb-20">
-      <div className="max-w-[820px] mx-auto">
-        <div className="flex items-center gap-2 mb-4 flex-wrap">
-          <span className={`text-[11px] font-black ${important ? "text-[#e91e3f]" : "text-[#8a8a8a]"}`}>
-            {important ? "중요" : p.noticeTag === "업데이트" ? "업데이트" : "일반"}
-          </span>
-          {p.isPinned && <span className="text-[11px] font-black text-[#a3a3a3]">고정</span>}
-        </div>
-
-        <h1 className="text-[24px] md:text-[32px] font-black tracking-tight leading-snug break-keep"><Title p={p} /></h1>
-
-        <div className="flex items-center gap-3 mt-5 pb-5 border-b border-[#ededed]">
-          <span className="text-[11px] font-bold text-[#8a8a8a] tabular-nums">{fmtWd(shownAt(p))}</span>
-          <CopyChip />
-        </div>
+      <div className="max-w-[860px] mx-auto">
+        <NoticeHead
+          tag={important ? "중요" : p.noticeTag === "업데이트" ? "업데이트" : "일반"}
+          pinned={p.isPinned}
+          date={fmtWd(shownAt(p))}
+          title={<Title p={p} />}
+          right={<span aria-hidden className="ml-auto inline-grid place-items-center rounded-full px-3.5 h-8 text-[12px] font-bold bg-[#f2f2f2] text-[#5a5a5a]">링크 복사</span>}
+        />
 
         {p.bannerUrl && (
-          <div className="mt-7 w-full aspect-[16/7] bg-[#f2f2f2] overflow-hidden">
+          <div className="mb-7 w-full aspect-[16/7] rounded-xl md:rounded-2xl bg-[#f2f2f2] overflow-hidden">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={p.bannerUrl} alt="" className="w-full h-full object-cover" />
           </div>
         )}
 
-        <div className={`mt-7 ${NOTICE_BODY}`}>
-          <RenderFormattedText text={p.content} />
-        </div>
+        <RenderFormattedText article text={p.content} />
       </div>
     </div>
   );

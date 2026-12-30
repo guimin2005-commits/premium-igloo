@@ -265,7 +265,7 @@ const XBtn = ({ onClick, label }: { onClick: () => void; label: string }) => (
     <svg aria-hidden viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2.2}><path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" /></svg>
   </button>
 );
-function RewardRows({ list, onChange, items, onlyItem = false }: { list: RecReward[]; onChange: (l: RecReward[]) => void; items: RegItem[]; onlyItem?: boolean }) {
+function RewardRows({ list, onChange, items, onlyItem = false, max = 4 }: { max?: number; list: RecReward[]; onChange: (l: RecReward[]) => void; items: RegItem[]; onlyItem?: boolean }) {
   return (
     <div className="mt-1 flex flex-col gap-2">
       {list.map((x, k) => {
@@ -289,7 +289,7 @@ function RewardRows({ list, onChange, items, onlyItem = false }: { list: RecRewa
           </div>
         );
       })}
-      {list.length < 4 && (
+      {list.length < max && (
         <button type="button" onClick={() => onChange([...list, { kind: "item", amount: 0, itemId: "", itemName: "", days: 0 }])} className="self-start h-8 text-[13px] font-extrabold text-[#131313] hover:underline underline-offset-[3px] outline-none focus-visible:underline">
           ＋ {onlyItem ? "아이템" : "보상"}
         </button>
@@ -1113,7 +1113,7 @@ function RulesTab({ data, items, setData, toast, onDirty }: { data: AdminData; i
         ] as [string, RecReward[], (l: RecReward[]) => void][]).map(([label, list, set]) => (
           <div key={label} className="px-5 py-3.5 border-b border-[#ededed] last:border-b-0">
             <p className="text-[13px] font-bold text-[#131313]">{label}</p>
-            <RewardRows list={list} onChange={set} items={items} />
+            <RewardRows list={list} onChange={set} items={items} max={label === "진 엔딩 보상" ? 6 : 4} />
           </div>
         ))}
       </Panel>
@@ -1136,7 +1136,7 @@ function RulesTab({ data, items, setData, toast, onDirty }: { data: AdminData; i
 
       <Panel title="항행 시간" desc={`항로 연료 3칸 기준 기본 ${fmtMin(3 * travel.minPerFuel)}, 초고속 ${fmtMin(Math.max(1, Math.round((3 * travel.minPerFuel) / Math.max(1, travel.hyperDiv))))}입니다.`} flush>
         <FieldRow label="기본 항행" hint="항로 연료 그대로 듭니다."><Inline><span>연료 1칸에</span><NumField label="연료 1칸 시간" value={travel.minPerFuel} width="!w-20" onChange={(n) => setTravel("minPerFuel", Math.min(1440, Math.max(1, n)))} unit="분" /></Inline></FieldRow>
-        <FieldRow label="초고속 항행" hint="최소 1분입니다."><Inline><span>연료</span><NumField label="초고속 추가 연료" value={travel.hyperExtra} width="!w-20" onChange={(n) => setTravel("hyperExtra", Math.min(12, n))} /><span>칸 더 들고 시간은</span><NumField label="초고속 시간 나눔" value={travel.hyperDiv} width="!w-20" onChange={(n) => setTravel("hyperDiv", Math.min(100, Math.max(1, n)))} /><span>분의 1</span></Inline></FieldRow>
+        <FieldRow label="초고속 항행" hint="최소 1분입니다. 항행 중에 전환해도 같은 연료가 들고, 남은 시간만 줄어듭니다."><Inline><span>연료</span><NumField label="초고속 추가 연료" value={travel.hyperExtra} width="!w-20" onChange={(n) => setTravel("hyperExtra", Math.min(12, n))} /><span>칸 더 들고 시간은</span><NumField label="초고속 시간 나눔" value={travel.hyperDiv} width="!w-20" onChange={(n) => setTravel("hyperDiv", Math.min(100, Math.max(1, n)))} /><span>분의 1</span></Inline></FieldRow>
       </Panel>
 
       <Panel title="우주 날씨" desc="날마다 날씨가 오는 행성 중에서 고릅니다. 날씨가 오는 행성은 행성 탭에서 정합니다." flush>

@@ -5,7 +5,7 @@ import { getServerSession } from "next-auth/next";
 import { connectToDatabase } from "@/lib/mongodb";
 import { authOptions, isVerifiedNow } from "@/lib/authOptions";
 import { getShopAccess } from "@/lib/shopAccess";
-import { salePrice, isTimed, durationPrice, isDual, payView } from "@/lib/shopPricing";
+import { salePrice, isTimed, durationPrice, isDual, payView, perkPrice } from "@/lib/shopPricing";
 import { getLevelByXp } from "@/lib/leveling";
 import { planPayment } from "@/lib/shopPay";
 import ShopItem from "@/models/ShopItem";
@@ -30,12 +30,12 @@ import { saleEnded, saleNotStarted, SALE_ENDED_MSG, SALE_NOT_STARTED_MSG } from 
 import { buyCoinsArctic, isCoinProductId } from "@/lib/eventCoin";
 import { withPurchaseCategories } from "@/lib/itemCategoryServer";
 
-// 캐시백 % · 설정 · XP 획득 중단 — 이번 결제 전에 가진 것으로 정한다(아래 POST 와 같은 규칙). 읽지 못하면 캐시백 없이
-async function cashbackPlan(userId) {
-  const [perkPct, cashRule, xpStopped] = await Promise.all([
-    getPerks(userId)
-      .then((p) => p.shopCashback || 0)
-      .catch((e) => { console.error("캐시백 조회 실패:", e); return 0; }),
+// 📌 내 상시 효과로 붙는 것 — ARCTIC 할인 %(shopPct — lib/shopPricing perkPrice) · 캐시백 % · 설정. 이번 결제 전에 가진 것으로 정한다
+//    (방금 사는 아이템의 효과가 제 결제에 붙지 않게). 읽지 못하면 할인 · 캐시백 없이(장바구니 결제와 같은 규칙).
+//    캐시백은 XP 획득 중단(관리자 — lib/xpStop.js) 중이면 없다. 할인은 받는 XP 가 아니라 그대로
+async function perkPlan(userId) {
+  const [perks, cashRule, xpStopped] = await Promise.all([
+    getPerks(userId).catch((e) => { console.error("상시 효과 조회 실패:", e); return {}; }),
     BotSetting.findOne({ key: "main" }, { shopCashbackCap: 1, cashbackOnPoint: 1 }).lean()
       .then(cashbackRuleOf)
       .catch((e) => { console.error("캐시백 설정 조회 실패:", e); return cashbackRuleOf(null); }),
@@ -43,8 +43,10 @@ async function cashbackPlan(userId) {
       .then((until) => !!until)
       .catch((e) => { console.error("XP 획득 중단 조회 실패:", e); return true; }),
   ]);
-  return { cashPct: xpStopped ? 0 : Math.min(perkPct, cashRule.cap), cashRule };
+  return { shopPct: perks.shopDiscount || 0, cashPct: xpStopped ? 0 : Math.min(perks.shopCashback || 0, cashRule.cap), cashRule };
 }
+// 화면에서 본 값과 같은가 — ARCTIC 할인을 모르는 옛 화면(할인 전 값)도 받는다(본 값보다 덜 빠질 뿐이다)
+const seenPriceOk = (expected, price, before) => expected == null || Number(expected) === price || Number(expected) === before;
 
 // ── [구매 · 세트] 구성 아이템을 한 결제로 — 가진 구성은 빼고 그만큼 깎는다(lib/bundle.js). 낱개 구매와 같은 자물쇠 · 재고 · 지갑 · 캐시백 순서 ──
 //    건마다 itemId = 세트 상품, itemRef = 구성 아이템, bundleName = 세트 이름, 같은 orderId, 첫 건만 bundleHead.
@@ -68,16 +70,15 @@ async function buyBundle({ session, userId, item, body }) {
       return NextResponse.json({ success: false, message: "세트 안의 아이템을 이미 모두 가지고 있습니다." }, { status: 409 });
     }
 
-    // 가격 — 화면에서 본 값(가진 만큼 깎은 값)과 다르면 결제하지 않는다
-    const price = quote.price;
-    if (body?.expectedPrice != null && Number(body.expectedPrice) !== price) {
+    // 가격 — 가진 만큼 깎은 값에서 내 ARCTIC 할인을 한 번 더. 화면에서 본 값과 다르면 결제하지 않는다
+    const { shopPct, cashPct, cashRule } = await perkPlan(userId);
+    const price = perkPrice(item, quote.price, shopPct);
+    if (!seenPriceOk(body?.expectedPrice, price, quote.price)) {
       return NextResponse.json({ success: false, code: "PRICE_CHANGED", message: "가격이 바뀌었습니다. 바뀐 금액을 확인하고 다시 구매해 주세요." }, { status: 409 });
     }
     if (body?.expectedPointOnly != null && !!body.expectedPointOnly !== !!item.pointOnly) {
       return NextResponse.json({ success: false, code: "PRICE_CHANGED", message: "결제 수단이 바뀌었습니다. 다시 확인하고 구매해 주세요." }, { status: 409 });
     }
-
-    const { cashPct, cashRule } = await cashbackPlan(userId);
 
     // 1) 재고 — 세트 한 번
     if (item.stock >= 0) {
@@ -146,6 +147,7 @@ async function buyBundle({ session, userId, item, body }) {
         bundleName: item.name,
         bundleHead: k === 0,
         price: priceSplit[k],
+        perkPct: shopPct,
         payMethod,
         pointOnly: !!item.pointOnly,
         paidXp: xpSplit[k],
@@ -299,32 +301,18 @@ export async function POST(request) {
       return NextResponse.json({ success: false, message: "이미 구매한 상품입니다. 상품은 1인 1개만 구매할 수 있습니다." }, { status: 409 });
     }
 
-    // 📌 가격은 재고를 잡기 전에 정한다 — 화면에서 본 값과 다르면(보는 사이 할인이 끝남) 결제하지 않는다
-    const price = salePrice(item, days);
-    if (body?.expectedPrice != null && Number(body.expectedPrice) !== price) {
+    // 📌 가격은 재고를 잡기 전에 정한다(판매가 − 내 ARCTIC 할인) — 화면에서 본 값과 다르면(보는 사이 할인이 끝남) 결제하지 않는다
+    //    캐시백 상한 · 빙옥 몫 포함 여부는 관리자 설정(상점 관리 › 설정 — lib/itemEffects cashbackRuleOf). 설정을 못 읽으면 기본값(30% · XP 몫만)
+    const { shopPct, cashPct, cashRule } = await perkPlan(userId);
+    const sale = salePrice(item, days);
+    const price = perkPrice(item, sale, shopPct);
+    if (!seenPriceOk(body?.expectedPrice, price, sale)) {
       return NextResponse.json({ success: false, code: "PRICE_CHANGED", message: "가격이 바뀌었습니다. 바뀐 금액을 확인하고 다시 구매해 주세요." }, { status: 409 });
     }
     // 📌 보는 사이 빙옥 전용으로 바뀌었거나 풀렸으면 결제 수단이 달라진다 — 값이 같아도 다시 보게 한다
     if (body?.expectedPointOnly != null && !!body.expectedPointOnly !== !!item.pointOnly) {
       return NextResponse.json({ success: false, code: "PRICE_CHANGED", message: "결제 수단이 바뀌었습니다. 다시 확인하고 구매해 주세요." }, { status: 409 });
     }
-
-    // 📌 캐시백 % (아이템 효과 shopCashback — 상한 적용) — 이번 결제 전에 가진 것으로 정한다(방금 사는 캐시백 아이템이 제 결제에 붙지 않게).
-    //    재고를 잡기 전에 읽는다. 읽지 못하면 캐시백 없이 결제한다(결제를 막지 않는다) — 장바구니 결제와 같은 규칙
-    //    📌 상한 · 빙옥 몫 포함 여부는 관리자 설정(상점 관리 › 설정 — lib/itemEffects cashbackRuleOf). 설정을 못 읽으면 기본값(30% · XP 몫만)
-    //    📌 XP 획득 중단(관리자 — lib/xpStop.js) 중이면 캐시백 없음 — 장바구니 결제와 같다. 확인하지 못하면 캐시백 없이
-    const [perkPct, cashRule, xpStopped] = await Promise.all([
-      getPerks(userId)
-        .then((p) => p.shopCashback || 0)
-        .catch((e) => { console.error("캐시백 조회 실패:", e); return 0; }),
-      BotSetting.findOne({ key: "main" }, { shopCashbackCap: 1, cashbackOnPoint: 1 }).lean()
-        .then(cashbackRuleOf)
-        .catch((e) => { console.error("캐시백 설정 조회 실패:", e); return cashbackRuleOf(null); }),
-      activeXpStopUntil(userId)
-        .then((until) => !!until)
-        .catch((e) => { console.error("XP 획득 중단 조회 실패:", e); return true; }),
-    ]);
-    const cashPct = xpStopped ? 0 : Math.min(perkPct, cashRule.cap);
 
     // 1) 재고 선점 — 무제한(-1)이 아니면 남은 수량이 있을 때만 차감
     if (item.stock >= 0) {
@@ -411,6 +399,7 @@ export async function POST(request) {
         itemType: item.type,
         roleId: item.roleId || "",
         price,
+        perkPct: shopPct,
         payMethod,
         pointOnly: !!item.pointOnly,
         paidXp: chargedXp,

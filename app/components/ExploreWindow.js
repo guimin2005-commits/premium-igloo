@@ -9,18 +9,22 @@ import { startBgm, stopBgm, isBgmMuted, setBgmMuted, getBgmVolume, setBgmVolume,
 import { EXPLORE_ENDINGS, EXPLORE_STORY, EXPLORE_PROLOGUE, EXPLORE_FRAGS, EXPLORE_FINALE, storyPages, storyText } from "@/lib/exploreStory";
 import { EXPLORE_W, EXPLORE_H, NODE_NAME, routePoint, CRAFT_NAME } from "@/lib/exploreWorld";
 // 행성 특성 · 날씨 · 숙련 값은 서버가 보낸 설정(view.planetRules — 관리 › 항해 「행성」 11/8)을 쓴다. 없으면 기본값
-import { MASTERY_MAX, masteryOf, routePlan, hyperBlocked, traitOf, weatherInfo, masteryNeedsOf, masteryPctOf } from "@/lib/explorePlanets";
+import { MASTERY_MAX, masteryOf, routePlan, hyperPlan, hyperBlocked, traitOf, weatherInfo, masteryNeedsOf, masteryPctOf } from "@/lib/explorePlanets";
 import ExploreSky from "./ExploreSky";
 import ExploreRadio, { RADIO_W, RADIO_H } from "./ExploreRadio";
 import BossFight from "./BossFight";
-import { useAdminView, useAdminTools } from "./AdminView";
 import SheetCanvas from "./SheetCanvas";
+import RewardArt, { rewardText } from "./ExploreReward";
+import { whoOf } from "../arctic/CosmeticPreview";
+import { SHEET_F, SPIN, FRAMES, rowsOf, sheetFile, fmtDur } from "@/lib/exploreSheet";
+import ExplorePhone, { PhoneTop, LogSubs, phoneLay } from "./ExplorePhone";
 import { usePresence, useHeld } from "./usePresence";
+import { ease, clamp, SHIP, SHIP_BG, SHIP_BIG, SHIP_BIG_BG, craftKey, shipSrc, shipBigSrc, CRAFT_KEYS, craftFx, flameRow, dirOf, reduced, nodeOf, sheetSize, sheetAnim, SP, cutPoly, frameOut, frameIn, NUM, Frame, mainBtn, Cells, fmtRegen, clock, TABS, TabIcon, WX_COL, WxIcon, SEG_OFF, SegBar } from "./exploreUi";
 
 // 📌 시즌 3 항해 창(2026-11-07 운영자 시안 합격 — .claude/mockups/season3 exploregame · exploresheet). 흐름: 지도에서 고르기 → 배가 항로를 날아감(연료 줄어듦 · 화면이 따라감) → 도착(큰 행성) → 사건 글상자 + 고르기 → 상자 + 보상 → 지도.
 //    판정 · 보상은 서버(app/api/explore · lib/explore.js). 이 창은 받은 모습을 그리기만 한다.
 //    · 그림은 public/explore(칸 하나 = 1px → 화면 3배 · pixelated). 항로는 시안과 같은 칸 점찍기(캔버스)
-//    · 창 크기: PC 1098 × 720(화면이 작으면 3의 배수로 줄임) · 폰 화면 전체. 세로 스크롤 없음
+//    · 창 크기: PC(stage) · 폰 · 폴드(창) 모두 화면 전체. 세로 스크롤 없음
 //    · 닫아도 진행은 서버에 남는다(고르지 않은 사건은 다시 열면 그대로)
 //    · 움직임 줄이기 설정이면 비행 · 글자 찍기 · 상자 흔들기를 건너뛴다
 //    📌 2026-11-07 운영자 B3 합격 "기존 퀘스트 등 냅두고 배경만 갈아끼우는 거 · 어떤 버튼 누르면 UI 카드 등이 애니메이션으로 사라지면서 행성에서 이것저것"
@@ -28,28 +32,17 @@ import { usePresence, useHeld } from "./usePresence";
 //         평소(active false): 어둡게(밝기 .42) · 행성과 배만(항로 · 이름 · 연료 숫자 · 머리 칸 숨김) · 누를 수 없음 · 배는 오른쪽 아래 쪽
 //         active: 대시보드가 빠지는 동안(app/level/page.js · globals.css data-voyage) 밝아지고 카메라가 배로 → 머리 칸(‹ 나가기 · 연료 · 작은 지도 · 도착 기록)이 들어오고
 //         460ms 뒤 맨 위(z 130 — 화면 전체, 머리 줄까지 덮음)로 올라와 조작을 받는다. 나가기면 거꾸로
-//       stage 가 아니면 예전 창(폰 — 카드 아이콘 줄 「항해」). 폰 화면은 운영자 보류(11/7)
+//       stage 가 아니면 창(폰 · 태블릿 — 카드 아이콘 줄 「항해」).
+//    📌 2026-12-31 창(폰 · 폴드 · 태블릿)의 행성 · 지도 · 탐구 · 기록은 ExplorePhone.js(운영자 "항해 모바일 UI 진짜 이건 아닌 거 같은데" → 시안 "이대로 만들어").
+//       이 파일은 상태 · 서버 호출 · PC(stage) 화면과, 둘이 같이 쓰는 장면(도착 · 탐사 지점 · 사건 · 보상 · 프롤로그 · 기체 · 보스 · 엔딩 · 첫 안내)을 그린다. win = 창, side = 가로로 펼친 창
 const C = 3;
 const STAGE_DIM = 0.42;
 // 평소 바탕에서 배(지금 있는 곳)가 서는 자리 — 화면 폭 · 높이 비율(오른쪽 아래, 대시보드 글자 뒤를 피한다)
 const STAGE_REST = [0.82, 0.71];
 const WORLD_W = EXPLORE_W * C;
 const WORLD_H = EXPLORE_H * C;
-const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const hyp2 = (x, y) => Math.sqrt(x * x + y * y);
 const hoverOf = (n) => [n.x + n.r + 14, n.y - n.r - 8];
-// 배 그림 띠(public/explore/ship.png — .claude/mockups/season3/_bake_ship.mjs): 48칸 × 16방향, 줄 0 · 1 기본 항행 불꽃(짧은 시안) · 2 · 3 초고속 불꽃(긴 흰 · 호박)
-//   11/8 운영자 "커진 건 좋은데 행성 하나보다 크냐" — 지도 위 배는 40칸(k 1.15), 행성 화면 · 도착 장면은 ship-big.png 48칸(k 1.4)
-const SHIP = 40 * 3, SHIP_BG = `${SHIP * 16}px ${SHIP * 4}px`;
-const SHIP_BIG = 48 * 3, SHIP_BIG_BG = `${SHIP_BIG * 16}px ${SHIP_BIG * 4}px`;
-// 📌 11/15 기체별 그림(.claude/mockups/season3/_bake_craft.mjs — 손으로 칠한 무미익 스텔스기): silver 은빛 날개 · shadow 그림자 날개. 안 고른 사람은 은빛
-const craftKey = (c) => (c === "shadow" ? "shadow" : "silver");
-const shipSrc = (c) => `/explore/ship-${craftKey(c)}.png`;
-const shipBigSrc = (c) => `/explore/ship-big-${craftKey(c)}.png`;
-const CRAFT_KEYS = ["silver", "shadow"];
-// 기체 효과 한 줄 — 관리 › 항해 값으로(게임 아이템 문구)
-const craftFx = (k, R = {}) => (k === "silver" ? `항행 시간 −${R.silverTravel ?? 15}%` : `탐사 XP +${R.shadowXp ?? 10}%`);
 // 항로 위 배가 행성을 덮지 않게 — 출발 행성 테두리 밖 ~ 도착 행성 테두리 앞 사이만 쓴다(11/8 배가 결정 위성 한가운데를 덮던 것)
 const edgeT = (a, b) => {
   let t0 = 0, t1 = 1;
@@ -57,41 +50,16 @@ const edgeT = (a, b) => {
   for (let i = 60; i >= 0; i--) { const t = i / 60, [x, y] = routePoint(a, b, t); if (hyp2(x - b.x, y - b.y) < b.r + 18) t1 = t; }
   return t1 > t0 ? [t0, t1] : [0, 1];
 };
-const flameRow = (mode, flick) => (mode === "hyper" ? 2 : 0) + (flick ? 1 : 0);
-const dirOf = (ang) => Math.round((((ang % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2) * 16) % 16;
-const reduced = () => {
-  try {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
-  }
-};
 const STORY_KEY = "explore-story-seen";
 const storySeen = (k) => { try { return JSON.parse(window.localStorage.getItem(STORY_KEY) || "[]").includes(k); } catch { return false; } };
 const markStory = (k) => { try { const a = JSON.parse(window.localStorage.getItem(STORY_KEY) || "[]"); if (!a.includes(k)) window.localStorage.setItem(STORY_KEY, JSON.stringify([...a, k].slice(-40))); } catch {} };
-const nodeOf = (v, k) => v?.nodes?.find((n) => n.key === k) || null;
 // 효과음 — lib/exploreSfx(2026-11-07 운영자 "뾱 뾱 이런 느낌이라 별로" → 부드러운 울림 · 바람 · 잔향)
 const sfx = exploreSfx;
 // 📌 행성 애니메이션(11/7 운영자 "그냥 다 위아래로 조금씩 움직이는 게 아니라 실제로 애니메이션 효과를 주라구 · 커졌을 때도") —
 //    public/explore/n/<곳>.png · big/<곳>-pc|m.png 는 SHEET_F 장을 옆으로 이은 띠(.claude/mockups/season3/_port_explore.mjs). 배경 위치를 장마다 끊어 넘긴다.
 //    정거장 고리 회전 · 관측소 위성 공전 · 광맥 빛 흐름 · 자전과 달 공전 · 구름 흐름 · 일곱 달 행진 · 파편 흔들림 · 코로나 일렁임 · 결정 파편 공전 · 렌즈 고리 회전 · 나선 회전 · 원반 흐름
-const SHEET_F = 24;
-// 한 바퀴 시간(초) — 도는 것은 느리게, 반짝이는 것은 빠르게
-const SPIN = { base: 4.8, obs: 4.8, gem: 6, rogue: 7.2, moons: 7.2, dawn: 6, meteor: 6, eclipse: 4.8, crystal: 7.2, lens: 7.2, swirl: 4.8, horizon: 3.6 };
 // 큰 그림이 가운데에서 위로 솟는 높이(그림 칸, 몸통 104) — 구운 띠를 재서(11/8). 지나가는 달 · 빛 조각은 빼고 늘 서 있는 것(관측소 돔 · 정거장 신호탑 등)만
 const SCENE_RISE = { base: 104, obs: 136, gem: 132, rogue: 110, moons: 80, dawn: 107, meteor: 131, eclipse: 108, crystal: 80, lens: 120, swirl: 102, horizon: 80 };
-// 📌 장 수를 늘린 행성(11/8 운영자 일곱 달 "툭툭툭 끊기는 느낌") — 한 줄은 늘 SHEET_F 장, 넘치면 아래 줄로 쌓는다(띠 폭을 그대로 둬 폰 그림 한도에 안 걸리게).
-//    _port_explore.mjs FRAMES 와 같아야 한다. 정적 파일이라 서버 부담은 없고, 늘어나는 건 내려받는 크기 · 폰 메모리뿐 → 크게 움직이는 행성만
-const FRAMES = { moons: 72, crystal: 72, rogue: 72, lens: 72, obs: 48, dawn: 72, swirl: 72, horizon: 72, meteor: 72 };
-const rowsOf = (k) => Math.ceil((FRAMES[k] || SHEET_F) / SHEET_F);
-// 장 수를 늘린 띠는 파일 이름을 따로(<키>-f<장>) — 이름이 같으면 새로고침 안 한 창이 옛 코드(한 줄)로 새 그림(여러 줄)을 그려 행성이 눌려 셋으로 보였다(11/8)
-const sheetFile = (k) => (FRAMES[k] ? `${k}-f${FRAMES[k]}` : k);
-const sheetSize = (k, w, h) => `${w * SHEET_F}px ${h * rowsOf(k)}px`;
-// 띠 넘기기 — 가로는 한 줄(SHEET_F 칸)을 dur/줄 수 동안, 세로는 dur 동안 줄 수만큼. 같은 늦춤이면 두 움직임이 맞물린다
-const sheetAnim = (k, name, h, dur, delay = 0) => {
-  const r = rowsOf(k), d = delay ? ` ${delay}s` : "";
-  return r === 1 ? `${name} ${dur}s steps(${SHEET_F})${d} infinite` : `${name} ${dur / r}s steps(${SHEET_F})${d} infinite, explore-sheet-y${h}-${r} ${dur}s steps(${r})${d} infinite`;
-};
 const SHEET_ROWS = [...new Set(Object.keys(FRAMES).map(rowsOf))].filter((r) => r > 1);
 const SHEET_CSS = `@keyframes explore-sheet-n { to { background-position-x: -${270 * SHEET_F}px } }
 @keyframes explore-sheet-pc { to { background-position-x: -${380 * 3 * SHEET_F}px } }
@@ -106,90 +74,8 @@ ${[270, 1020, 630, 540, 405, 72, 64].flatMap((h) => SHEET_ROWS.map((r) => `@keyf
 // 탐구 탭 큰 행성 — 지도 그림 띠(한 장 270px)를 2배 · 1.5배 · 1배로만(도트가 고르게)
 const ATLAS_SIZES = [540, 405, 270];
 
-// 📌 우주 UI(11/7 운영자 "UI 좀 우주 느낌나게 해 이런 거 말고 전체 다" → 시안 .claude/mockups/season3/explorespace.mjs 「이대로 진행」)
-//    도트 테 상자 · 금색 매달린 탭을 걷고: 모서리를 깎은 판(평평한 반투명 남색 + 또렷한 1px 선, 흐림 · 빛 번짐 없음) · 가는 선 · 고정폭 숫자
-const SP = { line: "rgba(127,233,255,.42)", hi: "#7fe9ff", fill: "rgba(8,10,30,.84)", sel: "rgba(127,233,255,.1)", text: "#e6efff", sub: "#93a6cf", dim: "#56628a", amber: "#ffc35a", red: "#ff7a90", ink: "#06101e", soft: "rgba(127,233,255,.16)" };
-const cutPoly = (k) => `polygon(${k}px 0, 100% 0, 100% calc(100% - ${k}px), calc(100% - ${k}px) 100%, 0 100%, 0 ${k}px)`;
-// 깎은 판 — 바깥(선 색) 안에 채움을 1px 들여 넣어 테를 만든다(테도 모서리를 따라 깎인다)
-const frameOut = (k = 12, line = SP.line) => ({ clipPath: cutPoly(k), background: line, padding: 1, boxSizing: "border-box", border: 0 });
-const frameIn = (k = 12, fill = SP.fill) => ({ clipPath: cutPoly(Math.max(0, k - 0.5)), background: fill, width: "100%", height: "100%", boxSizing: "border-box" });
-const NUM = { fontVariantNumeric: "tabular-nums" };
-function Frame({ cut = 12, line, fill, style, inner, children, as: Tag = "div", ...rest }) {
-  return (
-    <Tag {...rest} style={{ ...frameOut(cut, line), ...style }}>
-      <div style={{ ...frameIn(cut, fill), ...inner }}>{children}</div>
-    </Tag>
-  );
-}
-// 주 단추(출발 · 계속 · 확인) — 시안 칸 채움 + 진한 글자, 못 누르면 옅게
-const mainBtn = (on = true, k = 10) => ({ clipPath: cutPoly(k), background: on ? SP.hi : "rgba(127,233,255,.14)", color: on ? SP.ink : SP.dim, border: 0, outline: "none", fontWeight: 900, cursor: on ? "pointer" : "default" });
-// 연료 칸 줄 — part(0~1): 다음 빈 칸이 시간 충전만큼 차오른 몫(11/15 시안 — 왼쪽부터 같은 색, 경계는 딱 끊김)
-function Cells({ n, of, col = SP.hi, w = 13, h = 10, gap = 3, flash = null, part = 0 }) {
-  return (
-    <span style={{ display: "flex", gap }}>
-      {Array.from({ length: of }, (_, i) => {
-        const fill = flash != null && i >= n && i < flash ? "#ffffff" : i < n ? col : i === n && part > 0 ? `linear-gradient(to right, ${col} ${Math.round(part * 100)}%, ${SP.soft} ${Math.round(part * 100)}%)` : SP.soft;
-        return <i key={i} style={{ width: w, height: h, background: fill }} />;
-      })}
-    </span>
-  );
-}
-// 시간 충전 간격 글 「4시간」 · 「90분」
-const fmtRegen = (min) => (min % 60 === 0 ? `${min / 60}시간` : `${min}분`);
-// 남은 시간 「2시간 30분」 · 「5분」 · 「40초」
-const fmtDur = (ms) => {
-  const s = Math.max(0, Math.ceil(ms / 1000));
-  if (s < 60) return `${s}초`;
-  const m = Math.ceil(s / 60), h = Math.floor(m / 60);
-  return h ? `${h}시간${m % 60 ? ` ${m % 60}분` : ""}` : `${m}분`;
-};
-const clock = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 // 📌 맨 위 탭 — 아이콘 A 두 톤(운영자 고름). 판 하나에 칸 셋(폭 같음 — 탭 줄이 밀리지 않게), 고른 칸은 옅은 시안 + 아래 선(판 안쪽, 깎인 모서리 밖으로 안 나감 — 운영자 "선택 시에 튀어나온다")
 const TAB_W = 84;
-// 📌 11/7 운영자 "이 화면을 제발 도착 이후에도 계속 보고 싶다구 · 탐사하고 나서도" → 「행성 화면 기본 + 탭 추가」: 행성(지금 머무는 행성 큰 화면) · 지도 · 탐구 · 기록
-const TABS = [
-  { k: "orbit", l: "행성" },
-  { k: "map", l: "지도" },
-  { k: "atlas", l: "탐구" },
-  { k: "log", l: "기록" },
-];
-function TabIcon({ k, on }) {
-  const ink = on ? "#ffffff" : "currentColor", accent = SP.hi;
-  return (
-    <svg aria-hidden viewBox="0 0 24 24" width="22" height="22" fill="none" stroke={ink} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" style={{ color: ink, flexShrink: 0 }}>
-      {k === "orbit" && (
-        <>
-          <circle cx="12" cy="12" r="5.6" fill={accent} fillOpacity={on ? 0.3 : 0.14} />
-          <circle cx="12" cy="12" r="5.6" />
-          <ellipse cx="12" cy="12" rx="10.4" ry="3.3" transform="rotate(-22 12 12)" />
-        </>
-      )}
-      {k === "map" && (
-        <>
-          <circle cx="12" cy="12" r="9.2" />
-          <path d="M12 4.6 14.2 12 12 19.4 9.8 12z" fill={accent} fillOpacity={on ? 0.9 : 0.5} />
-          <path d="M12 12 14.2 12 12 19.4z" fill={ink} stroke="none" />
-        </>
-      )}
-      {k === "atlas" && (
-        <>
-          <path d="M3.5 13.2 15.4 6.4l2.1 3.7-11.9 6.8z" fill={accent} fillOpacity={on ? 0.25 : 0.14} />
-          <path d="M3.5 13.2 15.4 6.4l2.1 3.7-11.9 6.8z" />
-          <path d="M15.4 6.4 17.6 5.1l2.1 3.7-2.2 1.3" />
-          <path d="M10.6 14.6 8.2 20.5M10.6 14.6l3.2 5.9" />
-        </>
-      )}
-      {k === "log" && (
-        <>
-          <path d="M5 4.5h11.5a2 2 0 0 1 2 2V20H7a2 2 0 0 1-2-2z" fill={accent} fillOpacity={on ? 0.2 : 0.1} />
-          <path d="M5 4.5h11.5a2 2 0 0 1 2 2V20H7a2 2 0 0 1-2-2z" />
-          <path d="M5 18a2 2 0 0 1 2-2h11.5" />
-          <path d="M12.5 4.5v6l1.8-1.3 1.8 1.3v-6" fill={accent} fillOpacity={on ? 0.9 : 0.5} />
-        </>
-      )}
-    </svg>
-  );
-}
 // 보상 아이콘 — XP · 빙옥 · 연료 · 아이템 · 도착 기록(보상 카드 · 보고 판)
 function RewardIcon({ kind, col, size = 22 }) {
   if (kind === "xp") return <span style={{ color: col, fontSize: size > 28 ? 22 : 13, fontWeight: 900 }}>XP</span>;
@@ -203,50 +89,27 @@ function RewardIcon({ kind, col, size = 22 }) {
 const rewardSub = (r) => (r.bonus ? "탐사 지점 보너스" : r.sub ? r.sub : r.kind === "record" ? "도착 기록" : r.src === "record" ? `도착 기록 ${r.need}곳 달성` : r.src === "scan" ? "탐사 보상" : r.src === "event" ? "사건 보상" : "");
 const rewardTone = (r) => (r.bonus ? { line: SP.amber, edge: "rgba(255,195,90,.55)", bg: "rgba(255,195,90,.12)", col: SP.amber } : r.src === "record" || r.src === "extra" || r.kind === "record" ? { line: "rgba(185,166,255,.7)", edge: "rgba(185,166,255,.45)", bg: "rgba(185,166,255,.12)", col: "#b9a6ff" } : { line: SP.line, edge: "rgba(127,233,255,.2)", bg: SP.sel, col: SP.hi });
 
-// ── 행성별 콘텐츠(11/8 lib/explorePlanets.js) — 날씨 아이콘 · 숙련 점 · 정보 판 아이콘. 날씨 · 정박은 행성 화면 정보 판에서만("지도에서는 빼기") ──
-// 11/8 날씨 6종 — 부정 둘(성운 안개 · 전파 교란) 아이콘 · 색은 운영자 결정 그대로
-const WX_COL = { wind: SP.amber, meteor: SP.hi, storm: "#b89cff", calm: "#a9b8e0", fog: "#8c8fb8", jam: SP.red };
-const WX_PATH = {
-  fog: <path d="M3 9c3-2 6 2 9 0s6-2 9 0M3 14c3-2 6 2 9 0s6-2 9 0M3 19c3-2 6 2 9 0s6-2 9 0" />,
-  jam: <><path d="M5 12a10 10 0 0 1 14 0M8 15a6 6 0 0 1 8 0" /><circle cx="12" cy="18" r="1.5" /><path d="M4 4l16 16" /></>,
-  storm: <path d="M13 3 6 13h5l-2 8 8-11h-5z" />,
-  wind: <><circle cx="7" cy="12" r="4" /><path d="M14 8h7M15 12h6M14 16h7" /></>,
-  meteor: <><path d="M21 3 11 13M17 3l-7 7M21 8l-6 6" /><circle cx="7.5" cy="16.5" r="3" /></>,
-  calm: <path d="M16 4a8 8 0 1 0 4 12A7 7 0 0 1 16 4z" />,
-};
-function WxIcon({ k, size = 16 }) {
-  return <svg aria-hidden viewBox="0 0 24 24" width={size} height={size} fill="none" stroke={WX_COL[k]} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ display: "block", flexShrink: 0 }}>{WX_PATH[k]}</svg>;
-}
-// 숙련 막대 — 다섯 칸, 채운 칸은 시안(5단계는 금색), 빈 칸은 어두운 남색
-const SEG_OFF = "#3a4266";
-function SegBar({ n, w = 18, h = 4, gap = 4 }) {
-  return (
-    <span aria-hidden style={{ display: "inline-flex", gap, alignItems: "center" }}>
-      {Array.from({ length: MASTERY_MAX }, (_, i) => <i key={i} style={{ display: "block", width: w, height: h, background: i < n ? (n >= MASTERY_MAX ? SP.amber : SP.hi) : SEG_OFF }} />)}
-    </span>
-  );
-}
 // 행성 정보 판 접기 시간(글 사라짐 → 판이 펼치기 단추 자리로 줄어듦 → 단추 아이콘)
 const INFO_FOLD_MS = 280;
 // 📌 11/15 첫 안내(코치마크) — 운영자 "전체적인 코치마크를 그리라구.. 딱 처음 했을 때 뭐가 뭔지는 알아야지" → 시안 .claude/mockups/season3/coach.mjs "이대로 넣어"
-//    기체 고르기 뒤 한 번, 화면마다 따로(stage PC 8칸 · win 창(폰) 6칸 — 폰은 행성 화면이 없다). 본 기록은 ExploreState.guideAt
-//    k = 가리킬 칸(data-coach — 여러 개면 합친 네모), at = 판 자리(below · above · right), pad = 구멍 여백, minW = 구멍 최소 폭
-//    here = 지도 위 지금 행성(그림 칸이 커서 행성 + 이름만), depart = 이 칸에 오면 지도에서 가장 가까운 갈 곳을 골라 둔다
-function guideSteps(win, v, baseName) {
-  const fr = v.fuelRules || {}, cr = v.craftRules || {};
+//    기체 고르기 뒤 한 번, 화면마다 따로(stage PC 8칸 · win 창(폰) 7칸). 본 기록은 ExploreState.guideAt
+//    k = 가리킬 칸(data-coach — 여러 개면 합친 네모), at = 판 자리(below · above · right · left), pad = 구멍 여백, minW = 구멍 최소 폭
+//    depart = 이 칸에 오면 지도에서 가장 가까운 갈 곳을 골라 둔다
+//    📌 12/30 창(폰)도 행성 화면부터라 PC 와 같은 순서 — 도착 기록은 기록 탭 안이라 메뉴 단계에서 같이 말한다
+//    12/31 창은 판이 아래(세로) 또는 오른쪽(가로 side)이라 안내 판은 그 위 · 왼쪽에
+function guideSteps(win, v, baseName, side = false) {
+  const fr = v.fuelRules || {}, cr = v.craftRules || {}, up = win && side ? "left" : "above";
   const S = {
-    title: { k: "title", t: "지금 머무는 행성", b: "탐사할수록 이 행성의 탐사 레벨이 올라 탐사 XP가 늘어요.", at: "below", pad: 6, minW: 300 },
-    scan: { k: "scan", t: "탐사", b: "행성마다 매일 탐사해요. 세 곳 중 한 곳을 고르고, 보너스 자리를 찾으면 더 받아요.", at: "above", pad: 6 },
-    info: { k: "info", t: "행성 정보", b: "탐사 레벨, 행성 특성, 선발대 기록 조각을 볼 수 있어요.", at: "right", pad: 6 },
-    fuel: { k: "fuel", t: "연료", b: `다른 행성으로 갈 때 써요. ${fr.regenMin > 0 ? `출석, 음성, 퀘스트로 차고 ${fmtRegen(fr.regenMin)}마다 1칸씩 차요.` : "출석, 음성, 퀘스트로 차요."}`, at: win ? "below" : "above", pad: win ? 3 : 2 },
-    record: { k: "record", t: "도착 기록", b: "처음 가 본 행성이 늘수록 보상을 받아요.", at: "above", pad: 2 },
-    craft: { k: "craft", t: "기체", b: `${CRAFT_NAME.silver}는 ${craftFx("silver", cr)}, ${CRAFT_NAME.shadow}는 ${craftFx("shadow", cr)}. ${baseName}에서 바꿔요.`, at: win ? "below" : "above", pad: win ? 3 : 2 },
-    menu: { k: "menu", t: "메뉴", b: "지도에서 다음 행성을 골라 떠나요. 탐구에서는 찾은 행성을, 기록에서는 항해 일지를 봐요.", at: "below", pad: 4 },
-    here: { k: "here", t: "지금 머무는 행성", b: "선으로 이어진 행성으로 떠날 수 있어요. 화면을 끌어 지도를 둘러봐요.", at: "below", pad: 0, here: true },
-    mini: { k: "mini", t: "작은 지도", b: "누르면 그 자리로 화면이 옮겨 가요.", at: "below", pad: 2 },
-    depart: { k: "depart", t: "출발", b: "선으로 이어진 행성을 고르고 출발해요. 초고속 항행은 빠르지만 연료가 더 들어요.", at: "above", pad: 6, depart: true },
+    title: { k: "title", t: "지금 머무는 행성", b: "탐사할수록 행성의 탐사 레벨이 오르고, 획득하는 탐사 XP가 증가합니다.", at: win ? up : "below", pad: win ? 8 : 6, minW: win ? 0 : 300 },
+    scan: { k: "scan", t: "탐사", b: "행성마다 매일 탐사할 수 있습니다. 세 곳 중 한 곳을 선택하며, 보너스 자리를 찾으면 보상이 증가합니다.", at: up, pad: win ? 8 : 6 },
+    info: { k: "info", t: "행성 정보", b: "탐사 레벨, 행성 특성, 선발대 기록 조각을 확인할 수 있습니다.", at: win ? up : "right", pad: win ? -4 : 6 },
+    fuel: { k: "fuel", t: "연료", b: `다른 행성으로 이동할 때 소모됩니다. 출석, 음성, 퀘스트로 획득할 수 있습니다.${fr.regenMin > 0 ? ` ${fmtRegen(fr.regenMin)}마다 1칸씩 충전됩니다.` : ""}`, at: win ? "below" : "above", pad: win ? 3 : 2 },
+    record: { k: "record", t: "도착 기록", b: "새로운 행성에 도착할 때마다 기록되며, 기록 수에 따라 보상을 획득합니다.", at: "above", pad: 2 },
+    craft: { k: "craft", t: "기체", b: `${CRAFT_NAME.silver}는 ${craftFx("silver", cr)}, ${CRAFT_NAME.shadow}는 ${craftFx("shadow", cr)}. ${baseName}에서 변경할 수 있습니다.`, at: win ? "below" : "above", pad: win ? 3 : 2 },
+    menu: { k: "menu", t: "메뉴", b: `지도에서 다음 행성으로 출발합니다. 탐구에서는 발견한 행성을, 기록에서는 항해 일지${win ? "와 도착 보상을" : "를"} 확인할 수 있습니다.`, at: win ? "above" : "below", pad: win ? -3 : 4 },
+    depart: { k: "depart", t: "출발", b: "선으로 연결된 행성을 선택해 출발합니다. 초고속 항행은 더 빠르지만 연료를 추가로 소모합니다.", at: up, pad: win ? -3 : 6, depart: true },
   };
-  return (win ? ["fuel", "craft", "here", "mini", "record", "depart"] : ["title", "scan", "info", "fuel", "record", "craft", "menu", "depart"]).map((k) => S[k]);
+  return (win ? ["title", "scan", "info", "fuel", "craft", "menu", "depart"] : ["title", "scan", "info", "fuel", "record", "craft", "menu", "depart"]).map((k) => S[k]);
 }
 // 안내 구멍 — 모서리 하나(왼쪽 위 · 오른쪽 아래)를 깎은 네모(판 모양과 같은 결)
 const guidePoly = ({ x, y, w, h }, k = 10) => `M${x + k} ${y}H${x + w}V${y + h - k}L${x + w - k} ${y + h}H${x}V${y + k}Z`;
@@ -296,33 +159,61 @@ const CraftSwap = ({ on }) => (
     <path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5" />
   </svg>
 );
-// 연료 칸(창 — 폰 위 왼쪽). stage 는 아래 왼쪽 판(연료 + 도착 기록 + 기체) 안에 Cells 로 직접
-//    11/15 다음 칸 시간 충전(part) · 최대 칸을 넘으면 칸 줄 뒤에 호박색 「+N」
-//    11/15 기체 칸 — 같은 판 오른쪽에 그림 + 이름(+ 정거장이면 ⇄). 「기체」 글자는 좁아서 뺀다
-function FuelBar({ fuel, tank, flash, phone, onHelp, part = 0, craft = "", craftSwitch = false, onCraft, style }) {
-  const plain = { height: "100%", display: "flex", alignItems: "center", background: "transparent", border: 0, outline: "none", cursor: "pointer", padding: 0 };
+// 창(폰 · 폴드) 글 묶음 — 화면보다 길면 통째로 줄인다(창 안에서 구르거나 잘리지 않게). max 가 Infinity(stage)면 그대로
+function FitY({ max, origin = "0 0", style, children }) {
+  const ref = useRef(null);
+  const [k, setK] = useState(1);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || max === Infinity) return undefined;
+    const read = () => setK(el.offsetHeight > max ? Math.max(0.45, Math.floor((max / el.offsetHeight) * 100) / 100) : 1); // offsetHeight 는 줄이기 전 키
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [max]);
+  return <div ref={ref} style={{ ...style, ...(k < 1 ? { transform: `scale(${k})`, transformOrigin: origin } : null) }}>{children}</div>;
+}
+
+// 최근 기록 — 남은 키에 들어가는 만큼씩 보여 주고 ‹ › 로 넘긴다(창 안에서 구르지 않게)
+function PageList({ title, items, rowH, empty, render, titleSize = 13 }) {
+  const ref = useRef(null);
+  const [h, setH] = useState(0);
+  const [page, setPage] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const measure = () => setH(el.clientHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const per = Math.max(1, Math.floor(h / rowH)), pages = Math.max(1, Math.ceil(items.length / per)), at = Math.min(page, pages - 1);
+  const arrow = (d, label, off) => (
+    <button type="button" aria-label={label} disabled={off} onClick={() => { sfx.pick(); setPage(at + d); }} style={{ width: 38, height: 34, display: "flex", alignItems: "center", justifyContent: "center", padding: 0, background: "none", border: 0, outline: "none", color: off ? SEG_OFF : SP.text, cursor: off ? "default" : "pointer" }}>
+      <svg aria-hidden viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d={d < 0 ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7"} /></svg>
+    </button>
+  );
   return (
-    <Frame cut={10} style={{ position: "absolute", left: 17, top: 17, height: 42, ...style }} inner={{ display: "flex", alignItems: "center", gap: 10, padding: "0 12px" }}>
-      <button type="button" data-coach="fuel" onClick={onHelp} aria-label={`연료 ${fuel}칸, 얻는 방법 보기`} style={{ ...plain, gap: 10 }}>
-        <span style={{ color: SP.sub, fontSize: 12, fontWeight: 800 }}>연료</span>
-        <Cells n={Math.min(fuel, tank)} of={tank} w={phone ? (tank > 12 ? 5 : 6) : tank > 12 ? 7 : 9} h={16} flash={flash} part={fuel < tank ? part : 0} />
-        {fuel > tank && <span style={{ color: SP.amber, fontSize: 13, fontWeight: 900, ...NUM }}>+{fuel - tank}</span>}
-      </button>
-      {craft && (
-        <>
-          <i style={{ width: 1, height: 24, background: SP.soft, flexShrink: 0 }} />
-          <button type="button" data-coach="craft" onClick={onCraft} aria-label={`기체 ${CRAFT_NAME[craftKey(craft)]}${craftSwitch ? ", 바꾸기" : ""}`} style={{ ...plain, gap: 6 }}>
-            <CraftShip craft={craft} />
-            <span style={{ color: "#fff", fontSize: 13, fontWeight: 900, whiteSpace: "nowrap" }}>{CRAFT_NAME[craftKey(craft)]}</span>
-            {craftSwitch && <CraftSwap on />}
-          </button>
-        </>
-      )}
-    </Frame>
+    <div style={{ flex: "1 1 0", minHeight: 0, display: "flex", flexDirection: "column" }}>
+      <div style={{ flexShrink: 0, height: 34, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <span style={{ fontSize: titleSize, fontWeight: 900, color: SP.text }}>{title}</span>
+        {pages > 1 && <span style={{ display: "flex", alignItems: "center", marginRight: -10 }}>{arrow(-1, "앞 기록", at === 0)}<span style={{ minWidth: 34, textAlign: "center", fontSize: 12, fontWeight: 900, color: SP.sub, ...NUM }}>{at + 1} / {pages}</span>{arrow(1, "다음 기록", at === pages - 1)}</span>}
+      </div>
+      <div ref={ref} style={{ flex: "1 1 0", minHeight: 0, overflow: "hidden" }}>
+        {h > 0 && items.slice(at * per, at * per + per).map((x, i) => render(x, at * per + i, i))}
+        {!items.length && <p style={{ marginTop: 6, fontSize: 13, fontWeight: 800, color: SP.dim }}>{empty}</p>}
+      </div>
+    </div>
   );
 }
 
-export default function ExploreWindow({ open, onClose, onBalance, stage = false, active = true }) {
+// 📌 12/30 intro · onIntro — 시즌 3 시작 영상(app/level/OpeningFilm)의 「항해 시작」으로 들어온 길. 진행 중인 일이 없으면 프롤로그 글부터 띄우고(이미 본 사람도 한 번 더 — 운영자 "항해를 들어가면 딱 프롤로그 글 보이게"),
+//    들어와서 읽은 답이 오면 onIntro(ok) 를 부른다 — 그때 영상이 걷힌다. ok = 제대로 읽어 화면이 정해짐(프롤로그든 진행 중이던 화면이든) → 부모가 intro 를 내린다.
+//    못 불러왔으면(ok false) intro 는 그대로 — 「다시 시도」로 읽히면 그때 프롤로그부터. 항해에서 나가면 부모가 내린다(다음에 들어올 때까지 남지 않게)
+export default function ExploreWindow({ open, onClose, onBalance, stage = false, active = true, intro = false, onIntro, bossAsk = null, onBossAsk, user = null, me = null }) {
+  const who = useMemo(() => whoOf(user, me), [user, me]); // 보상 그림(기록 탭)에 입혀 볼 내 카드 · 사진
   const rootRef = useRef(null);
   // live = 게임으로 보이고 조작을 받는 때(창이면 늘, stage 면 active 동안). raised = stage 가 맨 위로 올라온 때(대시보드가 다 빠진 뒤)
   const live = !stage || active;
@@ -346,7 +237,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   const [fuelShown, setFuelShown] = useState(null);
   const [fuelFlash, setFuelFlash] = useState(null);
   const [notice, setNotice] = useState("");
-  const [help, setHelp] = useState(null); // fuel | records
+  const [help, setHelp] = useState(null); // fuel | bgm | tools
   const [scene, setScene] = useState(null); // { key, name, first, risen, flash }
   const [ev, setEv] = useState(null);
   const [typed, setTyped] = useState(0);
@@ -356,8 +247,8 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   // 탐사 지점(첫 도착) — { picked, scanning, result:{ hit, bonusAt, bonus, rewards } }
   const [land, setLand] = useState(null);
   const [hoverSpot, setHoverSpot] = useState(null);
-  // 맨 위 탭(stage) — map 지도 · atlas 탐구(행성 도감) · log 기록(항해 일지)
-  const homeTab = stage ? "orbit" : "map";
+  // 탭(stage 맨 위 · 창 맨 아래) — orbit 행성 · map 지도 · atlas 탐구(행성 도감) · log 기록(항해 일지)
+  const homeTab = "orbit";
   const [tab, setTab] = useState(homeTab);
   const [atlasSel, setAtlasSel] = useState(null);
   // 항행 방식(고른 곳 칸) — base 기본 · hyper 초고속(11/7 실제 도착 시간)
@@ -398,7 +289,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   const [lvOpen, setLvOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(() => {
     try {
-      return typeof window !== "undefined" && localStorage.getItem("explore-info-open") === "1";
+      return stage && typeof window !== "undefined" && localStorage.getItem("explore-info-open") === "1"; // 창(폰)은 행성을 덮으니 늘 접힌 채로 연다
     } catch {
       return false;
     }
@@ -413,7 +304,8 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     if (infoFold) return;
     sfx.pick();
     const next = !infoOpen;
-    try {
+    if (!stage) setLvOpen(false);
+    else try {
       localStorage.setItem("explore-info-open", next ? "1" : "0");
     } catch {}
     const h = infoRef.current?.offsetHeight || 0;
@@ -428,7 +320,8 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   const [fragPick, setFragPick] = useState(null);
   // 기록 탭 쪽 — log 항해 일지 · lv 탐사 레벨 · ch 교신(11/15 「기록 안에서 세 쪽」)
   const [logSub, setLogSub] = useState("log");
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
+  const mapRef = useRef(null); // 창(폰 · 폴드) 지도(ExplorePhoneMap — launch · home · look)
 
   const camRef = useRef({ x: 0, y: 0 });
   const farRef = useRef(null);
@@ -453,6 +346,32 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   useEffect(() => {
     liveRef.current = live;
   }, [live]);
+  // 시작 영상에서 넘어온 길(위 intro 설명) — 답이 왔을 때 읽는다
+  const introRef = useRef(false);
+  const onIntroRef = useRef(onIntro);
+  useEffect(() => {
+    onIntroRef.current = onIntro;
+  }, [onIntro]);
+  useEffect(() => {
+    introRef.current = !!intro;
+  }, [intro]);
+  // 지금 화면(phase) — 답이 왔을 때 읽는다(프롤로그가 떠 있는 동안 온 답이 글을 처음으로 돌리지 않게)
+  const phaseRef = useRef(phase);
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+  // 📌 12/31 프롤로그 글이 떠 있는 동안 LEVEL 화면의 XP · 레벨 업 · 퀘스트 완료 알림을 미룸(운영자 「미루기」 — 시작 영상에서 「예」로 들어오면 영상 동안 미뤄 둔 알림이 프롤로그 첫 화면 위에 떴다).
+  //    app/level/page.js 가 <html data-voyage-prologue="1"> 을 보고 쉰다(filmBusy — 시작 영상의 data-opening-film 과 같은 자리). 끝나면(출항 · 건너뛰기 · 닫기) opening-off 로 한 번 읽어 그때 알린다. 기록 탭의 다시 보기도 같다
+  const proShown = phase === "prologue" && !!pro && live;
+  useEffect(() => {
+    if (!proShown) return undefined;
+    const el = document.documentElement;
+    el.dataset.voyagePrologue = "1";
+    return () => {
+      delete el.dataset.voyagePrologue;
+      window.dispatchEvent(new Event("opening-off"));
+    };
+  }, [proShown]);
   // stage 바탕(평소)일 때 받은 도착 — 항해에 들어오면 그때 도착 장면을 튼다
   const queued = useRef(null);
   const startArrivalRef = useRef(null);
@@ -551,10 +470,10 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     const el = rootRef.current;
     if (!el) return undefined;
     const measure = () => {
-      const w = el.clientWidth, h = el.clientHeight, phone = !stage && w < 640;
-      // stage 는 화면 전체(운영자 "머리 줄까지 전부 덮기")
-      const W = phone || stage ? w : Math.min(1098, w - 32), H = phone || stage ? h : Math.min(720, h - 32);
-      setBox({ W: Math.floor(W / C) * C, H: Math.floor(H / C) * C, phone });
+      const w = el.clientWidth, h = el.clientHeight;
+      // 둘 다 화면 전체(stage 는 운영자 "머리 줄까지 전부 덮기" · 창은 12/31 폴드 · 듀오까지). stage 는 그림 한 칸(3px)에 맞춘다
+      if (stage) setBox({ W: Math.floor(w / C) * C, H: Math.floor(h / C) * C, phone: false });
+      else setBox({ W: w, H: h, phone: w < 640 });
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -572,13 +491,16 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
       miniRef.current.setAttribute("y", String(y));
     }
   }, []);
+  // 작은 지도는 「지도」 탭에서만 그린다 — 다시 그려질 때 보는 자리 네모가 왼쪽 위(0, 0)에 남지 않게
+  useLayoutEffect(() => { applyCam(); }, [applyCam, tab, phase, sel, view?.travel]);
   const setCam = useCallback((x, y) => {
+    if (!stage) return; // 창의 지도 카메라는 ExplorePhoneMap 이 쥔다
     camRef.current = { x: clamp(x, 0, Math.max(0, EXPLORE_W - VW)), y: clamp(y, 0, Math.max(0, EXPLORE_H - VH)) };
     applyCam();
-  }, [VW, VH, applyCam]);
+  }, [VW, VH, applyCam, stage]);
   const panTo = useCallback((tx, ty, smooth = false, ms = 420, delay = 0) => {
     cancelAnimationFrame(panRaf.current);
-    if (!smooth || reduced()) return setCam(tx, ty);
+    if (!smooth || !stage || reduced()) return setCam(tx, ty);
     const s = { ...camRef.current }, t0 = performance.now() + delay;
     const step = (now) => {
       const k = ease((now - t0) / ms);
@@ -587,10 +509,10 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     };
     panRaf.current = requestAnimationFrame(step);
     return undefined;
-  }, [setCam]);
+  }, [setCam, stage]);
   const centerOn = useCallback((x, y, smooth = false, ms = 420, delay = 0) => {
-    panTo(x - VW / 2, y - VH / 2 + (box.phone ? 12 : 6), smooth, ms, delay);
-  }, [VW, VH, box.phone, panTo]);
+    panTo(x - VW / 2, y - VH / 2 + 6, smooth, ms, delay);
+  }, [VW, VH, panTo]);
   const placeShip = useCallback((x, y, dir, row = 0) => {
     const el = shipRef.current;
     if (!el) return;
@@ -602,6 +524,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   // ── 불러오기 ──
   const load = useCallback(async () => {
     setFailed("");
+    let ok = false; // 제대로 읽어 화면을 정했나(시작 영상에서 넘어온 길의 표시를 내릴지 — 아래 finally)
     try {
       const r = await fetch("/api/explore", { cache: "no-store" });
       const j = await r.json();
@@ -616,6 +539,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         return;
       }
       if (typeof j.now === "number") clockOff.current = j.now - Date.now();
+      ok = true;
       setView(j);
       setFuelShown(j.fuel);
       if (j.boost) {
@@ -631,11 +555,16 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         startArrivalRef.current?.(ar, j);
         return;
       }
+      // 📌 12/30 프롤로그가 떠 있는 동안 온 답(바탕에서 읽던 것과 들어오며 읽은 것이 겹침)은 값만 바꾸고 화면은 그대로 — 찍던 글이 처음으로 돌아가거나 걷히지 않게
+      if (phaseRef.current === "prologue" && liveRef.current) return;
       // 프롤로그 — 아직 안 봤고 진행 중인 일이 없으면 처음 한 번(바탕일 때는 들어올 때 다시 읽으며 띄운다)
-      if (j.prologue && liveRef.current && !j.landing && !j.pending && !j.travel) {
+      //   시작 영상에서 넘어온 길(fromFilm)이면 이미 본 사람도 한 번 더(다시 적어도 서버 값은 그대로) · 영상이 걷힐 때까지 첫 글자를 잠깐 기다린다(wait)
+      const fromFilm = introRef.current && liveRef.current;
+      if ((j.prologue || fromFilm) && liveRef.current && !j.landing && !j.pending && !j.travel) {
         const n = nodeOf(j, j.at);
         setScene({ key: j.at, name: n?.name || "", first: false, risen: true, flash: false, prologue: true });
-        setPro({ line: 0, typed: reduced() ? EXPLORE_PROLOGUE.lines[0].length : 0, replay: false });
+        setPro({ line: 0, typed: reduced() ? EXPLORE_PROLOGUE.lines[0].length : 0, replay: false, wait: fromFilm ? 520 : 0 });
+        phaseRef.current = "prologue";
         setPhase("prologue");
         return;
       }
@@ -670,6 +599,12 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
       }
     } catch (e) {
       setFailed(e?.message || "불러오기 실패");
+    } finally {
+      // 시작 영상에서 넘어온 길 — 들어와서 읽은 답이 왔다: 영상을 걷으라고 알린다. 제대로 읽었을 때만 표시를 내린다(못 읽었으면 「다시 시도」 때 프롤로그부터)
+      if (introRef.current && liveRef.current) {
+        if (ok) introRef.current = false;
+        onIntroRef.current?.(ok);
+      }
     }
   }, []);
   useEffect(() => {
@@ -735,7 +670,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   //    매끈한 선: 갈 수 있는 길은 밝은 선 + 지금 자리에서 바깥으로 흐르는 빛 점(고른 길은 더 밝고 빠르게), 다녀온 길은 시안, 먼 길은 옅은 점선.
   //    연료 숫자는 지도에 쓰지 않는다 — 고르면 아래 칸에 「연료 N」
   const routePaths = useMemo(() => {
-    if (!view) return [];
+    if (!view || !stage) return [];
     return view.edges.map((e) => {
       const a = byKey[e.a], b = byKey[e.b];
       if (!a || !b) return null;
@@ -750,14 +685,14 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
       if (e.b === view.at) pts.reverse();
       return { key: `${e.a}-${e.b}`, kind: e.kind, d: `M${pts.join(" L")}`, to: e.a === view.at ? e.b : e.b === view.at ? e.a : null };
     }).filter(Boolean);
-  }, [view, byKey]);
+  }, [view, byKey, stage]);
 
-  // ── 끌어서 지도 보기 ──
+  // ── 끌어서 지도 보기(stage — 창은 ExplorePhoneMap) ──
   // 📌 2026-11-07 운영자 "화면도 자유롭게 이동이 가능하게" — 끌기 + 놓으면 미끄러짐(관성) · 휠 / 트랙패드 · 방향키(WASD) · 작은 지도 누르기
   const glideRaf = useRef(0);
   const onPointerDown = (e) => {
-    if ((help === "bgm" || help === "tools") && !e.target.closest?.("[data-pop]")) { setHelp(null); setWarpOpen(false); } // 음악 · 연습 도구 칸 바깥을 누르면 닫힘
-    if (phase !== "map" || !live || tab !== "map") return;
+    if ((help === "bgm" || help === "tools" || (help === "fuel" && !stage)) && !e.target.closest?.("[data-pop]")) { setHelp(null); setWarpOpen(false); } // 음악 · 연습 도구 칸 바깥을 누르면 닫힘
+    if (!stage || phase !== "map" || !live || tab !== "map") return;
     dragRef.current = { x: e.clientX, y: e.clientY, cx: camRef.current.x, cy: camRef.current.y, moved: false, vx: 0, vy: 0, lx: e.clientX, ly: e.clientY, lt: performance.now() };
     cancelAnimationFrame(panRaf.current);
     cancelAnimationFrame(glideRaf.current);
@@ -795,7 +730,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   const boxRef = useRef(null);
   useEffect(() => {
     const el = boxRef.current;
-    if (!el || !live || phase !== "map" || tab !== "map") return undefined;
+    if (!stage || !el || !live || phase !== "map" || tab !== "map") return undefined;
     const onWheel = (e) => {
       e.preventDefault();
       cancelAnimationFrame(panRaf.current);
@@ -806,10 +741,10 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [live, phase, setCam, open, mounted, tab]);
+  }, [stage, live, phase, setCam, open, mounted, tab]);
   // 방향키 · WASD — 누르고 있는 동안 흐른다
   useEffect(() => {
-    if (!open || !live || phase !== "map" || tab !== "map") return undefined;
+    if (!stage || !open || !live || phase !== "map" || tab !== "map") return undefined;
     const held = new Set();
     let raf = 0;
     const KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], a: [-1, 0], d: [1, 0], w: [0, -1], s: [0, 1], A: [-1, 0], D: [1, 0], W: [0, -1], S: [0, 1] };
@@ -832,16 +767,19 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     window.addEventListener("keyup", up);
     window.addEventListener("blur", blur);
     return () => { cancelAnimationFrame(raf); window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("blur", blur); };
-  }, [open, live, phase, setCam, tab]);
+  }, [stage, open, live, phase, setCam, tab]);
 
   // 맨 위 탭 바꾸기 · 탐구에서 「지도에서 보기」
   const switchTab = (k) => {
-    if (k === tab || phase !== "map" || (k === "orbit" && view?.travel)) return;
+    if (!stage && k === "map" && tab === "map" && phase === "map") { sfx.pick(); if (sel) return setSel(null); return mapRef.current?.home(); } // 창 — 「지도」를 또 누르면 내 자리로
+    if (k === tab || phase !== "map" || (k === "orbit" && view?.travel)) return undefined;
     sfx.pick();
+    if (!stage) { setInfoOpen(false); setLvOpen(false); }
     setHelp(null);
     setNotice("");
     if (k === "atlas") setAtlasSel(sel || view?.at || null);
     setTab(k);
+    return undefined;
   };
   const showOnMap = (n) => {
     setTab("map");
@@ -852,6 +790,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
       centerOn(n.x, n.y, true, 560);
     } else {
       setSel(n.key);
+      if (!stage) return; // 창 — 고른 곳으로 옮기는 건 ExplorePhoneMap
       if (here && n.open) centerOn((here.x + n.x) / 2, (here.y + n.y) / 2, true, 560);
       else centerOn(n.x, n.y, true, 560);
     }
@@ -861,7 +800,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     if (dragRef.current?.moved || phase !== "map" || view?.travel) return; // 항행 중엔 고르지 않는다(아래 칸이 항행 칸)
     setHelp(null);
     if (sel === n.key) return setSel(null);
-    if (stage && n.key === view?.at) {
+    if (n.key === view?.at) {
       sfx.pick();
       setSel(null);
       setTab("orbit");
@@ -871,14 +810,25 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     setNotice("");
     setSel(n.key);
     setMode("base");
+    if (!stage) return undefined;
     // 위 탭(~80px) · 아래 목적지 칸(~175px)을 뺀 빈 띠 가운데에 오게 — 화면 가운데보다 조금 위.
     // 지금 자리와 목적지가 그 띠에 같이 들어가면 둘의 가운데, 너무 멀면 목적지를 띠 가운데로(목적지가 탭 · 칸에 가리지 않게)
-    const up = stage ? Math.round(46 / C) : 0;
-    const bandH = box.H - (stage ? 255 : 120);
+    const up = Math.round(46 / C), bandH = box.H - 255;
     const fits = here && Math.abs(n.y - here.y) * C < bandH - 140 && Math.abs(n.x - here.x) * C < box.W - 260;
     if (here && n.open && fits) centerOn((here.x + n.x) / 2, (here.y + n.y) / 2 + up, true);
     else centerOn(n.x, n.y + up, true);
     return undefined;
+  };
+
+  // 창(폰 · 폴드) 지도에서 누른 행성 — 항행 중이거나 안개 속이면 그쪽을 비추기만, 아니면 고르기
+  const pickPhone = (k) => {
+    const n = byKey[k];
+    if (!n || phase !== "map") return;
+    if (view.travel || (k !== view.at && !n.seen && !n.open && !n.lock)) {
+      sfx.pick();
+      mapRef.current?.look(k);
+      setSel(null);
+    } else pick(n);
   };
 
   // ── 보상 화면 ──
@@ -927,7 +877,8 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
       setSel(null);
       if (!reduced()) sfx.engine(1.6);
       const pos = travelPos(v);
-      if (pos && !reduced()) {
+      if (!stage) await mapRef.current?.launch(v); // 창 — 배가 떠오르는 장면은 ExplorePhoneMap
+      else if (pos && !reduced()) {
         const [hx, hy] = hoverOf(pos.a), t0 = performance.now(), ms = 1400, cs = { ...camRef.current }, end = { x: pos.x - VW / 2, y: pos.y - VH / 2 + 6 };
         await new Promise((resolve) => {
           const step = (now) => {
@@ -947,6 +898,32 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
       setFuelShown(viewRef.current?.fuel ?? null);
       setPhase("map");
     }
+  };
+
+  // ── 항행 중 초고속 전환(12/30 운영자 "항해 간에 갑자기 시간을 줄이고 싶을 수 있으니까 중간 연료 소모 가능하게도") — 연료를 더 쓰고 남은 시간만 줄인다. 배 자리 · 화면은 그대로, 불꽃만 초고속으로 ──
+  const [hyperWait, setHyperWait] = useState(false);
+  const goHyper = async () => {
+    if (hyperWait || !view?.travel) return;
+    setHyperWait(true);
+    sfx.go();
+    try {
+      const r = await fetch("/api/explore/hyper", { method: "POST" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j?.ok) throw new Error(j?.error || "전환 실패");
+      const v = j.view;
+      if (typeof v.now === "number") clockOff.current = v.now - Date.now();
+      setFuelFlash(viewRef.current?.fuel ?? null);
+      setTimeout(() => setFuelFlash(null), 600);
+      if (v.travel) camKey.current = `t:${v.travel.to}:${v.travel.startAt}|${VW}x${VH}`; // 보던 자리 그대로(카메라를 다시 맞추지 않게)
+      setView(v);
+      setFuelShown(v.fuel);
+      setToast("초고속 항행으로 전환했습니다.");
+      if (!reduced()) sfx.engine(1.6);
+    } catch (e) {
+      sfx.bad();
+      setNotice(e?.message || "전환 실패");
+    }
+    setHyperWait(false);
   };
 
   // ── 도착 — 도착 시각이 지나 서버가 처리한 도착(arrive)을 받으면 큰 행성 장면부터 ──
@@ -1173,25 +1150,27 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     if (over?.won && res?.won) setEnding({ kind: res.ending === "true" ? "true" : "door", rewards: [...(res.rewards || []), ...(res.trueRewards || [])].map((x) => x.label), order: res.order || 0, replay: !!res.replay });
   };
   // 📌 11/16 관리 도구 「문지기 연습」 — 어느 행성에서든 바로 보스전(연료 · 서버 기록 · 보상 없음, 코로나 조각 3)
-  const { admin: adminView } = useAdminView();
-  const practiceBoss = (from) => {
+  //    12/30 단추는 LEVEL 화면(app/level/page.js)이 계정 메뉴에 올린다 — 항해 안에선 계정 메뉴가 가려져 누를 수 없었음. 누르면 항해가 열리고 bossAsk { from, show } 로 넘어온다
+  const practiceBoss = (from, again = false, show = null) => {
     if (bossRun) throw new Error("이미 전투 중입니다.");
     if (!viewRef.current) throw new Error("항해를 불러오는 중입니다.");
     setHelp(null);
     bossLast.current = null;
-    setBossRun({ id: null, from, corona: 3, replay: false, practice: true });
-    return "문지기 연습을 시작했습니다.";
+    setBossRun({ id: null, from, corona: 3, replay: false, practice: true, again, show });
+    return show ? "엔딩을 틉니다." : "문지기 연습을 시작했습니다.";
   };
   useEffect(() => {
     if (bossRun || !retryRef.current) return;
     const r = retryRef.current; retryRef.current = null;
-    if (r.practice) practiceBoss(r.from); else startBoss();
+    if (r.practice) practiceBoss(r.from, true); else startBoss();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bossRun]);
-  useAdminTools(adminView && open && live ? [
-    { key: "explore-boss-practice-1", label: "문지기 연습", run: () => practiceBoss(1) },
-    { key: "explore-boss-practice-4", label: "문지기 연습 4단계부터", run: () => practiceBoss(4) },
-  ] : null);
+  useEffect(() => {
+    if (!bossAsk || !live || !view || bossRun) return;
+    onBossAsk?.();
+    practiceBoss(bossAsk.from, !!bossAsk.show, bossAsk.show);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bossAsk, live, view, bossRun]);
   const openCraft = () => {
     const v = viewRef.current;
     if (!v) return;
@@ -1228,14 +1207,15 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     }
     setCraftBusy(false);
   };
-  // ── 첫 안내(11/15 코치마크) — 기체를 고른 뒤 처음 화면(행성 화면 · 창은 지도)에서 한 번. 끝내거나 건너뛰면 서버에 적는다 ──
+  // ── 첫 안내(11/15 코치마크) — 기체를 고른 뒤 처음 화면(행성 화면)에서 한 번. 끝내거나 건너뛰면 서버에 적는다 ──
   //    guide { i } 지금 단계 · gHole { i, r } 그 단계 구멍(못 찾으면 r null → 판만 가운데) · gPos 판 자리 + 이음 선
   const [guide, setGuide] = useState(null);
   const [gHole, setGHole] = useState(null);
   const [gPos, setGPos] = useState(null);
   const guideCard = useRef(null);
   const guideKind = stage ? "stage" : "win";
-  const gSteps = view ? guideSteps(!stage, view, byKey.base?.name || "초승 정거장") : [];
+  const sideW = !stage && phoneLay(box.W, box.H).side;
+  const gSteps = view ? guideSteps(!stage, view, byKey.base?.name || "초승 정거장", sideW) : [];
   const guideReady = live && !!view && phase === "map" && !craftPick && !!view.craft && !view.prologue && !view.travel && !view.pending && !view.landing && !!view.guide && !view.guide[guideKind] && tab === homeTab && !sel;
   useEffect(() => {
     if (!guideReady || guide) return undefined;
@@ -1250,7 +1230,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   // 구멍 재기 — 칸이 들어오는 움직임(explore-in · 머리 칸 · 지도 옮김)이 끝날 때까지 몇 번 더 잰다
   useEffect(() => {
     if (!guide) return undefined;
-    const i = guide.i, st = guideSteps(!stage, viewRef.current || {}, "")[i];
+    const i = guide.i, st = guideSteps(!stage, viewRef.current || {}, "", sideW)[i];
     const measure = () => {
       const root = boxRef.current;
       if (!root || !st) return;
@@ -1264,32 +1244,32 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
       }
       const k = fitScale(root); // 줄인 창(lib/windowFit)이면 창 안 px 로
       let h = { x: (x0 - b.left) / k, y: (y0 - b.top) / k, w: (x1 - x0) / k, h: (y1 - y0) / k };
-      if (st.here) { const cx = h.x + h.w / 2, cy = h.y + h.h / 2; h = { x: cx - 88, y: cy - 66, w: 176, h: 160 }; }
       if (st.minW && h.w < st.minW) h = { ...h, x: h.x + h.w / 2 - st.minW / 2, w: st.minW };
       const r = { x: Math.round(h.x), y: Math.round(h.y), w: Math.round(h.w), h: Math.round(h.h) };
       setGHole((o) => (o?.i === i && o.r && o.r.x === r.x && o.r.y === r.y && o.r.w === r.w && o.r.h === r.h ? o : { i, r }));
     };
     const ts = [0, 140, 380, 760, 1200].map((ms) => setTimeout(measure, ms));
     return () => ts.forEach(clearTimeout);
-  }, [guide, stage, box.W, box.H, tab, sel]);
+  }, [guide, stage, sideW, box.W, box.H, tab, sel]);
   // 판 자리 — 구멍 아래 · 위 · 오른쪽, 화면 밖으로 안 나가게 + 판에서 구멍으로 짧은 선 하나
   useLayoutEffect(() => {
     const el = guideCard.current;
     if (!guide || !el || gHole?.i !== guide.i) return;
-    const st = guideSteps(!stage, viewRef.current || {}, "")[guide.i];
+    const st = guideSteps(!stage, viewRef.current || {}, "", sideW)[guide.i];
     const { W: bw, H: bh } = box, BW = el.offsetWidth, ch = el.offsetHeight, gap = 14;
     if (!gHole.r || !st) return setGPos({ x: Math.round((bw - BW) / 2), y: Math.round((bh - ch) / 2), line: null });
     const p = st.pad, x = gHole.r.x - p, y = gHole.r.y - p, w = gHole.r.w + p * 2, h = gHole.r.h + p * 2;
-    let cx = st.at === "right" ? x + w + gap : x + w / 2 - BW / 2;
-    let cy = st.at === "right" ? y + h / 2 - ch / 2 : st.at === "above" ? y - gap - ch : y + h + gap;
+    const beside = st.at === "right" || st.at === "left";
+    let cx = st.at === "right" ? x + w + gap : st.at === "left" ? x - gap - BW : x + w / 2 - BW / 2;
+    let cy = beside ? y + h / 2 - ch / 2 : st.at === "above" ? y - gap - ch : y + h + gap;
     cx = Math.round(Math.max(17, Math.min(bw - 17 - BW, cx)));
     cy = Math.round(Math.max(17, Math.min(bh - 17 - ch, cy)));
-    const ax = st.at === "right" ? cx : Math.max(cx + 20, Math.min(cx + BW - 20, x + w / 2));
+    const ax = st.at === "right" ? cx : st.at === "left" ? cx + BW : Math.max(cx + 20, Math.min(cx + BW - 20, x + w / 2));
     const ay = st.at === "below" ? cy : st.at === "above" ? cy + ch : Math.max(cy + 16, Math.min(cy + ch - 16, y + h / 2));
-    const bx = st.at === "right" ? x + w : ax, by = st.at === "below" ? y + h : st.at === "above" ? y : ay;
+    const bx = st.at === "right" ? x + w : st.at === "left" ? x : ax, by = st.at === "below" ? y + h : st.at === "above" ? y : ay;
     const line = Math.abs(bx - ax) + Math.abs(by - ay) > 2 ? { ax, ay, bx, by } : null;
     setGPos((o) => (o && o.x === cx && o.y === cy && o.i === guide.i ? o : { i: guide.i, x: cx, y: cy, line }));
-  }, [guide, gHole, box, stage]);
+  }, [guide, gHole, box, stage, sideW]);
   const endGuide = (done) => {
     if (done) sfx.choose();
     else sfx.pick();
@@ -1313,7 +1293,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
       setSel(n.key);
       setMode("base");
       cancelAnimationFrame(glideRaf.current);
-      if (here) centerOn((here.x + n.x) / 2, (here.y + n.y) / 2, true, 560);
+      if (stage && here) centerOn((here.x + n.x) / 2, (here.y + n.y) / 2, true, 560);
     }
     sfx.pick();
     setGHole(null);
@@ -1330,6 +1310,11 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     if (phase !== "prologue" || !pro) return undefined;
     const l = PRO[pro.line];
     if (!l) return undefined;
+    // 시작 영상이 걷히는 동안은 찍지 않는다(load 의 wait)
+    if (pro.wait) {
+      const id = setTimeout(() => setPro((p) => (p ? { ...p, wait: 0 } : p)), pro.wait);
+      return () => clearTimeout(id);
+    }
     if (pro.typed < l.length) {
       const id = setTimeout(() => {
         setPro((p) => (p ? { ...p, typed: p.typed + 1 } : p));
@@ -1358,8 +1343,6 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     }, 28);
     return () => clearTimeout(id);
   }, [phase, typed, evText]);
-  // 창(폰 · 태블릿)에서 아래 글상자가 떠 있는 동안 — 음악 · 연습 도구 단추를 닫기 아래로 올린다(고르기 · 「계속」을 덮지 않게, 12/23)
-  const iconsUp = !stage && (phase === "event" || phase === "story");
   const typing = (phase === "event" || phase === "story") && typed < evText.length;
 
   const choose = useCallback(async (i) => {
@@ -1509,34 +1492,47 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   // 도착 그림 미리 받기
   useEffect(() => {
     if (!open || !view) return;
-    const suffix = box.phone ? "m" : "pc";
+    const suffix = stage ? "pc" : "m";
     for (const n of view.nodes) if (n.open) { const im = new Image(); im.src = `/explore/big/${sheetFile(n.key)}-${suffix}.png`; }
-  }, [open, view, box.phone]);
+  }, [open, view, stage]);
 
   if (!open || (stage && !mounted)) return null;
-  const { W, H, phone } = box;
+  // win 창(폰 · 폴드 · 태블릿) · phone 장면 글자 · 여백을 폰 크기로(= win). 보스전만 실제 폭(box.phone)을 본다
+  const { W, H } = box, win = !stage, phone = win;
+  const L = win ? phoneLay(W, H) : null, side = !!L?.side;
   const selNode = sel ? byKey[sel] : null;
-  const cx = phone ? W * 0.5 : W * 0.62, cy = phone ? H * 0.4 : H * 0.56;
-  const bigW = phone ? 230 * C : 380 * C, bigH = phone ? 210 * C : 340 * C;
-  const mw = phone ? 92 : 150, mk = mw / EXPLORE_W, mh = Math.round(EXPLORE_H * mk);
-  // 행성 화면(11/7 「행성 화면 기본」) — 지금 머무는 행성을 도착 장면과 같은 큰 그림으로. 장면(도착 · 탐사 · 사건 · 보상)이 없을 때 「행성」 탭이면
-  const orbitOn = stage && live && !!view && phase === "map" && tab === "orbit" && !view.travel && !!here;
-  const sc = scene || (orbitOn ? { key: here.key, name: here.name, first: false, risen: true, flash: false } : null);
-  const inScene = (!!scene && live) || orbitOn;
+  // 장면 속 큰 행성 — 창은 폰 그림 띠(230 × 210, 반지름 62칸)를 화면에 맞는 배율로, stage 는 3배
+  const bigK = win ? [4, 3, 2.5, 2].find((k) => 124 * k <= W * 0.98 && 124 * k <= H - 160) || 1.5 : C, bigR = (win ? 62 : 104) * bigK;
+  const cx = win ? W / 2 : W * 0.62, cy = win ? Math.max(118 + bigR, H * 0.4) : H * 0.56;
+  const bigW = (win ? 230 : 380) * bigK, bigH = (win ? 210 : 340) * bigK;
+  const mw = 150, mk = mw / EXPLORE_W, mh = Math.round(EXPLORE_H * mk);
+  // 창에서 기체 고르기 · 엔딩이 떠 있는 동안 — 글이 화면 폭을 다 써서 행성 이름 · 탐사 판 · 탭을 걷고 큰 행성만 뒤에 둔다
+  const uiOff = win && !!(craftPick || ending);
+  // 행성 화면(11/7 「행성 화면 기본」) — 지금 머무는 행성을 도착 장면과 같은 큰 그림으로. 장면(도착 · 탐사 · 사건 · 보상)이 없을 때 「행성」 탭이면(창은 ExplorePhone 이 그린다)
+  const orbitOn = !win && live && !!view && phase === "map" && tab === "orbit" && !view.travel && !!here;
+  const sc = scene || (orbitOn || (uiOff && here) ? { key: here.key, name: here.name, first: false, risen: true, flash: false } : null);
+  const inScene = !!sc && live;
   const calm = reduced();
   // stage — 항로 · 이름 · 연료 숫자는 들어갈 때 나타나고(대시보드가 빠진 뒤), 나올 땐 바로 걷힌다
-  const markFx = stage ? { opacity: live ? 1 : 0, transition: calm ? "none" : `opacity .45s ease ${active ? ".45s" : "0s"}` } : null;
-  const hudFx = stage && entering && !calm ? { animation: "explore-hud .32s ease .68s both" } : null;
-  // 탐사 지점 고르는 동안 큰 행성을 4/3 배로(그림 한 칸 3px → 4px, 도트가 고르게) — 운영자 "행성 좀 크게 볼 수 있게"(11/7). 폰은 화면이 좁아 그대로
-  const landZoom = phase === "land" && !phone && H >= 860 ? 4 / 3 : 1;
-  // 확대하면 행성 위쪽이 제목 줄(위 92px)을 덮는다 — 행성 위 끝이 132px 아래로 오게 내린다(아래는 조금 잘려도 됨)
-  const landShift = landZoom > 1 ? Math.max(0, Math.round(132 - (cy - 104 * C * landZoom))) : 0;
+  const markFx = { opacity: live ? 1 : 0, transition: calm ? "none" : `opacity .45s ease ${active ? ".45s" : "0s"}` };
+  const hudFx = entering && !calm ? { animation: "explore-hud .32s ease .68s both" } : null;
+  // 탐사 지점 고르는 동안 큰 행성을 4/3 배로(그림 한 칸 3px → 4px, 도트가 고르게) — 운영자 "행성 좀 크게 볼 수 있게"(11/7). 창은 그대로, 접은 채 눕힌 낮은 화면만 2.5배(지점 셋이 안 겹치게)
+  const landZoom = phase !== "land" ? 1 : win ? (L.tiny ? 2.5 / bigK : 1) : H >= 860 ? 4 / 3 : 1;
+  // 확대하면 행성 위쪽이 제목 줄(위 92px)을 덮는다 — 행성 위 끝이 132px 아래로 오게 내린다(아래는 조금 잘려도 됨). 창은 제목 아래 남은 자리 가운데
+  const landShift = phase !== "land" ? 0 : win ? Math.round((L.tiny ? (H + 80) / 2 : Math.max(140 + bigR, (H + 80) / 2)) - cy) : landZoom > 1 ? Math.max(0, Math.round(132 - (cy - 104 * C * landZoom))) : 0;
   // 📌 11/8 운영자 "보기 좋게" — 창이 낮으면(1440 × 900 등) 위로 솟은 부분(관측소 돔 · 망원경)이 제목 이름 줄에 닿았다.
   //    PC 도착 · 이야기 · 행성 탭에서만 솟은 끝이 이름 줄 아래 10px 로 오게 내린다(몸통 아래 끝은 화면 안에). 탐사 지점은 landShift 가 따로
-  const sceneLift = !phone && sc && (phase === "arrive" || phase === "story" || orbitOn) ? Math.max(0, Math.min(Math.round((orbitOn ? 120 : 92) + 28 + 10 - (cy - (SCENE_RISE[sc.key] || 104) * C)), Math.round(H - 12 - (cy + 104 * C)))) : 0;
+  const sceneLift = !win && sc && (phase === "arrive" || phase === "story" || orbitOn) ? Math.max(0, Math.min(Math.round((orbitOn ? 120 : 92) + 28 + 10 - (cy - (SCENE_RISE[sc.key] || 104) * C)), Math.round(H - 12 - (cy + 104 * C)))) : 0;
+  // 가로로 펼친 창 — 이야기 · 사건 글상자는 오른쪽, 행성과 이름은 왼쪽 반으로 비킨다
+  const talkW = side ? Math.min(400, Math.round(W * 0.44)) : Math.min(560, W - 30);
+  const sceneX = !win ? (sc?.prologue ? Math.round(W * 0.1) : 0) : !side ? 0 : sc?.prologue ? Math.round(W * 0.24) : phase === "story" || phase === "event" ? -Math.round((talkW + 20) / 2) : 0;
+  const shipL = win ? (side ? 16 : 0) : 140, shipT = win ? 88 : Math.round(H * 0.2) - 18;
+  const talkBox = side ? { right: 20, width: talkW, top: 56, bottom: 12, display: "flex", alignItems: "center" } : { left: Math.round((W - talkW) / 2), width: talkW, bottom: 18 };
+  // 창 글 묶음(프롤로그 · 기체 · 엔딩)의 왼쪽 위 자리 · 폭
+  const padX = Math.round(W * 0.06), padY = side ? Math.max(56, Math.round(H * 0.14)) : Math.round(H * 0.14), padW = Math.min(W - padX * 2, 520);
   // stage 게임 칸이 아래 줄(연료 · 도착 기록 · 작은 지도)과 겹치지 않는 폭인지 — 좁으면 고른 곳 칸을 한 줄 위로
   //    11/15 아래 왼쪽 판에 기체 칸(CRAFT_W)이 붙으면 그만큼 넓어야 한 줄에 둔다(예전 340 판 = 1392)
-  const wideBottom = W >= 640 + 2 * (340 + (view?.craft ? 1 + CRAFT_W : 0) + 36);
+  const dockB = W >= 640 + 2 * (340 + (view?.craft ? 1 + CRAFT_W : 0) + 36) ? 20 : 96;
   const fr = view?.fuelRules || {};
 
   // ── 탐구(행성 도감) — 왼쪽 열두 곳 목록 · 오른쪽 지도 그림 띠를 크게(움직임 그대로) ──
@@ -1665,125 +1661,163 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     const SUBS = [["log", "항해 일지"], ["lv", "탐사 레벨"], ["ch", "교신"]];
     const cnt = logSub === "lv" ? ["Lv.5", lv5] : logSub === "ch" ? ["기록 조각", frags.length] : ["도착 기록", view.count];
 
+    // 항해 일지 값
+    const stats = [
+      ["항행", (st.moves || 0).toLocaleString(), "회"],
+      ["쓴 연료", (st.fuelUsed || 0).toLocaleString(), "칸"],
+      ["항행 시간", st.travelMs ? fmtDur(st.travelMs) : "0", st.travelMs ? "" : "분"],
+      ["탐사", (st.scans || 0).toLocaleString(), "회"],
+      ["보너스 발견", (st.bonusHits || 0).toLocaleString(), "회"],
+      ["사건", (st.events || 0).toLocaleString(), "회"],
+      ["받은 XP", (st.xp || 0).toLocaleString(), ""],
+    ];
+    const recs = (view.records || []).filter((r) => r.need >= 1 && r.need <= total);
+    const nextNeed = recs.find((r) => !r.done)?.need;
+    const kindOf = { depart: ["출발", SP.sub], hyper: ["전환", SP.amber], arrive: ["도착", SP.hi], first: ["첫 도착", SP.amber], scan: ["탐사", SP.hi], event: ["사건", "#b9a6ff"], frag: ["조각", SP.hi], boss: ["격파", SP.amber] };
+
     // ── 항해 일지
+    //    📌 12/31 운영자 "여기 UI도 좀 바꾸고 · 항해일지 UI 좀 제발" — 넓은 화면에서 텅 비던 상자 넷(통계 일곱 · 도착 보상 · 최근 기록 · 연료)을 걷고 다시 짬:
+    //    맨 위 항로가 보상 칸 셋과 이어진다(4 · 8 · 12번째 행성에서 줄이 내려와 그 칸에 닿음) · 보상은 실제 그림(ExploreReward) · 아래는 상자 없이 세 칸.
+    //    📌 같은 날 "아래 충전 되는 양 표기되는 거 위치를 바꾸던 좀 해줘 못생김" → 맨 아래 한 줄을 걷고 세 번째 칸 목록으로(통계 | 최근 기록 | 연료 충전)
+    //    글자 · 그림은 화면 크기만큼 커진다(u — 1440×900 이 1, 2560 에서 1.5)
     const logSheet = () => {
-      const stats = [
-        ["항행", (st.moves || 0).toLocaleString(), "회"],
-        ["쓴 연료", (st.fuelUsed || 0).toLocaleString(), "칸"],
-        ["항행 시간", st.travelMs ? fmtDur(st.travelMs) : "0", st.travelMs ? "" : "분"],
-        ["탐사", (st.scans || 0).toLocaleString(), "회"],
-        ["보너스 발견", (st.bonusHits || 0).toLocaleString(), "회"],
-        ["사건", (st.events || 0).toLocaleString(), "회"],
-        ["받은 XP", (st.xp || 0).toLocaleString(), ""],
-      ];
-      const TW = (W - 120 - 6 * 12) / 7, small = TW < 160;
-      // 별자리 길
-      const X0 = 90, X1 = W - 90, Y = Math.max(286, Math.round(H * 0.33)), pts = Array.from({ length: total }, (_, i) => [Math.round(X0 + (i / Math.max(1, total - 1)) * (X1 - X0)), Math.round(Y + Math.sin(i * 0.9) * 26)]);
-      // 아래 판
-      const BY = Y + 100, BH = Math.max(220, H - BY - 110), LW = Math.round((W - 120 - 24) * 0.48), RX = 60 + LW + 24, RW = W - 60 - RX;
-      const recs = (view.records || []).filter((r) => r.need >= 1 && r.need <= total);
-      const nextNeed = recs.find((r) => !r.done)?.need;
-      const stepH = (BH - 2 - 36 - 36) / Math.max(1, recs.length);
-      const kindOf = { depart: ["출발", SP.sub], arrive: ["도착", SP.hi], first: ["첫 도착", SP.amber], scan: ["탐사", SP.hi], event: ["사건", "#b9a6ff"], frag: ["조각", SP.hi], boss: ["격파", SP.amber] };
-      const modeName = (m) => (m === "hyper" ? "초고속 항행" : m === "warp" ? "연습 이동" : "일반 항행");
+      const u = clamp(Math.min(W / 1440, H / 900), 0.78, 1.5), px = (n) => Math.round(n * u), fz = (n) => Math.max(11, Math.round(n * u));
+      const L = 60, FW = W - L * 2, gap = px(20), cols = Math.max(1, recs.length), cw = (FW - gap * (cols - 1)) / cols;
+      const P = Math.floor(px(98) / 8) * 8, legs = recs.length > 0 && recs[recs.length - 1].need === total;
+      const xOf = (i) => {
+        if (!legs) return L + ((i + 0.5) / total) * FW;
+        const c = recs.findIndex((r) => i < r.need), a = c ? recs[c - 1].need : 0;
+        return L + c * (cw + gap) + ((i - a + 0.5) / (recs[c].need - a)) * cw;
+      };
+      const RY = Math.round(138 + P * 0.42 + px(10)), pts = Array.from({ length: total }, (_, i) => [Math.round(xOf(i)), Math.round(RY + Math.sin(i * 0.9) * px(10))]);
+      const nameH = fz(13) + 6, dateH = fz(12) + 4, PB = Math.round(P * 0.38), AY = Math.round(RY + px(10) + PB + nameH + dateH + px(22));
+      const rest = BOT - AY - px(26), AH = Math.round(rest * 0.54), BY = AY + AH + px(26), BH = rest - AH;
+      const c3 = (FW - gap * 2) / 3, xc = (i) => Math.round(L + i * (c3 + gap)), LW = Math.round(c3), rowH = px(32); // 아래 세 칸 — 위 보상 칸 셋과 같은 줄
+      const headH = px(46), textH = fz(12) + fz(16) + px(26), kf = P === 64 || P === 72 ? "" : `@keyframes explore-sheet-s${P} { to { background-position-x: -${P * SHEET_F}px } }\n${SHEET_ROWS.map((x) => `@keyframes explore-sheet-y${P}-${x} { to { background-position-y: -${P * x}px } }`).join("\n")}`;
+      const logRow = (e, key, i) => {
+        const [kname, kcol] = kindOf[e.k] || ["기록", SP.sub], go = e.k === "depart" || e.k === "hyper";
+        const detail = go ? [`${e.mode === "hyper" ? "초고속 " : e.mode === "warp" ? "연습 " : ""}${fmtDur(e.ms)}`] : (e.k === "scan" && e.text ? [e.text] : [e.k !== "event" && e.text, ...(e.rewards || [])]).filter(Boolean); // 사건은 보상만(12/31 운영자 "사건에도 보상 표기만 해")
+        return (
+          <div key={key} style={{ display: "flex", alignItems: "center", gap: px(12), height: rowH, boxSizing: "border-box", borderTop: i ? "1px solid rgba(127,233,255,.1)" : "1px solid transparent" }}>
+            <span style={{ width: fz(12) * 6.6, flexShrink: 0, fontSize: fz(12), fontWeight: 800, color: SP.sub, whiteSpace: "nowrap", ...NUM }}>{when(e.t)}</span>
+            <span style={{ width: fz(12) * 3.7, flexShrink: 0, fontSize: fz(12), fontWeight: 900, color: kcol, whiteSpace: "nowrap" }}>{kname}</span>
+            <span style={{ flexShrink: 0, fontSize: fz(13), fontWeight: 800, lineHeight: 1.2, color: SP.text, whiteSpace: "nowrap" }}>{go ? `${e.from} → ${e.to}` : e.node}</span>
+            {detail.length > 0 && <span style={{ flex: 1, minWidth: 0, display: "flex", flexWrap: "wrap", justifyContent: "flex-end", columnGap: px(8), textAlign: "right", fontSize: fz(12), fontWeight: 800, lineHeight: 1.2, color: SP.sub, wordBreak: "keep-all", ...NUM }}>{detail.map((d, j) => <span key={j} style={{ whiteSpace: d.length > 14 ? "normal" : "nowrap" }}>{d}</span>)}</span>}
+          </div>
+        );
+      };
+      const [xpStat, ...cells] = [stats[6], ...stats.slice(0, 6)];
       return (
         <>
-          {stats.map(([l, v, u], i) => (
-            <Frame key={l} cut={10} line={i === 6 ? "rgba(255,195,90,.5)" : "rgba(127,233,255,.28)"} style={{ position: "absolute", left: 60 + i * (TW + 12), top: 138, width: TW, height: 74 }} inner={{ padding: small ? "11px 12px" : "12px 16px" }}>
-              <p style={{ fontSize: 12, fontWeight: 800, color: SP.sub }}>{l}</p>
-              <p style={{ marginTop: 8, fontSize: small ? 17 : 22, fontWeight: 900, color: i === 6 ? SP.amber : "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", ...NUM }}>
-                {v}
-                {u && <span style={{ marginLeft: 3, fontSize: 13, color: SP.sub }}>{u}</span>}
-              </p>
-            </Frame>
-          ))}
+          {kf && <style>{kf}</style>}
+          {/* 항로 — 지나온 길은 또렷한 줄, 앞길은 점선. 보상이 있는 행성에서 보상 칸으로 줄이 내려온다 */}
           <svg width={W} height={H} aria-hidden style={{ position: "absolute", left: 0, top: 0, pointerEvents: "none" }}>
             {pts.slice(0, -1).map(([x, y], i) => {
               const done = i + 1 < order.length;
-              return <line key={i} x1={x} y1={y} x2={pts[i + 1][0]} y2={pts[i + 1][1]} stroke={done ? "#00bccf" : "#3a3266"} strokeWidth={done ? 2.5 : 1.5} strokeDasharray={done ? undefined : "2 7"} strokeLinecap="round" />;
+              return <line key={i} x1={x} y1={y} x2={pts[i + 1][0]} y2={pts[i + 1][1]} stroke={done ? "#00bccf" : "#4a4380"} strokeWidth={done ? 2.5 : 1.5} strokeDasharray={done ? undefined : "2 7"} strokeLinecap="round" />;
+            })}
+            {legs && recs.map((r) => {
+              const [x, y] = pts[r.need - 1], seen = !!order[r.need - 1], col = r.done ? SP.hi : r.need === nextNeed ? SP.amber : "rgba(127,233,255,.34)";
+              return <line key={r.need} x1={x} y1={Math.round(y + (seen ? PB + nameH + dateH + 2 : px(18)))} x2={x} y2={AY} stroke={col} strokeWidth="2" />;
             })}
           </svg>
           {pts.map(([x, y], i) => {
-            const k = order[i], n = k ? byKey[k] : null;
+            const k = order[i], n = k ? byKey[k] : null, rec = legs ? recs.find((r) => r.need === i + 1) : null, ms = rec ? px(18) : px(11);
             return (
               <div key={i}>
                 {n ? (
-                  <span aria-hidden style={{ position: "absolute", left: x - 32, top: y - 32, width: 64, height: 64, backgroundImage: `url(/explore/n/${sheetFile(k)}.png)`, backgroundSize: sheetSize(k, 64, 64), backgroundRepeat: "no-repeat", imageRendering: "pixelated", animation: calm ? "none" : sheetAnim(k, "explore-sheet-s64", 64, SPIN[k] || 6, -i * 0.7) }} />
+                  <span aria-hidden style={{ position: "absolute", left: x - P / 2, top: y - P / 2, width: P, height: P, backgroundImage: `url(/explore/n/${sheetFile(k)}.png)`, backgroundSize: sheetSize(k, P, P), backgroundRepeat: "no-repeat", imageRendering: "pixelated", animation: calm ? "none" : sheetAnim(k, `explore-sheet-s${P}`, P, SPIN[k] || 6, -i * 0.7) }} />
                 ) : (
-                  <span aria-hidden style={{ position: "absolute", left: x - 6, top: y - 6, width: 12, height: 12, background: "#2a2452", transform: "rotate(45deg)" }} />
+                  <span aria-hidden style={{ position: "absolute", left: x - ms / 2, top: y - ms / 2, width: ms, height: ms, boxSizing: "border-box", background: rec ? "#141130" : "#4a4380", border: rec ? `2px solid ${rec.need === nextNeed ? SP.amber : "rgba(127,233,255,.34)"}` : 0, transform: "rotate(45deg)" }} />
                 )}
-                <p style={{ position: "absolute", left: x - 70, width: 140, top: y + (n ? 30 : 14), textAlign: "center", fontSize: 12, fontWeight: 900, color: n ? "#fff" : SP.dim, whiteSpace: "nowrap" }}>{n ? n.name : `${i + 1}번째`}</p>
-                {n && firstAt[k] && <p style={{ position: "absolute", left: x - 40, width: 80, top: y + 47, textAlign: "center", fontSize: 11, fontWeight: 800, color: SP.sub, ...NUM }}>{md(firstAt[k])}</p>}
+                {n && <p style={{ position: "absolute", left: x - 100, width: 200, top: y + PB, textAlign: "center", fontSize: fz(13), lineHeight: `${nameH}px`, fontWeight: 900, color: "#fff", whiteSpace: "nowrap" }}>{n.name}</p>}
+                {n && firstAt[k] && <p style={{ position: "absolute", left: x - 50, width: 100, top: y + PB + nameH, textAlign: "center", fontSize: fz(12), lineHeight: `${dateH}px`, fontWeight: 800, color: SP.sub, ...NUM }}>{md(firstAt[k])}</p>}
               </div>
             );
           })}
-          {/* 아래 왼쪽 — 도착 보상 세로 길(단계가 판 높이를 나눠 씀). 받은 단계 「받음」, 다음 단계 「N곳 남음」 */}
-          <Frame cut={14} style={{ position: "absolute", left: 60, top: BY, width: LW, height: BH }} inner={{ padding: "18px 22px", display: "flex", flexDirection: "column", overflowY: "auto" }}>
-            <p style={{ flexShrink: 0, height: 36, fontSize: 13, fontWeight: 900, color: SP.text }}>도착 보상</p>
-            {recs.map((r, i) => {
-              const next = r.need === nextNeed, nr = recs[i + 1];
-              const fill = nr ? clamp((view.count - r.need) / (nr.need - r.need), 0, 1) : 0;
-              return (
-                <div key={r.need} style={{ flex: "1 1 0", minHeight: 74, display: "flex", gap: 18 }}>
-                  <div style={{ position: "relative", width: 22, flexShrink: 0 }}>
-                    <i style={{ position: "absolute", left: 3, top: 4, width: 16, height: 16, transform: "rotate(45deg)", background: r.done ? SP.hi : next ? "#2a2452" : "#1b1838", border: `2px solid ${r.done ? SP.hi : next ? SP.amber : "rgba(127,233,255,.3)"}`, boxSizing: "border-box" }} />
-                    {nr && <i style={{ position: "absolute", left: 10, top: 28, bottom: -4, width: 2, background: SEG_OFF }} />}
-                    {nr && fill > 0 && <i style={{ position: "absolute", left: 10, top: 28, width: 2, height: `calc((100% - 24px) * ${fill.toFixed(3)})`, background: SP.hi }} />}
+          {/* 도착 보상 — 단계마다 한 칸, 실제 모습으로 */}
+          {recs.map((r, i) => {
+            const next = r.need === nextNeed, list = r.items || [], col = r.done ? SP.hi : next ? SP.amber : "rgba(127,233,255,.34)", x = L + i * (cw + gap), pad = px(20);
+            const tw = (cw - pad * 2 - px(12) * Math.max(0, list.length - 1)) / Math.max(1, list.length), artH = AH - headH - textH - px(14), mx = legs ? pts[r.need - 1][0] : 0, d = px(14);
+            return (
+              <div key={r.need}>
+                <Frame cut={14} line={col} fill={r.done ? "#0c1a30" : "#0b0d24"} style={{ position: "absolute", left: x, top: AY, width: cw, height: AH }} inner={{ display: "flex", flexDirection: "column" }}>
+                  <div style={{ flexShrink: 0, height: headH, padding: `${px(6)}px ${pad}px 0`, display: "flex", alignItems: "center", gap: px(10) }}>
+                    <b style={{ fontSize: fz(18), fontWeight: 900, color: r.done || next ? "#fff" : SP.sub, ...NUM }}>{r.need}곳</b>
+                    {r.done ? <span style={{ display: "inline-block", height: fz(11) + 8, lineHeight: `${fz(11) + 8}px`, padding: "0 8px", fontSize: fz(11), fontWeight: 900, color: SP.ink, background: SP.hi }}>받음</span> : next ? <span style={{ fontSize: fz(13), fontWeight: 900, color: SP.amber, ...NUM }}>{r.need - view.count}곳 남음</span> : null}
                   </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10, height: 24 }}>
-                      <b style={{ fontSize: 16, fontWeight: 900, color: r.done ? SP.hi : next ? "#fff" : SP.sub, ...NUM }}>{r.need}곳</b>
-                      {r.done ? <span style={{ display: "inline-block", height: 18, lineHeight: "18px", padding: "0 8px", fontSize: 11, fontWeight: 900, color: SP.ink, background: SP.hi }}>받음</span> : next ? <span style={{ fontSize: 12, fontWeight: 900, color: SP.amber, ...NUM }}>{r.need - view.count}곳 남음</span> : null}
-                    </div>
-                    <div style={{ marginTop: 10, display: "flex", flexWrap: "wrap", gap: "6px 22px" }}>
-                      {(r.rewards.length ? r.rewards : ["보상 없음"]).map((l, j) => <span key={j} style={{ fontSize: stepH >= 120 ? 20 : 17, fontWeight: 900, color: r.done ? SP.sub : next ? (r.kinds?.[j] === "item" ? "#b9a6ff" : "#fff") : SP.dim, whiteSpace: "nowrap", ...NUM }}>{l}</span>)}
-                    </div>
+                  <div style={{ flex: 1, minHeight: 0, display: "flex", justifyContent: "center", gap: px(12), padding: `0 ${pad}px` }}>
+                    {list.map((it, j) => {
+                      const item = view.rewardItems?.[it.itemId], [name, kind, c] = rewardText(it, item);
+                      return (
+                        <div key={j} style={{ width: tw, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center" }}>
+                          <RewardArt r={it} item={item} w={Math.floor(tw)} h={Math.floor(artH)} who={who} />
+                          <p style={{ marginTop: px(8), fontSize: fz(12), lineHeight: 1.25, fontWeight: 800, color: SP.sub, textAlign: "center", wordBreak: "keep-all" }}>{kind}</p>
+                          <p style={{ marginTop: 2, fontSize: fz(16), lineHeight: 1.25, fontWeight: 900, color: c, textAlign: "center", wordBreak: "keep-all", ...NUM }}>{name}</p>
+                        </div>
+                      );
+                    })}
+                    {!list.length && <p style={{ alignSelf: "center", fontSize: fz(14), fontWeight: 800, color: SP.dim }}>보상 없음</p>}
                   </div>
+                </Frame>
+                {legs && <i aria-hidden style={{ position: "absolute", left: mx - d / 2, top: AY - d / 2, width: d, height: d, boxSizing: "border-box", transform: "rotate(45deg)", background: r.done ? SP.hi : "#0b0a20", border: `2px solid ${col}` }} />}
+              </div>
+            );
+          })}
+          {/* 아래 왼쪽 — 통계(상자 없이), 오른쪽 — 최근 기록(넓으면 두 줄 칸, 넘치면 쪽 넘기기) */}
+          <div style={{ position: "absolute", left: L, top: BY, width: LW, height: BH, paddingTop: 8, boxSizing: "border-box", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+            {(BH < px(190) ? [[stats[0], stats[1], stats[2]], [stats[3], stats[4], stats[5], xpStat]] : [[xpStat], cells.slice(0, 3), cells.slice(3)]).map((row, ri) => (
+              <div key={ri} style={{ display: "grid", gridTemplateColumns: row.length === 1 ? "1fr" : row.length === 4 || BH < px(190) ? "1fr 1fr 1fr 1.5fr" : "1fr 1fr 1.35fr" }}>
+                {row.map((c, ci) => {
+                  const [l, v, un] = c, big = row.length === 1;
+                  return (
+                    <div key={l} style={{ minWidth: 0, gridColumn: row.length === 3 && BH < px(190) && ci === 2 ? "span 2" : undefined }}>
+                      <p style={{ fontSize: fz(big ? 13 : 12), fontWeight: big ? 900 : 800, color: big ? SP.text : SP.sub, whiteSpace: "nowrap" }}>{l}</p>
+                      <p style={{ marginTop: px(3), fontSize: fz(big ? 36 : 20), lineHeight: big ? 1.1 : 1.2, fontWeight: 900, color: c === xpStat ? SP.amber : "#fff", whiteSpace: "nowrap", ...NUM }}>{v}{un && <span style={{ marginLeft: 3, fontSize: fz(12), color: SP.sub }}>{un}</span>}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+          <div style={{ position: "absolute", left: xc(1), top: BY, width: LW, height: BH, display: "flex", flexDirection: "column" }}>
+            <PageList title="최근 기록" items={log} rowH={rowH} empty="기록 없음" titleSize={fz(13)} render={logRow} />
+          </div>
+          {(() => {
+            const rows = [
+              fr.attend > 0 && ["출석", fr.attend],
+              fr.voice > 0 && [`음성 ${fr.voiceMin}분`, fr.voice],
+              fr.quest > 0 && ["퀘스트 보상 수령", fr.quest],
+              fr.regenMin > 0 && [`시간 충전 ${fmtRegen(fr.regenMin)}`, 1],
+              fr.booster > 0 && ["서버 부스터 매일", fr.booster, true],
+            ].filter(Boolean), h = Math.min(rowH, Math.floor((BH - 34) / Math.max(1, rows.length)));
+            return (
+              <div style={{ position: "absolute", left: xc(2), top: BY, width: LW, height: BH }}>
+                <div style={{ height: 34, display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: fz(13), fontWeight: 900, color: SP.text, whiteSpace: "nowrap" }}>
+                  연료 충전
+                  {!view.test && daily > 0 && (
+                    <span style={{ display: "flex", alignItems: "center", gap: 10, fontSize: fz(12), color: SP.sub }}>
+                      금일 충전
+                      {daily <= 12 ? <Cells n={view.today} of={daily} w={px(11)} h={px(13)} /> : <span style={{ color: "#fff", ...NUM }}>{view.today} / {daily}</span>}
+                    </span>
+                  )}
                 </div>
-              );
-            })}
-          </Frame>
-          {/* 아래 오른쪽 — 최근 기록(새 것부터) */}
-          <Frame cut={14} style={{ position: "absolute", left: RX, top: BY, width: RW, height: BH }} inner={{ padding: "18px 22px", display: "flex", flexDirection: "column" }}>
-            <p style={{ fontSize: 13, fontWeight: 900, color: SP.text }}>최근 기록</p>
-            <div style={{ marginTop: 10, flex: 1, minHeight: 0, overflowY: "auto" }}>
-              {log.map((e, i) => {
-                const [kname, kcol] = kindOf[e.k] || ["기록", SP.sub];
-                const place = e.k === "depart" ? `${e.from} → ${e.to}` : e.node;
-                const detail = e.k === "depart" ? `${modeName(e.mode)} ${fmtDur(e.ms)}` : e.k === "scan" ? e.text || e.rewards.join("  ") : e.k === "event" || e.k === "boss" ? [e.text, ...e.rewards].filter(Boolean).join("  ") : "";
-                return (
-                  <div key={i} style={{ display: "flex", alignItems: "center", gap: 12, height: 36, borderTop: i ? "1px solid rgba(127,233,255,.1)" : 0 }}>
-                    <span style={{ width: 86, flexShrink: 0, fontSize: 12, fontWeight: 800, color: SP.dim, whiteSpace: "nowrap", ...NUM }}>{when(e.t)}</span>
-                    <span style={{ width: 50, flexShrink: 0, fontSize: 12, fontWeight: 900, color: kcol }}>{kname}</span>
-                    <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 800, color: SP.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{place}</span>
-                    {detail && <span style={{ flexShrink: 0, maxWidth: "45%", fontSize: 12, fontWeight: 800, color: SP.sub, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{detail}</span>}
+                {rows.map(([l, v, boost], k) => (
+                  <div key={l} style={{ height: h, boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "space-between", borderTop: k ? "1px solid rgba(127,233,255,.1)" : "1px solid transparent", fontSize: fz(13), fontWeight: 800, color: SP.text, whiteSpace: "nowrap", opacity: boost && !view.booster ? 0.45 : 1 }}>
+                    {l}
+                    <b style={{ fontSize: fz(15), fontWeight: 900, color: boost ? (view.booster ? SP.amber : SP.sub) : SP.hi, ...NUM }}>+{v}</b>
                   </div>
-                );
-              })}
-              {!log.length && <p style={{ marginTop: 6, fontSize: 13, fontWeight: 800, color: SP.dim }}>기록 없음</p>}
-            </div>
-          </Frame>
-          <Frame cut={14} style={{ position: "absolute", left: 60, right: 60, bottom: 34 }} inner={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "10px 34px", padding: "16px 22px", fontSize: 15, fontWeight: 900, color: SP.text }}>
-            <span style={{ color: SP.sub }}>연료 충전</span>
-            {fr.attend > 0 && <span>출석 <b style={{ color: SP.hi }}>+{fr.attend}</b></span>}
-            {fr.voice > 0 && <span>음성 {fr.voiceMin}분 <b style={{ color: SP.hi }}>+{fr.voice}</b></span>}
-            {fr.quest > 0 && <span>퀘스트 보상 수령 <b style={{ color: SP.hi }}>+{fr.quest}</b></span>}
-            {fr.regenMin > 0 && <span>시간 충전 {fmtRegen(fr.regenMin)} <b style={{ color: SP.hi }}>+1</b></span>}
-            {fr.booster > 0 && <span style={{ opacity: view.booster ? 1 : 0.45 }}>서버 부스터 매일 <b style={{ color: view.booster ? SP.amber : SP.sub }}>+{fr.booster}</b></span>}
-            {!view.test && daily > 0 && (
-              <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10, color: SP.sub }}>
-                금일 충전
-                {daily <= 12 ? <Cells n={view.today} of={daily} w={12} h={16} /> : <span style={{ color: "#fff", ...NUM }}>{view.today} / {daily}</span>}
-              </span>
-            )}
-          </Frame>
+                ))}
+              </div>
+            );
+          })()}
         </>
       );
     };
 
     // ── 탐사 레벨 — 열두 행성 큰 고리 여섯 칸씩(상자 없이) + 아래 보상 한 판
     const lvSheet = () => {
-      const RH = 96, cols = 6, rows = Math.max(1, Math.ceil(view.nodes.length / cols));
+      const RH = clamp(Math.round(H * 0.13), 100, 176), cols = 6, rows = Math.max(1, Math.ceil(view.nodes.length / cols));
       const gridTop = TOP + 6, gridBot = BOT - RH - 26, rowH = Math.floor((gridBot - gridTop) / rows), cellW = (W - 120) / cols;
       const D = Math.max(80, Math.min(H >= 1000 ? 196 : 164, Math.floor(cellW * 0.76), rowH - 104)), SW = D >= 160 ? 7 : 6;
       // 📌 11/15 운영자 "탐사 레벨의 행성 크기를 좀 더 키우는 게 좋을 듯" — 행성 그림 = 고리 지름의 0.74(8 단위, 1440 120 · 1920 144).
@@ -1791,14 +1825,18 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
       const S = Math.floor((D * 0.74) / 8) * 8, c = D / 2, r = D / 2 - SW;
       const sheetKf = `@keyframes explore-sheet-s${S} { to { background-position-x: -${S * SHEET_F}px } }\n${[...new Set(view.nodes.map((n) => rowsOf(n.key)))].filter((x) => x > 1).map((x) => `@keyframes explore-sheet-y${S}-${x} { to { background-position-y: -${S * x}px } }`).join("\n")}`;
       const pt = (deg) => [c + r * Math.cos((deg * Math.PI) / 180), c + r * Math.sin((deg * Math.PI) / 180)].map((v) => v.toFixed(1));
-      const eachGot = (view.masteryDone || []).filter((k) => k !== "*all").length, allGot = (view.masteryDone || []).includes("*all");
-      const half = (lab, list, sub, hot) => (
-        <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 18, padding: "0 26px" }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <p style={{ fontSize: 12, fontWeight: 900, color: SP.amber }}>{lab}</p>
-            <p style={{ marginTop: 6, fontSize: 19, fontWeight: 900, color: list.length ? "#fff" : SP.dim, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", ...NUM }}>{list.length ? list.join("  ") : "보상 없음"}</p>
+      const allGot = (view.masteryDone || []).includes("*all");
+      // 📌 12/31 운영자 "이거도 ㅡㅡ" — 글자 두 줄뿐이던 보상 판을 한 줄 길로: 왼쪽 행성마다 받는 것 → 열두 칸(Lv.5 찍은 만큼 금색) → 오른쪽 끝 모든 행성 보상(실제 모습)
+      const u = clamp(Math.min(W / 1440, H / 900), 0.8, 1.4), fz = (n) => Math.max(11, Math.round(n * u));
+      const each = view.masteryItems?.each || [], all = view.masteryItems?.all || [];
+      const prize = (lab, list, sub, right) => (
+        <div style={{ flexShrink: 0, display: "flex", flexDirection: right ? "row-reverse" : "row", alignItems: "center", gap: Math.round(16 * u), height: "100%" }}>
+          {list.map((it, j) => { const item = view.rewardItems?.[it.itemId], wide = !!(item?.cosmetic?.skin || item?.cosmetic?.scene); return <RewardArt key={j} r={it} item={item} w={Math.round(right ? (RH - 14) * (wide ? 0.72 : 1) : RH * 0.56)} h={Math.round(right ? RH - 14 : RH * 0.56)} who={who} />; })}
+          <div style={{ textAlign: right ? "right" : "left" }}>
+            <p style={{ fontSize: fz(12), fontWeight: 900, color: SP.amber, whiteSpace: "nowrap" }}>{lab}</p>
+            {list.length ? list.map((it, j) => { const [name, kind, c] = rewardText(it, view.rewardItems?.[it.itemId]); return <p key={j} style={{ marginTop: 5, fontSize: fz(19), lineHeight: 1.2, fontWeight: 900, color: c, whiteSpace: "nowrap", ...NUM }}>{it.kind === "item" ? name : `${kind} ${name}`}</p>; }) : <p style={{ marginTop: 5, fontSize: fz(19), fontWeight: 900, color: SP.dim }}>보상 없음</p>}
+            {sub && <p style={{ marginTop: 5, fontSize: fz(12), fontWeight: 800, color: SP.sub, whiteSpace: "nowrap", ...NUM }}>{sub}</p>}
           </div>
-          <span style={{ flexShrink: 0, fontSize: 13, fontWeight: 900, color: hot ? SP.amber : SP.sub, ...NUM }}>{sub}</span>
         </div>
       );
       return (
@@ -1827,10 +1865,14 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
               );
             })}
           </div>
-          <Frame cut={14} line="rgba(255,195,90,.5)" style={{ position: "absolute", left: 60, right: 60, top: BOT - RH, height: RH }} inner={{ display: "flex", alignItems: "center" }}>
-            {half("행성마다 Lv.5", view.masteryReward || [], `${eachGot}곳 받음`, eachGot > 0)}
-            <i aria-hidden style={{ width: 1, height: 48, background: "rgba(255,195,90,.3)" }} />
-            {half("모든 행성 Lv.5", view.masteryAllReward || [], allGot ? "받음" : `${lv5} / ${total}`, allGot)}
+          <Frame cut={14} line="rgba(255,195,90,.5)" fill="#0b0d24" style={{ position: "absolute", left: 60, right: 60, top: BOT - RH, height: RH }} inner={{ display: "flex", alignItems: "center", padding: `0 ${Math.round(26 * u)}px` }}>
+            {prize("행성마다 Lv.5", each, "", false)}
+            <div style={{ position: "relative", flex: 1, minWidth: 0, margin: `0 ${Math.round(34 * u)}px`, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <i aria-hidden style={{ position: "absolute", left: 0, right: 0, top: "50%", height: 2, marginTop: -1, background: SEG_OFF }} />
+              {lv5 > 1 && <i aria-hidden style={{ position: "absolute", left: 0, width: `${((lv5 - 1) / Math.max(1, total - 1)) * 100}%`, top: "50%", height: 2, marginTop: -1, background: SP.amber }} />}
+              {Array.from({ length: total }, (_, i) => { const d = Math.round(14 * u); return <i key={i} aria-hidden style={{ position: "relative", width: d, height: d, boxSizing: "border-box", transform: "rotate(45deg)", background: i < lv5 ? SP.amber : "#12102a", border: `2px solid ${i < lv5 ? SP.amber : "#56628a"}` }} />; })}
+            </div>
+            {prize("모든 행성 Lv.5", all, allGot ? "받음" : `${lv5} / ${total}`, true)}
           </Frame>
         </>
       );
@@ -1946,7 +1988,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     <div
       ref={rootRef}
       className={stage ? "fixed inset-0 explore-ui" : "fixed inset-0 z-[130] flex items-center justify-center explore-ui"}
-      style={stage ? { zIndex: raised ? 130 : -1, background: "#0a0816", pointerEvents: raised ? "auto" : "none" } : { background: phone ? "#07060c" : "rgba(4,3,10,.78)", height: "100dvh" }}
+      style={stage ? { zIndex: raised ? 130 : -1, background: "#0a0816", pointerEvents: raised ? "auto" : "none" } : { background: "#07061a", height: "100dvh" }}
       role={live ? "dialog" : undefined}
       aria-modal={live ? "true" : undefined}
       aria-hidden={live ? undefined : true}
@@ -1958,7 +2000,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         @keyframes explore-in { from { opacity: 0; translate: 0 6px } to { opacity: 1; translate: 0 0 } }
         @keyframes explore-hud { from { opacity: 0; translate: 0 -12px } to { opacity: 1; translate: 0 0 } }
         @keyframes explore-fade { from { opacity: 0 } }
-        @keyframes explore-fold { 0%,22% { width: 310px; height: var(--fh); clip-path: ${cutPoly(14)} } 100% { width: 46px; height: 46px; clip-path: ${cutPoly(10)} } }
+        @keyframes explore-fold { 0%,22% { width: var(--fw, 310px); height: var(--fh); clip-path: ${cutPoly(14)} } 100% { width: var(--fb, 46px); height: var(--fb, 46px); clip-path: ${cutPoly(10)} } }
         @keyframes explore-fold-k { 0%,22% { clip-path: ${cutPoly(13.5)} } 100% { clip-path: ${cutPoly(9.5)} } }
         @keyframes explore-fold-c { to { opacity: 0 } }
         @keyframes explore-fold-i { 0%,72% { opacity: 0 } 100% { opacity: 1 } }
@@ -1978,10 +2020,11 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         .explore-ui button.explore-main:not(.explore-tab):focus-visible { outline-color: rgba(6,16,30,.55) !important }
         @media (prefers-reduced-motion: reduce) { .explore-bob, .explore-shake, .explore-flow, .explore-ring, .explore-ping { animation: none !important } }
       `}</style>
-      <div ref={boxRef} style={{ position: "relative", width: W, height: H, overflow: "hidden", borderRadius: phone || stage ? 0 : 16, background: "#07061a", touchAction: "none", userSelect: "none", cursor: phase === "map" && live && tab === "map" ? "grab" : "default", ...(stage ? { filter: `brightness(${live ? 1 : STAGE_DIM})`, transition: calm ? "none" : `filter .7s ease ${active ? ".15s" : "0s"}` } : null) }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onPointerLeave={onPointerUp} onClick={(e) => { if (e.target === e.currentTarget) setSel(null); }}>
+      <div ref={boxRef} style={{ position: "relative", width: W, height: H, overflow: "hidden", background: "#07061a", touchAction: "none", userSelect: "none", cursor: stage && phase === "map" && live && tab === "map" ? "grab" : "default", ...(stage ? { filter: `brightness(${live ? 1 : STAGE_DIM})`, transition: calm ? "none" : `filter .7s ease ${active ? ".15s" : "0s"}` } : null) }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onPointerLeave={onPointerUp} onClick={(e) => { if (e.target === e.currentTarget) setSel(null); }}>
         {/* 먼 하늘 — 움직이는 우주(도트 아닌 그림: 성운 · 깊이가 다른 별 세 겹 · 별똥별, 카메라를 따라 느리게). 운영자 "배경도 움직이고 · 도트 말고도" */}
         <ExploreSky camRef={camRef} W={W} H={H} scale={C} fast={live && !bossOn} calm={calm || bossOn} />{/* 11/16 보스전 중엔 뒤 하늘 · 그림판을 멈춤(가려진 화면이 매 장 그려 렉) */}
-        {/* 세계 — 별 · 항로 · 행성 · 배 */}
+        {/* 세계 — 별 · 항로 · 행성 · 배(stage) */}
+        {stage && (
         <div ref={worldRef} style={{ position: "absolute", left: 0, top: 0, width: WORLD_W, height: WORLD_H, visibility: inScene ? "hidden" : "visible" }} onClick={(e) => { if (e.target === e.currentTarget) setSel(null); }}>
           {/* 항로 — 빛의 항로(위 routePaths). 고른 곳 둘레엔 천천히 도는 점선 고리 */}
           <svg width={WORLD_W} height={WORLD_H} aria-hidden style={{ position: "absolute", left: 0, top: 0, pointerEvents: "none", overflow: "visible", ...markFx }}>
@@ -2019,8 +2062,9 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
           })}
           <div ref={shipRef} aria-hidden className={phase === "map" ? "explore-bob" : ""} style={{ position: "absolute", width: SHIP, height: SHIP, backgroundImage: `url(${shipSrc(view?.craft)})`, backgroundSize: SHIP_BG, imageRendering: "pixelated", pointerEvents: "none", animation: phase === "map" ? "explore-bob .8s steps(1) infinite" : "none" }} />
         </div>
+        )}
         {/* 비행 효과 — 속도선 · 항적 */}
-        <canvas ref={fxRef} width={VW} height={VH} style={{ position: "absolute", left: 0, top: 0, width: VW * C, height: VH * C, imageRendering: "pixelated", pointerEvents: "none" }} />
+        {stage && <canvas ref={fxRef} width={VW} height={VH} style={{ position: "absolute", left: 0, top: 0, width: VW * C, height: VH * C, imageRendering: "pixelated", pointerEvents: "none" }} />}
 
         {/* ── 도착 장면 ── */}
         {inScene && (
@@ -2032,31 +2076,31 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
               src={`/explore/big/${sheetFile(sc.key)}-${phone ? "m" : "pc"}.png`}
               frames={FRAMES[sc.key] || SHEET_F}
               perRow={SHEET_F}
-              fw={bigW / C}
-              fh={bigH / C}
-              scale={C}
+              fw={bigW / bigK}
+              fh={bigH / bigK}
+              scale={bigK}
               dur={(SPIN[sc.key] || 6) * 1.25}
               still={calm || bossOn}
-              style={{ position: "absolute", left: Math.round(cx - bigW / 2), top: Math.round(cy - bigH / 2), pointerEvents: "none", transform: `${sc.risen ? "translateY(0)" : `translateY(${H}px)`} translateY(${landShift + sceneLift}px)${sc.prologue ? ` translateX(${Math.round(W * (phone ? 0 : 0.1))}px)` : ""} scale(${landZoom})`, transition: !sc.risen || reduced() ? "none" : phase === "arrive" ? "transform 1.6s steps(32)" : "transform .9s cubic-bezier(.2,.7,.2,1)", animation: calm ? "none" : "explore-fade .5s ease" }}
+              style={{ position: "absolute", left: Math.round(cx - bigW / 2), top: Math.round(cy - bigH / 2), pointerEvents: "none", transform: `${sc.risen ? "translateY(0)" : `translateY(${H}px)`} translateY(${landShift + sceneLift}px)${win || sceneX ? ` translateX(${sceneX}px)` : ""} scale(${landZoom})`, transition: !sc.risen || reduced() ? "none" : phase === "arrive" ? "transform 1.6s steps(32)" : "transform .9s cubic-bezier(.2,.7,.2,1)", animation: calm ? "none" : "explore-fade .5s ease" }}
             />
             {phase !== "reward" && phase !== "prologue" && !craftPick && !ending && !bossRun && (
               // 📌 11/15 행성 화면에서는 배를 누르면 기체 바꾸기(초승 정거장에서만 — 다른 곳이면 알림)
               <div
                 className="explore-bob"
                 {...(orbitOn && !craftPick ? { role: "button", tabIndex: 0, "aria-label": "기체 바꾸기", onClick: openCraft, onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openCraft(); } } } : { "aria-hidden": true })}
-                style={{ position: "absolute", left: phone ? 0 : 140, top: phone ? 52 : Math.round(H * 0.2) - 18, width: SHIP_BIG, height: SHIP_BIG, backgroundImage: `url(${shipBigSrc(view?.craft)})`, backgroundSize: SHIP_BIG_BG, backgroundPosition: `-${SHIP_BIG}px 0`, imageRendering: "pixelated", pointerEvents: orbitOn && !craftPick ? "auto" : "none", cursor: orbitOn ? "pointer" : "default", outline: "none", animation: "explore-bob .8s steps(1) infinite" }}
+                style={{ position: "absolute", left: shipL, top: shipT, width: SHIP_BIG, height: SHIP_BIG, backgroundImage: `url(${shipBigSrc(view?.craft)})`, backgroundSize: SHIP_BIG_BG, backgroundPosition: `-${SHIP_BIG}px 0`, imageRendering: "pixelated", pointerEvents: orbitOn && !craftPick ? "auto" : "none", cursor: orbitOn ? "pointer" : "default", outline: "none", animation: "explore-bob .8s steps(1) infinite" }}
               />
             )}
             {sc.flash && <div style={{ position: "absolute", inset: 0, background: "#fff", opacity: 0.75 }} />}
             {/* 도착 제목 — 📌 11/7 운영자 "배너 모양은 좀 없애 · 탐사 지점 선택처럼 자연스럽게" → 상자 없이 가는 선 사이 이름이 떠오름(이름 줄이 탐사 지점 선택과 같은 자리) */}
             {(phase === "arrive" || phase === "story" || orbitOn) && (
-              <div style={{ position: "absolute", left: 0, right: 0, top: (phone ? 66 : orbitOn ? 120 : 92) - (sc.first || orbitOn ? 24 : 0), display: "flex", flexDirection: "column", alignItems: "center", pointerEvents: "none", animation: calm ? "none" : orbitOn ? "explore-in .5s ease .1s both" : "explore-in .7s ease .8s both" }}>
+              <div style={{ position: "absolute", left: 0, right: 0, top: win ? 60 : (orbitOn ? 120 : 92) - (sc.first || orbitOn ? 24 : 0), ...(win ? { transform: `translateX(${sceneX}px)`, transition: calm ? "none" : "transform .9s cubic-bezier(.2,.7,.2,1)" } : null), display: "flex", flexDirection: "column", alignItems: "center", pointerEvents: "none", animation: calm ? "none" : orbitOn ? "explore-in .5s ease .1s both" : "explore-in .7s ease .8s both" }}>
                 {(sc.first || orbitOn) && <span data-coach={orbitOn ? "title" : undefined} style={{ color: orbitOn ? SP.hi : "#efb043", fontSize: 13, fontWeight: 900, letterSpacing: ".08em", lineHeight: "16px", marginBottom: 8 }}>{orbitOn ? "현재 위치" : "첫 도착"}</span>}
-                <div style={{ display: "flex", alignItems: "center", gap: 22 }}>
-                  <i style={{ width: phone ? 36 : 100, height: 1.5, background: "rgba(0,240,255,.55)" }} />
-                  <span style={{ color: "#fff", fontSize: phone ? 21 : 26, fontWeight: 900, lineHeight: 1.1, whiteSpace: "nowrap" }}>{sc.name}</span>
-                  <i style={{ width: phone ? 36 : 100, height: 1.5, background: "rgba(0,240,255,.55)" }} />
-                </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 22 }}>
+                    <i style={{ width: phone ? 36 : 100, height: 1.5, background: "rgba(0,240,255,.55)" }} />
+                    <span style={{ color: "#fff", fontSize: phone ? 21 : 26, fontWeight: 900, lineHeight: 1.1, whiteSpace: "nowrap" }}>{sc.name}</span>
+                    <i style={{ width: phone ? 36 : 100, height: 1.5, background: "rgba(0,240,255,.55)" }} />
+                  </div>
                 {orbitOn && (() => {
                   // 탐사 레벨(행성마다 따로) — 막대를 누르면 레벨표: 단계마다 필요한 탐사 수 · 탐사 XP · Lv.5 보상, 다음 레벨까지 남은 탐사
                   const needs = masteryNeedsOf(sc.key, view.planetRules), pct = masteryPctOf(sc.key, view.planetRules);
@@ -2066,10 +2110,10 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                   return (
                     <div style={{ marginTop: 12, display: "flex", flexDirection: "column", alignItems: "center", pointerEvents: "auto" }}>
                       <button type="button" data-coach="title" aria-expanded={lvOpen} onClick={() => { sfx.pick(); setLvOpen((o) => !o); }} style={{ display: "inline-flex", alignItems: "center", gap: 10, height: 26, padding: "0 4px", background: "none", border: 0, outline: "none", cursor: "pointer", fontSize: 12, fontWeight: 800, color: SP.sub }}>
-                        탐사 레벨
-                        <SegBar n={lv} />
-                        <b style={{ fontSize: 14, fontWeight: 900, color: "#fff", ...NUM }}>{lv}</b>
-                        <svg aria-hidden viewBox="0 0 24 24" width="16" height="16" fill="none" stroke={lvOpen ? SP.hi : SP.sub} strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.01" /></svg>
+                            탐사 레벨
+                            <SegBar n={lv} />
+                            <b style={{ fontSize: 14, fontWeight: 900, color: "#fff", ...NUM }}>{lv}</b>
+                            <svg aria-hidden viewBox="0 0 24 24" width="16" height="16" fill="none" stroke={lvOpen ? SP.hi : SP.sub} strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.01" /></svg>
                       </button>
                       {lvOpen && (
                         <Frame cut={12} style={{ marginTop: 10, width: 380, animation: calm ? "none" : "explore-in .16s ease both" }} inner={{ padding: "16px 4px 10px" }}>
@@ -2081,7 +2125,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                           {needs.map((need, i) => {
                             const L = i + 1, done = lv >= L, cur = lv === L;
                             return (
-                              <div key={L} style={{ display: "flex", alignItems: "center", gap: 12, height: 34, padding: "0 12px", background: cur ? "rgba(127,233,255,.08)" : "transparent", boxShadow: cur ? `inset 2px 0 0 ${SP.hi}` : "none", textAlign: "left" }}>
+                              <div key={L} style={{ display: "flex", alignItems: "center", gap: 12, height: 34, padding: "0 12px", whiteSpace: "nowrap", background: cur ? "rgba(127,233,255,.08)" : "transparent", boxShadow: cur ? `inset 2px 0 0 ${SP.hi}` : "none", textAlign: "left" }}>
                                 <b style={{ width: 42, fontSize: 13, fontWeight: 900, color: done ? (L >= needs.length ? SP.amber : SP.hi) : SP.dim, ...NUM }}>Lv.{L}</b>
                                 <span style={{ width: 64, fontSize: 13, fontWeight: 800, color: done ? SP.text : SP.dim, ...NUM }}>탐사 {need}회</span>
                                 <span style={{ flex: 1, fontSize: 13, fontWeight: 800, color: done ? SP.text : SP.dim, ...NUM }}>탐사 XP +{L * pct}%</span>
@@ -2102,32 +2146,34 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         {/* ── 프롤로그 「끊기지 않은 신호」 — 📌 11/8 시안 "이대로 넣어": 항해에 처음 들어올 때 한 번(기록 탭에서 다시 보기)
                초승 정거장을 오른쪽으로 비켜 두고 고르게 어둡게, 왼쪽에 제목 + 한 줄씩 찍힘(지난 줄 옅게 · 지금 줄 밝게) → 「출항」. 누르면 다음 줄, 오른쪽 위 「건너뛰기」 ── */}
         {phase === "prologue" && pro && live && (() => {
-          const LX = Math.round(W * (phone ? 0.06 : 0.08)), TY = Math.round(H * (phone ? 0.14 : 0.24)), TW = phone ? W - LX * 2 : Math.round(W * 0.37);
+          const LX = win ? padX : Math.round(W * 0.08), TY = win ? padY : Math.round(H * 0.24), lowW = win && L.tiny, TW = win ? (lowW ? W - padX * 2 : side ? Math.min(Math.round(W * 0.5), 480) : padW) : Math.round(W * 0.37);
           const lines = EXPLORE_PROLOGUE.lines;
           return (
             <div onClick={proAdvance} style={{ position: "absolute", inset: 0, background: "rgba(4,6,18,.5)" }}>
-              <button type="button" onClick={(e) => { e.stopPropagation(); finishPrologue(); }} style={{ position: "absolute", right: 28, top: 26, display: "flex", alignItems: "center", gap: 6, background: "none", border: 0, color: SP.sub, fontSize: 14, fontWeight: 800, outline: "none", cursor: "pointer" }}>
+              <button type="button" onClick={(e) => { e.stopPropagation(); finishPrologue(); }} style={{ position: "absolute", ...(win ? { right: 6, top: 6, height: 44, padding: "0 10px" } : { right: 28, top: 26 }), display: "flex", alignItems: "center", gap: 6, background: "none", border: 0, color: SP.sub, fontSize: 14, fontWeight: 800, outline: "none", cursor: "pointer" }}>
                 {pro.replay ? "닫기" : "건너뛰기"}
                 <svg aria-hidden viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 5l7 7-7 7M13 5l7 7-7 7" /></svg>
               </button>
-              <div style={{ position: "absolute", left: LX, top: TY, width: TW }}>
+              <FitY max={win ? H - TY - (lowW ? 14 : 62) : Infinity} style={{ position: "absolute", left: LX, top: TY, width: TW }}>
                 <p style={{ fontSize: 12, fontWeight: 900, color: SP.amber, letterSpacing: ".12em" }}>프롤로그</p>
                 <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 18 }}>
                   <span style={{ fontSize: phone ? 24 : 30, fontWeight: 900, color: "#fff", whiteSpace: "nowrap" }}>{EXPLORE_PROLOGUE.title}</span>
                   <i style={{ flex: 1, height: 1.5, background: "rgba(0,240,255,.55)" }} />
                 </div>
-                <div style={{ marginTop: phone ? 24 : 34, display: "flex", flexDirection: "column", gap: phone ? 14 : 18 }}>
+                <div style={{ marginTop: lowW ? 12 : phone ? 24 : 34, display: "flex", flexDirection: "column", gap: lowW ? 7 : phone ? 14 : 18 }}>
                   {lines.map((l, i) => {
-                    if (i > pro.line) return null;
-                    const cur = i === pro.line;
-                    return <p key={i} style={{ fontSize: cur ? (phone ? 17 : 19) : phone ? 15 : 17, fontWeight: cur ? 800 : 700, lineHeight: 1.6, color: cur ? "#fff" : "#9fb0d6", wordBreak: "keep-all" }}>{cur ? l.slice(0, pro.typed) : l}</p>;
+                    if (i > pro.line && !win) return null;
+                    const cur = i === pro.line, font = { fontSize: lowW ? 14 : cur ? (phone ? 17 : 19) : phone ? 15 : 17, fontWeight: cur ? 800 : 700, lineHeight: lowW ? 1.45 : 1.6, color: cur ? "#fff" : "#9fb0d6", wordBreak: "keep-all" };
+                    // 창 — 글이 찍히는 동안 줄 자리가 늘지 않게(크기 맞춤이 흔들리지 않게) 다 찍힌 글을 투명하게 깔아 둔다
+                    if (win) return <p key={i} style={{ ...font, display: "grid", visibility: i > pro.line ? "hidden" : undefined }}><span aria-hidden style={{ gridArea: "1 / 1", visibility: "hidden" }}>{l}</span><span style={{ gridArea: "1 / 1" }}>{cur ? l.slice(0, pro.typed) : l}</span></p>;
+                    return <p key={i} style={font}>{cur ? l.slice(0, pro.typed) : l}</p>;
                   })}
                 </div>
-                {proDone && (
-                  <button type="button" className="explore-main" onClick={(e) => { e.stopPropagation(); finishPrologue(); }} style={{ ...mainBtn(true), marginTop: phone ? 28 : 40, height: 52, width: 180, fontSize: 17, animation: calm ? "none" : "explore-in .3s ease both" }}>{pro.replay ? "닫기" : "출항"}</button>
+                {(proDone || win) && (
+                  <button type="button" className="explore-main" onClick={(e) => { e.stopPropagation(); finishPrologue(); }} style={{ ...mainBtn(true), marginTop: lowW ? 14 : phone ? 28 : 40, height: lowW ? 44 : 52, width: lowW ? 160 : 180, fontSize: lowW ? 16 : 17, visibility: proDone ? undefined : "hidden", animation: calm || !proDone ? "none" : "explore-in .3s ease both" }}>{pro.replay ? "닫기" : "출항"}</button>
                 )}
-              </div>
-              <div style={{ position: "absolute", left: LX, bottom: phone ? 24 : 44, display: "flex", alignItems: "center", gap: 12, color: SP.sub, fontSize: 12, fontWeight: 800, pointerEvents: "none" }}>
+              </FitY>
+              <div style={{ position: "absolute", left: LX, ...(lowW ? { top: 16 } : { bottom: phone ? 24 : 44 }), display: "flex", alignItems: "center", gap: 12, color: SP.sub, fontSize: 12, fontWeight: 800, pointerEvents: "none" }}>
                 <svg aria-hidden width="120" height="24" viewBox="0 0 120 24"><path d="M0 12 H18 L24 4 L30 20 L36 8 L42 16 L48 12 H70 L74 6 L78 18 L82 12 H120" fill="none" stroke={SP.hi} strokeWidth="1.8" strokeLinejoin="round" strokeDasharray="3 3" className={calm ? "" : "explore-flow"} /></svg>
                 <span style={{ letterSpacing: ".06em" }}>선발대 주파수 수신 중</span>
               </div>
@@ -2139,8 +2185,9 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                행성 위 탐사 격자(위도 띠 · 경도 호, 행성 안쪽만) + 천천히 내려오는 스캔 줄 · 세 지점 = 표면 고리 두 겹 + 계단 빛기둥 + 마름모 신호 머리 + α-07 같은 좌표 꼬리표
                · 손 대면 조준 모서리 · 고르면 배에서 탐사 광선(스캔이 빨라짐) · 결과는 보너스 자리 금색(길게 솟음) · 고른 자리 흰색 · 나머지 흐리게 ── */}
         {phase === "land" && land && live && inScene && (() => {
-          const ly = cy + landShift, PR = (phone ? 62 : 104) * C * landZoom, rp = PR * 0.56, shipX = (phone ? 0 : 140) + SHIP_BIG / 2, shipY = (phone ? 52 : Math.round(H * 0.2) - 18) + SHIP_BIG / 2;
-          const spots = [-150, -42, 64].map((a) => [Math.round(cx + Math.cos((a * Math.PI) / 180) * rp), Math.round(ly + Math.sin((a * Math.PI) / 180) * rp * 0.82)]);
+          const ly = cy + landShift, PR = bigR * landZoom, rp = PR * 0.56, shipX = shipL + SHIP_BIG / 2, shipY = shipT + SHIP_BIG / 2;
+          // 접은 채 눕힌 낮은 화면(tiny)은 빛기둥을 줄이고 지점 셋을 옆으로 벌린다
+          const flat = !!L?.tiny, spots = flat ? [[-0.74, -0.04], [0, -0.16], [0.74, 0.12]].map(([a, b]) => [Math.round(cx + a * PR), Math.round(ly + b * PR)]) : [-150, -42, 64].map((a) => [Math.round(cx + Math.cos((a * Math.PI) / 180) * rp), Math.round(ly + Math.sin((a * Math.PI) / 180) * rp * 0.82)]);
           const res = land.result;
           // 지점 이름 = 그리스 문자 + 좌표 번호(11/8 운영자 "뜻보다는 약간 있어보이면 · 좌표가 좋기야"). 번호는 행성 키로 정해져 같은 행성이면 늘 같다(10~98)
           const seed = [...(sc?.key || "")].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
@@ -2204,7 +2251,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                   const gold = isBonus || (!res && knownBonus === i), white = !gold && (res ? isPick : isPick || hoverSpot === i);
                   const col = res && !isBonus && !isPick ? "#6b6498" : gold ? "#ffd36b" : white ? "#ffffff" : "#7ff3ff";
                   const [mid, low] = col === "#ffd36b" ? ["#c98a2a", "#7a4a16"] : col === "#ffffff" ? ["#b9c6d6", "#6b7590"] : col === "#6b6498" ? ["#4a4570", "#2a2648"] : ["#1fbfd6", "#0b4f66"];
-                  const tall = isBonus ? 124 : 92, hy = y - tall - 18, tag = tagOf(i), one = [...tag].length === 1, tw = Math.max(32, Math.round(textW(tag) + 18));
+                  const tall = flat ? (isBonus ? 78 : 58) : isBonus ? 124 : 92, hy = y - tall - 18, tag = tagOf(i), one = [...tag].length === 1, tw = Math.max(32, Math.round(textW(tag) + 18));
                   const aim = (!res && (hoverSpot === i || isPick)) || (!!res && (isPick || (res.hit && isBonus)));
                   const RX = 34, RY = 11, ep = (a, rx, ry) => [x + Math.cos((a * Math.PI) / 180) * rx, y + Math.sin((a * Math.PI) / 180) * ry];
                   const arcD = (a) => { const [x0, y0] = ep(a - 16, RX, RY), [x1, y1] = ep(a + 16, RX, RY); return `M${x0.toFixed(1)} ${y0.toFixed(1)}A${RX} ${RY} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`; };
@@ -2245,7 +2292,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                 })}
               </svg>
               {/* 제목 — 상자 없이 가는 선 사이 글자 */}
-              <div style={{ position: "absolute", left: 0, right: 0, top: phone ? 66 : 92, display: "flex", alignItems: "center", justifyContent: "center", gap: 22, pointerEvents: "none", animation: calm ? "none" : "explore-in .4s ease .4s both" }}>
+              <div style={{ position: "absolute", left: 0, right: 0, top: phone ? 60 : 92, display: "flex", alignItems: "center", justifyContent: "center", gap: 22, pointerEvents: "none", animation: calm ? "none" : "explore-in .4s ease .4s both" }}>
                 <i style={{ width: phone ? 40 : 100, height: 1.5, background: "rgba(0,240,255,.55)" }} />
                 <span style={{ color: "#fff", fontSize: phone ? 17 : 20, fontWeight: 900 }}>{title}</span>
                 <i style={{ width: phone ? 40 : 100, height: 1.5, background: "rgba(0,240,255,.55)" }} />
@@ -2262,7 +2309,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                   onBlur={() => setHoverSpot((h) => (h === i ? null : h))}
                   onClick={() => pickSpot(i)}
                   aria-label={`탐사 지점 ${NAMES[i]}`}
-                  style={{ position: "absolute", left: x - 46, top: y - 132, width: 112, height: 162, background: "transparent", border: 0, padding: 0, outline: "none", cursor: land.picked != null ? "default" : "pointer" }}
+                  style={{ position: "absolute", left: x - 46, top: y - (flat ? 98 : 132), width: 112, height: flat ? 128 : 162, background: "transparent", border: 0, padding: 0, outline: "none", cursor: land.picked != null ? "default" : "pointer" }}
                 />
               ))}
             </>
@@ -2271,7 +2318,8 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
 
         {/* ── 행성 이야기(첫 도착 때 한 번) — 글자를 찍고 「계속」이면 탐사 지점으로. 누르면 글자 찍기를 건너뜀 ── */}
         {phase === "story" && scene && live && (
-          <div style={{ position: "absolute", left: phone ? 15 : Math.round((W - Math.min(760, W - 60)) / 2), width: phone ? W - 30 : Math.min(760, W - 60), bottom: phone ? 18 : 28, animation: calm ? "none" : "explore-in .35s ease both" }} onClick={() => typing && setTyped(evText.length)}>
+          <div style={{ position: "absolute", ...(win ? talkBox : { left: Math.round((W - Math.min(760, W - 60)) / 2), width: Math.min(760, W - 60), bottom: 28 }), animation: calm ? "none" : "explore-in .35s ease both" }} onClick={() => typing && setTyped(evText.length)}>
+            <FitY max={win ? H - (side ? 72 : 130) : Infinity} origin={side ? "100% 50%" : "50% 100%"} style={{ flexShrink: 0, width: "100%" }}>
             <Frame cut={16} inner={{ padding: phone ? "18px 16px 14px" : "22px 26px 18px" }}>
               {/* 다 찍힌 글을 투명하게 깔아 상자 높이를 처음부터 잡아 둔다(찍는 동안 상자가 늘어나지 않게) */}
               <div style={{ display: "grid", color: SP.text, fontSize: phone ? 16 : 18, fontWeight: 700, lineHeight: 1.7, wordBreak: "keep-all", whiteSpace: "pre-line" }}>
@@ -2282,12 +2330,14 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                 <button type="button" className="explore-main" onClick={(e) => { e.stopPropagation(); storyDone(); }} style={{ ...mainBtn(true), height: 42, minWidth: 110, padding: "0 18px", fontSize: 15 }}>계속</button>
               </div>
             </Frame>
+            </FitY>
           </div>
         )}
 
         {/* ── 사건 글상자 — 사건 이름은 판 위 작은 금색 글자, 고르기는 가는 선 칸(손 대면 시안) ── */}
         {phase === "event" && ev && live && (
-          <div style={{ position: "absolute", left: phone ? 15 : Math.round((W - Math.min(860, W - 60)) / 2), width: phone ? W - 30 : Math.min(860, W - 60), bottom: phone ? 18 : 22 }} onClick={() => typing && setTyped(evText.length)}>
+          <div style={{ position: "absolute", ...(win ? talkBox : { left: Math.round((W - Math.min(860, W - 60)) / 2), width: Math.min(860, W - 60), bottom: 22 }) }} onClick={() => typing && setTyped(evText.length)}>
+            <FitY max={win ? H - (side ? 72 : 130) : Infinity} origin={side ? "100% 50%" : "50% 100%"} style={{ flexShrink: 0, width: "100%" }}>
             <Frame cut={16} inner={{ padding: phone ? "16px 16px 16px" : "20px 24px 20px" }}>
               <p style={{ fontSize: 12, fontWeight: 900, color: SP.amber, letterSpacing: ".04em" }}>{ev.name}</p>
               <p style={{ marginTop: 8, color: "#fff", fontSize: phone ? 17 : 21, fontWeight: 800, lineHeight: 1.45, minHeight: phone ? 50 : 32, wordBreak: "keep-all" }}>{evText.slice(0, typed)}</p>
@@ -2306,6 +2356,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                 })}
               </div>
             </Frame>
+            </FitY>
           </div>
         )}
 
@@ -2313,19 +2364,22 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         {phase === "reward" && reward && live && (() => {
           const rows = reward.rows.slice(0, reward.shown), inAnim = calm ? "none" : "explore-in .25s ease both";
           // 숙련 · 기록 조각 — 보상 줄을 다 보인 뒤 아래에
-          const pl = reward.planet, planetBlocks = rewardDone && pl && (pl.frag || pl.mastery) ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10, width: "100%" }}>
+          // 창 — 처음부터 다 놓인 자리를 잡고 하나씩 나타나게(크기 맞춤 · 단추 자리가 흔들리지 않게). 가로 화면은 왼쪽 보상 · 오른쪽 숙련과 확인
+          const pl = reward.planet, more = !!pl && !!(pl.frag || pl.mastery), split = win && side && more, fullW = Math.min(W - 32, split ? 820 : RW_REPORT), blockW = split ? (fullW - 16) / 2 : fullW, tight = win && H < 760;
+          const cells = win ? reward.rows : rows, cellFx = (i) => (i < reward.shown ? { animation: inAnim } : { visibility: "hidden" });
+          const planetBlocks = (rewardDone || win) && more ? (
+            <div key={rewardDone ? "on" : "off"} style={{ display: "flex", flexDirection: "column", gap: 10, width: "100%", visibility: rewardDone ? undefined : "hidden" }}>
               {pl.frag && (
-                <div style={{ border: "1px solid rgba(127,233,255,.35)", background: "rgba(127,233,255,.05)", padding: "14px 16px", textAlign: "left", animation: inAnim }}>
+                <div style={{ border: "1px solid rgba(127,233,255,.35)", background: "rgba(127,233,255,.05)", padding: tight ? "10px 14px" : "14px 16px", textAlign: "left", animation: inAnim }}>
                   <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
                     <b style={{ fontSize: 15, fontWeight: 900, color: "#fff" }}>선발대 기록 조각</b>
                     <span style={{ fontSize: 14, fontWeight: 900, color: SP.hi, ...NUM }}>{pl.frag.count}<span style={{ color: SP.sub }}> / {reward.total}</span></span>
                   </div>
-                  <p style={{ marginTop: 4, fontSize: 12, fontWeight: 800, color: SP.sub }}>{NODE_NAME[pl.frag.key]}</p>
-                  <div style={{ marginTop: 12 }}>
-                    <Tape keys={view.nodes.map((n) => n.key)} found={view.frags || [pl.frag.key]} hot={pl.frag.key} width={Math.min(RW_REPORT, W - 32) - 44 - 34} />
+                  {!tight && <p style={{ marginTop: 4, fontSize: 12, fontWeight: 800, color: SP.sub }}>{NODE_NAME[pl.frag.key]}</p>}
+                  <div style={{ marginTop: tight ? 8 : 12 }}>
+                    <Tape keys={view.nodes.map((n) => n.key)} found={view.frags || [pl.frag.key]} hot={pl.frag.key} width={blockW - 44 - 34 + (split ? 34 : 0)} />
                   </div>
-                  <p style={{ marginTop: 12, paddingLeft: 12, borderLeft: `2px solid ${SP.hi}`, fontSize: 15, fontWeight: 700, lineHeight: 1.6, color: SP.text, wordBreak: "keep-all" }}>{EXPLORE_FRAGS[pl.frag.key]}</p>
+                  <p style={{ marginTop: tight ? 8 : 12, paddingLeft: 12, borderLeft: `2px solid ${SP.hi}`, fontSize: tight ? 14 : 15, fontWeight: 700, lineHeight: tight ? 1.5 : 1.6, color: SP.text, wordBreak: "keep-all" }}>{EXPLORE_FRAGS[pl.frag.key]}</p>
                 </div>
               )}
               {pl.finale && (
@@ -2335,8 +2389,8 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                 </div>
               )}
               {pl.mastery && (
-                <div style={{ border: "1px solid rgba(127,233,255,.3)", padding: "12px 16px", display: "flex", alignItems: "center", gap: 12, animation: inAnim }}>
-                  <SegBar n={pl.mastery.to} />
+                <div style={{ border: "1px solid rgba(127,233,255,.3)", padding: tight ? "9px 14px" : "12px 16px", display: "flex", alignItems: "center", gap: 12, whiteSpace: "nowrap", animation: inAnim }}>
+                  {(!win || blockW >= 380) && <SegBar n={pl.mastery.to} />}
                   <b style={{ fontSize: 15, fontWeight: 900, color: "#fff" }}>탐사 레벨 {pl.mastery.to}</b>
                   <span style={{ flex: 1 }} />
                   <span style={{ fontSize: 13, fontWeight: 800, color: SP.sub }}>탐사 XP</span>
@@ -2346,9 +2400,17 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
             </div>
           ) : null;
           if (reward.style === "cards") {
-            const CW = phone ? Math.floor((W - 48) / 2) : 168;
+            const n = reward.rows.length, colN = split ? (n > 4 ? 3 : Math.min(2, n)) : n > 4 ? (W >= 600 ? 4 : 3) : 2, cg = colN > 2 ? 8 : 12, small = win && colN > 2 && W < 1000;
+            const CW = win ? Math.min(172, Math.floor(((split ? blockW : W - 32) - cg * (colN - 1)) / Math.max(1, colN))) : 168, CH = win ? (split && H < 460 ? 92 : small ? (tight ? 112 : 124) : 150) : 196, ic = CH < 100 ? 28 : CH < 150 ? 36 : 48;
+            const confirm = (
+              <div style={{ marginTop: win ? (split ? 12 : 18) : 28, ...(tight && !split && more ? { width: fullW } : null), display: "flex", flexDirection: split || (tight && more) ? "row" : "column", alignItems: "center", gap: 12, visibility: rewardDone ? "visible" : "hidden" }}>
+                {reward.first && <span style={{ fontSize: 13, fontWeight: 800, color: SP.sub, whiteSpace: "nowrap" }}>도착 기록 <b style={{ color: "#fff", ...NUM }}>{reward.count} / {reward.total}</b></span>}
+                <button type="button" className="explore-main" onClick={toMap} style={{ ...mainBtn(true), height: 46, width: 150, fontSize: 16, marginLeft: split || (tight && more) ? "auto" : 0 }}>확인</button>
+              </div>
+            );
             return (
-              <div style={{ position: "absolute", inset: 0, background: "rgba(4,6,18,.58)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "70px 16px 20px" }}>
+              <div style={{ position: "absolute", inset: 0, background: "rgba(4,6,18,.58)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: win ? "50px 16px 10px" : "70px 16px 20px" }}>
+                <FitY max={win ? H - 64 : Infinity} origin="50% 50%" style={{ flexShrink: 0, width: "100%", display: "flex", flexDirection: "column", alignItems: "center" }}>
                 <span style={{ fontSize: 13, fontWeight: 900, color: SP.amber, letterSpacing: ".08em", marginBottom: 8 }}>{reward.head}</span>
                 <div style={{ display: "flex", alignItems: "center", gap: 22 }}>
                   <i style={{ width: phone ? 36 : 100, height: 1.5, background: "rgba(0,240,255,.55)" }} />
@@ -2356,36 +2418,39 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                   <i style={{ width: phone ? 36 : 100, height: 1.5, background: "rgba(0,240,255,.55)" }} />
                 </div>
                 {reward.note && <p style={{ marginTop: 12, maxWidth: 560, textAlign: "center", fontSize: 15, fontWeight: 700, color: "#c6d3f2", wordBreak: "keep-all" }}>{reward.note}</p>}
-                <div style={{ marginTop: 32, display: "flex", flexWrap: "wrap", justifyContent: "center", gap: phone ? 12 : 18, maxWidth: Math.min(W - 32, 6 * 186), minHeight: phone ? 150 : 196 }}>
-                  {rows.map((r, i) => {
+                <div style={{ ...(split ? { marginTop: tight ? 12 : 18, width: fullW, display: "flex", alignItems: "flex-start", gap: 16 } : { display: "contents" }) }}>
+                <div style={{ marginTop: !win ? 32 : split ? 0 : tight ? 16 : 22, display: "flex", flexWrap: "wrap", justifyContent: "center", gap: win ? cg : 18, maxWidth: win ? (split ? blockW : colN * CW + (colN - 1) * cg) : Math.min(W - 32, 6 * 186), ...(split ? { width: blockW, flexShrink: 0 } : null), minHeight: CH }}>
+                  {cells.map((r, i) => {
                     const t = rewardTone(r);
                     return (
-                      <Frame key={i} cut={14} line={t.line} style={{ width: CW, height: phone ? 150 : 196, animation: inAnim }} inner={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: phone ? 8 : 12, padding: "16px 12px", textAlign: "center" }}>
-                        <span style={{ width: phone ? 48 : 64, height: phone ? 48 : 64, display: "flex", alignItems: "center", justifyContent: "center", background: t.bg }}><RewardIcon kind={r.kind} col={t.col} size={phone ? 26 : 34} /></span>
-                        <span style={{ fontSize: phone ? 16 : 19, fontWeight: 900, color: "#fff", wordBreak: "keep-all", ...NUM }}>{r.label}</span>
-                        {rewardSub(r) && <span style={{ fontSize: 12, fontWeight: 800, color: SP.sub, wordBreak: "keep-all" }}>{rewardSub(r)}</span>}
+                      <Frame key={i} cut={14} line={t.line} style={{ width: CW, height: CH, ...cellFx(i) }} inner={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: CH < 100 ? 4 : CH < 150 ? 6 : phone ? 8 : 12, padding: win && colN > 2 ? "8px 6px" : "16px 12px", textAlign: "center" }}>
+                        <span style={{ width: win ? ic : 64, height: win ? ic : 64, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: t.bg }}><RewardIcon kind={r.kind} col={t.col} size={win ? Math.round(ic * 0.55) : 34} /></span>
+                        <span style={{ fontSize: win ? (CW < 100 ? 13 : colN > 2 ? 15 : 16) : 19, lineHeight: win ? 1.25 : undefined, fontWeight: 900, color: "#fff", wordBreak: "keep-all", ...NUM }}>{r.label}</span>
+                        {rewardSub(r) && <span style={{ fontSize: win && CW < 100 ? 11 : 12, lineHeight: win ? 1.25 : undefined, fontWeight: 800, color: SP.sub, wordBreak: "keep-all" }}>{win && colN > 2 ? rewardSub(r).replace("도착 기록 ", "") : rewardSub(r)}</span>}
                       </Frame>
                     );
                   })}
                 </div>
-                {planetBlocks && <div style={{ marginTop: 22, width: Math.min(RW_REPORT, W - 32) }}>{planetBlocks}</div>}
-                <div style={{ marginTop: 28, display: "flex", flexDirection: "column", alignItems: "center", gap: 12, visibility: rewardDone ? "visible" : "hidden" }}>
-                  {reward.first && <span style={{ fontSize: 13, fontWeight: 800, color: SP.sub }}>도착 기록 <b style={{ color: "#fff", ...NUM }}>{reward.count} / {reward.total}</b></span>}
-                  <button type="button" className="explore-main" onClick={toMap} style={{ ...mainBtn(true), height: 46, width: 150, fontSize: 16 }}>확인</button>
+                {split && <div style={{ width: blockW, flexShrink: 0 }}>{planetBlocks}{confirm}</div>}
                 </div>
+                {!split && planetBlocks && <div style={{ marginTop: win ? 16 : 22, width: Math.min(RW_REPORT, W - 32) }}>{planetBlocks}</div>}
+                {!split && confirm}
+                </FitY>
               </div>
             );
           }
           return (
-            <div style={{ position: "absolute", inset: 0, background: "rgba(4,6,18,.58)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-              <Frame cut={16} style={{ width: Math.min(RW_REPORT, W - 32) }} inner={{ padding: "20px 22px" }}>
+            <div style={{ position: "absolute", inset: 0, background: "rgba(4,6,18,.58)", display: "flex", alignItems: "center", justifyContent: "center", padding: win ? "50px 16px 10px" : 16 }}>
+              <FitY max={win ? H - 64 : Infinity} origin="50% 50%" style={{ flexShrink: 0 }}>
+              <Frame cut={16} style={{ width: fullW }} inner={{ padding: "20px 22px" }}>
                 <p style={{ fontSize: 12, fontWeight: 900, color: SP.hi, letterSpacing: ".06em" }}>{reward.head}</p>
                 <p style={{ marginTop: 6, fontSize: phone ? 20 : 23, fontWeight: 900, color: "#fff", lineHeight: 1.3, wordBreak: "keep-all" }}>{reward.title}</p>
-                <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 8 }}>
-                  {rows.map((r, i) => {
+                <div style={split ? { marginTop: 14, display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", columnGap: 16, alignItems: "start" } : { display: "contents" }}>
+                <div style={{ marginTop: split ? 0 : 16, display: "flex", flexDirection: "column", gap: 8 }}>
+                  {cells.map((r, i) => {
                     const t = rewardTone(r);
                     return (
-                      <div key={i} style={{ display: "flex", alignItems: "center", gap: 14, minHeight: 58, padding: "8px 14px", boxSizing: "border-box", border: `1px solid ${t.edge}`, background: r.bonus ? "rgba(255,195,90,.07)" : "transparent", animation: inAnim }}>
+                      <div key={i} style={{ display: "flex", alignItems: "center", gap: 14, minHeight: 58, padding: "8px 14px", boxSizing: "border-box", border: `1px solid ${t.edge}`, background: r.bonus ? "rgba(255,195,90,.07)" : "transparent", ...cellFx(i) }}>
                         <span style={{ width: 36, height: 36, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: t.bg }}><RewardIcon kind={r.kind} col={t.col} size={22} /></span>
                         <span style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 800, color: SP.sub }}>{rewardSub(r)}</span>
                         <span style={{ fontSize: 17, fontWeight: 900, color: "#fff", textAlign: "right", wordBreak: "keep-all", ...NUM }}>{r.label}</span>
@@ -2393,7 +2458,9 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                     );
                   })}
                   {!reward.rows.length && <p style={{ fontSize: 13, fontWeight: 800, color: SP.dim }}>보상 없음</p>}
-                  {planetBlocks}
+                  {!split && planetBlocks}
+                </div>
+                {split && planetBlocks}
                 </div>
                 <div style={{ marginTop: 18, display: "flex", alignItems: "center", gap: 16, visibility: rewardDone ? "visible" : "hidden" }}>
                   <div style={{ flex: 1 }}>
@@ -2403,18 +2470,42 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                   <button type="button" className="explore-main" onClick={toMap} style={{ ...mainBtn(true), height: 46, width: 140, fontSize: 16, flexShrink: 0 }}>확인</button>
                 </div>
               </Frame>
+              </FitY>
             </div>
           );
         })()}
 
-        {/* ── 탭 쪽 — stage 맨 위 탭 「탐구」 · 「기록」(지도 상태에서만, 아래 게임 칸을 덮는다) ── */}
+        {/* ── 탭 쪽 — 「탐구」 · 「기록」(지도 상태에서만, 아래 게임 칸을 덮는다) ── */}
         {stage && live && view && phase === "map" && tab === "atlas" && atlasPage()}
         {stage && live && view && phase === "map" && tab === "log" && logPage()}
 
+        {/* ── 창(폰 · 폴드 · 태블릿) — 행성 · 지도 · 탐구 · 기록 + 아래 판 · 탭(ExplorePhone), 위 한 줄(PhoneTop) ── */}
+        {win && live && view && here && !uiOff && (phase === "map" || phase === "fly") && (
+          <ExplorePhone
+            L={L} view={view} byKey={byKey} tab={tab} sel={sel} mode={mode} infoOpen={infoOpen} atlasSel={atlasSel} logSub={logSub} fragPick={fragPick}
+            craft={view.craft} calm={calm} bossOn={bossOn} camRef={camRef} mapRef={mapRef} who={who} tick={tick} nowS={nowS} clockOff={clockOff.current}
+            hyper={view.travel ? hyperPlan({ travel: view.travel, rules: view.travelRules, R: view.planetRules, now: nowS() }) : null} hyperWait={hyperWait} scanWait={scanWait} bossBusy={bossBusy} flying={phase === "fly"}
+            planFor={(n, m) => routePlan({ from: view.at, to: n.key, cost: n.cost, mode: m, rules: view.travelRules, weather: view.weather || {}, R: view.planetRules, timePct: view.craftTimePct || 100 })}
+            on={{
+              tab: switchTab, craft: openCraft, info: toggleInfo, scan, boss: startBoss, depart, hyper: goHyper, pick: pickPhone, showMap: showOnMap, atlasPick: setAtlasSel, frag: setFragPick,
+              mode: (m) => { sfx.pick(); setMode(m); },
+              clear: (dragged) => { if (!dragged) sfx.pick(); setSel(null); },
+              atlas: (k) => { sfx.pick(); setAtlasSel(k); setTab("atlas"); },
+              prologue: () => startPrologue(true),
+            }}
+          />
+        )}
+        {win && live && phase !== "prologue" && (
+          <PhoneTop
+            L={phase === "map" || phase === "fly" ? L : { ...L, SW: W, side: false }} view={view} fuel={fuelShown ?? view?.fuel ?? 0} flash={fuelFlash} part={regenPart} bgmOff={bgmOff} bgmOpen={help === "bgm"}
+            lock={phase === "fly" || phase === "arrive"} bare={phase === "reward" || uiOff}
+            left={phase === "map" && tab === "log" && view && !uiOff ? <LogSubs L={L} sub={logSub} onSub={setLogSub} /> : null}
+            on={{ close: onClose, craft: () => phase === "map" && openCraft(), fuel: () => setHelp((h) => (h === "fuel" ? null : "fuel")), bgm: () => setHelp((h) => (h === "bgm" ? null : "bgm")) }}
+          />
+        )}
+
         {/* ── 게임 칸 — 📌 11/7 운영자 "기본 요소랑 게임 요소는 다 다르게 배치" · "UI 좀 우주 느낌나게 · 전체 다" ──
-             stage: 위 = 기본(‹ 나가기 · 탭 · 연습 모드 · 연습 도구 · 음악) / 아래 = 게임(왼쪽 연료 | 도착 기록, 오른쪽 작은 지도, 가운데 목적지 · 항행 칸)
-             창(폰): 위 연료 · 오른쪽 위 작은 지도 · 아래 도착 기록 · 오른쪽 아래 음악 */}
-        {live && view && !stage && phase !== "reward" && <FuelBar fuel={fuelShown ?? view.fuel} tank={view.tank} flash={fuelFlash} phone={phone} part={regenPart} craft={view.craft} craftSwitch={!!view.craftSwitch} onCraft={() => phase === "map" && openCraft()} onHelp={() => setHelp((h) => (h === "fuel" ? null : "fuel"))} />}
+             stage: 위 = 기본(‹ 나가기 · 탭 · 연습 모드 · 연습 도구 · 음악) / 아래 = 게임(왼쪽 연료 | 도착 기록, 오른쪽 작은 지도, 가운데 목적지 · 항행 칸) */}
         {live && view && stage && (tab === "map" || tab === "orbit") && (phase === "map" || phase === "fly" || phase === "arrive" || phase === "land") && (
           <Frame cut={12} style={{ position: "absolute", left: 20, bottom: 20, width: 340 + (view.craft ? 1 + CRAFT_W : 0), height: 62, ...hudFx }} inner={{ display: "flex", alignItems: "center" }}>
             <button type="button" data-coach="fuel" onClick={() => setHelp((h) => (h === "fuel" ? null : "fuel"))} aria-label={`연료 ${fuelShown ?? view.fuel}칸, 얻는 방법 보기`} style={{ flex: 1, height: "100%", display: "flex", flexDirection: "column", justifyContent: "center", gap: 8, padding: "0 16px", background: "transparent", border: 0, outline: "none", cursor: "pointer", textAlign: "left" }}>
@@ -2450,8 +2541,8 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
           </Frame>
         )}
         {/* 작은 지도 — 귀퉁이 꺾쇠 판. 누르면 그 자리로 화면이 옮겨 간다. 항행 중이면 그 길과 배 자리 */}
-        {live && view && phase === "map" && tab === "map" && !(phone && (selNode || view.travel)) && (
-          <div data-coach="mini" style={{ position: "absolute", right: stage ? 20 : 17, ...(stage ? { bottom: 20 } : { top: 66 }), width: mw + 20, height: mh + 20, ...hudFx }}>
+        {stage && live && view && phase === "map" && tab === "map" && (
+          <div data-coach="mini" style={{ position: "absolute", right: 20, bottom: 20, width: mw + 20, height: mh + 20, ...hudFx }}>
             <div style={{ position: "absolute", inset: 0, background: SP.fill, border: `1px solid ${SP.line}` }} />
             <svg aria-hidden width={mw + 20} height={mh + 20} style={{ position: "absolute", left: 0, top: 0, overflow: "visible", pointerEvents: "none" }}>
               {[`M-4 6V-4H6`, `M${mw + 14} -4H${mw + 24}V6`, `M${mw + 24} ${mh + 14}V${mh + 24}H${mw + 14}`, `M6 ${mh + 24}H-4V${mh + 14}`].map((d) => <path key={d} d={d} stroke={SP.hi} strokeWidth="2" fill="none" />)}
@@ -2498,36 +2589,33 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
             })}
           </Frame>
         )}
-        {/* 닫기 — 창은 오른쪽 위 ×, stage 는 왼쪽 위 「‹ 나가기」 */}
-        {live && phase !== "prologue" && (stage ? (
+        {/* 닫기 — 왼쪽 위 「‹ 나가기」(창은 PhoneTop 의 ×) */}
+        {stage && live && phase !== "prologue" && (
           <Frame as="button" type="button" cut={10} onClick={onClose} disabled={phase === "fly" || phase === "arrive"} style={{ position: "absolute", left: 20, top: 20, width: 104, height: 40, cursor: "pointer", opacity: phase === "fly" || phase === "arrive" ? 0.4 : 1, ...hudFx }} inner={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, color: SP.text, fontSize: 14, fontWeight: 800 }}>
             <svg aria-hidden viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
             <span>나가기</span>
           </Frame>
-        ) : (
-          <Frame as="button" type="button" cut={10} onClick={onClose} aria-label="닫기" disabled={phase === "fly" || phase === "arrive"} style={{ position: "absolute", right: 14, top: 14, width: 44, height: 44, cursor: "pointer", opacity: phase === "fly" || phase === "arrive" ? 0.4 : 1 }} inner={{ display: "flex", alignItems: "center", justifyContent: "center", color: SP.text }}>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
-          </Frame>
-        ))}
-        {/* 연습 모드 · 연습 도구 · 음악 — stage 는 오른쪽 위 한 줄, 창은 연습 모드 위 · 도구와 음악 오른쪽 아래 */}
+        )}
+        {/* 연습 모드 · 연습 도구 · 음악 — stage 는 오른쪽 위 한 줄. 창은 「연습 모드」 글자 단추 하나(행성 · 지도 왼쪽 위, 장면이 도는 동안은 오른쪽 위) — 음악은 PhoneTop */}
         {live && view && phase !== "reward" && phase !== "prologue" && (() => {
           const badge = view.test && <span style={{ height: 26, padding: "0 10px", display: "flex", alignItems: "center", border: "1px solid rgba(255,195,90,.6)", color: SP.amber, fontSize: 12, fontWeight: 900, background: "rgba(8,10,30,.6)" }}>연습 모드</span>;
           const iconBtn = (key, label, on, onClick, icon, extra = {}) => (
             <Frame key={key} as="button" type="button" cut={8} data-pop={key} onClick={onClick} aria-label={label} aria-expanded={on} line={on ? SP.hi : SP.line} fill={on ? "rgba(20,40,70,.92)" : SP.fill} style={{ width: 40, height: 40, cursor: "pointer", ...extra }} inner={{ display: "flex", alignItems: "center", justifyContent: "center", color: on ? "#fff" : "#c6d3f2" }}>{icon}</Frame>
           );
           const tools = view.test && iconBtn("tools", "연습 도구", help === "tools", () => { setWarpOpen(false); setHelp((h) => (h === "tools" ? null : "tools")); }, <svg aria-hidden viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8V20h3.2l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.4 2.4-2.5-.6-.6-2.5z" /></svg>);
-          const music = !(phone && selNode && phase === "map") && iconBtn("bgm", "배경 음악", help === "bgm", () => setHelp((h) => (h === "bgm" ? null : "bgm")), <svg aria-hidden viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: bgmOff ? SP.dim : undefined }}><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" />{bgmOff && <path d="M3 3l18 18" />}</svg>);
+          const music = iconBtn("bgm", "배경 음악", help === "bgm", () => setHelp((h) => (h === "bgm" ? null : "bgm")), <svg aria-hidden viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: bgmOff ? SP.dim : undefined }}><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" />{bgmOff && <path d="M3 3l18 18" />}</svg>);
           if (stage) return <div style={{ position: "absolute", right: 20, top: 20, display: "flex", alignItems: "center", gap: 12, ...hudFx }}>{badge}{tools}{music}</div>;
+          if (!view.test || uiOff || phase === "fly" || (phase === "map" && ((tab !== "map" && tab !== "orbit") || (tab === "orbit" && infoOpen && !side)))) return null; // 정보를 펴면 판이 그 자리까지 올라온다
           return (
-            <>
-              {badge && <div style={{ position: "absolute", left: phone ? 17 : "50%", top: phone ? 68 : 20, transform: phone ? "none" : "translateX(-50%)" }}>{badge}</div>}
-              <div style={{ position: "absolute", right: 14, ...(iconsUp ? { top: 68 } : { right: 17, bottom: 17 }), display: "flex", gap: 10 }}>{tools}{music}</div>
-            </>
+            <button type="button" data-pop="tools" aria-label="연습 도구" aria-expanded={help === "tools"} onClick={() => { setWarpOpen(false); setHelp((h) => (h === "tools" ? null : "tools")); }} style={{ position: "absolute", ...(phase === "map" ? { left: 8 } : { right: 8 }), top: 50, height: 36, padding: "0 8px", display: "flex", alignItems: "center", gap: 6, background: "none", border: 0, outline: "none", cursor: "pointer", color: SP.amber, fontSize: 13, fontWeight: 900, whiteSpace: "nowrap" }}>
+              <svg aria-hidden viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8V20h3.2l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.4 2.4-2.5-.6-.6-2.5z" /></svg>
+              연습 모드
+            </button>
           );
         })()}
         {/* 음악 칸 — 끄기 단추 + 크기 10칸(누르거나 끌기 · 방향키) */}
         {live && help === "bgm" && (
-          <Frame cut={10} data-pop="bgm" style={{ position: "absolute", right: 20, ...(stage ? { top: 72 } : iconsUp ? { top: 118 } : { bottom: 70 }), animation: calm ? "none" : "explore-in .15s ease both" }} inner={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 14px 8px 8px" }}>
+          <Frame cut={10} data-pop="bgm" fill={win ? "rgba(8,10,30,.96)" : undefined} style={{ position: "absolute", ...(stage ? { right: 20, top: 72 } : { right: 12, top: 54 }), animation: calm ? "none" : "explore-in .15s ease both" }} inner={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 14px 8px 8px" }}>
             <button type="button" onClick={toggleBgm} aria-label={bgmOff ? "배경 음악 켜기" : "배경 음악 끄기"} aria-pressed={!bgmOff} style={{ width: 34, height: 34, display: "flex", alignItems: "center", justifyContent: "center", background: bgmOff ? SP.soft : "transparent", border: 0, color: bgmOff ? SP.dim : SP.text, outline: "none", cursor: "pointer" }}>
               <svg aria-hidden viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M4 9h4l5-4v14l-5-4H4z" />
@@ -2565,8 +2653,10 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         )}
         {/* 연습 도구 — 연습 모드에서만(관리자 연습 문서만 바뀜, 보상은 실제로 나가지 않는다) */}
         {live && help === "tools" && view?.test && (() => {
-          const row = (key, label, sub, on, icon, onClick, disabled = false) => (
-            <button key={key} type="button" disabled={disabled} onClick={onClick} className="explore-row" style={{ width: "100%", height: 46, display: "flex", alignItems: "center", gap: 12, padding: "0 14px", borderTop: `1px solid rgba(127,233,255,.12)`, borderLeft: 0, borderRight: 0, borderBottom: 0, background: "transparent", outline: "none", cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.45 : 1, textAlign: "left" }}>
+          // 창 — 단추(연습 모드) 바로 아래에 다 들어가게. 낮은 화면은 줄을 낮추고, 행성 고르기를 펴면 그 줄만 남긴다
+          const flat = !!L?.tiny, at = flat ? 84 : 88;
+          const row = (key, label, sub, on, icon, onClick, disabled = false) => (win && warpOpen && key !== "warp" ? null :
+            <button key={key} type="button" disabled={disabled} onClick={onClick} className="explore-row" style={{ width: "100%", height: flat ? 38 : 46, display: "flex", alignItems: "center", gap: 12, padding: "0 14px", borderTop: `1px solid rgba(127,233,255,.12)`, borderLeft: 0, borderRight: 0, borderBottom: 0, background: "transparent", outline: "none", cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.45 : 1, textAlign: "left" }}>
               <span style={{ width: 20, display: "flex", justifyContent: "center", color: SP.hi }}>{icon}</span>
               <span style={{ flex: 1, fontSize: 14, fontWeight: 800, color: SP.text }}>{label}</span>
               {sub && <span style={{ fontSize: 12, fontWeight: 800, color: on ? SP.amber : SP.dim }}>{sub}</span>}
@@ -2574,8 +2664,8 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
           );
           const ic = (d) => <svg aria-hidden viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
           return (
-            <Frame cut={12} data-pop="tools" style={{ position: "absolute", right: stage ? 72 : 17, ...(stage ? { top: 72 } : iconsUp ? { top: 118 } : { bottom: 70 }), width: 260, maxHeight: H - (iconsUp ? 135 : 100), animation: calm ? "none" : "explore-in .15s ease both" }} inner={{ overflowY: "auto" }}>
-              <p style={{ padding: "12px 14px 10px", fontSize: 12, fontWeight: 900, color: SP.amber }}>연습 도구</p>
+            <Frame cut={12} data-pop="tools" fill={win ? "rgba(8,10,30,.96)" : undefined} style={{ position: "absolute", ...(stage ? { right: 72, top: 72 } : phase === "map" ? { left: 12, top: at } : { right: 12, top: at }), width: 260, maxHeight: win ? H - at - 8 : H - 100, animation: calm ? "none" : "explore-in .15s ease both" }} inner={{ overflowY: "auto" }}>
+              {!flat && <p style={{ padding: "12px 14px 10px", fontSize: 12, fontWeight: 900, color: SP.amber }}>연습 도구</p>}
               {row("fill", "연료 채우기", "", false, ic(<><rect x="7" y="5" width="10" height="16" /><path d="M10 2.5h4M7 11h10" /></>), () => testTool("fill"))}
               {row("arrive", "바로 도착", view.travel ? "" : "항행 중일 때", false, ic(<path d="M13 2 4 14h7l-1 8 9-12h-7z" />), () => testTool("arrive"), !view.travel)}
               {row("warp", "원하는 곳으로 이동", warpOpen ? "‹" : "›", false, ic(<><circle cx="12" cy="12" r="3" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /></>), () => setWarpOpen((o) => !o))}
@@ -2594,11 +2684,8 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         })()}
 
         {/* ── 아래 칸 ── */}
-        {live && view && !stage && phase === "map" && !selNode && !view.travel && (
-          <Frame as="button" type="button" data-coach="record" cut={10} onClick={() => setHelp((h) => (h === "records" ? null : "records"))} style={{ position: "absolute", left: 17, bottom: 17, height: 40, cursor: "pointer" }} inner={{ display: "flex", alignItems: "center", padding: "0 14px", color: SP.text, fontSize: 13, fontWeight: 800, ...NUM }}>도착 기록 {view.count} / {view.total}</Frame>
-        )}
         {/* 목적지 — 📌 11/7 운영자 "이거 UI 바꿔 · 첫 도착 이것도 없애고" + 기본 / 초고속 항행(연료 · 걸리는 시간) */}
-        {live && view && phase === "map" && tab === "map" && selNode && !view.travel && (() => {
+        {stage && live && view && phase === "map" && tab === "map" && selNode && !view.travel && (() => {
           const canGo = selNode.open;
           const hb = hyperBlocked(selNode.key, view.planetRules);
           const planFor = (m) => routePlan({ from: view.at, to: selNode.key, cost: selNode.cost, mode: m, rules: view.travelRules, weather: view.weather || {}, R: view.planetRules, timePct: view.craftTimePct || 100 });
@@ -2608,7 +2695,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
           const knownSel = selNode.seen || selNode.open;
           // 이름 줄이 이미 「미확인 지역」이면 아래 줄은 되풀이하지 않는다(11/8 운영자 "미확인 지역 두 번 나오고")
           const status = selNode.key === view.at ? "현재 위치" : selNode.lock ? "미개방 지역" : "직항로 없음";
-          const PW = phone ? W - 34 : 640;
+          const PW = Math.min(W - 34, 640);
           const modeCard = (k, title, hot) => {
             const p = plans[k], on = curMode === k, afford = !!p && view.fuel >= p.fuel;
             // 사건의 지평선 — 초고속 항행 없음(칸은 흐리게만)
@@ -2632,7 +2719,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
             );
           };
           return (
-            <Frame cut={14} data-coach="depart" style={{ position: "absolute", left: phone ? 17 : Math.round((W - PW) / 2), width: PW, bottom: stage && !wideBottom ? 96 : 20, animation: calm ? "none" : "explore-in .18s ease both" }} inner={{ padding: phone ? "12px 14px 14px" : "14px 18px 16px" }}>
+            <Frame cut={14} data-coach="depart" style={{ position: "absolute", left: Math.round((W - PW) / 2), width: PW, bottom: dockB, animation: calm ? "none" : "explore-in .18s ease both" }} inner={{ padding: "14px 18px 16px" }}>
               <div style={{ display: "flex", alignItems: "baseline", gap: 10, minWidth: 0 }}>
                 <span style={{ fontSize: 12, fontWeight: 800, color: SP.sub, flexShrink: 0 }}>{canGo ? "목적지" : "선택 지역"}</span>
                 <span style={{ fontSize: 21, fontWeight: 900, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{selNode.seen || selNode.open ? selNode.name : "미확인 지역"}</span>
@@ -2645,10 +2732,10 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                 </p>
               )}
               {canGo ? (
-                <div style={{ marginTop: 12, display: "flex", flexWrap: phone ? "wrap" : "nowrap", gap: phone ? 10 : 12 }}>
+                <div style={{ marginTop: 12, display: "flex", gap: 12 }}>
                   {modeCard("base", "일반 항행", false)}
                   {modeCard("hyper", "초고속 항행", true)}
-                  <button type="button" className="explore-main" onClick={depart} disabled={short} style={{ ...mainBtn(!short), width: phone ? "100%" : 132, height: phone ? 48 : 74, flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2 }}>
+                  <button type="button" className="explore-main" onClick={depart} disabled={short} style={{ ...mainBtn(!short), width: 132, height: 74, flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2 }}>
                     <span style={{ fontSize: 17 }}>{short ? "연료 부족" : "출발"}</span>
                     {!short && <span style={{ fontSize: 11, fontWeight: 800, color: "#0b3a4a", ...NUM }}>도착 {clock(Date.now() + cur.ms)}</span>}
                   </button>
@@ -2664,36 +2751,33 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                   {selNode.key === view.at && view.craftSwitch && (
                     <Frame as="button" type="button" cut={10} line={SP.hi} onClick={openCraft} style={{ marginLeft: "auto", height: 42, cursor: "pointer" }} inner={{ display: "flex", alignItems: "center", padding: "0 18px", color: SP.text, fontSize: 14, fontWeight: 900 }}>기체 바꾸기</Frame>
                   )}
-                  {stage && (
-                    <Frame as="button" type="button" cut={10} line={SP.hi} onClick={() => { sfx.pick(); setAtlasSel(selNode.key); setSel(null); setTab("atlas"); }} style={{ marginLeft: selNode.key === view.at && (view.craftSwitch || view.boss?.ready) ? 0 : "auto", height: 42, cursor: "pointer" }} inner={{ display: "flex", alignItems: "center", padding: "0 18px", color: SP.text, fontSize: 14, fontWeight: 900 }}>탐구에서 보기</Frame>
-                  )}
+                  <Frame as="button" type="button" cut={10} line={SP.hi} onClick={() => { sfx.pick(); setAtlasSel(selNode.key); setSel(null); setTab("atlas"); }} style={{ marginLeft: selNode.key === view.at && (view.craftSwitch || view.boss?.ready) ? 0 : "auto", height: 42, cursor: "pointer" }} inner={{ display: "flex", alignItems: "center", padding: "0 18px", color: SP.text, fontSize: 14, fontWeight: 900 }}>탐구에서 보기</Frame>
                 </div>
               )}
             </Frame>
           );
         })()}
-        {/* 📌 11/15 사건의 지평선 행성 화면 — 문지기 판(탐사 판 위). 다음 단계 · 코로나 조각 · 「도전」(연료) */}
-        {orbitOn && view.boss?.ready && (() => {
-          const B = view.boss, short = (B.fuel || 0) > view.fuel, BW = 440;
+        {/* 📌 11/15 사건의 지평선 행성 화면 — 문지기 판(탐사 판 위). 다음 단계 · 「도전」(연료). 12/30 이긴 뒤엔 「N번째 격파」 + 「다시 도전」만, 효과 없는 코로나 조각 표시는 뺌(운영자 "코로나 조각이 뭐냐고 대체") */}
+        {orbitOn && (() => {
+          const seat = (up) => ({ position: "absolute", left: Math.round((W - 440) / 2), width: 440, bottom: dockB + up, ...hudFx });
+          const bossPanel = () => {
+          const B = view.boss, short = (B.fuel || 0) > view.fuel;
           return (
-            <Frame cut={14} line={SP.amber} style={{ position: "absolute", left: Math.round((W - BW) / 2), width: BW, bottom: (stage && !wideBottom ? 96 : 20) + 92, ...hudFx, animation: calm ? "none" : "explore-in .3s ease both" }} inner={{ display: "flex", alignItems: "center", gap: 16, padding: "14px 14px 14px 20px" }}>
+            <Frame cut={14} line={SP.amber} style={{ ...seat(92), animation: calm ? "none" : "explore-in .3s ease both" }} inner={{ display: "flex", alignItems: "center", gap: 16, padding: "14px 14px 14px 20px" }}>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ fontSize: 12, fontWeight: 800, color: SP.amber }}>문지기{B.won ? <span style={{ marginLeft: 8, color: SP.sub, ...NUM }}>{B.order}번째 격파</span> : <span style={{ marginLeft: 8, color: SP.sub, ...NUM }}>{B.cleared} / {B.stages}</span>}</p>
-                <p style={{ marginTop: 5, fontSize: 15, fontWeight: 900, color: "#fff", whiteSpace: "nowrap" }}>
-                  {B.won ? "다시 도전" : `${Math.min(B.stages, B.cleared + 1)}단계부터`}
-                  <span style={{ marginLeft: 10, fontSize: 13, color: SP.amber, ...NUM }}>코로나 조각 {view.corona || 0}</span>
-                </p>
+                <p style={{ fontSize: 12, fontWeight: 800, color: SP.amber }}>문지기{!B.won && <span style={{ marginLeft: 8, color: SP.sub, ...NUM }}>{B.cleared} / {B.stages}</span>}</p>
+                <p style={{ marginTop: 5, fontSize: 15, fontWeight: 900, color: "#fff", whiteSpace: "nowrap", ...NUM }}>{B.won ? `${B.order}번째 격파` : `${Math.min(B.stages, B.cleared + 1)}단계부터`}</p>
               </div>
               <button type="button" className="explore-main" onClick={startBoss} disabled={bossBusy || short} style={{ ...mainBtn(!bossBusy && !short), ...(short ? {} : { background: SP.amber, color: "#2a1a00" }), width: 132, height: 52, flexShrink: 0, fontSize: 16, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2 }}>
-                <span>{short ? "연료 부족" : "도전"}</span>
+                <span>{short ? "연료 부족" : B.won ? "다시 도전" : "도전"}</span>
                 {(B.fuel || 0) > 0 && <span style={{ fontSize: 11, fontWeight: 800, opacity: 0.75, ...NUM }}>연료 {B.fuel}</span>}
               </button>
             </Frame>
           );
-        })()}
-        {/* 행성 화면 — 금일 탐사(행성마다 하루 1번). 탐사 보상 모습 + 「탐사 시작」, 했으면 「금일 탐사 완료」 */}
-        {orbitOn && (
-          <Frame cut={14} data-coach="scan" style={{ position: "absolute", left: Math.round((W - 440) / 2), width: 440, bottom: stage && !wideBottom ? 96 : 20, ...hudFx, animation: calm ? "none" : "explore-in .3s ease both" }} inner={{ display: "flex", alignItems: "center", gap: 16, padding: "14px 14px 14px 20px" }}>
+          };
+          // 행성 화면 — 금일 탐사(행성마다 하루 1번). 탐사 보상 모습 + 「탐사 시작」, 했으면 「금일 탐사 완료」
+          const scanPanel = () => (
+          <Frame cut={14} data-coach="scan" style={{ ...seat(0), animation: calm ? "none" : "explore-in .3s ease both" }} inner={{ display: "flex", alignItems: "center", gap: 16, padding: "14px 14px 14px 20px" }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <p style={{ fontSize: 12, fontWeight: 800, color: SP.sub }}>금일 탐사{(view.scanMax || 1) > 1 && <span style={{ marginLeft: 8, color: SP.dim, ...NUM }}>{view.scanUsed || 0} / {view.scanMax}</span>}
                 {/* 11/15 검은 태양 — 개기일식 시간이면 탐사마다 코로나 조각 */}
@@ -2708,14 +2792,16 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
               {view.canScan && (view.scanFuel || 0) > 0 && (view.scanFuel || 0) <= view.fuel && <span style={{ fontSize: 11, fontWeight: 800, color: "#0b3a4a", ...NUM }}>연료 {view.scanFuel}</span>}
             </button>
           </Frame>
-        )}
+          );
+          return <>{view.boss?.ready && bossPanel()}{scanPanel()}</>;
+        })()}
         {/* 행성 화면 왼쪽 정보 판 — 기본 접힘(작은 단추), 펼치면 특성 · 오늘 날씨(관측소는 내일 날씨도) · 기록 조각 · 숙련 5단계 보상 */}
-        {orbitOn && !phone && (() => {
+        {orbitOn && (() => {
           const k = view.at, tr = traitOf(k, view.planetRules), wx = view.weather?.[k], got = (view.frags || []).includes(k);
-          const top = Math.round(H * 0.2) + 120;
+          const top = Math.round(H * 0.2) + 120, btn = 46, infoW = 310;
           if (!infoOpen)
             return (
-              <Frame as="button" type="button" data-coach="info" cut={10} onClick={toggleInfo} aria-label="행성 정보 펼치기" style={{ position: "absolute", left: 20, top, width: 46, height: 46, cursor: "pointer", ...hudFx }} inner={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <Frame as="button" type="button" data-coach="info" cut={10} onClick={toggleInfo} aria-label="행성 정보 펼치기" style={{ position: "absolute", left: 20, top, width: btn, height: btn, cursor: "pointer", ...hudFx }} inner={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <PanelIcon open />
               </Frame>
             );
@@ -2733,9 +2819,9 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
           // 접는 중(infoFold) — 판은 explore-fold 로 310 × 높이 → 46 × 46, 글은 explore-fold-c 로 먼저 사라지고 끝에 펼치기 아이콘이 들어온다
           const fold = infoFold > 0;
           return (
-            <Frame ref={infoRef} data-coach="info" cut={14} style={{ position: "absolute", left: 20, top, width: 310, ...(fold ? { "--fh": `${infoFold}px`, height: infoFold, overflow: "hidden", pointerEvents: "none", animation: `explore-fold ${INFO_FOLD_MS}ms cubic-bezier(.55,0,.25,1) both` } : { animation: calm ? "none" : "explore-in .18s ease both" }) }} inner={{ position: "relative", padding: "4px 0", ...(fold ? { animation: `explore-fold-k ${INFO_FOLD_MS}ms cubic-bezier(.55,0,.25,1) both` } : null) }}>
+            <Frame ref={infoRef} data-coach="info" cut={14} style={{ position: "absolute", left: 20, top, width: infoW, ...(fold ? { "--fh": `${infoFold}px`, "--fw": `${infoW}px`, "--fb": `${btn}px`, height: infoFold, overflow: "hidden", pointerEvents: "none", animation: `explore-fold ${INFO_FOLD_MS}ms cubic-bezier(.55,0,.25,1) both` } : { animation: calm ? "none" : "explore-in .18s ease both" }) }} inner={{ position: "relative", padding: "4px 0", ...(fold ? { animation: `explore-fold-k ${INFO_FOLD_MS}ms cubic-bezier(.55,0,.25,1) both` } : null) }}>
               {fold && <span aria-hidden style={{ position: "absolute", left: 11, top: 11, animation: `explore-fold-i ${INFO_FOLD_MS}ms linear both` }}><PanelIcon open /></span>}
-              <div style={{ width: 308, animation: fold ? "explore-fold-c 90ms ease both" : undefined }}>
+              <div style={{ width: infoW - 2, animation: fold ? "explore-fold-c 90ms ease both" : undefined }}>
               {(() => {
                 // 탐사 레벨 — Lv · 막대 · 탐사 XP · 다음 레벨까지 · Lv.5 보상
                 const needs = masteryNeedsOf(k, view.planetRules), pct = masteryPctOf(k, view.planetRules), cnt = view.scanN?.[k] || 0, lv = masteryOf(cnt, needs), top5 = lv >= needs.length;
@@ -2781,16 +2867,17 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
           );
         })()}
         {/* 항행 중 — 출발지 → 목적지 · 진행 막대 · 남은 시간 · 도착 예정 시각(서버 시계) */}
-        {live && view?.travel && phase === "map" && tab === "map" && (() => {
+        {stage && live && view?.travel && phase === "map" && tab === "map" && (() => {
           const tr = view.travel, t = nowS(), p = clamp((t - tr.startAt) / Math.max(1, tr.endAt - tr.startAt), 0, 1), left = tr.endAt - t;
-          const hot = tr.mode === "hyper", PW = phone ? W - 34 : 560;
+          const hot = tr.mode === "hyper", PW = Math.min(W - 34, 560);
+          const hp = hyperPlan({ travel: tr, rules: view.travelRules, R: view.planetRules, now: t }), poor = !!hp && view.fuel < hp.fuel;
           return (
-            <Frame cut={14} style={{ position: "absolute", left: phone ? 17 : Math.round((W - PW) / 2), width: PW, bottom: stage && !wideBottom ? 96 : 20 }} inner={{ padding: phone ? "12px 14px 14px" : "14px 18px 16px" }}>
+            <Frame cut={14} style={{ position: "absolute", left: Math.round((W - PW) / 2), width: PW, bottom: dockB }} inner={{ padding: "14px 18px 16px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10, whiteSpace: "nowrap", minWidth: 0 }}>
                 <span style={{ fontSize: 12, fontWeight: 800, color: SP.sub, flexShrink: 0 }}>{left > 0 ? "항행 중" : "도착 중"}</span>
-                <span style={{ fontSize: phone ? 16 : 19, fontWeight: 900, color: "#fff", overflow: "hidden", textOverflow: "ellipsis" }}>{tr.fromName}</span>
+                <span style={{ fontSize: 19, fontWeight: 900, color: "#fff", overflow: "hidden", textOverflow: "ellipsis" }}>{tr.fromName}</span>
                 <svg aria-hidden viewBox="0 0 24 24" width="16" height="16" fill="none" stroke={SP.sub} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M5 12h14M13 6l6 6-6 6" /></svg>
-                <span style={{ fontSize: phone ? 16 : 19, fontWeight: 900, color: "#fff", overflow: "hidden", textOverflow: "ellipsis" }}>{tr.toName}</span>
+                <span style={{ fontSize: 19, fontWeight: 900, color: "#fff", overflow: "hidden", textOverflow: "ellipsis" }}>{tr.toName}</span>
                 <span style={{ marginLeft: "auto", fontSize: 12, fontWeight: 800, color: hot ? SP.amber : SP.sub, flexShrink: 0 }}>{hot ? "초고속 항행" : tr.mode === "warp" ? "연습 이동" : "일반 항행"}</span>
               </div>
               {/* 📌 2026-11-14 1초마다 새 값 — 막대 · 마름모가 그 1초 동안 고르게 따라간다(계단 대신). 움직임 줄이기면 그대로 계단 */}
@@ -2802,6 +2889,14 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                 <span style={{ fontSize: 13, fontWeight: 800, color: SP.sub }}>도착까지 <b style={{ fontSize: 20, color: "#fff", ...NUM }}>{fmtDur(left)}</b></span>
                 <span style={{ fontSize: 13, fontWeight: 800, color: SP.sub, ...NUM }}>도착 예정 {clock(tr.endAt - clockOff.current)}</span>
               </div>
+              {/* 📌 12/30 항행 중 초고속 전환 — 드는 연료 칸 · 줄어든 남은 시간. 일반 항행이고 줄일 시간이 남았을 때만 */}
+              {hp && (
+                <button type="button" onClick={goHyper} disabled={poor || hyperWait} aria-label={`초고속 전환, 연료 ${hp.fuel}칸, 도착까지 ${fmtDur(hp.left)}`} style={{ marginTop: 14, width: "100%", height: 48, padding: "0 14px", boxSizing: "border-box", display: "flex", alignItems: "center", gap: 12, border: `1px solid ${poor ? "rgba(127,233,255,.22)" : SP.amber}`, background: poor ? "transparent" : "rgba(255,195,90,.1)", color: "#fff", outline: "none", cursor: poor || hyperWait ? "default" : "pointer", opacity: hyperWait ? 0.6 : 1, whiteSpace: "nowrap" }}>
+                  <span style={{ fontSize: 14, fontWeight: 900, color: poor ? SP.sub : "#fff" }}>초고속 전환</span>
+                  <Cells n={hp.fuel} of={hp.fuel} col={poor ? SP.red : SP.amber} w={7} h={14} />
+                  <span style={{ marginLeft: "auto", fontSize: 14, fontWeight: 900, color: poor ? SP.red : SP.amber, ...NUM }}>{poor ? "연료 부족" : `도착까지 ${fmtDur(hp.left)}`}</span>
+                </button>
+              )}
             </Frame>
           );
         })()}
@@ -2809,12 +2904,12 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         {/* 알림 한 줄 — 잘못은 붉은 선, 잘 된 일은 시안 선 */}
         {/* 📌 2026-11-14 들어올 땐 위에서 4px 내려오며 · 걷힐 땐 위로 흐려지며(translate 만 — 가운데 맞춤 transform 과 따로) */}
         {live && noteP.shown && noteText && (
-          <Frame key={noteText} cut={8} role="status" line={noteRed ? SP.red : SP.hi} style={{ position: "absolute", left: "50%", top: stage ? 88 : 70, transform: "translateX(-50%)", maxWidth: W - 40, animation: calm ? "none" : noteP.leaving ? "explore-note-out .16s ease-in forwards" : "explore-note-in .18s ease-out both" }} inner={{ padding: "8px 14px", color: "#fff", fontSize: 13, fontWeight: 800, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{noteText}</Frame>
+          <Frame key={noteText} cut={8} role="status" line={noteRed ? SP.red : SP.hi} fill={win ? "rgba(8,10,30,.96)" : undefined} style={{ position: "absolute", left: win && (phase === "map" || phase === "fly") ? L.SW / 2 : "50%", top: stage ? 88 : 60, transform: "translateX(-50%)", width: win ? "max-content" : undefined, maxWidth: win ? L.SW - 24 : W - 40, animation: calm ? "none" : noteP.leaving ? "explore-note-out .16s ease-in forwards" : "explore-note-in .18s ease-out both" }} inner={{ padding: "8px 14px", color: "#fff", fontSize: 13, fontWeight: 800, ...(win ? { textAlign: "center", wordBreak: "keep-all" } : { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }) }}>{noteText}</Frame>
         )}
 
         {/* 도움말 칸 — 연료 얻는 법(stage 는 연료 칸 위로) */}
         {live && help === "fuel" && view && (
-          <Frame cut={10} style={{ position: "absolute", left: stage ? 20 : 17, ...(stage ? { bottom: 92 } : { top: 70 }), width: Math.min(280, W - 34) }} inner={{ padding: "12px 16px", color: SP.text, fontSize: 14, fontWeight: 800, lineHeight: 1.9 }}>
+          <Frame cut={10} data-pop="fuel" fill={win ? "rgba(8,10,30,.96)" : undefined} style={{ position: "absolute", left: stage ? 20 : 12, ...(stage ? { bottom: 92 } : { top: 54 }), width: Math.min(280, W - 24) }} inner={{ padding: "12px 16px", color: SP.text, fontSize: 14, fontWeight: 800, lineHeight: 1.9 }}>
             {view.fuelRules.attend > 0 && <p style={{ display: "flex", justifyContent: "space-between" }}><span>출석</span><span style={{ color: SP.hi }}>+{view.fuelRules.attend}</span></p>}
             {view.fuelRules.voice > 0 && <p style={{ display: "flex", justifyContent: "space-between" }}><span>음성 {view.fuelRules.voiceMin}분</span><span style={{ color: SP.hi }}>+{view.fuelRules.voice}</span></p>}
             {view.fuelRules.quest > 0 && <p style={{ display: "flex", justifyContent: "space-between" }}><span>퀘스트 보상 수령</span><span style={{ color: SP.hi }}>+{view.fuelRules.quest}</span></p>}
@@ -2842,48 +2937,35 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
             )}
           </Frame>
         )}
-        {live && !stage && help === "records" && view && (
-          <Frame cut={10} style={{ position: "absolute", left: 17, bottom: 66, width: Math.min(320, W - 34), maxHeight: H - 150 }} inner={{ overflow: "auto", padding: "12px 16px", color: SP.text, fontSize: 14, fontWeight: 800 }}>
-            {(view.records || []).map((r) => (
-              <div key={r.need} style={{ padding: "6px 0" }}>
-                <p style={{ color: r.done ? SP.hi : SP.sub }}>{r.need}곳{r.done ? " 달성" : ""}</p>
-                {r.rewards.map((l, i) => <p key={i} style={{ color: "#fff", fontSize: 13, marginTop: 2 }}>{l}</p>)}
-              </div>
-            ))}
-          </Frame>
-        )}
 
         {/* ── 기체 고르기(11/15 시안 「기체 고르기」 "ㅇㅋ ㄱ") — 프롤로그와 같은 자리 · 같은 결: 왼쪽 위 머리 + 기체 두 칸(그림 · 이름 · 효과 한 줄) + 출항(바꾸기).
                처음(프롤로그 뒤)은 닫기 없음 · 행성 화면 · 지도에서 연 바꾸기는 오른쪽 위 「닫기」 ── */}
         {/* ── 보스 「문지기」 전투 · 엔딩(11/15) ── */}
         {live && view && bossRun && (
           <div style={{ position: "absolute", inset: 0, zIndex: 40 }}>
-            <BossFight run={bossRun} craft={view.craft} phone={phone} onEnd={endBoss} onClose={closeBoss} />
+            <BossFight run={bossRun} craft={view.craft} phone={box.phone} onEnd={endBoss} onClose={closeBoss} />
           </div>
         )}
         {live && ending && (() => {
           const E = EXPLORE_ENDINGS[ending.kind] || EXPLORE_ENDINGS.door;
-          const LX = Math.round(W * (phone ? 0.06 : 0.08)), TY = Math.round(H * (phone ? 0.14 : 0.22)), TW = phone ? W - LX * 2 : Math.round(W * 0.42);
+          const LX = win ? padX : Math.round(W * 0.08), TY = win ? padY : Math.round(H * 0.22), TW = win ? padW : Math.round(W * 0.42);
           return (
             <div style={{ position: "absolute", inset: 0, zIndex: 41, background: "rgba(4,6,18,.86)", animation: calm ? "none" : "explore-fade .6s ease both" }}>
-              <div style={{ position: "absolute", left: LX, top: TY, width: TW }}>
+              <FitY max={win ? H - TY - 16 : Infinity} style={{ position: "absolute", left: LX, top: TY, width: TW }}>
                 <p style={{ fontSize: 12, fontWeight: 900, color: SP.amber, letterSpacing: ".12em" }}>{ending.kind === "true" ? "진 엔딩" : "엔딩"}</p>
                 <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 18 }}>
                   <span style={{ fontSize: phone ? 24 : 30, fontWeight: 900, color: "#fff", whiteSpace: "nowrap" }}>{E.title}</span>
                   <i style={{ flex: 1, height: 1.5, background: "rgba(0,240,255,.55)" }} />
                 </div>
-                <div style={{ marginTop: phone ? 22 : 30, display: "flex", flexDirection: "column", gap: phone ? 12 : 16 }}>
-                  {E.lines.map((l, i) => <p key={i} style={{ fontSize: phone ? 16 : 18, fontWeight: 800, lineHeight: 1.6, color: "#fff", wordBreak: "keep-all", animation: calm ? "none" : `explore-in .5s ease ${0.4 + i * 0.7}s both` }}>{l}</p>)}
-                </div>
-                {!ending.replay && ending.order > 0 && <p style={{ marginTop: 22, fontSize: 13, fontWeight: 800, color: SP.sub, ...NUM }}>{ending.order}번째로 문지기를 넘었다</p>}
-                {ending.rewards.length > 0 && <p style={{ marginTop: 8, fontSize: 14, fontWeight: 900, color: SP.amber, ...NUM }}>{ending.rewards.join("   ")}</p>}
+                {!ending.replay && ending.order > 0 && <p style={{ marginTop: phone ? 20 : 26, fontSize: phone ? 15 : 17, fontWeight: 800, color: "#fff", ...NUM }}>{ending.order}번째로 문지기를 넘었다</p>}
+                {ending.rewards.length > 0 && <p style={{ marginTop: phone ? 12 : 16, display: "flex", flexWrap: "wrap", gap: "8px 22px", fontSize: phone ? 16 : 19, fontWeight: 900, color: SP.amber, ...NUM }}>{ending.rewards.map((r, i) => <span key={i} style={{ whiteSpace: "nowrap" }}>{r}</span>)}</p>}
                 <button type="button" className="explore-main" onClick={() => { sfx.choose(); setEnding(null); }} style={{ ...mainBtn(true), marginTop: phone ? 26 : 36, height: 52, width: 180, fontSize: 17 }}>닫기</button>
-              </div>
+              </FitY>
             </div>
           );
         })()}
         {live && view && craftPick && (() => {
-          const LX = Math.round(W * (phone ? 0.06 : 0.08)), TY = Math.round(H * (phone ? 0.14 : 0.24)), TW = phone ? W - LX * 2 : Math.round(W * 0.37);
+          const LX = win ? padX : Math.round(W * 0.08), TY = win ? padY : Math.round(H * 0.24), TW = win ? padW : Math.round(W * 0.37);
           const sc = phone ? 2 : 3, cell = 48 * sc, cw = Math.floor((TW - (phone ? 12 : 16)) / 2), ch = phone ? 196 : 262;
           const card = (k) => {
             const on = craftPick.sel === k;
@@ -2904,7 +2986,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
           };
           return (
             <div style={{ position: "absolute", inset: 0, background: "rgba(4,6,18,.5)", animation: calm ? "none" : "explore-fade .3s ease both" }}>
-              <div style={{ position: "absolute", left: LX, top: TY, width: TW }}>
+              <FitY max={win ? H - TY - 16 : Infinity} style={{ position: "absolute", left: LX, top: TY, width: TW }}>
                 <p style={{ fontSize: 12, fontWeight: 900, color: SP.amber, letterSpacing: ".12em" }}>출항 준비</p>
                 <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 18 }}>
                   <span style={{ fontSize: phone ? 24 : 30, fontWeight: 900, color: "#fff", whiteSpace: "nowrap" }}>기체 고르기</span>
@@ -2918,7 +3000,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                     <button type="button" onClick={() => { sfx.choose(); setCraftPick(null); }} style={{ height: 52, padding: "0 6px", background: "none", border: 0, color: SP.sub, fontSize: 15, fontWeight: 800, outline: "none", cursor: "pointer" }}>닫기</button>
                   )}
                 </div>
-              </div>
+              </FitY>
             </div>
           );
         })()}
@@ -2936,7 +3018,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                 {hp && <path d={guidePoly(hp)} fill="none" stroke={SP.hi} strokeWidth="1.5" />}
                 {pos?.line && <line x1={pos.line.ax} y1={pos.line.ay} x2={pos.line.bx} y2={pos.line.by} stroke={SP.hi} strokeWidth="1.5" />}
               </svg>
-              <Frame ref={guideCard} key={guide.i} cut={12} line={SP.hi} fill="rgba(8,10,30,.96)" style={{ position: "absolute", left: pos?.x ?? 0, top: pos?.y ?? 0, width: Math.min(phone ? W - 34 : 300, W - 34), visibility: pos ? "visible" : "hidden", animation: calm || !pos ? "none" : "explore-in .2s ease both" }} inner={{ padding: "16px 18px 14px" }}>
+              <Frame ref={guideCard} key={guide.i} cut={12} line={SP.hi} fill="rgba(8,10,30,.96)" style={{ position: "absolute", left: pos?.x ?? 0, top: pos?.y ?? 0, width: win ? (side ? Math.min(300, L.SW - 40) : Math.min(420, W - 34)) : 300, visibility: pos ? "visible" : "hidden", animation: calm || !pos ? "none" : "explore-in .2s ease both" }} inner={{ padding: "16px 18px 14px" }}>
                 <p style={{ fontSize: 16, fontWeight: 900, color: "#fff", wordBreak: "keep-all" }}>{st.t}</p>
                 <p style={{ marginTop: 6, fontSize: 13, fontWeight: 700, lineHeight: 1.55, color: SP.sub, wordBreak: "keep-all" }}>{st.b}</p>
                 <div style={{ marginTop: 14, display: "flex", alignItems: "center", gap: 10 }}>

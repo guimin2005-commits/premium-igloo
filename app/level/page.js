@@ -11,6 +11,7 @@ import {
   StatusChip, SegLadder, TickRuler, RankRows, EmptySlot,
 } from "../components/Hud";
 import { SEASON, SEASONS, getSeasonProgress, getSeasonDday, isVoiceTimeTracked, VOICE_TIME_START } from "@/lib/season";
+import { passGainOf } from "@/lib/passXp";
 import { VOICE_TIERS, TIER_COLORS, getTierIndex, getVoiceBonus, tierRangeLabel, tierPaint, tierText } from "@/lib/voiceTiers";
 import { getCumulativeXpByLevel } from "@/lib/leveling";
 import { isLgNow, isFoldNow, isWideFoldNow } from "@/lib/foldMedia";
@@ -32,9 +33,12 @@ import { ToastItems, toast as showToast, toastKindOf } from "../components/Toast
 import { PopShell, POP_THEME } from "../components/PopShell";
 import { BagOverlay } from "../components/InventoryGate";
 import { useSeason3Look } from "../components/useSeason3Look";
-import { buildInvGroups, mergeMyItems, keepSavedSkin, keepSavedScene, keepSavedBar, keepSavedPet, keepSavedIcons, keepSavedBadges, keepSavedFrame, applyTrial, invTierOf, invIconType, invAccentOf } from "../components/Inventory";
-import PetPerch from "../components/PetPerch";
+import { buildInvGroups, mergeMyItems, keepSavedSkin, keepSavedScene, keepSavedBar, keepSavedPet, keepSavedIcons, keepSavedBadges, keepSavedFrame, keepSavedGear, patchGear, applyTrial, invTierOf, invIconType, invAccentOf } from "../components/Inventory";
+import { PetHome, PetRoam } from "../components/PetPerch";
 import SkinFrame from "../components/SkinFrame";
+import { isOutSkin, skinNameRoom } from "@/lib/cardSkins/outKeys";
+import { relicOut, relicIconOf } from "@/lib/relic/meta";
+import { startStepTicker } from "@/app/components/stepTicker";
 import dynamic from "next/dynamic";
 // 📌 유물 「사건의 지평선」 카드 겹(2026-11-02) — 그림 코드가 커서 따로 실어 온다
 const RelicLayers = dynamic(() => import("../components/RelicLayers"), { ssr: false });
@@ -64,13 +68,19 @@ import EventPopup from "./EventPopup";
 import { promosNow } from "@/lib/promos";
 // 📌 크리스마스 선물 연출(2026-12-25) — 받을 선물이 있을 때만 실어 온다
 const GiftScene = dynamic(() => import("./GiftScene"), { ssr: false });
+// 📌 시즌 3 시작 영상(2026-12-30) — 틀 차례인 사람만 실어 온다
+const OpeningFilm = dynamic(() => import("./OpeningFilm"), { ssr: false });
 import { HotTimeStrip, HotTimeModal, hotShown } from "./HotTime";
+import VoyageStrip from "./VoyageStrip";
+import NewBadge from "./NewBadge";
+import useCardFold from "./useCardFold";
 import { ACHIEVEMENTS_ON } from "@/lib/achievements";
 import { EXPLORE_ON, PETS_ON } from "@/lib/wip";
 import { nickOf } from "@/lib/nick";
 import { openLogin } from "../components/LoginPrompt";
 import { DashSkeleton, RankListSkeleton, TopListSkeleton, PanelSkeleton } from "./LevelSkeletons";
 import { exploreSfx } from "@/lib/exploreSfx";
+import { toLv } from "@/lib/itemGearView";
 import QuietBoundary from "../components/QuietBoundary";
 import RecordView, { GoalReach } from "./RecordView";
 import { usePresence, useHeld, useCountTo, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
@@ -113,37 +123,43 @@ const RANK_MODES = [
   { id: "voice", label: "음성 시간" },
   { id: "attend", label: "출석" },
 ];
-// 📌 출석(2026-12-25) — 탭은 하나, 안에서 누적(attend) · 연속(streak)을 고른다(운영자 "둘 다 있음 좋겠는데" — 탭 여섯은 폰 한 줄에 안 들어간다). 대시보드 TOP 10 은 누적
+// 📌 출석(2026-12-25) — 탭은 하나, 안에서 누적(attend) · 연속(streak)을 고른다(운영자 "둘 다 있음 좋겠는데" — 탭 여섯은 폰 한 줄에 안 들어간다). 대시보드 TOP 10 에는 없다(12/31 운영자)
 const ATTEND_MODES = [
   { id: "attend", label: "누적" },
   { id: "streak", label: "연속" },
 ];
 const isAttendMode = (k) => k === "attend" || k === "streak";
-const LB_MODES = RANK_MODES.map((m) => (m.id === "voice" ? { ...m, label: "음성" } : m));
-const noAttend = (list) => list.filter((m) => !isAttendMode(m.id)); // 「출석」은 시즌 3 부터(components/useSeason3Look)
-const RANK_MODES_S2 = noAttend(RANK_MODES), LB_MODES_S2 = noAttend(LB_MODES);
+const RANK_MODES_S2 = RANK_MODES.filter((m) => !isAttendMode(m.id)); // 랭킹 「출석」은 시즌 3 부터(components/useSeason3Look)
+const LB_MODES = RANK_MODES_S2.map((m) => (m.id === "voice" ? { ...m, label: "음성" } : m));
 const RANK_PAGE_SIZE = 20;
 
 // 📌 2026-11-05 주기 호출 줄임 — 11/4 Vercel 무료 CPU 한도(4시간)를 7시간 41분으로 넘겨 본 사이트가 멈췄다. 탭 하나가 1분에 17번, 숨겨 둬도 불렀다.
 //    · 숨긴 탭은 부르지 않는다. 돌아왔을 때 backMs 이상 지났으면 바로 한 번(창으로 돌아오면 맞춰지는 것은 그대로)
 //    · 처음 한 번은 부르는 쪽이 한다 — 이 훅은 그다음부터
 //    · 📌 11/16 보스전(<html data-boss-fight="1">) 동안은 부르지 않는다 — 레벨 · XP 알림 · 전체 다시 그리기가 전투를 끊었다. 끝나면(boss-off) 바로 한 번
+//    · 📌 12/31 시즌 3 시작 영상(<html data-opening-film="1"> — 아래 openingShow 가 단다) 동안은 film 을 켠 읽기(내 정보)도 쉰다 — 영상 소리 위로 XP 획득음이 겹치고 알림 글은 영상에 가려 안 보였다(운영자 「막기」).
+//      걷히면(opening-off) 바로 한 번 — 그사이 얻은 것이 그때 알림 · 피드로 뜬다. 랭킹 · 정책 읽기는 영상 동안에도 그대로 돈다
+//      항해 프롤로그 글이 떠 있는 동안(<html data-voyage-prologue="1"> — ExploreWindow 가 단다)도 같다(운영자 「미루기」 — 「예」로 들어가면 미뤄 둔 알림이 프롤로그 첫 화면 위에 떴다).
+//      영상이 걷힐 때 프롤로그가 이미 떠 있으면 그대로 쉬고, 프롤로그가 끝날 때(같은 opening-off) 한 번 읽는다
 const bossBusy = () => typeof document !== "undefined" && document.documentElement.dataset.bossFight === "1";
-const useVisiblePoll = (fn, ms, { enabled = true, backMs = ms } = {}) => {
+const filmBusy = () => typeof document !== "undefined" && (document.documentElement.dataset.openingFilm === "1" || document.documentElement.dataset.voyagePrologue === "1");
+const useVisiblePoll = (fn, ms, { enabled = true, backMs = ms, film = false } = {}) => {
   const fnRef = useRef(fn);
   useEffect(() => { fnRef.current = fn; });
   useEffect(() => {
     if (!enabled) return;
     let last = Date.now();
+    const held = () => bossBusy() || (film && filmBusy());
     const run = () => { last = Date.now(); fnRef.current(); };
-    const t = setInterval(() => { if (!document.hidden && !bossBusy() && Date.now() - last >= ms - 1000) run(); }, Math.min(ms, 5000)); // 1초 여유 — 타이머가 조금 일찍 오면 한 박자(5초) 밀렸다
-    const onBack = () => { if (!document.hidden && !bossBusy() && Date.now() - last >= backMs) run(); };
-    const onBossOff = () => { if (!document.hidden && Date.now() - last >= Math.min(backMs, 5000)) run(); };
+    const t = setInterval(() => { if (!document.hidden && !held() && Date.now() - last >= ms - 1000) run(); }, Math.min(ms, 5000)); // 1초 여유 — 타이머가 조금 일찍 오면 한 박자(5초) 밀렸다
+    const onBack = () => { if (!document.hidden && !held() && Date.now() - last >= backMs) run(); };
+    const onOff = () => { if (!document.hidden && !held() && Date.now() - last >= Math.min(backMs, 5000)) run(); };
     document.addEventListener("visibilitychange", onBack);
     window.addEventListener("focus", onBack);
-    window.addEventListener("boss-off", onBossOff);
-    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onBack); window.removeEventListener("focus", onBack); window.removeEventListener("boss-off", onBossOff); };
-  }, [ms, backMs, enabled]);
+    window.addEventListener("boss-off", onOff);
+    if (film) window.addEventListener("opening-off", onOff);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onBack); window.removeEventListener("focus", onBack); window.removeEventListener("boss-off", onOff); window.removeEventListener("opening-off", onOff); };
+  }, [ms, backMs, enabled, film]);
 };
 // 내 정보에서 이 값이 그대로면 획득 내역 · 퀘스트 · 패스도 거의 그대로다 — 바뀌었을 때만 전부 읽는다(늦어도 ME_FULL_MS 마다 한 번은 전부)
 const meSigOf = (d) => [d?.xp, d?.level, d?.point, d?.attendCount, d?.lastAttendDate, d?.voiceSeconds].join("|");
@@ -388,7 +404,8 @@ const feedKindOf = (reason) => FEED_KINDS.find((x) => x.k === reason) || (reason
 // 📌 2026-10-24 카드 이름 — 칸을 넘으면 글자를 단계로 줄여 한 줄에(운영자 "더 표기 못하나" → "줄여").
 //    CSS 기본 크기(폰 20 · PC 26)부터 0.8배 · 0.64배까지(정수 px), 그래도 넘치면 「…」(truncate). 줄 높이는 기본 크기 그대로 —
 //    글자가 줄어도 카드 머리 높이 · 아래 「랭크 · 상위 %」 칩 자리가 그대로다. 폭이 바뀔 때(창 크기 · 폰↔PC)만 다시 잰다
-const FitName = ({ text, className = "" }) => {
+//    wrap — 이름 칸이 좁은 테두리(랭커 사자)를 꼈을 때: 가장 작게 해도 넘치면 「…」 대신 줄을 바꾼다(사진 높이 안이라 아래가 안 움직인다)
+const FitName = ({ text, className = "", wrap = false }) => {
   const ref = useRef(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -400,18 +417,21 @@ const FitName = ({ text, className = "" }) => {
       lastW = w;
       el.style.fontSize = "";
       el.style.lineHeight = "";
+      el.style.whiteSpace = "";
+      el.style.wordBreak = "";
       const base = parseFloat(getComputedStyle(el).fontSize) || 20;
       el.style.lineHeight = `${Math.round(base)}px`;
       for (const k of [1, 0.8, 0.64]) {
         el.style.fontSize = `${Math.round(base * k)}px`;
         if (el.scrollWidth <= el.clientWidth) return;
       }
+      if (wrap) { el.style.whiteSpace = "normal"; el.style.wordBreak = "break-all"; el.style.lineHeight = "1.2"; }
     };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [text]);
+  }, [text, wrap]);
   return <p ref={ref} className={className}>{text}</p>;
 };
 
@@ -430,7 +450,7 @@ const fmtVoiceTimeMin = (sec) => {
 const rankValueOf = (mode, r) =>
   mode === "voice" ? fmtVoiceTimeMin(r?.voiceSeconds) : isAttendMode(mode) ? `${(Number(r?.days) || 0).toLocaleString()}일` : `${(r?.xp || 0).toLocaleString()} XP`;
 // 대시보드 TOP 10 줄 값 — XP 기준은 숫자만(null 이면 RankRows 가 그린다)
-const lbFmtOf = (mode) => (mode === "voice" || isAttendMode(mode) ? (r) => rankValueOf(mode, r) : null);
+const lbFmtOf = (mode) => (mode === "voice" ? (r) => rankValueOf(mode, r) : null);
 
 // 음성 티어 경계·이름·색은 lib/voiceTiers.js 단일 소스 (봇 지급표와 1:1)
 
@@ -2871,6 +2891,8 @@ export default function LevelPage() {
   }, [bagParam]);
   // 📌 2026-12-25 인벤토리 · 강화 · 업적 창과 랭킹 「출석」은 본 사이트에서 시즌 3(1/1 0시)부터 새 화면 — true 새 것 · false 예전 · null 아직 모름
   const look3 = useSeason3Look();
+  // 📌 폰 LEVEL 새 판(맨 위 탭 줄 · 카드 접기) — 2026-12-31 운영자 「0시에 바뀌게」. 그 전까지는 카드 아래 아이콘 줄 그대로. 시즌 3 이 열리고 나면 예전 줄(!foldOn)은 지워도 된다
+  const foldOn = look3 === true;
   const [rankMode, setRankMode] = useState("all");
   const [rankPage, setRankPage] = useState(0);
   const [rankRows, setRankRows] = useState([]);
@@ -3111,6 +3133,7 @@ export default function LevelPage() {
     >
       <svg aria-hidden viewBox="0 0 24 24" className={`w-5 h-5 shrink-0 ${ink ? "text-[#ff5c77]" : "text-[#e91e3f]"}`} fill="none" stroke="currentColor" strokeWidth="1.8"><path d={ICON_PATHS.gift} strokeLinecap="round" strokeLinejoin="round" /></svg>
       <span className="text-[15px] font-black tracking-tight">이벤트</span>
+      <NewBadge k="event" className="-ml-1" />
       <span className="ml-auto flex items-center gap-2.5">
         {/* 받을 것 있음 — 숫자 대신 빨간 점(2026-11-05 운영자 "왜 빨간 점으로 표현 안 하냐") */}
         {evTotal > 0 && <span aria-hidden className="ux-pop shrink-0 w-2 h-2 rounded-full bg-[#e91e3f]"></span>}
@@ -3230,6 +3253,7 @@ export default function LevelPage() {
   const frameSavedRef = useRef({ at: 0, v: "" });     // 마지막 아바타 테두리 저장 — 같은 이유(keepSavedFrame)
   const barSavedRef = useRef({ at: 0, v: null });    // 마지막 레벨 막대 저장 — 같은 이유(keepSavedBar · 2026-10-31)
   const iconSavedRef = useRef({ at: 0, v: null });   // 마지막 카드 단추 아이콘 저장 — 같은 이유(keepSavedIcons · 2026-12-17)
+  const gearSavedRef = useRef({ at: 0, v: null, lv: {} }); // 마지막 장착 · 아이템 강화 — 같은 이유(keepSavedGear · 2026-12-27)
   const petSavedRef = useRef({ at: 0, v: null });    // 마지막 펫 착용 — 같은 이유(keepSavedPet · 2026-11-07)
   const sceneSavedRef = useRef({ at: 0, v: "" });     // 마지막 카드 배경 저장 — 같은 이유(keepSavedScene)
   const questSavedRef = useRef(0);                    // 마지막 퀘스트 받기 · 바꾸기 응답을 그린 시각 — 그 전에 떠난 조회가 옛 목록 · 옛 바꾸기 횟수로 되돌리지 않게(applyQuests)
@@ -3257,30 +3281,45 @@ export default function LevelPage() {
   // 📌 2026-11-14 퀘스트를 깬 순간 알림 — 새로 읽은 목록에서 막 깸(done)이 된 줄만. 처음 받은 목록 · 이미 받은 줄은 알리지 않는다
   //    (획득 피드는 받은 XP · 빙옥만 한 건씩 — 깸 자체는 피드가 아니라 알림으로)
   const questDoneRef = useRef(null);
+  // 📌 2026-12-31 미뤄 둔 완료 알림 — 영상 · 프롤로그가 걷힐 때(opening-off) 지금 목록으로 한 번 더 견준다(quietEnd).
+  //    그동안 도착한 목록에 열린 퀘스트가 하나도 안 남으면 pollQuests 가 다시 읽지 않아, 다음 전부 읽기(5분)까지 알림이 밀렸다
+  const [quietEnd, setQuietEnd] = useState(0);
+  useEffect(() => {
+    const onOff = () => setQuietEnd((n) => n + 1);
+    window.addEventListener("opening-off", onOff);
+    return () => window.removeEventListener("opening-off", onOff);
+  }, []);
   useEffect(() => {
     const list = quests?.quests;
     if (!list) { questDoneRef.current = null; return; }
     const prev = questDoneRef.current;
+    // 시즌 3 시작 영상 · 항해 프롤로그가 떠 있으면 알리지 않고 기준도 그대로 둔다 — 걷힌 뒤 다음 목록에서 알린다(아래 applyMe 와 같은 까닭)
+    if (prev && filmBusy()) return;
     questDoneRef.current = new Set(list.filter((q) => q.done).map((q) => q.id));
     if (!prev) return;
     const fresh = list.filter((q) => q.done && !q.claimed && !prev.has(q.id));
     if (!fresh.length) return;
     pushToast(fresh.length === 1 ? `퀘스트 「${fresh[0].name}」 완료` : `퀘스트 ${fresh.length}개 완료`, true);
     sfxQuestDone();
-  }, [quests, pushToast]);
+  }, [quests, pushToast, quietEnd]);
 
   const lastFullRef = useRef(0);  // 마지막으로 전부 읽은 시각
   const meSigRef = useRef("");    // 마지막으로 그린 내 정보의 XP · 레벨 · 빙옥 · 출석 · 음성(meSigOf)
   const applyMe = useCallback((meRes, t0) => {
     const d = keepSaved(meRes.data, t0, skinSavedRef.current, badgeSavedRef.current, frameSavedRef.current, sceneSavedRef.current, trialRef.current, barSavedRef.current, petSavedRef.current, iconSavedRef.current);
-    const prev = prevXpRef.current;
+    // 📌 2026-12-31 시즌 3 시작 영상 · 항해 프롤로그가 떠 있으면(filmBusy) 알리지 않고 기준(prevXpRef)도 그대로 둔다 — 걷힌 뒤 첫 읽기가 그사이 얻은 것을 한 번에 알린다.
+    //    주기 읽기는 그동안 쉬므로(useVisiblePoll film) 여기 닿는 건 뜨기 직전에 떠난 읽기뿐이다(항해에서 나오며 부른 것 등)
+    const quiet = filmBusy() && !!prevXpRef.current;
+    const prev = quiet ? null : prevXpRef.current;
     if (prev && d.xp > prev.xp) { pushToast(`+${(d.xp - prev.xp).toLocaleString()} XP 획득`); if (!d.relic) sfxXp(); else if (d.level === prev.level) { playRelicSfx("xp"); setRelicXpAt(Date.now()); } }
     if (prev && d.level > prev.level) { pushToast(`레벨 업! Lv.${prev.level} → Lv.${d.level}`, true); if (onDashRef.current) { if (d.relic) playRelicSfx("levelUp"); else sfxLevelUp(); } if (d.relic) setRelicLvAt(Date.now()); }
-    prevXpRef.current = d;
+    if (!quiet) prevXpRef.current = d;
     meSigRef.current = meSigOf(meRes.data);
     setMe(d);
   }, [pushToast]);
 
+  // 📌 2026-12-28 「+N 패스 XP」 — 퀘스트 줄 · 받기 알림 · 획득 피드(시즌 3 부터, 서버가 pass.gain 을 줄 때만). 계산은 lib/passXp 한 곳
+  const passPlusRef = useRef(null);
   const passRetryRef = useRef(false); // 부스터 확인 실패 — 다음 30초 주기에 패스만 다시 읽는다(5분 전부 읽기를 기다리지 않게)
   const applyPass = useCallback((passRes) => {
     // 로그아웃(401·403) 처럼 서버가 명시적으로 거부했을 때만 비운다.
@@ -3312,7 +3351,7 @@ export default function LevelPage() {
       if (logRes?.success) setMyLogs(logRes.data);
       if (qRes?.success && t0 >= questSavedRef.current) setQuests(qRes.data);
       setQuestErr(!qRes?.success);
-      if (itemRes?.success) setMyItems((cur) => mergeMyItems(cur, keepSaved(itemRes.data, t0, skinSavedRef.current, badgeSavedRef.current, frameSavedRef.current, sceneSavedRef.current, trialRef.current, barSavedRef.current, petSavedRef.current, iconSavedRef.current)));
+      if (itemRes?.success) setMyItems((cur) => mergeMyItems(cur, keepSavedGear(keepSaved(itemRes.data, t0, skinSavedRef.current, badgeSavedRef.current, frameSavedRef.current, sceneSavedRef.current, trialRef.current, barSavedRef.current, petSavedRef.current, iconSavedRef.current), t0, gearSavedRef.current)));
     } catch {
       setQuestErr(true);
     }
@@ -3350,7 +3389,7 @@ export default function LevelPage() {
     const t0 = Date.now();
     fetch("/api/shop/my-items", { cache: "no-store" })
       .then((r) => r.json())
-      .then((d) => { if (d?.success) setMyItems((cur) => mergeMyItems(cur, keepSaved(d.data, t0, skinSavedRef.current, badgeSavedRef.current, frameSavedRef.current, sceneSavedRef.current, trialRef.current, barSavedRef.current, petSavedRef.current, iconSavedRef.current))); })
+      .then((d) => { if (d?.success) setMyItems((cur) => mergeMyItems(cur, keepSavedGear(keepSaved(d.data, t0, skinSavedRef.current, badgeSavedRef.current, frameSavedRef.current, sceneSavedRef.current, trialRef.current, barSavedRef.current, petSavedRef.current, iconSavedRef.current), t0, gearSavedRef.current))); })
       .catch(() => {});
   }, []);
 
@@ -3376,7 +3415,12 @@ export default function LevelPage() {
         const parts = [];
         if (gotXp > 0) parts.push(`+${gotXp.toLocaleString()} XP`);
         if (gotPoint > 0) parts.push(`+${gotPoint.toLocaleString()} 빙옥`);
-        pushToast(parts.length ? `${q.name} 보상 ${parts.join(" · ")} 수령` : `${q.name} 보상 수령`, true);
+        const plus = passPlusRef.current?.(q.period) || 0;
+        if (plus > 0) {
+          parts.push(`+${plus.toLocaleString()} 패스 XP`);
+          fetchPass().then(applyPass);
+        }
+        pushToast(parts.length ? `${q.name} 보상 ${parts.join(", ")} 수령` : `${q.name} 보상 수령`, true);
         sfxLevelUp();
       } else {
         pushToast(res?.error || "수령하지 못했습니다.");
@@ -3391,7 +3435,7 @@ export default function LevelPage() {
     questBusyRef.current.delete(key);
     // 그 사이 다른 받기가 시작됐으면 그 표시는 지우지 않는다 — 내 키일 때만 푼다(패스 받기와 같다)
     setClaiming((k) => (k === key ? "" : k));
-  }, [pushToast, loadMe, applyQuests]);
+  }, [pushToast, loadMe, applyQuests, applyPass]);
 
   // 📌 퀘스트 바꾸기(리롤 — 2026-10-11 "네가 판단해서 넣어 봐") — 아직 달성하지 않은 퀘스트 한 자리를 그 주기 후보 중 다음 것으로(주기마다 정한 횟수 · 무료).
   //    규칙 · 저장은 서버(lib/questKinds.js "바꾸기"). 테스트 사이트는 저장하지 않고 바뀐 모습만(dry — 새로 고치면 원래대로).
@@ -3455,7 +3499,12 @@ export default function LevelPage() {
         const parts = [];
         if (sum.xp > 0) parts.push(`+${sum.xp.toLocaleString()} XP`);
         if (sum.point > 0) parts.push(`+${sum.point.toLocaleString()} 빙옥`);
-        pushToast(`퀘스트 ${sum.items.length}개 보상${parts.length ? ` ${parts.join(" · ")}` : ""} 수령`, true);
+        const plus = passPlusRef.current ? sum.items.reduce((a, x) => a + passPlusRef.current(x.period), 0) : 0;
+        if (plus > 0) {
+          parts.push(`+${plus.toLocaleString()} 패스 XP`);
+          fetchPass().then(applyPass);
+        }
+        pushToast(`퀘스트 ${sum.items.length}개 보상${parts.length ? ` ${parts.join(", ")}` : ""} 수령`, true);
         sfxLevelUp();
         if (sum.failed?.length) pushToast(`${sum.failed.length}개는 받지 못했습니다 · ${sum.failed[0].error}`);
       } else {
@@ -3469,7 +3518,7 @@ export default function LevelPage() {
     }
     questBusyRef.current.delete("all");
     setClaiming((k) => (k === "all" ? "" : k));
-  }, [pushToast, loadMe, applyQuests]);
+  }, [pushToast, loadMe, applyQuests, applyPass]);
 
   // 시즌 패스 수령 — 진행도·중복은 서버가 다시 판정한다. 클라이언트 상태는 근거가 아니다.
   // 티어는 tid(안정 식별자)로 지목한다 — 시즌 도중 티어가 추가되면 인덱스가 밀려 엉뚱한 보상을 받게 된다
@@ -3622,11 +3671,13 @@ export default function LevelPage() {
   const [enhBusy, setEnhBusy] = useState("");
   const [enhModal, setEnhModal] = useState(false);
   const [passOpen, setPassOpen] = useState(false); // 시즌 패스 창
-  // 테스트 사이트 미리보기 패스(위 PASS_PREVIEW_SEASON) — 창을 열 때마다 새로 읽는다
+  // 테스트 사이트 미리보기 패스(위 PASS_PREVIEW_SEASON) — 화면이 뜨면 한 번 읽어 두고(첫 이동 때 창이 닫혔다 열리지 않게 · 운영자 12/28), 창을 열 때마다 새로 읽는다
   const [passPreview, setPassPreview] = useState(null);
+  const passPreviewAt = useRef(false);
   useEffect(() => {
-    if (!passOpen || !passPreviewNew) return undefined;
+    if (!passPreviewNew || (!passOpen && passPreviewAt.current)) return undefined;
     let live = true;
+    passPreviewAt.current = true;
     fetch(`/api/pass?preview=${PASS_PREVIEW_SEASON}`, { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => { if (live && d?.success && d.preview) setPassPreview(d); })
@@ -3693,6 +3744,46 @@ export default function LevelPage() {
     setEnhBusy((k) => (k === key ? "" : k));
   }, [pushToast, loadMe]);
 
+  // 📌 2026-12-27 아이템 강화(강화 창 「아이템」 탭) — 잔액 · 단계는 답을 받는 대로, 알림 · 소리는 연출이 결과를 보여 줄 때(itemResult).
+  //    연달아 누를 수 있게 전부 읽기는 마지막 시도 2.5초 뒤 한 번만
+  const gearTimer = useRef(0);
+  useEffect(() => () => clearTimeout(gearTimer.current), []);
+  const enhanceItem = useCallback(async (id, payMethod, expectedCost, coupon, expectedLevel) => {
+    clearTimeout(gearTimer.current);
+    const res = await fetch("/api/xp/gear/enhance", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, payMethod, expectedCost, expectedLevel, coupon }),
+    }).then((r) => r.json()).catch(() => null);
+    if (res?.balance) setMe((m) => (m ? { ...m, xp: res.balance.xp, point: res.balance.point, ...(Array.isArray(res.coupons) ? { enhanceCouponList: res.coupons } : {}) } : m));
+    if (res?.item) {
+      const one = { [id]: { lv: res.item.lv, fails: res.item.fails } };
+      gearSavedRef.current = { ...gearSavedRef.current, at: Date.now(), lv: { ...gearSavedRef.current.lv, ...one } };
+      setMyItems((cur) => patchGear(cur, null, one));
+    }
+    if (!res?.success) { playTone(220, 0.09, "square", 0.02); pushToast(res?.message || "네트워크 오류"); }
+    gearTimer.current = setTimeout(loadMe, 2500);
+    return res;
+  }, [pushToast, loadMe]);
+  const itemResult = useCallback((res, name) => {
+    if (res.up) {
+      [587.33, 739.99, 880, 1174.66].forEach((f, i) => setTimeout(() => playTone(f, 0.16, "triangle", 0.05), i * 110));
+      if (res.item.lv >= res.item.max) [659.25, 783.99, 987.77, 1318.51].forEach((f, i) => setTimeout(() => playTone(f, 0.2, "triangle", 0.045), 520 + i * 120));
+      pushToast(`${name} +${res.item.lv}`, true);
+    } else {
+      [293.66, 233.08, 174.61, ...(res.down ? [130.81, 98] : [])].forEach((f, i) => setTimeout(() => playTone(f, 0.2, "triangle", 0.045), i * 130));
+      pushToast(`${name} 강화 실패${res.down ? `, ${toLv(res.item.lv)} 하락` : ""}`);
+    }
+  }, [pushToast]);
+  // 강화할 수 있는 아이템 — 장착한 것부터(장착 차례), 그 뒤 인벤토리 차례. 시즌 3 전이면 null(「아이템」 탭 없음)
+  const gearList = useMemo(() => {
+    if (!myItems?.gear) return null;
+    const at = (it) => { const i = myItems.gear.on.indexOf(it.gear.id); return i < 0 ? 99 : i; };
+    const seen = new Set();
+    return (myItems.items || []).filter((it) => it.gear && !seen.has(it.gear.id) && seen.add(it.gear.id)).sort((a, b) => at(a) - at(b));
+  }, [myItems]);
+  const [enhPick, setEnhPick] = useState(null); // 인벤토리의 「강화」로 연 아이템 { id }
+
   // 관리자 테스트 초기화 — 서버가 관리자인지 다시 확인한다 (app/api/xp/reset)
   // 📌 2026-10-17 화면 안 단추(강화 창 · 시즌 패스 창 · 인벤토리)는 빼고 계정 메뉴 「관리 도구」로 올린다(useAdminTools).
   //    한 번 확인 · 토스트 · 소리는 메뉴 줄이 한다 — 여기선 결과 글만 돌려주고, 실패는 throw
@@ -3723,11 +3814,11 @@ export default function LevelPage() {
     if (!session?.user) { setMe(null); setMyLogs(null); setQuests(null); setQuestErr(false); setMyItems(null); setPass(null); prevXpRef.current = null; setMeLoaded(true); return; }
     loadMe();
   }, [session?.user?.id, authStatus, loadMe]); // eslint-disable-line react-hooks/exhaustive-deps
-  useVisiblePoll(pollMe, 30 * 1000, { enabled: authStatus !== "loading" && !!session?.user, backMs: 15 * 1000 });
+  useVisiblePoll(pollMe, 30 * 1000, { enabled: authStatus !== "loading" && !!session?.user, backMs: 15 * 1000, film: true });
 
   // ── 리더보드 (공개 데이터) — 첫 화면에 네 기준을 다 읽고(탭을 눌러도 기다리지 않게), 그다음은 보는 탭만 60초마다.
   //    다른 탭은 고를 때 60초가 지났으면 다시 읽는다. 「누적」은 시즌 요약(lb.total)도 쓰니 5분마다 같이(2026-11-05 — 예전엔 60초마다 넷 다)
-  const [lb, setLb] = useState({ all: null, total: null, month: null, voice: null, attend: null });
+  const [lb, setLb] = useState({ all: null, total: null, month: null, voice: null });
   // 📌 2026-11-14 기준마다 못 읽음 — 받은 목록이 없을 때만 실패 칸(이미 그린 목록은 잠깐의 실패로 지우지 않는다)
   const [lbErr, setLbErr] = useState({});
   const [lbTab, setLbTab] = useState("all");
@@ -3752,7 +3843,7 @@ export default function LevelPage() {
     setLbErr((e) => ({ ...e, [period]: false }));
     loadLb(period);
   };
-  useEffect(() => { LB_MODES_S2.forEach(({ id }) => loadLb(id)); }, [loadLb]);
+  useEffect(() => { LB_MODES.forEach(({ id }) => loadLb(id)); }, [loadLb]);
   useEffect(() => { if (look3) loadLb("attend"); }, [look3, loadLb]);
   useEffect(() => { if (Date.now() - (lbAtRef.current[lbTab] || 0) >= 60 * 1000) loadLb(lbTab); }, [lbTab, loadLb]);
   useVisiblePoll(() => {
@@ -3774,9 +3865,15 @@ export default function LevelPage() {
   const cardBarStyle = barStyleOfKey(shownBarOf(me?.cardBarPick || "", me?.cardBar || ""));
   // 📌 유물(2026-11-02) — 입으면 카드 배경 · 테두리 · 레벨바 · 프로필 테두리를 통째로 RelicLayers 가 그린다(다른 꾸미기 겹 · 사진 고리 · 막대는 감춘다)
   const relicOn = !guest && !!me?.relic;
+  const relicEdge = relicOn && relicOut(me.relic); // 유물의 렌즈 테 · 지평선 잠식 — 테두리 모양이 곧 카드 모양이라 카드 바탕도 비운다
+  const petOn = PETS_ON && !!me?.pet; // 낀 펫 — 카드 오른쪽 아래(PetHome) · 피드 쪽을 돌아다님(PetRoam)
+  const nameRoom = relicOn ? 0 : skinNameRoom(me?.cardSkin); // 오른쪽 위가 큰 테두리(랭커 사자) — 이름이 비켜설 폭(카드 오른쪽 끝에서 px)
+  const skinOut = relicEdge || (!relicOn && isOutSkin(me?.cardSkin)); // 카드 밖으로 나오는 테두리(lib/cardSkins/out) — 카드 상자가 자르지 않고 배경 겹만 둥글게 자른다
+  const cardBgOn = relicOn || (!guest && !!me?.cardScene); // 카드에 배경(유물 포함)을 끼웠나 — 기본 카드 재료(뒤 큰 숫자 · 가로선)를 뺀다
   relicSfxRef.current = relicOn;
   // 카드 단추 아이콘 — 유물을 입고 「아이콘」을 1~3 으로 골랐을 때만 바꾼다(0 기본 = 지금 선 아이콘)
-  const relicIco = relicOn ? me.relic.icon || 0 : 0;
+  useEffect(() => startStepTicker(), []); // 늘 도는 그림 넘기기를 한 박자로(렉 줄이기)
+  const relicIco = relicOn ? relicIconOf(me.relic, "bag") : 0; // 유물 아이콘을 쓰는지 — 그림은 단추마다 따로(relicIconOf)
   // 📌 카드 단추 아이콘(2026-12-17 운영자 C안 — lib/cardIcons) — 단추마다 고른 팩 그림. 유물을 입으면 유물이 그린다(고른 값은 가린다)
   const cardIco = !guest && !relicOn && me?.cardIcons ? me.cardIcons : {};
   // 📌 프로필 사진 크기 — 테두리를 끼면 링이 빠지므로 사진이 링 자리를 채운다(2026-10-10 "아이템까지 적용시키면 너무 작아짐 · 비율이 안 맞음").
@@ -3792,7 +3889,6 @@ export default function LevelPage() {
     total: useCountTo(lbRankOf("total")),
     month: useCountTo(lbRankOf("month")),
     voice: useCountTo(lbRankOf("voice")),
-    attend: useCountTo(lbRankOf("attend")),
   };
   const attendedToday = !!me && me.lastAttendDate === kstTodayStr();
   const todayTotal = myLogs?.today?.total ?? 0;
@@ -3831,7 +3927,10 @@ export default function LevelPage() {
   // 손봐야 할 것 — 지급 대기·확인 필요는 배지로 알린다
   const invUnread = invAll.filter((i) => !i.pairOf && (i.status === "pending" || i.status === "missing")).length; // pairOf — 배경의 짝 레벨바 칸(배경과 한 건)
   // 가방 여닫는 소리 — 기존 어휘(880·523·620Hz)와 겹치지 않게 낮은음 → 높은음
+  // 📌 2026-12-27 네 창 이동 탭(app/components/HubNav) — 시즌 3 새 창만. swap: 탭으로 막 옮긴 것(여닫는 움직임 없이 내용만 바뀐다), 여닫으면 꺼진다
+  const [hubSwap, setHubSwap] = useState(false);
   const openBag = () => {
+    setHubSwap(false);
     setBagOpen(true);
     refreshItems();
     if (relicSfxRef.current) return playRelicSfx("icon", { i: 0 });
@@ -3839,12 +3938,14 @@ export default function LevelPage() {
     setTimeout(() => playTone(587, 0.08, "sine", 0.03), 90);
   };
   const closeBag = () => {
+    setHubSwap(false);
     setBagOpen(false);
     playTone(523, 0.06, "sine", 0.025);
     setTimeout(() => playTone(349, 0.08, "sine", 0.025), 90);
   };
   // 강화 창 여닫는 소리 — 가방과 겹치지 않게 조금 높은 삼각파
   const openEnh = () => {
+    setHubSwap(false);
     setEnhModal(true);
     if (relicSfxRef.current) return playRelicSfx("icon", { i: 2 });
     playTone(440, 0.06, "triangle", 0.03);
@@ -3852,6 +3953,7 @@ export default function LevelPage() {
   };
   const closeEnh = () => {
     setEnhModal(false);
+    setHubSwap(false);
     playTone(587.33, 0.06, "triangle", 0.025);
     setTimeout(() => playTone(440, 0.08, "triangle", 0.025), 90);
   };
@@ -3861,12 +3963,14 @@ export default function LevelPage() {
   };
   // 시즌 패스 창 여닫는 소리 — 강화 · 가방과 겹치지 않게 한 옥타브 위에서
   const openPass = () => {
+    setHubSwap(false);
     setPassOpen(true);
     if (relicSfxRef.current) return playRelicSfx("icon", { i: 1 });
     playTone(523.25, 0.06, "sine", 0.03);
     setTimeout(() => playTone(783.99, 0.09, "sine", 0.03), 90);
   };
   const closePass = () => {
+    setHubSwap(false);
     setPassOpen(false);
     playTone(659.25, 0.06, "sine", 0.025);
     setTimeout(() => playTone(440, 0.08, "sine", 0.025), 90);
@@ -4138,7 +4242,7 @@ export default function LevelPage() {
 
   // 모바일 대시보드 — 섹션을 길게 늘어놓지 않고 아이콘으로 골라 하나씩 본다
   const [mSec, setMSec] = useState("quest");
-  const mNavRef = useRef(null);
+  const mNavRef = useRef(null); // 예전 아이콘 줄(!foldOn)
   // 아이콘 줄은 헤더 아래에 붙었을 때만 흰 바탕 — 평소에 깔면 위 카드 그림자가 줄 윗변에서 뚝 잘린다
   const [mNavStuck, setMNavStuck] = useState(false);
   useEffect(() => {
@@ -4150,8 +4254,9 @@ export default function LevelPage() {
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, [meLoaded]);
+  }, [meLoaded, foldOn]);
   const dashCardRef = useRef(null);
+  const petHomeRef = useRef(null); // 카드 오른쪽 아래 펫(PetPerch — 돌아다니는 동안 숨는다)
   // 📌 2026-11-02 랭킹 · 안내도 대시보드 판 안에서 — 운영자 "랭킹 탭을 눌러, 그러면 애니메이션으로 카드가 사라지고 왼쪽으로 선이 싹 늘어나, 그다음에 랭킹이 나오면".
   //    deskView = 지금 그려 둔 판(my | rank | intro). 대시보드 ↔ 넓은 판(랭킹 · 안내)이 바뀌면 ① 지금 판이 빠지고(deskOut 220ms)
   //    ② 판을 바꾼다 — 넓은 판이면 카드 묶음 · 대시보드 판을 숨기고 제목 줄 밑선이 왼쪽 끝까지 늘어난 뒤 내용이 올라온다(deskEnter — 늦춘 desk-in).
@@ -4225,6 +4330,8 @@ export default function LevelPage() {
     { k: "intro", l: "안내", d: "M4 5h6a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v12a2 2 0 0 1 2-2h6z", n: 0, main: true },
   ];
   const mSecOn = mobSecs.some((x) => x.k === mSec && !x.main) ? mSec : "quest";
+  const cardBoxRef = useRef(null);
+  const { moveRef: foldMoveRef, clipRef: foldClipRef, keepRef: foldKeepRef, lowRef: cardLowRef, moreRef: cardMoreRef, fold: foldCard, tap: tapCard, moving: foldMoving } = useCardFold(`${activeMainTab}|${mSecOn}`, dashCardRef, cardBoxRef, foldOn);
   // PC — 오른쪽 위 단추(기록 · XP 테이블)를 켜면 그 판 하나만, 아니면 지금(퀘스트 · 랭킹 | 획득 피드). 넓은 판(랭킹 · 안내)이면 다 숨긴다
   //    📌 시뮬레이터는 2026-10-01 뺐다(나중에 다시 만들 예정 — 옛 코드는 14ae06a 이전 git 기록)
   const deskOverview = mSecOn !== "table" && mSecOn !== "record";
@@ -4254,11 +4361,16 @@ export default function LevelPage() {
   }, [tabParam]);
   const pickSec = (k) => {
     // 랭킹 · 안내 — 폰은 카드를 그대로 두고 이 줄 바로 아래에(다른 섹션과 같다). 거기서 오늘 · 기록 · 목표를 고르면 대시보드 판으로
-    if (k === "season" || k === "rank" || k === "intro") setActiveMainTab(k);
-    else {
-      if (activeMainTab !== "my") setActiveMainTab("my");
-      setMSec(k);
-    }
+    const pick = () => {
+      if (k === "season" || k === "rank" || k === "intro") setActiveMainTab(k);
+      else {
+        if (activeMainTab !== "my") setActiveMainTab("my");
+        setMSec(k);
+      }
+    };
+    // 새 판 — 카드를 접고 맨 위로: 고른 판의 첫 줄이 접힌 카드 바로 아래에 온다(같은 탭을 다시 눌러도). 판은 접히기 시작한 다음에 만든다(./useCardFold.js)
+    if (foldOn) { foldCard(pick); return; }
+    pick();
     const nav = mNavRef.current, card = dashCardRef.current;
     // 아이콘 줄이 위에 붙어 있을 때만 — 새 섹션의 첫 줄이 줄 바로 아래에 오게 올린다
     if (nav && card && nav.getBoundingClientRect().top <= 64) {
@@ -4274,10 +4386,10 @@ export default function LevelPage() {
     let n = 0;
     const go = () => {
       const el = document.getElementById("past-seasons");
-      if (!el) { if (++n < 30) setTimeout(go, 100); return; }
+      if (!el || foldMoving()) { if (++n < 30) setTimeout(go, 100); return; }
       window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - (phone ? 140 : 100)), behavior: "smooth" });
     };
-    setTimeout(go, phone ? 80 : 900);
+    setTimeout(go, phone ? (foldOn ? 520 : 80) : 900); // 폰은 카드가 다 접힌 뒤(./useCardFold.js)
   };
   // 📌 2026-11-02 「기록」 재료(/api/xp/records — 출석 날짜 · 이번 달 출석 · 오늘 채팅 수). 「기록」을 볼 때만 읽는다.
   //    보는 동안 1분마다 · 날이 바뀌거나(KST) 출석이 바뀌면 다시(자정을 넘겨 열어 둬도 어제를 오늘로 보지 않게)
@@ -4517,8 +4629,37 @@ export default function LevelPage() {
   const [giftDone, setGiftDone] = useState(false);
   const giftTest = isAdminUser && searchParams.get("gift") === "1";
   const giftOn = !giftDone && !guest && levelOpen && !!me && (!!me.gift || giftTest);
+  // 📌 2026-12-30 시즌 3 시작 영상(./OpeningFilm) — 운영자 "시즌 3 딱 시작하고 system : level 들어가면 이 영상이 나오게 하고 항해로 갈 수 있게 유도 … 항해를 들어가면 딱 프롤로그 글 보이게".
+  //    틀지는 서버가 정한다 — 아래 항해 입구 조회(/api/explore?peek=1)의 opening: 항해가 이 사람에게 열림 + 시즌 3 시작 뒤(테스트 사이트는 지금부터) + 아직 안 봄(계정당 한 번 · lib/explore.js exploreOpeningPeek).
+  //    그래서 본 사이트는 EXPLORE_ON(lib/wip)을 켜고 항해 시작 시각이 지나야 나온다. 봤다는 건 끝 장면(끝까지 봄 · 건너뜀)에서 적는다(/api/explore/opening)
+  //    차례는 맨 앞 — 답을 기다리는 동안(openingWait · 내 정보가 온 뒤 길어야 3초)과 트는 동안(openingBusy) 승급 화면 · 선물 연출 · 이벤트 팝업 · 업적 알림 · 배경 음악이 기다린다.
+  //    「항해 시작」으로 항해에 들어가 있는 동안(openingTrip)에도 승급 화면 · 선물 연출 · 이벤트 팝업 · 업적 알림은 기다렸다가 대시보드로 돌아오면 뜬다(프롤로그 글 위에 업적 알림이 겹쳤다).
+  //    답은 처음 온 것만 쓴다(늦게 온 답이 다른 연출을 끊지 않게). 관리자는 /level?opening=1 로 미리 본다(적지 않는다)
+  const [opening, setOpening] = useState(null); // null 아직 모름 · true 틀 차례 · false 안 틂
+  const [openingDone, setOpeningDone] = useState(false);
+  const [openingTrip, setOpeningTrip] = useState(false);
+  const [openingLanded, setOpeningLanded] = useState(false);
+  const openingTest = isAdminUser && searchParams.get("opening") === "1";
+  const openingWait = EXPLORE_ON && opening === null && authReady && !!session?.user && levelOpen;
+  const openingBusy = !openingDone && !guest && (openingTest || openingWait || opening === true);
+  const openingOn = !openingDone && !guest && levelOpen && !!me && (openingTest || opening === true);
+  const openingHold = openingBusy || openingTrip;
+  // 답이 늦으면 3초 뒤 「안 틂」으로 넘긴다 — 내 정보(me)가 온 뒤부터 센다(그 전엔 어차피 아무것도 안 뜬다. 서버가 막 깨어난 첫 요청은 둘 다 6초쯤 걸려, 입장 때부터 세면 영상이 그냥 넘어갔다)
+  const openingClock = openingWait && !!me;
+  useEffect(() => {
+    if (!openingClock) return undefined;
+    const t = setTimeout(() => setOpening((v) => (v === null ? false : v)), 3000);
+    return () => clearTimeout(t);
+  }, [openingClock]);
+  const seenOpening = useCallback(() => {
+    fetch("/api/explore/opening", { method: "POST", keepalive: true }).catch(() => {});
+  }, []);
+  // 폰은 항해 창을 누를 때 실어 온다 — 영상이 도는 동안 미리 받아 두어 「항해 시작」 뒤가 비지 않게
+  useEffect(() => {
+    if (openingOn) import("../components/ExploreWindow").catch(() => {});
+  }, [openingOn]);
   // 📌 2026-12-25 LEVEL 배경 음악(lib/levelBgm) — 정보가 온 뒤부터. 승급 화면(자기 소리가 있음)이 끝난 뒤. 선물 연출에서도 처음부터(운영자 "선물 연출에서 그냥 바로 나오게") — 첫 누름에 바로 나오게 미리 받아 둔다
-  const bgmOn = levelOpen && (guest || !!me) && !promo;
+  const bgmOn = levelOpen && (guest || !!me) && !promo && !openingBusy;
   useEffect(() => { prepLevelBgm(giftOn); }, [giftOn]);
   useEffect(() => { setLevelBgm(bgmOn); }, [bgmOn]);
   useEffect(() => () => { prepLevelBgm(false); setLevelBgm(false); }, []);
@@ -4543,7 +4684,7 @@ export default function LevelPage() {
   const ach = useAchievements({
     userId: session?.user?.id,
     enabled: ACHIEVEMENTS_ON && authReady && !!session?.user && levelOpen,
-    hold: !!promo,
+    hold: !!promo || openingHold,
     pushToast,
     onBalance: onAchBalance,
   });
@@ -4553,6 +4694,7 @@ export default function LevelPage() {
   const achDismiss = ach.dismiss;
   // 업적 창 여닫는 소리 — 가방 · 강화 · 패스와 겹치지 않게 B → F# 삼각파
   const openAch = useCallback(() => {
+    setHubSwap(false);
     setAchOpen(true);
     achDismiss();
     achReload();
@@ -4561,10 +4703,35 @@ export default function LevelPage() {
     setTimeout(() => playTone(739.99, 0.09, "triangle", 0.03), 90);
   }, [achReload, achDismiss]);
   const closeAch = useCallback(() => {
+    setHubSwap(false);
     setAchOpen(false);
     playTone(622.25, 0.06, "triangle", 0.025);
     setTimeout(() => playTone(466.16, 0.08, "triangle", 0.025), 90);
   }, []);
+  // 창 위 이동 탭으로 옮기기 — 여는 소리는 한 음만(여닫는 두 음은 카드에서 열 때)
+  //    옮겨 갈 창의 내용이 아직이면(미리보기 패스) 지금 창을 그대로 두고, 오면 그때 옮긴다 — 창이 닫혔다 열리지 않게
+  const [hubWait, setHubWait] = useState(false);
+  const goHub = (id) => {
+    if ({ bag: bagOpen, pass: passOpen, enh: enhModal, ach: achOpen }[id]) return;
+    const wait = id === "pass" && passPreviewNew && !passPreview;
+    setHubWait(wait);
+    if (wait) return;
+    setHubSwap(true);
+    setBagOpen(id === "bag");
+    setPassOpen(id === "pass");
+    setEnhModal(id === "enh");
+    setAchOpen(id === "ach");
+    if (id === "bag") refreshItems();
+    if (id === "ach") { achDismiss(); achReload(); }
+    const i = { bag: 0, pass: 1, enh: 2, ach: 3 }[id];
+    if (relicSfxRef.current) return playRelicSfx("icon", { i });
+    playTone([587, 783.99, 659.25, 739.99][i], 0.07, i > 1 ? "triangle" : "sine", 0.03);
+  };
+  if (hubWait && passPreview) { setHubWait(false); if (bagOpen || enhModal || achOpen) { setHubSwap(true); setBagOpen(false); setEnhModal(false); setAchOpen(false); setPassOpen(true); } }
+  const enhanceFromBag = (id) => {
+    setEnhPick({ id });
+    goHub("enh");
+  };
   // 📌 시즌 3 항해 입구(2026-11-07) — 시즌 패스 옆. 열려 있는지만 가볍게 묻는다(?peek=1 — 진행 문서를 만들지 않는다). 지난번 답을 기억해 칸 수가 들썩이지 않게
   //    📌 EXPLORE_ON(lib/wip — 본 사이트는 아직 꺼 둠) 이 false 면 묻지도 않고 늘 닫힘(입구 · PC 우주 바탕 · 창 없음)
   const [exploreOn, setExploreOn] = useState(() => {
@@ -4576,24 +4743,44 @@ export default function LevelPage() {
     }
   });
   const [exploreOpen, setExploreOpen] = useState(false);
-  useEffect(() => {
-    if (!EXPLORE_ON || !authReady || !session?.user || !levelOpen) return undefined;
-    let dead = false;
+  // 📌 2026-12-30 폰 카드 아래 띠(./VoyageStrip.js)에 보일 지금 자리 — 같은 답의 spot. undefined 아직 · null 못 읽음. 항해 창을 닫으면 다시 묻는다(peekExplore)
+  const [exploreSpot, setExploreSpot] = useState(undefined);
+  const peekSeq = useRef(0);
+  const peekExplore = useCallback(() => {
+    const seq = ++peekSeq.current;
     fetch("/api/explore?peek=1", { cache: "no-store" })
       .then((r) => r.json())
       .then((j) => {
-        if (dead) return;
+        if (seq !== peekSeq.current) return;
         const on = !!j?.on;
         setExploreOn(on);
+        const s = j?.spot || null;
+        setExploreSpot(s && { ...s, travel: s.travel ? { ...s.travel, end: Date.now() + s.travel.left } : null });
+        setOpening((v) => (v === null ? on && !!j?.opening : v)); // 시즌 3 시작 영상을 틀 차례인지(위 opening) — 처음 온 답만
         try {
           window.localStorage.setItem("explore-on", on ? "1" : "0");
         } catch {}
       })
-      .catch(() => {});
+      .catch(() => {
+        if (seq !== peekSeq.current) return;
+        setExploreSpot((v) => v || null);
+        setOpening((v) => (v === null ? false : v));
+      });
+  }, []);
+  useEffect(() => {
+    if (!EXPLORE_ON || !authReady || !session?.user || !levelOpen) return undefined;
+    peekExplore();
     return () => {
-      dead = true;
+      peekSeq.current++;
     };
-  }, [authReady, session?.user, levelOpen]);
+  }, [authReady, session?.user, levelOpen, peekExplore]);
+  // 핫타임 참여 보상 받음 — 알림 · 소리 뒤 빙옥 잔액을 새로 읽는다
+  const onHotGot = useCallback((r, error) => {
+    if (error) { sfxNo(); pushToast(error); return; }
+    [659.25, 880].forEach((f, i) => setTimeout(() => playTone(f, 0.09, "sine", 0.03), i * 90));
+    pushToast(`${r.kind === "point" ? "빙옥" : "연료"} +${r.amount}`, true);
+    loadMe();
+  }, [pushToast, loadMe]);
   const openExplore = useCallback(() => {
     setExploreOpen(true);
     [392, 587.33].forEach((f, i) => setTimeout(() => playTone(f, 0.08, "square", 0.015), i * 90));
@@ -4602,12 +4789,13 @@ export default function LevelPage() {
     setExploreOpen(false);
     playTone(392, 0.08, "square", 0.012);
     loadMe();
-  }, [loadMe]);
+    peekExplore();
+  }, [loadMe, peekExplore]);
   // 📌 2026-11-07 PC 항해 = LEVEL 바탕(운영자 B3 "기존 퀘스트 등 냅두고 배경만 갈아끼우는 거 · 어떤 버튼 누르면 UI 카드 등이 애니메이션으로 사라지면서 행성에서 이것저것").
   //    PC(lg~)에서 항해가 열려 있으면 대시보드 바탕이 우주(ExploreWindow stage — 어둡게 · 행성과 배만)이고, 제목 줄 「항해」를 누르면
   //    머리 줄은 위로 · 카드는 왼쪽으로 · 오른쪽 판은 아래로 빠지고(globals.css html[data-voyage]) 그 우주가 그대로 항해 화면(화면 전체)이 된다. 「‹ 나가기」면 거꾸로.
   //    voyage: off → go(빠지는 중) → on → back(돌아오는 중 — 우주 머리 칸이 먼저 걷히고 0.4초 뒤 대시보드가 들어온다) → off
-  //    폰은 운영자 보류(11/7) — 지금처럼 카드 아이콘 줄 「항해」 → 창
+  //    폰은 창 — 입구는 카드 바로 아래 띠(12/30 운영자 「2번으로 만들어」 — ./VoyageStrip.js)
   const [isDesk, setIsDesk] = useState(false);
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1024px)");
@@ -4617,6 +4805,7 @@ export default function LevelPage() {
     return () => mq.removeEventListener("change", on);
   }, []);
   const spaceOn = exploreOn && !!session?.user && isDesk;
+  const voyStrip = exploreOn && !!session?.user && !isDesk;
   // 📌 2026-11-14 PC 항해 바탕 미리(위 SPACE_PRE) — 이 화면은 브라우저에서만 그려진다(ClientLayout RouteBody 가 마운트 뒤에 그림 — 서버 HTML 에 없다).
   //    그래서 첫 그림 전에 도는 layout effect 로 html 에 단다. 정해지면(로그아웃 · 항해 꺼짐 · 폰 폭 · lv-space 가 이어받음) 렌더 중에 떼서 바탕이 한 프레임도 비지 않게
   const [spacePre, setSpacePre] = useState(() => typeof window !== "undefined" && spacePreGuess());
@@ -4625,13 +4814,6 @@ export default function LevelPage() {
     document.documentElement.classList.toggle(SPACE_PRE, spacePre);
   }, [spacePre]);
   useEffect(() => () => document.documentElement.classList.remove(SPACE_PRE), []);
-  // 다음 방문 때 폰 뼈대가 카드 자리를 맞추게 — 펫을 꼈는지 적어 둔다(LevelSkeletons DashSkeleton 이 읽는다)
-  useEffect(() => {
-    if (!me) return;
-    try {
-      window.localStorage.setItem("lv-pet", me.pet ? "1" : "0");
-    } catch {}
-  }, [me, me?.pet]);
   // 다음 방문 때 미리 켤지 — 로그인 상태를 적어 둔다(로그아웃이 확인되면 0)
   useEffect(() => {
     if (authStatus === "loading") return;
@@ -4656,6 +4838,20 @@ export default function LevelPage() {
     voyageT.current = setTimeout(() => setVoyage("off"), 900);
   }, [loadMe]);
   useEffect(() => () => clearTimeout(voyageT.current), []);
+  // 📌 2026-12-30 관리 도구 「문지기 연습」 · 「엔딩」 — 계정 메뉴에서 누르면 항해로 들어가 바로 튼다(기록 · 보상 없음). 항해 안에선 계정 메뉴가 가려져 여기서 올린다
+  const [bossAsk, setBossAsk] = useState(null);
+  const clearBossAsk = useCallback(() => setBossAsk(null), []);
+  const askBoss = (from, show = null) => {
+    setBossAsk({ from, show });
+    if (isDesk) startVoyage(); else openExplore();
+    return show ? "엔딩을 틉니다" : "문지기 연습을 시작합니다";
+  };
+  useAdminTools(isAdminUser && exploreOn && !!session?.user ? [
+    { key: "explore-boss-practice-1", label: "문지기 연습", run: () => askBoss(1) },
+    { key: "explore-boss-practice-4", label: "문지기 연습 4단계부터", run: () => askBoss(4) },
+    { key: "explore-ending-door", label: "엔딩 문 너머", run: () => askBoss(5, "door") },
+    { key: "explore-ending-true", label: "엔딩 귀환", run: () => askBoss(5, "true") },
+  ] : null);
   // 화면 폭이 폰 쪽으로 줄거나 항해가 닫히면 바로 대시보드로
   useEffect(() => {
     if (!spaceOn && voyage !== "off") {
@@ -4671,11 +4867,72 @@ export default function LevelPage() {
       delete html.dataset.voyage;
     };
   }, [voyage]);
+  // 📌 2026-12-30 시즌 3 시작 영상의 「항해 시작」 — 제목 줄 「항해」와 같은 길(PC 는 바탕이 그대로 항해 화면 · 그 밖은 창). 항해가 프롤로그 글부터 띄우게 표시하고(exploreIntro),
+  //    항해 첫 화면이 서면(onExploreIntro) 영상이 걷힌다(openingLanded). 항해에서 나오면 openingTrip 을 풀어 기다리던 연출이 뜬다
+  //    exploreIntro 는 항해가 답을 제대로 읽으면 내리고(못 읽었으면 「다시 시도」 때 프롤로그가 뜨게 둔다), 항해에서 나오면 반드시 내린다(다음에 들어갈 때 프롤로그가 또 뜨지 않게)
+  const [exploreIntro, setExploreIntro] = useState(false);
+  const voyageUp = voyage !== "off" || (exploreOn && exploreOpen && !isDesk && !!session?.user); // 항해 화면이 실제로 떠 있나(아래 두 ExploreWindow 가 뜨는 조건 그대로)
+  const goVoyageFromFilm = () => {
+    setOpeningTrip(true);
+    // 항해가 이미 떠 있으면(올 일은 거의 없다) 다시 열 것이 없다 — 영상만 걷는다
+    if (voyageUp) {
+      setOpeningLanded(true);
+      return;
+    }
+    setExploreIntro(true);
+    if (spaceOn) startVoyage();
+    else openExplore();
+  };
+  const onExploreIntro = useCallback((ok) => {
+    setOpeningLanded(true);
+    if (ok !== false) setExploreIntro(false);
+  }, []);
+  useEffect(() => {
+    // guest — 넘어가는 사이에 로그인이 풀리면 영상이 닫혔다는 말(openingDone) 없이 내려간다. 그때도 풀어 준다
+    if (openingTrip && !voyageUp && (openingDone || guest)) {
+      setOpeningTrip(false);
+      setExploreIntro(false);
+    }
+  }, [openingTrip, openingDone, voyageUp, guest]);
+  // 영상을 실제로 띄울지 — 차례가 정해지기 전에(답 · 파일을 받는 사이) 이미 항해에 들어가 있으면 그 위에 올리지 않고(항해 음악 위로 영상이 돈다), 나오면 튼다
+  const openingShow = openingOn && !(voyageUp && !openingTrip);
+  // 📌 2026-12-31 영상이 떠 있다는 표시(<html data-opening-film="1">) — 내 정보 주기 읽기(useVisiblePoll film)와 알림(applyMe · 퀘스트 완료)이 이걸 보고 쉰다(운영자 「막기」).
+  //    걷히면 opening-off 로 바로 한 번 읽어, 그사이 얻은 XP · 레벨 업 · 퀘스트 완료가 그때 알림과 소리로 뜬다.
+  //    「예」로 항해에 들어갔으면 프롤로그 글이 떠 있는 동안에도 미루고(ExploreWindow 의 data-voyage-prologue), 프롤로그가 끝난 뒤 항해 화면에서 뜬다
+  useEffect(() => {
+    if (!openingShow) return undefined;
+    const el = document.documentElement;
+    el.dataset.openingFilm = "1";
+    return () => {
+      delete el.dataset.openingFilm;
+      window.dispatchEvent(new Event("opening-off"));
+    };
+  }, [openingShow]);
   const P_chatCooldownLabel = P.chatCooldownSec >= 60 ? `${Math.round(P.chatCooldownSec / 60)}분` : `${P.chatCooldownSec}초`;
 
   // ── 시즌 패스 파생값 ──
   // /api/pass 는 비로그인이면 401 이라 pass 가 null 이다 → 그때는 탭을 만들지 않는다 (관리자가 끈 것과 동일 취급)
   const passEnabled = !!pass?.enabled;
+  // 이동 탭 — 카드 단추와 같은 차례, 지금 못 여는 창은 뺀다(예전 시즌 패스 창이 뜨는 동안도)
+  const passWinNew = (pass?.season?.number ?? 0) >= NEW_PASS_FROM || passPreviewNew;
+  // 네 창(인벤토리 · 시즌 패스 · 강화 · 업적)이 열려 카드가 가려졌는지 — 유물 카드 · 아이콘 그림이 쉰다
+  const hubOn = bagOpen || passOpen || enhModal || achOpen || openingShow; // 시즌 3 시작 영상이 덮은 동안도
+  const hubNav = look3 ? {
+    swap: hubSwap,
+    go: goHub,
+    list: [
+      { id: "bag", label: "인벤토리" },
+      ...(passEnabled && passWinNew ? [{ id: "pass", label: "시즌 패스" }] : []),
+      ...(enhOpen ? [{ id: "enh", label: "강화" }] : []),
+      ...(ACHIEVEMENTS_ON && session?.user ? [{ id: "ach", label: "업적" }] : []),
+    ],
+  } : null;
+  const passGain = (passPreviewNew ? passPreview : pass)?.gain || null;
+  const passPct = Number(me?.perks?.passBoost) || 0;
+  const passPlus = (kind, o) => (passGain ? passGainOf(kind, { premium: passGain.premium, pct: passPct, ...o }) : 0);
+  // 피드 한 줄 — 가속 몫은 받을 때 기록된 값으로(서버 my-logs pass), 이번 시즌에 번 것만
+  const feedPlus = (l) => (l.pass && passGain && new Date(l.createdAt).getTime() >= passGain.from ? passPlus(l.pass.k, { sec: l.pass.sec, pct: l.pass.pct || 0, boost: l.pass.boost }) : 0);
+  useEffect(() => { passPlusRef.current = passGain ? passPlus : null; });
   const passTiers = pass?.tiers || [];
   const passMaxTier = passTiers[passTiers.length - 1]?.level ?? passTiers.length;
   const passClaimable = passTiers.reduce(
@@ -4918,8 +5175,9 @@ export default function LevelPage() {
                     }}
                     className="group h-8 flex items-center outline-none"
                   >
-                    <span className={`whitespace-nowrap text-[13px] font-black transition-colors pb-0.5 border-b-2 rounded-sm group-focus-visible:ring-2 group-focus-visible:ring-[#131313]/25 ${rankMode === m.id ? "text-[#131313] border-[#e91e3f]" : "text-[#a3a3a3] group-hover:text-[#5a5a5a] border-transparent"}`}>
+                    <span className={`relative whitespace-nowrap text-[13px] font-black transition-colors rounded-sm group-focus-visible:ring-2 group-focus-visible:ring-[#131313]/25 ${rankMode === m.id ? "text-[#131313]" : "text-[#a3a3a3] group-hover:text-[#5a5a5a]"}`}>
                       {m.label}
+                      {rankMode === m.id && <span aria-hidden className="absolute inset-x-0 -bottom-[3px] h-[2px] bg-[#e91e3f]" />}
                     </span>
                   </button>
                 ))}
@@ -5197,8 +5455,8 @@ export default function LevelPage() {
         .lv-space :is(.lv-keep, [class*="fixed inset-0"]) .focus-visible\\:ring-\\[\\#131313\\]\\/25:focus-visible { --tw-ring-color: rgba(19,19,19,0.25); }
         /* 📌 2026-11-02 대시보드 ↔ 넓은 판(랭킹 · 안내) — 들어오는 판은 살짝 올라오며, 카드는 왼쪽에서(늦춤은 붙는 쪽에서 [--desk-d:…] — 줄임말 animation 이 animation-delay 를 0 으로 덮어서 변수로 넘긴다) */
         @keyframes deskIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-        @keyframes deskCardOut { from { clip-path: inset(0 0 0 0 round 24px); max-height: var(--card-h, 900px); opacity: 1; } to { clip-path: inset(0 0 100% 0 round 24px); max-height: 0; opacity: 0.35; } }
-        @keyframes deskCardIn { from { clip-path: inset(0 0 100% 0 round 24px); max-height: 0; opacity: 0.35; } to { clip-path: inset(0 0 0 0 round 24px); max-height: var(--card-h, 900px); opacity: 1; } }
+        @keyframes deskCardOut { from { clip-path: inset(var(--card-o, 0px) var(--card-o, 0px) var(--card-o, 0px) var(--card-o, 0px) round 24px); max-height: var(--card-h, 900px); opacity: 1; } to { clip-path: inset(var(--card-o, 0px) var(--card-o, 0px) 100% var(--card-o, 0px) round 24px); max-height: 0; opacity: 0.35; } }
+        @keyframes deskCardIn { from { clip-path: inset(var(--card-o, 0px) var(--card-o, 0px) 100% var(--card-o, 0px) round 24px); max-height: 0; opacity: 0.35; } to { clip-path: inset(var(--card-o, 0px) var(--card-o, 0px) var(--card-o, 0px) var(--card-o, 0px) round 24px); max-height: var(--card-h, 900px); opacity: 1; } }
         .desk-in { animation: deskIn 0.34s cubic-bezier(0.2,0.8,0.2,1) var(--desk-d, 0s) both; }
         .desk-card-out { animation: deskCardOut 0.3s cubic-bezier(0.55,0,0.7,0.25) forwards; }
         .desk-card-in { animation: deskCardIn 0.38s cubic-bezier(0.2,0.8,0.2,1) var(--desk-d, 0s) backwards; }
@@ -5309,10 +5567,10 @@ export default function LevelPage() {
       <TierModal open={tierOpen} onClose={() => setTierOpen(false)} level={me?.level || 0} intervalMin={P_voiceMin} />
       {/* 📌 2026-12-21 강화 창 리뉴얼(app/level/EnhanceWindow — 시안 5 장비가 바뀌는 진화). 본 사이트는 시즌 3 부터, 그 전은 예전 EnhanceModal(look3) */}
       {look3 === false && <EnhanceModal open={enhModal} onClose={closeEnh} enh={enh} discount={enhDisc} nextDiscount={enhNextDisc} balance={me} busy={!!enhBusy} onEnhance={enhance} voiceMin={P_voiceMin} policy={P} onTone={(k) => playTone(ENH_KIND[k]?.tone || 620, 0.04, "sine", 0.025)} />}
-      {look3 && <EnhanceWindow open={enhModal} onClose={closeEnh} enh={enh} discount={enhDisc} coupons={me?.enhanceCouponList} balance={me} busy={!!enhBusy} onEnhance={enhance} voiceMin={P_voiceMin} policy={P} onTone={(k) => playTone(ENH_KIND[k]?.tone || 620, 0.04, "sine", 0.025)} onFanfare={() => [659.25, 783.99, 987.77, 1318.51].forEach((f, i) => setTimeout(() => playTone(f, 0.2, "triangle", 0.045), 420 + i * 120))} />}
+      {look3 && <EnhanceWindow open={enhModal} onClose={closeEnh} nav={hubNav} enh={enh} discount={enhDisc} coupons={me?.enhanceCouponList} balance={me} busy={!!enhBusy} onEnhance={enhance} items={gearList} itemPick={enhPick} onEnhanceItem={enhanceItem} onItemResult={itemResult} voiceMin={P_voiceMin} policy={P} onTone={(k) => playTone(ENH_KIND[k]?.tone || 620, 0.04, "sine", 0.025)} onFanfare={() => [659.25, 783.99, 987.77, 1318.51].forEach((f, i) => setTimeout(() => playTone(f, 0.2, "triangle", 0.045), 420 + i * 120))} />}
       {/* 📌 2026-12-20 시즌 패스 창 리뉴얼(app/level/PassWindow)은 시즌 3부터(운영자 "새 시즌 패스는 시즌 3부터"). 시즌 2 까지는 예전 PassModal.
            테스트 사이트(localhost)에서만 지금 시즌에도 새 창을 미리 띄운다 */}
-      {(pass?.season?.number ?? 0) < NEW_PASS_FROM && !passPreviewNew ? (
+      {!passWinNew ? (
       <PassModal
         open={passOpen}
         onClose={closePass}
@@ -5336,6 +5594,7 @@ export default function LevelPage() {
       <PassWindow
         open={passOpen}
         onClose={closePass}
+        nav={hubNav}
         pass={passPreviewNew ? passPreview : pass}
         busyKey={passBusy}
         onClaimAll={passPreviewNew ? () => {} : claimAllPass}
@@ -5358,6 +5617,21 @@ export default function LevelPage() {
         } : null}
         open={bagOpen}
         onClose={closeBag}
+        nav={hubNav}
+        // 📌 장착 창 · 아이템 강화(2026-12-27 — 시즌 3 전이면 gear 가 null)
+        gear={myItems?.gear || null}
+        onGearChange={(v) => {
+          gearSavedRef.current = { ...gearSavedRef.current, at: Date.now(), v };
+          setMyItems((cur) => patchGear(cur, v));
+        }}
+        onRoleChange={(roles) => {
+          gearSavedRef.current = { ...gearSavedRef.current, at: Date.now(), roles };
+          setMyItems((cur) => patchGear(cur, null, null, roles));
+          loadMe(); // 역할 능력이 붙고 빠져 획득 XP 가 바뀐다
+        }}
+        balance={me ? { xp: me.xp, point: me.point } : null}
+        onBalance={loadMe}
+        onEnhanceItem={enhanceFromBag}
         groups={invGroups}
         tab={invTab}
         onTab={setInvTab}
@@ -5423,14 +5697,15 @@ export default function LevelPage() {
         }}
       />
 
-      {exploreOn && exploreOpen && !!session?.user && !isDesk && <QuietBoundary name="explore"><ExploreWindow open onClose={closeExplore} onBalance={loadMe} /></QuietBoundary>}
+      {exploreOn && exploreOpen && !!session?.user && !isDesk && <QuietBoundary name="explore" onError={() => setExploreOpen(false)}><ExploreWindow open user={session?.user} me={me} bossAsk={bossAsk} onBossAsk={clearBossAsk} onClose={closeExplore} onBalance={loadMe} intro={exploreIntro} onIntro={onExploreIntro} /></QuietBoundary>}
       {/* PC — 항해가 곧 LEVEL 바탕(평소 어둡게 · 「항해」를 누르면 화면 전체 게임). 위 voyage 설명. 터져도 LEVEL 은 살아 있게 QuietBoundary */}
-      {spaceOn && <QuietBoundary name="explore-stage"><ExploreWindow stage open active={voyage === "go" || voyage === "on"} onClose={endVoyage} onBalance={loadMe} /></QuietBoundary>}
+      {spaceOn && <QuietBoundary name="explore-stage" onError={() => { clearTimeout(voyageT.current); setVoyage("off"); }}><ExploreWindow stage open user={session?.user} me={me} bossAsk={voyage === "on" ? bossAsk : null} onBossAsk={clearBossAsk} active={voyage === "go" || voyage === "on"} onClose={endVoyage} onBalance={loadMe} intro={exploreIntro} onIntro={onExploreIntro} /></QuietBoundary>}
 
       {ACHIEVEMENTS_ON && look3 != null && (
         <AchWindow
           open={achOpen && !!session?.user}
           onClose={closeAch}
+          nav={hubNav}
           data={ach.data}
           status={ach.status}
           busy={ach.busy}
@@ -5461,15 +5736,21 @@ export default function LevelPage() {
       </EventHub>
 
       {/* 핫타임 진행도 — 카드 아래 핫타임 띠로 연다 */}
-      <HotTimeModal open={hotOpen && hotShown(me?.hotTime)} onClose={closeHot} hot={me?.hotTime} />
+      <HotTimeModal open={hotOpen && hotShown(me?.hotTime)} onClose={closeHot} hot={me?.hotTime} onGot={onHotGot} />
 
-      {promo && <PromoOverlay from={promo.from} to={promo.to} onClose={closePromo} />}
-      {giftOn && !promo && <GiftScene gift={me.gift} preview={!me.gift} photo={session?.user?.image || ""} name={me.displayName || nickOf(session?.user)} pushToast={pushToast} onWorn={loadMe} onClose={() => setGiftDone(true)} />}
+      {/* 📌 2026-12-30 시즌 3 시작 영상 — 위 opening 설명. 터지거나 못 실어 와도 LEVEL 은 그대로(QuietBoundary 가 차례를 넘긴다) */}
+      {openingShow && (
+        <QuietBoundary name="opening" onError={() => setOpeningDone(true)}>
+          <OpeningFilm canGo={exploreOn && !!session?.user} landed={openingLanded} onSeen={opening === true ? seenOpening : undefined} onGo={goVoyageFromFilm} onClose={() => setOpeningDone(true)} />
+        </QuietBoundary>
+      )}
+      {promo && !openingHold && <PromoOverlay from={promo.from} to={promo.to} onClose={closePromo} />}
+      {giftOn && !promo && !openingHold && <GiftScene gift={me.gift} preview={!me.gift} photo={session?.user?.image || ""} name={me.displayName || nickOf(session?.user)} pushToast={pushToast} onWorn={loadMe} onClose={() => setGiftDone(true)} />}
 
       {/* 📌 2026-12-20 LEVEL 이벤트 팝업 — 승급 화면 · 이벤트 창이 닫혀 있을 때(./EventPopup 규칙) */}
       <EventPopup
         pops={[...promosNow().map((p) => ({ key: p.key, src: p.src, alt: p.title, href: p.href })), ...(coinOn ? [{ key: "holy-night", src: "/notices/xmas-coin-2026-12.gif", alt: "크리스마스 코인 이벤트", tab: "xq" }] : [])]}
-        ready={levelOpen && coinMeta != null && (!!me || guest) && !promo && !giftOn && !evTab}
+        ready={levelOpen && coinMeta != null && (!!me || guest) && !promo && !giftOn && !evTab && !openingHold}
         skip={evPopSkip}
         onGo={(x) => (x.href ? router.push(x.href) : openEventKey(x.tab))}
         tone={playTone}
@@ -5492,7 +5773,7 @@ export default function LevelPage() {
           <div className="relative">
             {/* ── 로딩 뼈대 — 다 불러온 대시보드와 같은 틀(./LevelSkeletons.js, 2026-10-31) ── */}
             {/* space — 우주 바탕(미리 켠 lv-space-pre · lv-space)이면 어두운 바탕용 뼈대 색 */}
-            {(!authReady || (session?.user && !meLoaded)) && <DashSkeleton view={deskView} space={spacePre || spaceOn} />}
+            {(!authReady || (session?.user && !meLoaded)) && <DashSkeleton topTabs={foldOn} view={deskView} space={spacePre || spaceOn} />}
 
             {/* ── 내 프로필 — 로그인 · 로그인 전(잠김)이 같은 판 ──
                    📌 2026-10-04 로그인 전에도 로그인한 사람과 같은 대시보드(프로필 카드 · 퀘스트 · 랭킹 · 피드 · XP 테이블 · 이벤트)를 그린다.
@@ -5501,7 +5782,32 @@ export default function LevelPage() {
                       랭킹 · XP 테이블 · 이벤트 · 1회 획득(정책 기본값)은 누구에게나 같은 공개 값이라 그대로 */}
             {authReady && (guest || (session?.user && meLoaded && me)) && (
               // 📌 2026-11-14 뼈대 → 내용 — 처음 나올 때 한 번 lv-fade(격자가 처음 붙을 때만 · 끝나면 남지 않음)
-              <div ref={deskGridRef} className="lv-fly-d lv-fade lv-grid grid grid-cols-1 lg:grid-cols-12 gap-x-10 gap-y-5 lg:gap-y-14 items-start">
+              <div ref={deskGridRef} className="lv-fly-d lv-fade lv-grid relative grid grid-cols-1 lg:grid-cols-12 gap-x-10 gap-y-5 lg:gap-y-14 items-start">
+
+                {/* 📌 폰 탭 줄 — 2026-12-31 사이트 바 바로 아래로(예전 카드 아래 아이콘 줄). 고르면 카드가 접힌다(./useCardFold.js).
+                       글자 크기 · 굵기는 늘 같고 색만 바뀐다. 위 여백은 본문 위 여백(py-6 md:py-10)만큼 당겨 바에 붙인다 */}
+                {foldOn && (
+                <nav aria-label="대시보드 섹션" className="lg:hidden order-first sticky top-14 md:top-12 duofold:top-0 z-30 -mt-6 md:-mt-10 -mx-5 px-5 md:-mx-8 md:px-8 bg-white border-b border-[#ededed]">
+                  <div className="flex justify-between md:justify-start md:gap-9">
+                    {mobSecs.map((x) => {
+                      const on = x.main ? activeMainTab === x.k : activeMainTab === "my" && mSecOn === x.k;
+                      return (
+                        <button
+                          key={x.k}
+                          type="button"
+                          onClick={() => pickSec(x.k)}
+                          aria-pressed={on}
+                          className={`relative h-[52px] px-1 -mx-1 text-[18px] font-black leading-[52px] tracking-[-0.02em] whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e91e3f]/40 transition-colors ${on ? "text-[#131313]" : "text-[#b5b5b5]"}`}
+                        >
+                          {x.l}
+                          {x.n > 0 && <span className="ux-pop absolute top-[7px] -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#e91e3f] text-white text-[9px] font-black leading-none tracking-normal flex items-center justify-center tabular-nums">{x.n}</span>}
+                          {on && <span aria-hidden className="absolute left-1 right-1 -bottom-px h-[2px] bg-[#e91e3f]"></span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </nav>
+                )}
 
                 {/* 왼쪽 기둥 — 세로 프로필 카드. PC 에서는 제자리에 서 있고 오른쪽 내용만 지나간다(기둥 높이 = 그리드 첫 줄, 오른쪽 열 끝까지)
                        lv-fly-l — 항해로 들어갈 때 왼쪽으로 빠진다(격자 lv-fly-d 는 아래로) */}
@@ -5513,34 +5819,41 @@ export default function LevelPage() {
                            돌아올 땐 선이 다 줄어든 뒤 위에서 펴진다(desk-card-in). 운영자 "너무 그냥 사라진다" — 옅어지기만 하던 것을 바꿨다 */}
                     <div
                       ref={dashCardRef}
-                      className={`lv-keep order-first relative isolate lg:sticky lg:z-20 ${PETS_ON && !guest && me?.pet ? "max-lg:mt-6" : ""} ${deskWide ? "lg:hidden" : ""} ${deskWide ? "" : deskOut ? "desk-card-out" : deskEnter ? "desk-card-in [--desk-d:140ms] max-lg:[--desk-d:40ms]" : ""}`}
-                      style={{ top: fixTop ?? undefined, "--card-h": deskCardH ? `${deskCardH}px` : undefined }}
+                      className={`group/fold lv-keep order-first relative isolate lg:sticky lg:z-20 ${deskWide ? "lg:hidden" : ""} ${deskWide ? "" : deskOut ? "desk-card-out" : deskEnter ? "desk-card-in [--desk-d:140ms] max-lg:[--desk-d:40ms]" : ""}`}
+                      style={{ top: fixTop ?? undefined, "--card-h": deskCardH ? `${deskCardH}px` : undefined, "--card-o": petOn ? "-28px" : skinOut ? "-20px" : undefined }}
                     >
-                    {/* 📌 펫(2026-11-07 운영자 "일단 카드위") — 카드 윗선 오른쪽에 걸터앉는다. 카드가 overflow-hidden 이라 카드 바깥에. 폰은 위 칸이 좁아 낀 사람만 카드를 조금 내린다.
-                           ⚠ 카드 안 겹(글자 z-10 · 테두리 z-15 · 덮개 z-20)보다 위(z-30) — 카드에 z 가 없어 그 겹들과 같은 판에서 겨룬다(운영자 "펫이 카드 아래 있잖아"). 위 칸의 isolate 가 이 z 를 묶음 안에 가둔다(폰 메뉴 줄을 덮지 않게) */}
-                    {PETS_ON && !guest && me?.pet && <PetPerch pet={me.pet} className="absolute z-30 -top-[41px] right-[26px] lg:right-[34px]" />}
-                    {/* 프로필 카드 — 위에서 아래로: 정체성 → 레벨 → 등급 → 경험치 → 인벤토리 · 시즌 패스 · 강화 → 스탯 */}
+                    {/* 폰 접기 겹 셋(./useCardFold.js) — 바깥은 큰 그림자를 들고 움직이고(접히면서 작은 그림자로 바뀐다), 가운데는 아래를 자르고, 안쪽은 카드를 제자리에 둔다. 멈춰 있을 땐 그냥 상자 */}
+                    <span aria-hidden data-fold-shade="small" className="hidden max-lg:group-data-[folding]/fold:block absolute inset-x-0 top-0 rounded-[24px] shadow-[0_30px_70px_-30px_rgba(0,0,0,0.5)]"></span>
+                    <div ref={foldMoveRef} className="flow-root relative">
+                    <span aria-hidden data-fold-shade="big" className="absolute inset-0 rounded-[24px] shadow-[0_30px_70px_-30px_rgba(0,0,0,0.5)]"></span>
+                    <div ref={foldClipRef}>
+                    <div ref={foldKeepRef}>
+                    {/* 프로필 카드 — 위에서 아래로: 정체성 → 레벨 → 등급 → 경험치 → 인벤토리 · 시즌 패스 · 강화 → 스탯
+                           📌 2026-12-31 운영자 「다시 열면 접을 수가 없네」 — 폰은 카드를 눌러 접고 편다(단추 · 단추 줄은 빼고) */}
                     <div
-                      className="relative rounded-3xl overflow-hidden shadow-[0_30px_70px_-30px_rgba(0,0,0,0.5)]"
-                      style={{ background: `radial-gradient(420px 320px at 86% 30%, ${hexA(tierCur.c, guest ? 0.1 : 0.26)} 0%, ${hexA(tierCur.c, 0)} 72%), linear-gradient(180deg, #1b1b1b 0%, #131313 55%)` }}
+                      ref={cardBoxRef}
+                      onClick={(e) => { const t = tapCard(e); if (t) playTone(t > 0 ? 620 : 520, 0.04, "sine", 0.025); }}
+                      className={`relative rounded-3xl ${skinOut ? "" : "overflow-hidden"}`}
+                      style={{ background: relicEdge ? undefined : `radial-gradient(420px 320px at 86% 30%, ${hexA(tierCur.c, guest ? 0.1 : 0.26)} 0%, ${hexA(tierCur.c, 0)} 72%), linear-gradient(180deg, #1b1b1b 0%, #131313 55%)` }}
                     >
                       {/* 📌 카드 배경(2026-10-15) — 맨 아래 겹에 장면 · 그 위 등급 빛(옅게). 배경이 있으면 바둑판 무늬는 뺀다 */}
                       {relicOn ? (
-                        <RelicLayers pick={me.relic} pct={progPct / 100} levelUpAt={relicLvAt} xpAt={relicXpAt} />
+                        <RelicLayers pick={me.relic} pct={progPct / 100} levelUpAt={relicLvAt} xpAt={relicXpAt} rest={hubOn} />
                       ) : !guest && me?.cardScene ? (
-                        <SceneBack scene={me.cardScene} glow={`radial-gradient(420px 320px at 86% 30%, ${hexA(tierCur.c, 0.26)} 0%, ${hexA(tierCur.c, 0)} 72%)`} />
+                        <div aria-hidden className="absolute inset-0 rounded-3xl overflow-hidden pointer-events-none"><div className="absolute inset-x-0 top-0" style={{ height: "var(--fold-h, 100%)" }}><SceneBack scene={me.cardScene} glow={`radial-gradient(420px 320px at 86% 30%, ${hexA(tierCur.c, 0.26)} 0%, ${hexA(tierCur.c, 0)} 72%)`} /></div></div>
                       ) : (
-                        <div aria-hidden className="absolute inset-0 lux-grid-bg-dark opacity-70 pointer-events-none"></div>
+                        <div aria-hidden className="absolute inset-0 rounded-3xl lux-grid-bg-dark opacity-70 pointer-events-none"></div>
                       )}
                       {/* 📌 착용한 카드 테두리 — 봇 이미지 카드와 같은 액자를 옅게(등급 색과 헷갈리지 않게 색이 아니라 테두리 · 무늬로) */}
                       {me?.cardSkin && !relicOn && <SkinFrame skin={me.cardSkin} scene={me?.cardScene || ""} />}
                       {/* 📌 2026-11-15 운영자 "카드 배경 적용 시는 뒤에 레벨이 안 나오면" — 뒤 큰 레벨 숫자는 배경(유물 포함)이 없을 때만 */}
-                      {!guest && !relicOn && !me?.cardScene && <span aria-hidden className="hidden lg:block absolute -right-3 -bottom-10 text-[150px] font-black text-white/[0.035] leading-none tracking-tighter tabular-nums select-none pointer-events-none">{me.level}</span>}
+                      {!guest && !relicOn && !me?.cardScene && <span aria-hidden className="hidden lg:block absolute inset-0 rounded-3xl overflow-hidden pointer-events-none"><span className="absolute -right-3 -bottom-10 text-[150px] font-black text-white/[0.035] leading-none tracking-tighter tabular-nums select-none">{me.level}</span></span>}
 
                       {/* 📌 로그인 전 — 카드는 그대로 두고 흐리게, 위에 자물쇠 + 로그인 하나(누르면 사이트 공통 로그인 창) */}
                       {guest && (
-                        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#131313]/45">
-                          <span aria-hidden className="mb-4 w-12 h-12 rounded-full border border-white/25 bg-[#131313]/60 flex items-center justify-center text-white">
+                        <div data-fold-mid className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#131313]/45">
+                          <button type="button" data-fold-open aria-label="카드 펼치기" aria-expanded={false} className="hidden max-lg:group-data-[folded]/fold:block absolute inset-0 rounded-3xl outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]"></button>
+                          <span aria-hidden className="mb-4 w-12 h-12 rounded-full border border-white/25 bg-[#131313]/60 flex items-center justify-center text-white max-lg:group-data-[lv]/fold:hidden">
                             <svg viewBox="0 0 24 24" className="w-[22px] h-[22px]" fill="none" stroke="currentColor" strokeWidth="1.8">
                               <path d={ICON_PATHS.lock} strokeLinecap="round" strokeLinejoin="round" />
                             </svg>
@@ -5548,7 +5861,7 @@ export default function LevelPage() {
                           <button
                             type="button"
                             onClick={() => { playTone(660, 0.06, "sine", 0.03); openLogin(); }}
-                            className="inline-flex items-center h-10 px-7 rounded-full bg-white hover:bg-[#f2f2f2] text-[#131313] text-[13px] font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                            className="relative inline-flex items-center h-10 px-7 rounded-full bg-white hover:bg-[#f2f2f2] text-[#131313] text-[13px] font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                           >
                             로그인
                           </button>
@@ -5585,16 +5898,25 @@ export default function LevelPage() {
                             </RingGauge>
                             {!guest && !relicOn && <AvatarFrame frame={me?.avatarFrame} px={avatarPx.d} />}
                           </span>
-                          <div className="relative min-w-0 flex-1">
+                          <div data-fold-names className="relative min-w-0 flex-1" style={nameRoom ? { paddingRight: nameRoom - 28 } : undefined}>
                           {/* 📌 2026-10-24 이름 = 서버 별명(/api/xp/me displayName — 랭킹 · 피드와 같은 이름), 없으면 로그인 이름 */}
-                          <FitName className="max-w-full text-xl lg:text-[26px] font-black text-white truncate tracking-tight leading-none" text={guest ? "— — —" : (me?.displayName || nickOf(session.user))} />
+                          {/* 📌 접힌 카드(폰) — 레벨은 이름 위 한 줄. 오른쪽은 테두리 장식 · 배지 자리라 겹친다 */}
+                          {!guest && (
+                            <span data-fold-lv className="hidden max-lg:group-data-[lv]/fold:flex items-baseline h-[22px] text-white font-black tabular-nums leading-[22px]">
+                              <span className="mr-[3px] text-[12px] text-white/60">Lv</span><span className="text-[18px] tracking-[-0.03em]">{me.level}</span>
+                            </span>
+                          )}
+                          <FitName className="max-w-full text-xl lg:text-[26px] font-black text-white truncate tracking-tight leading-none" wrap={nameRoom > 0} text={guest ? "— — —" : (me?.displayName || nickOf(session.user))} />
                           {/* 📌 2026-12-25 운영자 「아니 걍 랭크를 없애자」 — 「랭크 #N」 「상위 N%」를 빼고 그 자리에 프로필 배지(없으면 이름만). 순위는 랭킹 「내 순위」 판에서 */}
                           {!guest && <CardBadges badges={me?.badges} className="mt-3" />}
                           </div>
                         </div>
 
+                        {/* 카드 아래쪽 전부 — 폰에서 탭을 고르면 접힌다(./useCardFold.js). 접혀도 자리는 남긴다(유물이 막대 자리를 잰다) */}
+                        <div ref={cardLowRef} className="flow-root origin-top">
                         {/* 레벨 — 카드의 얼굴. 등급은 바로 아래 한 줄, 안내는 버튼으로 연다 */}
-                        <div className="mt-6 lg:mt-7 pt-5 lg:pt-6 border-t border-white/10">
+                        {/* 📌 2026-12-25 운영자 「얇은 선, 배경을 끼면 안 보이게」 「기본 카드의 기본 자재」 — 카드의 가로선 둘은 배경(유물 포함)이 없을 때만. 투명하게 둬 자리(글자 · 스킨이 재는 줄)는 그대로 */}
+                        <div className={`mt-6 lg:mt-7 pt-5 lg:pt-6 border-t ${cardBgOn ? "border-transparent" : "border-white/10"}`}>
                           <p className="text-[10px] font-black tracking-[0.35em] text-white/40 uppercase mb-2.5">LEVEL</p>
                           {/* 레벨이 오르면 숫자가 작게 한 번 톡(유물은 RelicLayers 가 따로 어긋남 연출) */}
                           <p data-relic-level className="text-[52px] lg:text-6xl font-black text-white tabular-nums tracking-[-0.04em] leading-[0.85]">
@@ -5674,13 +5996,13 @@ export default function LevelPage() {
                         {/* 로그인 전에도 인벤토리 · 업적 칸은 자리를 둔다(잠긴 카드 안이라 눌리지 않는다) — 로그인한 화면과 같은 줄이 보이게.
                             업적 칸은 업적 목록을 받기 전에도 선다 — 응답이 늦거나 실패해도 줄이 셋 → 넷으로 밀리지 않게(창이 불러오기 · 다시를 맡는다).
                             📌 ACHIEVEMENTS_ON 이 false 면 업적 칸 · 그 칸 때문에 줄을 세우던 session?.user 조건이 같이 빠진다 — 업적 전 줄(인벤토리 · 시즌 패스 · 강화, 빈 칸 없음) */}
-                        {(guest || (ACHIEVEMENTS_ON && session?.user) || myItems || passEnabled || enhOpen || (exploreOn && session?.user)) && (
-                          <div className="grid grid-flow-col auto-cols-fr mt-6">
+                        {(guest || (ACHIEVEMENTS_ON && session?.user) || myItems || passEnabled || enhOpen) && (
+                          <div data-nofold className="grid grid-flow-col auto-cols-fr mt-6">
                             {(guest || myItems) && (
                               <button onClick={openBag} aria-label="인벤토리 열기" className="group min-w-0 flex flex-col items-center justify-center gap-2 py-3 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-white/50">
                                 <span aria-hidden className="relative">
                                   {relicIco ? (
-                                    <RelicIcon kind="bag" style={relicIco} core={me.relic.core} i={0} />
+                                    <RelicIcon kind="bag" style={relicIconOf(me.relic, "bag")} core={me.relic.core} rest={hubOn} />
                                   ) : cardIco.bag ? (
                                     // eslint-disable-next-line @next/next/no-img-element
                                     <img src={cardIconArtOf(cardIco.bag, "bag")} alt="" width={24} height={24} draggable={false} className="block w-6 h-6 transition-transform group-hover:scale-110" style={{ imageRendering: "pixelated" }} />
@@ -5698,7 +6020,7 @@ export default function LevelPage() {
                               <button onClick={openPass} aria-label="시즌 패스 열기" className="group min-w-0 flex flex-col items-center justify-center gap-2 py-3 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-white/50">
                                 <span aria-hidden className="relative">
                                   {relicIco ? (
-                                    <RelicIcon kind="star" style={relicIco} core={me.relic.core} i={1} />
+                                    <RelicIcon kind="star" style={relicIconOf(me.relic, "star")} core={me.relic.core} rest={hubOn} />
                                   ) : cardIco.star ? (
                                     // eslint-disable-next-line @next/next/no-img-element
                                     <img src={cardIconArtOf(cardIco.star, "star")} alt="" width={24} height={24} draggable={false} className="block w-6 h-6 transition-transform group-hover:scale-110" style={{ imageRendering: "pixelated" }} />
@@ -5712,22 +6034,11 @@ export default function LevelPage() {
                                 <span className="max-w-full truncate text-[12px] font-bold text-white/80 group-hover:text-white transition-colors">시즌 패스</span>
                               </button>
                             )}
-                            {/* 폰만 — PC 는 LEVEL 바탕이 항해(제목 줄 「항해」, 2026-11-07 운영자 "카드에 있지는 않고") */}
-                            {exploreOn && !!session?.user && (
-                              <button type="button" onClick={openExplore} aria-label="항해 열기" className="group min-w-0 flex lg:hidden flex-col items-center justify-center gap-2 py-3 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-white/50">
-                                <span aria-hidden className="relative">
-                                  <svg viewBox="0 0 24 24" className="w-6 h-6 text-white/55 group-hover:text-white transition-colors" fill="none" stroke="currentColor" strokeWidth="1.8">
-                                    <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z M15.6 8.4l-2.2 5-5 2.2 2.2-5 5-2.2Z" strokeLinecap="round" strokeLinejoin="round" />
-                                  </svg>
-                                </span>
-                                <span className="max-w-full truncate text-[12px] font-bold text-white/80 group-hover:text-white transition-colors">항해</span>
-                              </button>
-                            )}
                             {enhOpen && (
                               <button type="button" onClick={openEnh} aria-label="강화 열기" className="group min-w-0 flex flex-col items-center justify-center gap-2 py-3 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-white/50">
                                 <span aria-hidden className="relative">
                                   {relicIco ? (
-                                    <RelicIcon kind="bolt" style={relicIco} core={me.relic.core} i={2} />
+                                    <RelicIcon kind="bolt" style={relicIconOf(me.relic, "bolt")} core={me.relic.core} rest={hubOn} />
                                   ) : cardIco.bolt ? (
                                     // eslint-disable-next-line @next/next/no-img-element
                                     <img src={cardIconArtOf(cardIco.bolt, "bolt")} alt="" width={24} height={24} draggable={false} className="block w-6 h-6 transition-transform group-hover:scale-110" style={{ imageRendering: "pixelated" }} />
@@ -5744,7 +6055,7 @@ export default function LevelPage() {
                               <button type="button" onClick={openAch} aria-label="업적 열기" className="group min-w-0 flex flex-col items-center justify-center gap-2 py-3 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-white/50">
                                 <span aria-hidden className="relative">
                                   {relicIco ? (
-                                    <RelicIcon kind="trophy" style={relicIco} core={me.relic.core} i={3} />
+                                    <RelicIcon kind="trophy" style={relicIconOf(me.relic, "trophy")} core={me.relic.core} rest={hubOn} />
                                   ) : cardIco.trophy ? (
                                     // eslint-disable-next-line @next/next/no-img-element
                                     <img src={cardIconArtOf(cardIco.trophy, "trophy")} alt="" width={24} height={24} draggable={false} className="block w-6 h-6 transition-transform group-hover:scale-110" style={{ imageRendering: "pixelated" }} />
@@ -5768,7 +6079,7 @@ export default function LevelPage() {
                         {/* 📌 2026-11-02 카드 아래 = 운영자 시안 5번 「XP 크게 + 아래 셋」("모양 그대로 넣어" — 반려 · 새 배치 16개 중 .claude/mockups/card-stats/sheet13).
                                현재 XP 한 줄 크게 → 최고 레벨 · 연속 출석 · 누적 음성 세 칸. 선은 맨 위(스킨이 얹히는 선) 한 줄만 — 운영자 "선이 너무 많긴 한딩" → 가운데 가로선 · 세로선은 뺐다. 단위는 작게, 음성은 시간까지(1시간 전에는 분).
                                연속 출석은 오늘 아직이면 이름 옆 빨간 점(누적 · 최고 · 달력은 「기록」). 「내역」 · 「효과」 알약 없음 */}
-                        <div data-skin-line className="mt-4 border-t border-white/10">
+                        <div data-skin-line className={`mt-4 border-t ${cardBgOn ? "border-transparent" : "border-white/10"}`}>
                           <div className="pt-3.5 pb-3">
                             <p className="text-[11px] font-bold text-white/45 mb-2">현재 XP</p>
                             <p className="text-[30px] font-black tabular-nums tracking-[-0.03em] leading-none truncate text-white">
@@ -5776,7 +6087,8 @@ export default function LevelPage() {
                               {!guest && <span className="ml-0.5 text-[11px] font-bold text-white/45 tracking-normal">XP</span>}
                             </p>
                           </div>
-                          <div className="grid grid-cols-3 gap-x-4">
+                          {/* 펫을 끼면 오른쪽 아래가 펫 자리 — 긴 음성 시간과 겹치지 않게 그만큼 비운다 */}
+                          <div className={`grid grid-cols-3 ${petOn && !guest ? "gap-x-2.5 pr-[46px] lg:gap-x-4 lg:pr-11" : "gap-x-4"}`}>
                             {(() => {
                               const vh = Math.floor((Number(me?.voiceSeconds) || 0) / 3600);
                               return [
@@ -5802,10 +6114,16 @@ export default function LevelPage() {
                             ))}
                           </div>
                         </div>
-
-
+                        </div>
                       </div>
+                      {/* 접힌 카드 어디를 눌러도 펴진다(위 onClick) */}
+                      {!guest && <button type="button" data-fold-open aria-label="카드 펼치기" aria-expanded={false} className="hidden max-lg:group-data-[folded]/fold:block absolute inset-0 z-[25] rounded-3xl outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]"></button>}
                     </div>
+                    </div>
+                    </div>
+                    </div>
+
+                    {petOn && !guest && <PetHome pet={me.pet} ref={petHomeRef} />}
 
                     {/* 📌 2026-10-24 「이벤트」 단추 — 앞으로 이벤트 창 단추(위 evItems · openEvents). 카드 바로 아래(PC 카드 폭 · 폰 전체 폭) — 예전 이벤트 패스 · 괴담회 띠 자리.
                            시즌 · 이벤트를 타지 않는 평소 단추(운영자 "할로윈 컨셉이 아니라 평소에도 사용 가능한 팝업 버튼") — 반투명 흰 단추 + 흐림(운영자 "흰 버튼만으로 블러 느낌" — 헤더 창과 같은 흐림 판) · 옅은 테 · 옅은 그림자(진하면 카드와 사이가 어둑해진다 — "그림자 때문에 어둡잖아") · 붉은 선물 아이콘 · 「이벤트」 · 빨간 숫자 · ›.
@@ -5813,15 +6131,20 @@ export default function LevelPage() {
                            진행 중인 이벤트가 없으면 빠진다. 빨간 숫자 = 이벤트마다 숫자의 합(글자 줄 높이 = 높이 22 — 반 픽셀 쏠림 없게)
                            📌 2026-10-25 PC 는 오른쪽 「현황」 탭 줄 아래로 옮겼다(eventBtn) — 여기는 폰만 */}
                     {/* 📌 2026-10-25 핫타임 띠 — 카드 바로 아래(PC 카드 폭 · 폰 전체 폭, 폰은 이벤트 단추 위). 기간 안일 때만, 누르면 진행도 창(./HotTime.js) */}
-                    {!guest && hotShown(me?.hotTime) && <HotTimeStrip hot={me.hotTime} onOpen={openHot} className="mt-3 flex" />}
-                    {evItems.length > 0 && eventBtn("mt-3 flex lg:hidden")}
+                    {/* 📌 2026-12-30 폰 항해 입구 — 카드 바로 아래(핫타임 · 이벤트보다 위, 늘 같은 자리) */}
+                    <div ref={cardMoreRef} className="flow-root">
+                    {voyStrip && <VoyageStrip spot={exploreSpot} onOpen={openExplore} rest={hubOn || exploreOpen} className={`${nameRoom ? "mt-7" : skinOut ? "mt-5" : "mt-3"} block lg:hidden`} />}
+                    {!guest && hotShown(me?.hotTime) && <HotTimeStrip hot={me.hotTime} onOpen={openHot} className={`${!skinOut ? "mt-3" : voyStrip ? "mt-3 lg:mt-5" : "mt-5"} flex`} />}
+                    {evItems.length > 0 && eventBtn(`${skinOut && !voyStrip && !hotShown(me?.hotTime) ? "mt-5" : "mt-3"} flex lg:hidden`)}
+                    </div>
                     </div>
 
                 </div>
 
                 {/* 오른쪽 — 퀘스트는 위 한 줄 전체(내용이 잘리지 않게), 목록 둘은 아래에 반씩 */}
                 <div className="lv-main contents lg:grid lg:grid-cols-2 lg:gap-x-10 lg:gap-y-14 lg:col-span-8 lg:col-start-5 lg:items-start min-w-0">
-                    {/* 모바일 — 아래로 길게 늘어놓지 않고 아이콘으로 골라 하나씩 본다(랭킹 · 안내는 넓은 판 — 카드가 빠지고 그 자리에) */}
+                    {/* 시즌 3 전 폰 — 예전 아이콘 줄(foldOn) */}
+                    {!foldOn && (
                     <nav ref={mNavRef} aria-label="대시보드 섹션" className={`lg:hidden sticky top-14 md:top-12 duofold:top-0 z-30 -mx-5 px-5 md:-mx-8 md:px-8 border-b border-[#ededed] transition-colors ${mNavStuck ? "bg-white" : "bg-transparent"}`}>
                       <div className="grid grid-flow-col auto-cols-fr">
                         {mobSecs.map((x) => {
@@ -5846,6 +6169,7 @@ export default function LevelPage() {
                         })}
                       </div>
                     </nav>
+                    )}
 
                     {/* 📌 PC 맨 위 한 줄 — 큰 제목 탭 「오늘 · 기록 · XP 테이블」 + 오른쪽 끝 이벤트 알약(2026-11-02 운영자 A안 "일단 a안으로 가봐").
                            예전(10/25~11/2) [이벤트 띠 | 기록 | XP 테이블] 단추 줄은 "이벤트가 위에 있긴한데 좀 어색해 · 아래 바로 카테고리가 있으니"로 뺐다.
@@ -5869,7 +6193,7 @@ export default function LevelPage() {
                         { k: "table", l: "목표" },
                         { k: "season", l: "시즌", main: true },
                         // 📌 항해(PC · 항해가 열려 있을 때) — 판을 바꾸지 않고 대시보드를 걷어 바탕 우주로 들어간다(위 startVoyage)
-                        // 📌 2026-12-05 펼친 폴더블(fold)은 우주 바탕 없이 폰처럼 창(openExplore) — 카드 아이콘 줄에서 빠진 항해를 여기로
+                        // 📌 2026-12-05 펼친 폴더블(fold)은 우주 바탕 없이 폰처럼 창(openExplore)
                         ...(spaceOn || (exploreOn && session?.user) ? [{ k: "voyage", l: "항해", act: true }] : []),
                         { k: "rank", l: "랭킹", main: true },
                         { k: "intro", l: "안내", main: true },
@@ -5890,9 +6214,10 @@ export default function LevelPage() {
                                 setMSec(t.k);
                                 playTone(620, 0.04, "sine", 0.025);
                               }}
-                              className={`pointer-events-auto shrink-0 text-[24px] fold:text-[20px] font-black tracking-[-0.02em] leading-8 transition-colors outline-none focus-visible:underline focus-visible:underline-offset-8 focus-visible:decoration-2 ${on ? "text-[#131313]" : "text-[#c4c4c4] hover:text-[#8a8a8a]"}`}
+                              className={`relative pointer-events-auto shrink-0 text-[24px] fold:text-[20px] font-black tracking-[-0.02em] leading-8 transition-colors outline-none focus-visible:underline focus-visible:underline-offset-8 focus-visible:decoration-2 ${on ? "text-[#131313]" : "text-[#c4c4c4] hover:text-[#8a8a8a]"}`}
                             >
                               {t.l}
+                              {t.k === "voyage" && <NewBadge k="voyage" className="absolute -top-[18px] left-1/2 -translate-x-1/2" />}
                             </button>
                           </Fragment>
                         );
@@ -5911,6 +6236,7 @@ export default function LevelPage() {
                         >
                           <svg aria-hidden viewBox="0 0 24 24" className="w-5 h-5 shrink-0 text-[#ff5c77]" fill="none" stroke="currentColor" strokeWidth="1.8"><path d={ICON_PATHS.gift} strokeLinecap="round" strokeLinejoin="round" /></svg>
                           <span className="text-[15px] font-black leading-5 fold:hidden">이벤트</span>
+                          <NewBadge k="event" className="absolute -top-1.5 right-3 fold:-right-1.5" />
                           {/* 받을 것 있음 — 숫자 대신 빨간 점(2026-11-05 운영자 "왜 빨간 점으로 표현 안 하냐"). 빨간 판 위 점은 안 보여 판은 늘 먹색.
                               점이 뜨면 알약이 18px 길어진다 — 글자 위에 겹친 판은 운영자 "별로 안 이쁜데"로 되돌림 */}
                           {evTotal > 0 && <span aria-hidden className="ux-pop shrink-0 w-2 h-2 rounded-full bg-[#e91e3f] fold:absolute fold:top-2.5 fold:right-2.5"></span>}
@@ -6024,6 +6350,7 @@ export default function LevelPage() {
                             // POINT 보상은 나중에 서버에 실린 값이라 없을 수도 있다 — 없으면 0 으로 본다
                             const rXp = Number(q.rewardXp) || 0;
                             const rPoint = Number(q.rewardPoint) || 0;
+                            const pPlus = rXp > 0 || rPoint > 0 ? passPlus(q.period) : 0;
                             const busy = claiming === q.id || claiming === "all";
                             const rr = quests?.pool?.[q.period]?.reroll;
                             const rrCost = (Number(rr?.left) || 0) > 0 ? 0 : Math.max(0, Number(rr?.price) || 0);
@@ -6040,11 +6367,17 @@ export default function LevelPage() {
                                     +{rPoint.toLocaleString()}<span className="text-[10px] font-bold ml-1 text-[#a3a3a3]">빙옥</span>
                                   </span>
                                 )}
+                                {pPlus > 0 && (
+                                  <span className={`mt-1 text-[11px] font-black tabular-nums whitespace-nowrap transition-colors duration-500 ${dim ? "text-[#a3a3a3]" : "text-[#7b3fe4]"}`}>
+                                    +{pPlus.toLocaleString()}<span className="text-[10px] font-bold ml-1 text-[#a3a3a3]">패스 XP</span>
+                                  </span>
+                                )}
                               </span>
                             );
                             return (
                               <div
                                 key={q.id}
+                                data-pet-floor="quest"
                                 className={`-mx-3 px-3 py-3 md:py-[13px] rounded-xl flex items-center gap-3.5 md:gap-4 transition-colors duration-[1200ms] ${rerolled === q.id ? "bg-[#fff6dc]" : ""}`}
                               >
                                 <QuestRing pct={pct} done={done} dim={dim} />
@@ -6129,9 +6462,9 @@ export default function LevelPage() {
                                  폰 390 미만(2026-11-14 계산: 375 폭 본문 335px 에 제목 약 130 + 오른쪽 약 211 — 넘쳐 「TOP 10」이 꺾였다) · PC 두 칸 lg~xl 약 293px */}
                           <h3 className="text-xl md:text-2xl font-black text-[#131313] tracking-tight">서버 랭킹 <span className="text-xs font-bold text-[#a3a3a3] ml-1.5 max-[390px]:hidden lg:max-xl:hidden">TOP 10</span></h3>
                         </div>
-                        <span className="flex items-center gap-3 shrink-0">
+                        <span className="flex items-center gap-3 shrink-0 pb-1">
                           <span role="tablist" aria-label="TOP 10 기준" className="flex items-center gap-3">
-                            {(look3 ? LB_MODES : LB_MODES_S2).map((m) => (
+                            {LB_MODES.map((m) => (
                               <button
                                 key={m.id}
                                 type="button"
@@ -6143,9 +6476,11 @@ export default function LevelPage() {
                                   setLbFx(true);
                                   playTone(620, 0.04, "sine", 0.025);
                                 }}
-                                className={`whitespace-nowrap text-[11px] font-black transition-colors rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/25 pb-0.5 border-b-2 ${lbTab === m.id ? "text-[#131313] border-[#e91e3f]" : "text-[#a3a3a3] hover:text-[#5a5a5a] border-transparent"}`}
+                                className={`relative whitespace-nowrap text-[11px] font-black transition-colors rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-[#131313]/25 ${lbTab === m.id ? "text-[#131313]" : "text-[#a3a3a3] hover:text-[#5a5a5a]"}`}
                               >
                                 {m.label}
+                                {/* 밑줄은 따로 그린 곧은 선 — 글자 칸 border-b 로 그리면 모서리 둥글기를 따라 양 끝이 말려 올라간다(12/31 운영자 "왜 저렇게 생긴 거야") */}
+                                {lbTab === m.id && <span aria-hidden className="absolute inset-x-0 -bottom-[3px] h-[2px] bg-[#e91e3f]" />}
                               </button>
                             ))}
                           </span>
@@ -6200,7 +6535,7 @@ export default function LevelPage() {
                                   </div>
                                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-[9px]">
                                     <span className="text-[10.5px] font-extrabold text-[#5a5a5a] whitespace-nowrap">LV <b className="font-black text-[#131313] tabular-nums">{Number(mine.level ?? me?.level ?? 0).toLocaleString()}</b></span>
-                                    <span className="text-[10.5px] font-extrabold text-[#5a5a5a] whitespace-nowrap">{lbTab === "voice" || isAttendMode(lbTab) ? <b className="font-black text-[#131313] tabular-nums">{rankValueOf(lbTab, mine)}</b> : <><b className="font-black text-[#131313] tabular-nums">{myXp.toLocaleString()}</b> XP</>}</span>
+                                    <span className="text-[10.5px] font-extrabold text-[#5a5a5a] whitespace-nowrap">{lbTab === "voice" ? <b className="font-black text-[#131313] tabular-nums">{rankValueOf(lbTab, mine)}</b> : <><b className="font-black text-[#131313] tabular-nums">{myXp.toLocaleString()}</b> XP</>}</span>
                                     {topPct != null && <span className="text-[10.5px] font-extrabold text-[#5a5a5a] whitespace-nowrap">상위 <b className="font-black text-[#e91e3f] tabular-nums">{topPct}%</b></span>}
                                   </div>
                                 </div>
@@ -6241,7 +6576,7 @@ export default function LevelPage() {
                             const parts = FEED_KINDS.map((x) => ({ ...x, v: legacy && x.k === "effect" ? rest : val(x.k) })).filter((x) => x.v > 0);
                             const total = Math.max(0, Number(td.total) || 0);
                             return (
-                              <div className="border-t border-[#131313] pt-3.5 pb-3 h-[92px]">
+                              <div data-pet-floor="feed" data-pet-edge="top" className="border-t border-[#131313] pt-3.5 pb-3 h-[92px]">
                                 <div className="flex items-baseline justify-between gap-3">
                                   <span className="text-[11px] font-bold text-[#5a5a5a]">오늘</span>
                                   <span className="text-[20px] font-black text-[#131313] tracking-tight tabular-nums leading-none">+{(todayRoll ?? total).toLocaleString()}<span className="text-[11px] font-bold text-[#a3a3a3] ml-1">XP</span></span>
@@ -6265,19 +6600,23 @@ export default function LevelPage() {
                           {/* 📌 [overflow-anchor:none] — 늘어나는 줄이 스크롤 기준점으로 잡혀 위 화면(퀘스트 · 랭킹)이 밀려 보이지 않게.
                                  2026-10-24 줄 앞 색 점(뜻이 안 보였다) → 종류 아이콘(옅은 판) · 숫자 뒤 XP · 10줄(옆 서버 랭킹 10줄과 나란히 — 두 칸 다 92 판 + 46 줄).
                                  📌 PC 틀 높이는 10줄(1 + 46 × 10 = 461px) 그대로 — 나머지는 틀 안에서 휠로 넘긴다(운영자 "획득피드 펼치면 늘어나는 거 개선") */}
-                          <div className="border-t border-[#ededed] [overflow-anchor:none] lg:max-h-[461px] lg:overflow-y-auto lg:overscroll-contain no-bar">
+                          <div data-pet-clip className="border-t border-[#ededed] [overflow-anchor:none] lg:max-h-[461px] lg:overflow-y-auto lg:overscroll-contain no-bar">
                             {/* 📌 한 건씩 그대로 나열(2026-11-02 오늘만 · 같은 적립 묶기를 넣었다가 운영자 "기능이 다르다" — 피드는 실시간 한 건씩, 모아 보기는 「기록」 내역) */}
                             {myLogs.logs.map((l, i) => {
                               const fk = feedKeys[i];
                               const kd = feedKindOf(l.reason);
+                              const fPlus = feedPlus(l);
                               return (
-                                <div key={fk} className={`flex items-center h-[46px] gap-3 border-b border-[#ededed] ${feedSeen.fresh?.has(fk) ? "lv-in" : ""}`}>
+                                <div key={fk} data-pet-floor="feed" className={`flex items-center h-[46px] gap-3 border-b border-[#ededed] ${feedSeen.fresh?.has(fk) ? "lv-in" : ""}`}>
                                   <span aria-hidden className="w-7 h-7 rounded-lg shrink-0 flex items-center justify-center" style={{ background: kd.bg, color: kd.c }}>
                                     <svg viewBox="0 0 24 24" className="w-[15px] h-[15px]" fill="none" stroke="currentColor" strokeWidth="2"><path d={ICON_PATHS[kd.icon]} strokeLinecap="round" strokeLinejoin="round" /></svg>
                                   </span>
                                   {/* 보상 XP(퀘스트 · 운영진 지급)는 +1,000,000 처럼 길 수 있다 — 기본 폭은 그대로, 넘칠 때만 그 줄이 넓어진다(옆 글자와 겹치지 않게) */}
                                   <span className="shrink-0 min-w-[68px] whitespace-nowrap text-[13.5px] font-black text-[#131313] tabular-nums">+{(l.amount || 0).toLocaleString()}<span className="text-[10px] font-bold text-[#a3a3a3] ml-0.5">{l.currency === "point" ? "빙옥" : "XP"}</span></span>
-                                  <span className="min-w-0 flex-1 truncate text-[12px] font-bold text-[#5a5a5a]">{feedLabel(l)}</span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-[12px] font-bold text-[#5a5a5a]">{feedLabel(l)}</span>
+                                    {fPlus > 0 && <span className="block mt-0.5 text-[10.5px] leading-[1.2] font-black tabular-nums text-[#7b3fe4]">+{fPlus.toLocaleString()}<span className="text-[10px] font-bold ml-[3px] text-[#a3a3a3]">패스 XP</span></span>}
+                                  </span>
                                   <span className="shrink-0 text-[10px] font-bold text-[#a3a3a3] tabular-nums">{fmtRel(l.createdAt)}</span>
                                 </div>
                               );
@@ -6333,6 +6672,8 @@ export default function LevelPage() {
                        폰은 퀘스트 섹션 맨 아래(2026-11-02 아이콘 줄의 "이벤트" 칸 자리를 「기록」에 내줬다).
                        📌 격자 안에 둔다 — 밖에 두면 폰에서 아이콘 줄(sticky)이 붙어 있을 자리가 없어 같이 올라가 버린다. 간격은 격자 gap-y */}
                 <EventBoard events={events} className={`${deskWide ? "hidden" : `${mSecOn === "quest" ? "block" : "hidden"} ${deskOverview ? "lg:block" : "lg:hidden"} ${deskFx} ${inFx}`} lg:col-span-12 min-w-0`} />
+                {/* 📌 돌아다니는 펫(2026-12-28) — 격자 위에 겹친 자리 없는 겹(absolute). 창이 열리거나 넓은 판 · 항해면 집에서 쉰다 */}
+                {petOn && !guest && <PetRoam pet={me.pet} root={deskGridRef} home={petHomeRef} rest={hubOn || deskWide || deskOut || !!evTab || voyage !== "off"} />}
                 {/* 넓은 판 — 제목 줄 바로 아래 전체 폭(PC 는 격자 첫 줄 40 + 줄 사이 56 + 16 — 밑선과 48 띄움) */}
                 {deskView === "intro" && <div className={`col-span-full lg:col-span-12 lg:mt-4 min-w-0 ${deskPanelFx || inFx}`}>{introPanel()}</div>}
                 {deskView === "season" && <div className={`col-span-full lg:col-span-12 lg:mt-4 min-w-0 ${deskPanelFx || inFx}`}>{seasonPanel()}</div>}

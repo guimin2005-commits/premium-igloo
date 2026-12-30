@@ -32,6 +32,7 @@ type Props = {
   isLoggedIn: boolean;
   myXp: number | null;
   myPoint?: number | null; // 빙옥도 결제에 섞어 쓸 수 있다 — 살 수 있는지는 XP + 빙옥으로 본다
+  shopPct: number; // 내 ARCTIC 할인 %(아이템 효과) — 살 수 있는지를 결제 때 낼 값으로
   myLevel: number;
   ownedItemIds: Set<string>;
   banners: any[];
@@ -95,7 +96,7 @@ let recMemo: { at: number; data: Rec } | null = null;
 const freshRec = () => (recMemo && Date.now() - recMemo.at < REC_TTL ? recMemo.data : null);
 
 export default function ArcticHome({
-  items, isLoading, failed = false, onRetry, isAdmin, isLoggedIn, myXp, myPoint, myLevel, ownedItemIds,
+  items, isLoading, failed = false, onRetry, isAdmin, isLoggedIn, myXp, myPoint, shopPct, myLevel, ownedItemIds,
   banners, bannersLoaded, bannerIdx, setBannerIdx, bannerRatio, fitRatio, renderCard, goProducts, openEdit, adminTools, feature,
 }: Props) {
   const dday = getSeasonDday();
@@ -172,7 +173,7 @@ export default function ArcticHome({
     const budget = typeof myXp === "number" ? myXp + pointToXp(myPoint ?? 0) : null;
     // 어느 기간이든 살 수 있으면 — 카드에는 그 살 수 있는 기간(무제한 > 가장 긴 기간)이 걸린다(목록 필터와 같은 규칙)
     //    📌 빙옥 전용 상품은 빙옥만으로 산다 (affordFor — 상점 목록 필터와 같은 기준)
-    const okFor = (it: any) => affordFor(it, myXp ?? 0, myPoint ?? 0);
+    const okFor = (it: any) => affordFor(it, myXp ?? 0, myPoint ?? 0, shopPct);
     const afford = isLoggedIn && budget != null
       ? cands.flatMap((it) => { const pick = cardPick(it, okFor(it)); return pick ? [{ ...it, _pick: pick }] : []; })
       : cands;
@@ -207,7 +208,7 @@ export default function ArcticHome({
       .map(withPick);
     for (const it of picks) if (out.length < 2 && !out.some((o) => o._id === it._id)) out.push(it);
     return { picks: out.slice(0, 2), title: rec.forMe.title || title, sub: rec.forMe.sub ?? sub, basis: rec.forMe.basis || "" };
-  }, [active, byId, rec, hot, ownedItemIds, isLoggedIn, myXp, myPoint, tier]);
+  }, [active, byId, rec, hot, ownedItemIds, isLoggedIn, myXp, myPoint, shopPct, tier]);
 
   // 📌 신상품(2026-10-11 운영자 "지금 잘나가는 · ~에게 맞는 그 아래에 신상품 해서 주르륵") — 등록이 늦은 차례로 10개, 가로로 밀어 본다
   const fresh = useMemo(() => [...active].sort((a, b) => created(b) - created(a)).slice(0, 10), [active]);

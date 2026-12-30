@@ -6,6 +6,7 @@ import { ICON_PATHS } from "../components/Icons";
 import { POP_THEME } from "../components/PopShell";
 import { itemTypeColor, itemTypeLabel } from "@/lib/items";
 import { invShortName } from "../components/Inventory";
+import { isOutSkin } from "@/lib/cardSkins/outKeys";
 import { FitBox, ProfileCardPreview, BadgePreview, whoOf, badgeOfItem, badgeQuery, useTodayXp } from "../arctic/CosmeticPreview";
 
 // 📌 시즌 패스 꾸미기 보상(카드 배경 · 카드 테두리 · 프로필 테두리 · 프로필 배지)의 적용 미리보기 — 상점 상품 상세 '적용 미리보기'(app/arctic/AppliedPreview)와 같은 그림.
@@ -156,7 +157,7 @@ export default function PassPreview({ r, user, me, onClose }: {
                       {/* 칸은 카드 비율(1200 × 630)로 먼저 잡아 둔다 — 그림이 늦게 와도 자리가 그대로 */}
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img key={discordSrc} src={discordSrc} alt="" draggable={false} decoding="async" onError={() => setDiscordFail(true)}
-                        className="block w-full rounded-lg bg-[#1b1b1b] select-none" style={{ aspectRatio: "1200 / 630" }} />
+                        className="block w-full rounded-lg bg-[#1b1b1b] select-none" style={isOutSkin(skin) ? { aspectRatio: "1272 / 702", background: "none" } : { aspectRatio: "1200 / 630" }} />
                     </div>
                   </div>
                 )}

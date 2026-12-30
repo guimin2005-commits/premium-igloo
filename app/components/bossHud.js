@@ -30,7 +30,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export function drawHud(X, g, R, { dw, dh, dpr = 1, phone = false }) {
   X.setTransform(1, 0, 0, 1, 0, 0);
   X.clearRect(0, 0, dw, dh);
-  if (!g || !R || !R.iw) return;
+  if (!g || !R || !R.iw || g.film) return;
   drawRadar(X, g, { dw, dh, dpr, phone, ox: g.ckOff ? g.ckOff[0] : 0, oy: g.ckOff ? g.ckOff[1] : 0 });
   const k = dpr * (phone ? 1.05 : 1.25), CX = dw / 2, CYY = dh / 2, t = g.t, pl = g.p, PXd = R.PX; // 낮은 해상도 → 기기 픽셀
   const cam = R.cam;
@@ -61,7 +61,8 @@ export function drawHud(X, g, R, { dw, dh, dpr = 1, phone = false }) {
     const near = TV ? [] : g.eb.filter((e) => e.kind !== "mine" && e.kind !== "tentacle").map((e) => { const r = V3.sub([e.x, e.y, e.z], cam.C), v = [e.vx, e.vy, e.vz], vv = V3.dot(v, v) || 1, tt = -V3.dot(r, v) / vv; return { e, d: V3.len(r), ok: tt > 0 && V3.len(V3.add(r, V3.mul(v, tt))) < 60 }; }).filter((o) => o.ok && o.d < 460).sort((a, b) => a.d - b.d).slice(0, 10);
     for (const { e } of near) { const D = dirAng([e.x, e.y, e.z]); if (!D.on) edgeArrow(D.an, MAG, 9 * k); }
     if (!TV) for (const kt of g.kits || []) { const D = dirAng([kt.x, kt.y, kt.z]); if (!D.on) edgeArrow(D.an, KIT, 11 * k); }
-    if (!(g.won && g.deadT > 0.5)) { const b = g.boss, D = dirAng([b.x, b.y, b.z]); if (!D.on) edgeArrow(D.an, GOLD, 13 * k); else if (g.lockOn) { const q = toScr([b.x, b.y, b.z]); if (q) { const r = (22 + Math.sin(t * 12) * 2) * k; for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { line(q[0] + sx * r, q[1] + sy * r, q[0] + sx * (r - 9 * k), q[1] + sy * r, GOLD, 2 * dpr); line(q[0] + sx * r, q[1] + sy * r, q[0] + sx * r, q[1] + sy * (r - 9 * k), GOLD, 2 * dpr); } } } }
+    if (g.pre === "tut" && !TV) for (const e of g.eb) if (e.tut) { const D = dirAng([e.x, e.y, e.z]); if (!D.on) edgeArrow(D.an, GOLD, 13 * k); else { const q = toScr([e.x, e.y, e.z]); if (q) { const r = Math.max(15 * k, Math.min(46 * k, (30 * R.f * PXd) / q[2])); for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { line(q[0] + sx * r, q[1] + sy * r, q[0] + sx * (r - 7 * k), q[1] + sy * r, GOLD, 2 * dpr); line(q[0] + sx * r, q[1] + sy * r, q[0] + sx * r, q[1] + sy * (r - 7 * k), GOLD, 2 * dpr); } } } } // 연습 표적 — 화면 안이면 금 모서리 · 밖이면 화살
+    if (!(g.won && g.deadT > 0.5) && !g.pre) { const b = g.boss, D = dirAng([b.x, b.y, b.z]); if (!D.on) edgeArrow(D.an, GOLD, 13 * k); else if (g.lockOn) { const q = toScr([b.x, b.y, b.z]); if (q) { const r = (22 + Math.sin(t * 12) * 2) * k; for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { line(q[0] + sx * r, q[1] + sy * r, q[0] + sx * (r - 9 * k), q[1] + sy * r, GOLD, 2 * dpr); line(q[0] + sx * r, q[1] + sy * r, q[0] + sx * r, q[1] + sy * (r - 9 * k), GOLD, 2 * dpr); } } } }
   }
   // 11/21 3D 판 — 도트 체크무늬 테(움직일 때 깨져 보임) 대신 매끈한 테: 맞음(붉게 짧게) · 레일포 / 노려보기 겨눔(분홍 깜빡 → 잠기면 굵게) · 끌림(보라 줄이 보스 쪽으로 빨려 듦)
   if (g.craft3d && !g.dead && !(g.won && g.deadT > 0.4) && !TV) {

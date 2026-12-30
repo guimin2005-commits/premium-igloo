@@ -20,6 +20,7 @@ import { InventoryItemPreview } from "../../components/Inventory";
 import EffectTemplatesSheet, { useEffectTemplates } from "./EffectTemplatesSheet";
 import { useSession } from "next-auth/react";
 import { FitBox, ProfileCardPreview, badgeQuery, whoOf, useTodayXp } from "../../arctic/CosmeticPreview";
+import { isOutSkin } from "@/lib/cardSkins/outKeys";
 import { BACKDROP_OF } from "@/lib/itemBackdrops";
 import { ITEM_TYPE_OPTIONS, STORE_TYPE_OPTIONS, itemTypeLabel, itemTypeColor, normalizeItemGroup, ITEM_GROUP_MAX, ITEM_NAME_MAX, DESCRIPTION_MAX, copyNameOf } from "@/lib/items";
 import { CATEGORY_OPTIONS, CATEGORY_MAX, normalizeCategory, resolveCategory, shortNameOf } from "@/lib/itemCategory";
@@ -648,7 +649,7 @@ function WearPreview({ skin, scene, bar, frame }: { skin: string; scene: string;
     <div className="bg-[#f2f2f2] p-3 flex flex-wrap items-start justify-center gap-3">
       <div className="shrink-0">
         <div className="relative w-[136px] h-[200px] overflow-hidden">
-          <FitBox pad={1} max={1}>
+          <FitBox pad={isOutSkin(skin) ? 0.92 : 1} max={1}>
             <ProfileCardPreview who={who} skin={skin} scene={scene} bar={bar} frame={frame} />
           </FitBox>
         </div>
@@ -659,7 +660,7 @@ function WearPreview({ skin, scene, bar, frame }: { skin: string; scene: string;
           {/* 칸은 카드 비율(1200 × 630)로 먼저 — 효과를 바꿔 주소가 바뀌어도 앞 그림을 둔 채 새 그림으로 */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={src} alt="" draggable={false} decoding="async" loading="lazy" onError={() => setFailed(src)}
-            className="block w-full bg-[#e0e0e0] select-none" style={{ aspectRatio: "1200 / 630" }} />
+            className="block w-full bg-[#e0e0e0] select-none" style={isOutSkin(skin) ? { aspectRatio: "1272 / 702", background: "none" } : { aspectRatio: "1200 / 630" }} />
           <p className={cap}>디스코드 /레벨</p>
         </div>
       )}
@@ -858,6 +859,7 @@ const SKIN_GROUPS: { l: string; has: (s: { v: string }) => boolean }[] = [
   { l: "서버 부스터", has: (s) => s.v.startsWith("bs_") },
   { l: "시즌 3", has: (s) => s.v.startsWith("ec_") },
   { l: "크리스마스", has: (s) => s.v.startsWith("xm_") }, // 📌 2026-12-17 황금 종소리 · 한밤의 썰매
+  { l: "랭커", has: (s) => s.v.startsWith("lion_") }, // 📌 2026-12-30 시즌 1 · 2 · 3위
 ];
 const FRAME_GROUPS: { l: string; all?: boolean; has: (f: { v: string }) => boolean }[] = [
   { l: "등급", all: true, has: (f) => !f.v.includes("_") },
@@ -868,11 +870,12 @@ const FRAME_GROUPS: { l: string; all?: boolean; has: (f: { v: string }) => boole
   { l: "시즌 3", has: (f) => f.v.startsWith("ecf_") },
   { l: "신화의 새해", has: (f) => f.v.startsWith("myf_") }, // 📌 2026-12-25
   { l: "크리스마스", has: (f) => f.v.startsWith("xmf_") }, // 📌 2026-12-17 황금 종소리 · 한밤의 썰매
+  { l: "랭커", has: (f) => f.v.startsWith("lionf_") }, // 📌 2026-12-30
 ];
 // 📌 카드 배경(2026-10-15) — 이벤트마다 늘어난다. 묶음에 없는 새 배경은 「기타」에(목록에서 빠지지 않게)
 const SCENE_HALLOWEEN = ["sc_ghost"];
 const SCENE_INVITE = ["sc_clover"]; // 친구 초대 「네잎클로버 덩굴」 한 벌(2026-10-25)
-const SCENE_EC = ["sc_eclipse", "sc_ecdawn", "sc_ecrogue", "sc_eccave", "sc_ecwhale"]; // 시즌 3 일식(2026-11-07)
+const SCENE_EC = ["sc_eclipse", "sc_ecdawn", "sc_ecrogue", "sc_eccave", "sc_ecwhale", "sc_echome"]; // 시즌 3 일식(2026-11-07)
 const SCENE_MYTH = ["sc_gold", "sc_aurora", "sc_ice", "sc_crimson"]; // 상점 테마 「신화의 새해」(2026-12-25)
 const SCENE_XMAS = ["sc_holynight"]; // 크리스마스 「홀리 나이트」(2026-12-17)
 const SCENE_GROUPS: { l: string; has: (s: { v: string }) => boolean }[] = [
@@ -985,7 +988,7 @@ function IconPackPicker({ value, onChange }: { value: string; onChange: (v: stri
   );
 }
 // 크기 칸 앞 기호 · 뒤 단위 — 문구(describeEffect)와 같은 모양: 할인 · 단축 · 완화는 "−", 캐시백은 기호 없음, 나머지 "+"
-const PERK_SIGN: Record<string, string> = { enhanceDiscount: "−", muteRelief: "−", shopCashback: "" };
+const PERK_SIGN: Record<string, string> = { enhanceDiscount: "−", muteRelief: "−", shopCashback: "", shopDiscount: "" };
 const unitOf = (t: any, mode: string) => t?.unit || (mode === "percent" ? "%" : "XP");
 // 상시 효과 상한 계산 재료(레벨 설정 · 상점 설정 값) — 페이지가 한 번 읽어 넘긴다(상세 칸을 열 때마다 다시 읽지 않게)
 type BotCaps = { cooldown: number; mute: number; cashback: number };

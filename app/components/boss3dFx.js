@@ -494,6 +494,9 @@ export function makeFx(gl, { prog, mkVao, P_FLAG, PAL, LIGHT, BH, EYE, camU }) {
     for (const gn of g.gens || []) if (gn.hp > 0 && gn.pos) { const a = t * 1.1 + gn.a; draw(VA.gen, MS.gen.count, gn.pos, [[0, 1, 0], [Math.cos(a), 0, Math.sin(a)], [Math.sin(a), 0, -Math.cos(a)]], 1); } // 11/22 발생기 등대 — 세워서 긴 축으로 돎
     // 11/22 일식 어뢰(날아가는 동안) — 흑요석 몸 · 금 띠 · 꼬리 날개(꺾을 때 기울어짐)
     { const T = g.torp; if (T && T.ph === "fly" && T.pos && T.F && dot(sub(T.pos, cam.C), cam.F) > 4) draw(VA.torp, MS.torp.count, T.pos, basis(T.F, [0, 1, 0], T.roll || 0), 1); }
+    // 12/30 엔딩 — 선발대의 작은 배(함재기 모형). 불이 꺼져 있으면 어둡게(uWake)
+    for (const q of (g.film && g.film.boats) || []) { if (dot(sub(q.p, cam.C), cam.F) < 10) continue; if (u.uWake) gl.uniform2f(u.uWake, q.on ? 999 : -999, 1); draw(VA.fighter, MS.fighter.count, q.p, basis(q.d, q.up || [0, 1, 0], q.roll || 0), q.sc); }
+    if (u.uWake) gl.uniform2f(u.uWake, 0, 0);
     // 11/21 배경 잔해(bossFP g.bgWrecks) — 낮은 해상도 도트(움직일 때 2~3px씩 튐 · 운영자 "배경이 깨지는 듯이") 대신 잔해 모형 · 천천히 돎
     for (const w of g.bgWrecks || []) { if (dot(sub(w.p, cam.C), cam.F) < 80) continue; draw(VA.chunk, MS.chunk.count, w.p, spinB(t * 0.07 + w.s * 1.9, 0.8, 0.35), 2.2 + (w.s % 3) * 0.7); }
     // 11/22 수리 키트 새 모형 — 보스 조명(어둡게 · 하늘 비친 금속) 대신 보통 조명으로 하얗게, 민트 십자(uNav 1) · 십자 면이 나를 보며 좌우로 천천히 돎

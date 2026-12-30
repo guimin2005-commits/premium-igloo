@@ -489,6 +489,7 @@ export default function AdminPassPage() {
   const [tiers, setTiers] = useState<Tier[]>([]);
   // 저장 시점의 스냅샷 — 안 바꾼 채 나가는 걸 막기 위한 비교용
   const [snapshot, setSnapshot] = useState("");
+  const [sale, setSale] = useState<{ price: number; until: string } | null>(null); // 이벤트 할인(보여 주기만 — models/SeasonPass salePrice · saleUntil)
 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [bulk, setBulk] = useState<Bulk | null>(null);
@@ -570,6 +571,7 @@ export default function AdminPassPage() {
     // 저장값(XP)을 빙옥으로 — 10,000 으로 나누어떨어지지 않던 옛 값은 올림(결제와 같은 값)
     const point = xpToPoint(toInt(cfg?.unlockPrice));
     setEnabled(on);
+    if (cfg && "sale" in cfg) setSale(cfg.sale || null);
     setUnlockPoint(String(point));
     lastPriceRef.current = String(point);
     setTiers(list);
@@ -1190,6 +1192,12 @@ export default function AdminPassPage() {
                 // 📌 빙옥 계산이 헷갈린다는 요청으로 둔 환산 한 줄(TMI 예외)
                 <span className="tabular-nums">
                   {toInt(unlockPoint).toLocaleString()} 빙옥 = {priceXp.toLocaleString()} XP 상당
+                  {sale && (
+                    <span className="block font-bold text-[#131313]">
+                      이벤트 할인 {xpToPoint(sale.price).toLocaleString()} 빙옥 (
+                      {new Date(new Date(sale.until).getTime() - 1).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric" })}까지)
+                    </span>
+                  )}
                 </span>
               )
             }

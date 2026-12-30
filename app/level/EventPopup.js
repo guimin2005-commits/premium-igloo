@@ -15,7 +15,9 @@ const TURN_MS = 6000;
 const QUIET_MS = 5000;
 const TAP_MS = 400;
 const WAIT_MS = 8000; // 첫 그림을 이만큼 기다려도 못 받으면 이번 접속은 안 띄움(한참 뒤 불쑥 뜨지 않게)
-const windowOpen = () => [...document.querySelectorAll('[role="dialog"], [class*="fixed inset-0"]')].some((el) => el.checkVisibility?.({ visibilityProperty: true }) ?? el.getClientRects().length > 0);
+// 📌 12/30 누를 수 없는 바탕은 창이 아니다 — PC 는 항해 화면이 LEVEL 바탕으로 늘 깔려 있어(fixed inset-0 · aria-hidden · pointer-events none) 그것까지 세면 팝업이 끝내 안 뜬다.
+//    창(role=dialog)은 예전처럼 보이기만 하면 센다 — 항해는 들어가는 순간 dialog 가 되므로(올라오기 전 0.46초 포함) 그 위로 뜨지 않는다
+const windowOpen = () => [...document.querySelectorAll('[role="dialog"], [class*="fixed inset-0"]')].some((el) => (el.checkVisibility?.({ visibilityProperty: true }) ?? el.getClientRects().length > 0) && (el.getAttribute("role") === "dialog" || getComputedStyle(el).pointerEvents !== "none"));
 const todayKst = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
 const keyOf = (k) => `lv-evpop-${k}`;
 const hiddenToday = (k) => {

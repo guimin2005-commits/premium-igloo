@@ -8,13 +8,16 @@ import path from "path";
 import { fileURLToPath } from "url";
 import satori from "satori";
 import { renderAsync } from "@resvg/resvg-js";
-import { relicCardSvgs } from "./relic/svg.js";
+import { relicCardSvgs, relicColors, relicOutPad } from "./relic/svg.js";
 import { normPick as normRelic } from "./relic/meta.js";
 import gifenc from "gifenc";
 import { itemArtSvg } from "./itemArt.js";
 
 // 시즌 2 카드 스킨 그림(문자열 함수) — 사이트 lib/cardSkins 의 사본
 import { STRING_SKINS, RANK_SKIN_KEYS } from "./cardSkins/index.js";
+// 카드 밖으로 나오는 테두리(골드 · 오로라 · 아이스 · 크림슨 그림 · 키 목록)
+import { OUT_SKINS, OUT_PAD } from "./cardSkins/out.js";
+import { isOutSkin } from "./cardSkins/outKeys.js";
 import { ecBarArt } from "./cardSkins/ec.js";
 // 카드 배경 — 목록(cardScenes/index.js) · 그림(art.js sceneLayer — 장면 PNG data URI, renderCard 가 buildCard opts.scene 으로 넣는다). 사이트 lib/cardScenes 의 사본(같은 파일).
 //    봇은 사이트 public/ 그림을 못 읽어 그림을 모듈에 담는다
@@ -75,8 +78,8 @@ export const CARD_FIELDS = {
   //  period: 순위 기준(rankBoards RANK_PERIODS — all 현재 · total 누적 · month 이번 달 · voice 음성 시간 · attend 누적 출석 · streak 연속 출석, 없으면 현재) — 큰 제목 · 값 칸이 바뀐다.
   //  xp 는 그 기준의 XP(현재 · 누적 · 이번 달), 음성 시간 기준은 voiceSeconds(초)를 「12시간 30분」으로. level 은 늘 지금 레벨 · total 은 그 기준에 오른 인원
   cmdRank: ["season", "seasonName", "period?", "total", "top: [{ rank, name, avatar, level, xp, voiceSeconds?, days?, frame? }] — 1위부터 최대 10명", "me?: { rank, name, avatar, level, xp, voiceSeconds?, days?, frame? }", "skin?", "scene?"],
-  cmdAttend: ["avatar", "name", "amount", "streak", "bestStreak", "attendCount", "streakBonus?", "skin?", "scene?"],
-  autoAttend: ["avatar", "name", "amount", "streak", "bestStreak", "attendCount", "streakBonus?", "skin?", "scene?"],
+  cmdAttend: ["avatar", "name", "amount", "streak", "bestStreak", "attendCount", "passXp? — 이 출석의 패스 XP(시즌 3부터)", "streakBonus?", "skin?", "scene?"],
+  autoAttend: ["avatar", "name", "amount", "streak", "bestStreak", "attendCount", "passXp? — 이 출석의 패스 XP(시즌 3부터)", "streakBonus?", "skin?", "scene?"],
   rankerAnnounce: ["season", "seasonName", "top: [{ name, avatar, xp }] — 1위부터 최대 3명"],
   //  item: { name, type, icon("art:키" · "svg:키" · 짧은 글자), image?(png · jpeg data URI — 원격 주소는 받지 않는다), color? } — 그림은 itemIconEl
   cmdQuest: ["name", "claimable", "periods: [{ key: daily|weekly|monthly, left: 초기화까지 ms, quests: [{ name, metric: count|minute|xp|day|run|channel|point, unit?: 회|분|일|곳|건|개|빙옥, current, target, rewardXp, rewardPoint, done, claimed, claimable }] }]", "skin?", "scene?"],
@@ -122,6 +125,10 @@ export const CARD_SKINS = {
   // 📌 2026-12-17 크리스마스 카드 테두리 둘 — 그림은 cardSkins/xm.js. 카드를 칠하지 않는 테라 무늬는 기본 카드 그대로
   xm_bells: { label: "황금 종소리", grid: "line", tint: "#ffffff", gridOp: 0.05 },
   xm_sleigh: { label: "한밤의 썰매", grid: "line", tint: "#ffffff", gridOp: 0.05 },
+  // 📌 랭커 전용 「사자 문고리」 카드 테두리 셋(2026-12-30) — 그림은 cardSkins/lion.js
+  lion_gold: { label: "황금 사자", grid: "line", tint: "#ffffff", gridOp: 0.05 },
+  lion_silver: { label: "은빛 사자", grid: "line", tint: "#ffffff", gridOp: 0.05 },
+  lion_bronze: { label: "청동 사자", grid: "line", tint: "#ffffff", gridOp: 0.05 },
 };
 export const CARD_SKIN_KEYS = Object.keys(CARD_SKINS);
 export const SKIN_CARD_KINDS = ["levelUp", "roleGrant", "cmdLevel", "cmdRank", "cmdAttend", "autoAttend", "cmdQuest", "cmdInventory", "cmdPass"];
@@ -391,7 +398,7 @@ function bgSvg(w, h, glow, skin, kind = "", scene = null, flat = "") {
   const tint = look ? look.tint || "#ffffff" : "#ffffff";
   const op = look ? Number(look.gridOp) || 0 : 0.05;
   const glowOp = flat ? 0 : sc ? Math.round(0.3 * Math.max(0, Math.min(1, Number(scene.glow) || 0)) * 1000) / 1000 : 0.3;
-  const deco = skin && SKIN_DECO[skin.key] ? SKIN_DECO[skin.key](w, h, kind, { onScene: sc }) : null;
+  const deco = skin && !skin.out && SKIN_DECO[skin.key] ? SKIN_DECO[skin.key](w, h, kind, { onScene: sc }) : null;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
 <defs>
 <linearGradient id="base" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c1c1c"/><stop offset="0.6" stop-color="${INK}"/></linearGradient>
@@ -428,6 +435,23 @@ function seeded(seed) {
   };
 }
 const RANK_FLAG_KINDS = ["levelUp", "roleGrant"];
+// 📌 카드 밖으로 나오는 테두리(2026-12-30 운영자 "다른 테두리들 변경한 것들도") — 사이트 프로필 카드와 같은 그림(cardSkins 의 out 판)을 키워 카드 밖 OUT_M px 까지 그린다.
+//    카드 몸은 둥글게 자르고 바깥은 투명. 크기(outScale): 가운데 정렬 카드(레벨업 · 역할 지급)는 2배, 오른쪽까지 글이 있는 카드는 큰 장식이 있는 테두리만 작게
+//    큰 장식(유령 펭귄 · 썰매 · 행성 · 호박 무리 등)은 글이 없는 오른쪽 빈자리에 세운다 — OUT_SPOT: 발끝 높이(카드 px). 빈자리가 없는 카드(/랭크 · /퀘스트 · /인벤토리 · /시즌패스)는 뺀다
+const OUT_M = 36;
+const OUT_BIG = ["levelUp", "roleGrant"];
+const OUT_SPOT = { levelUp: 548, roleGrant: 600, cmdLevel: 534, cmdAttend: 436, autoAttend: 436 };
+const outScale = (key, kind) => (key === "crimson" || (key === "ec_cloud" && kind !== "roleGrant") ? 1 : OUT_BIG.includes(kind) || key.startsWith("rank_") || ["bs_feather", "ec_multi", "chart"].includes(key) ? 2 : key.startsWith("hw_") ? 1.5 : ["ec_ring", "ec_cloud", "crimson"].includes(key) ? 1 : 4 / 3);
+const outOf = (d) => (cardSkinOf(d?.skin) && isOutSkin(cardSkinOf(d.skin).key) ? OUT_M : 0);
+function outSkinSvgs(key, w, h, kind, onScene) {
+  const S = outScale(key, kind), W2 = w / S, H2 = h / S, m = OUT_M / S, spot = OUT_SPOT[kind], big = OUT_BIG.includes(kind);
+  const wrap = (body, defs = "") => `<svg xmlns="http://www.w3.org/2000/svg" width="${w + OUT_M * 2}" height="${h + OUT_M * 2}" viewBox="${-m} ${-m} ${W2 + m * 2} ${H2 + m * 2}">${defs ? `<defs>${defs}</defs>` : ""}${body}</svg>`;
+  if (OUT_SKINS[key]) return { base: wrap(`<g transform="translate(${-OUT_PAD} ${-OUT_PAD})">${OUT_SKINS[key].still(W2 + OUT_PAD * 2, H2 + OUT_PAD * 2).map(([c, d]) => `<path d="${d}" fill="${c}"/>`).join("")}</g>`), top: "" };
+  const foot = spot ? spot / S : H2 + 400; // 자리가 없으면 그림 밖에 세운다
+  const cell = 3 * S, at = big ? { dy: key === "xm_sleigh" ? -6 : 0 } : spot ? { dy: kind === "cmdLevel" ? 21 : 0, py: Math.round((kind === "cmdLevel" ? 396 : 270) / cell) } : { bare: true, py: Math.round(H2 / 6) };
+  const d = STRING_SKINS[key].deco(W2, H2, 1, true, { w: W2, h: H2, out: true, onScene, flag: RANK_FLAG_KINDS.includes(kind), barY: foot + 5, barBottom: foot + 10, short: !big, ...(["ec_ring", "ec_crystal"].includes(key) ? { small: !big } : {}), ...at });
+  return { base: wrap((d.under || "") + (d.over || ""), d.defs), top: d.top ? wrap(d.top, d.defs) : "" };
+}
 const SKIN_DECO = {
   // 시즌 2 — 사이트 프로필 카드(SkinFrame)와 같은 그림 함수(S=SK 배율)
   newworld: (w, h, kind, o = {}) => STRING_SKINS.newworld.deco(w, h, SK, false, { onScene: !!o.onScene }),
@@ -441,7 +465,7 @@ const SKIN_DECO = {
   //   「유령 펭귄의 초대」(ev_ghost — 이벤트) 도 같은 규칙: 테 · 메달 · 안개는 모든 카드, 랜턴 든 유령 펭귄은 레벨업 · 역할 지급 카드에만
   //   「네잎클로버 덩굴」(ev_clover — 친구 초대) 도: 덩굴 · 싹 · 꽃은 모든 카드, 네잎 덤불은 역할 지급(아래 오른쪽 구석) · 레벨업(아래 막대 위)에만
   //   크리스마스(xm_bells · xm_sleigh — 2026-12-17) 도: 테는 모든 카드, 위 오른쪽 가랜드 · 금종 · 썰매는 레벨업 · 역할 지급 카드에만(cardSkins/xm.js)
-  ...Object.fromEntries(["hw_pumpkin", "hw_ghost", "hw_witch", "hw_candy", "hw_grave", "hw_blackcat", "ev_ghost", "ev_clover", "bs_feather", "ec_ring", "ec_multi", "ec_rogue", "ec_crystal", "ec_voyage", "ec_cloud", "xm_bells", "xm_sleigh", "gold", "aurora", "ice", "crimson"].map((k) => [k, (w, h, kind, o = {}) => STRING_SKINS[k].deco(w, h, SK, false, { kind, onScene: !!o.onScene })])),
+  ...Object.fromEntries(["hw_pumpkin", "hw_ghost", "hw_witch", "hw_candy", "hw_grave", "hw_blackcat", "ev_ghost", "ev_clover", "bs_feather", "ec_ring", "ec_multi", "ec_rogue", "ec_crystal", "ec_voyage", "ec_cloud", "xm_bells", "xm_sleigh", "gold", "aurora", "ice", "crimson", "lion_gold", "lion_silver", "lion_bronze"].map((k) => [k, (w, h, kind, o = {}) => STRING_SKINS[k].deco(w, h, SK, false, { kind, onScene: !!o.onScene })])),
 };
 
 const checkSvg = (color, sw = 3.2) =>
@@ -582,11 +606,14 @@ const relicGeo = ({ cx, cy, r, nx, bx0, bx1, by, text }) => ({
   W: 480, H: 252, CW: 160, CH: 84, R: 0, CX: cx / RS, CY: cy / RS, PR: r / RS, NX: nx / RS, BX0: bx0 / RS, BX1: bx1 / RS, BY: by / RS,
   BW: Math.round((bx1 - bx0) / RS / 3), TEXT: text.map((b) => b.map((v) => v / RS)),
 });
+const RELIC_ATTEND = relicGeo({ cx: 154, cy: 120, r: 58, nx: 272, bx0: 72, bx1: 1128, by: 567, text: [[268, 85, 700, 155], [880, 85, 1128, 155], [72, 245, 1000, 440], [72, 455, 1128, 578]] });
 const RELIC_GEO = {
   // 레벨업 — 가운데 사진(링 250 · 위 46 → 가운데 171, 사진 지름 198) · 막대 88~1112 · 바닥 56(14 높이) · 글 = LEVEL UP 줄 + Lv 줄(가운데)
   levelUp: relicGeo({ cx: 600, cy: 171, r: 99, nx: 1400, bx0: 88, bx1: 1112, by: 567, text: [[200, 380, 1000, 535]] }),
   // /레벨 — 왼쪽 사진(링 236 · 72 · 58 → 가운데 190, 176, 사진 지름 184) · 이름 356 부터 · 막대 212~988 · 바닥 54(16 높이) · 글 = 이름 · 등급 · LEVEL · 칸 셋 · 막대 양끝 Lv
   cmdLevel: relicGeo({ cx: 190, cy: 176, r: 92, nx: 356, bx0: 212, bx1: 988, by: 568, text: [[356, 100, 860, 260], [800, 58, 1128, 270], [72, 360, 1128, 500], [72, 545, 212, 592], [988, 545, 1128, 592]] }),
+  // 출석 — 사진 지름 116(가운데 154, 120) · 막대 없음 · 글 = 이름 · 출석 완료 · 받은 XP · 도장 줄
+  cmdAttend: RELIC_ATTEND, autoAttend: RELIC_ATTEND,
 };
 //   📌 k.flat 이 있으면 격자 · 등급 빛 없이 그 색만(사이트 창과 같은 판 — /인벤토리 · /시즌패스), k.pic 은 그 위에 까는 그림 { src, w, h, y, top: 그림 위 빈 줄 색 }(카드 테두리보다 아래)
 function frame(k, kind, glow, ...children) {
@@ -600,6 +627,23 @@ function frame(k, kind, glow, ...children) {
       k.img(svgUri(k.relicArt.under), width, height, { position: "absolute", left: 0, top: 0 }),
       children,
       k.img(svgUri(k.relicArt.over), width, height, { position: "absolute", left: 0, top: 0 })
+    );
+  }
+  if (k.out) {
+    const art = outSkinSvgs(k.skin.key, width, height, kind, !!k.scene), sc = k.scene && k.sceneArt ? k.sceneArt(k.scene.key, width, height, { clear: !SCENE_TOP_KINDS.includes(kind), kind }) : null;
+    const W1 = width + OUT_M * 2, H1 = height + OUT_M * 2;
+    return k.box(
+      { width: W1, height: H1, position: "relative", color: "#ffffff", fontFamily: CARD_FONT },
+      k.box(
+        { position: "absolute", left: OUT_M, top: OUT_M, width, height, borderRadius: 24 * outScale(k.skin.key, kind), overflow: "hidden", backgroundColor: k.scene?.bg || k.flat || INK },
+        sc && sc.src ? k.img(sc.src, sc.width, sc.height, { position: "absolute", left: sc.x, top: sc.y }) : null,
+        k.pic?.y ? k.box({ position: "absolute", left: 0, top: 0, width, height: k.pic.y, backgroundColor: k.pic.top }) : null,
+        k.pic ? k.img(k.pic.src, k.pic.w, k.pic.h, { position: "absolute", left: 0, top: k.pic.y || 0 }) : null,
+        k.img(svgUri(bgSvg(width, height, glow, { ...k.skin, out: true }, kind, k.scene, k.pic ? "none" : k.flat)), width, height, { position: "absolute", left: 0, top: 0 })
+      ),
+      k.img(svgUri(art.base), W1, H1, { position: "absolute", left: 0, top: 0 }),
+      k.box({ position: "absolute", left: OUT_M, top: OUT_M, width, height }, children),
+      art.top ? k.img(svgUri(art.top), W1, H1, { position: "absolute", left: 0, top: 0 }) : null
     );
   }
   const sl = k.scene && k.sceneArt ? k.sceneArt(k.scene.key, width, height, { clear: !SCENE_TOP_KINDS.includes(kind), kind }) : null;
@@ -1021,88 +1065,99 @@ function attendCard(k, kind, d, text) {
   const raw = text(d.name);
   const streak = Math.max(0, int(d.streak));
   const today = streak > 0 ? ((streak - 1) % 7) + 1 : 0; // 이번 주기에서 오늘이 몇 번째 칸인지
-  const week = streak > 0 ? Math.floor((streak - 1) / 7) + 1 : 1;
-  const bonus = text(d.streakBonus);
   const amount = `+${num(d.amount)}`;
   const STAMP = 72;
-  // 📌 출석은 등급과 상관없는 일 — 빛은 강조색 하나. 세 줄(위 · 가운데 · 아래)을 위아래로 벌려 보너스 줄이 없어도 가운데가 비지 않게
+  // 유물을 입으면(봇) 알약 · 도장이 유물 색, 사진은 유물 고리 자리에 맞춰 크게
+  const RC = k.relicColors || null, AC = RC ? RC.p3 : ACCENT, ON = RC ? "#0a0812" : "#ffffff";
+  const dim = W(k.scene ? 0.8 : 0.5); // 이름표 · 단위 — 카드 배경을 꼈으면 더 밝게(그림 위에서 읽히게)
+  // 📌 2026-12-28 운영자 "1안" — 큰 숫자 바로 아래 한 줄에 오늘 같이 받은 것(패스 XP · 연속 보너스), 맨 아래 도장과 기록 세 칸. 색 글자 · 테두리 알약 · 세로선 없음
+  //    연속 보너스 글(attend.js streakBonusText 「연속 5일 보너스 +3,000 XP · 빙옥 +5」)은 이름과 값으로 갈라 적는다
+  const bonus = text(d.streakBonus);
+  const cut = bonus.search(/\+|빙옥/);
+  const got = [
+    int(d.passXp) > 0 ? { l: "패스 XP", v: `+${num(d.passXp)}` } : null,
+    bonus ? (cut > 0 ? { l: bonus.slice(0, cut).trim(), v: bonus.slice(cut).replace(/빙옥 (\+[\d,]+)/, "$1 빙옥").replace(" · ", ", ") } : { l: "", v: bonus }) : null,
+  ].filter(Boolean);
+  const stats = [
+    { l: "연속", v: num(streak) },
+    { l: "최고 연속", v: num(d.bestStreak) },
+    { l: "누적 출석", v: num(d.attendCount) },
+  ];
+  const statSize = Math.min(...stats.map((c) => fitSize(c.v, 92, 56, -1))); // 세 칸 같은 크기 — 네 자리(1,234)도 도장과 안 겹치게
+  // 📌 출석은 등급과 상관없는 일 — 빛은 강조색 하나. 세 줄(위 · 가운데 · 아래)을 위아래로 벌려 둘째 줄이 없어도 가운데가 비지 않게
   return frame(
     k,
     kind,
     ACCENT,
     k.box(
-      { position: "absolute", left: 72, right: 72, top: 56, bottom: 56, flexDirection: "column", justifyContent: "space-between" },
+      { position: "absolute", left: 72, right: 72, top: RC ? 62 : 56, bottom: 56, flexDirection: "column", justifyContent: "space-between" },
       // 윗줄 — 사진 · 이름 · 출석 완료
       k.box(
         { alignItems: "center" },
-        avatarEl(k, d.avatar, 84, raw),
-        k.line(raw || "이름 없음", { marginLeft: 26, marginRight: 24, fontSize: 40, fontWeight: 900, color: "#ffffff", flexShrink: 1, minWidth: 0 }),
+        RC ? k.box({ marginLeft: 24 }, avatarEl(k, d.avatar, 116, raw)) : avatarEl(k, d.avatar, 84, raw),
+        k.line(raw || "이름 없음", { marginLeft: RC ? 60 : 26, marginRight: 24, fontSize: RC ? 48 : 40, fontWeight: 900, color: "#ffffff", flexShrink: 1, minWidth: 0 }),
         k.box(
-          { marginLeft: "auto", height: 60, paddingLeft: 20, paddingRight: 26, borderRadius: 30, backgroundColor: ACCENT, alignItems: "center", flexShrink: 0 },
-          k.img(svgUri(checkSvg("#ffffff")), 34, 34, { marginRight: 10 }),
-          k.box({ fontSize: 28, fontWeight: 900, color: "#ffffff", whiteSpace: "nowrap" }, "출석 완료")
+          { marginLeft: "auto", height: 60, paddingLeft: 20, paddingRight: 26, borderRadius: 30, backgroundColor: AC, alignItems: "center", flexShrink: 0 },
+          k.img(svgUri(checkSvg(ON)), 34, 34, { marginRight: 10 }),
+          k.box({ fontSize: 28, fontWeight: 900, color: ON, whiteSpace: "nowrap" }, "출석 완료")
         )
       ),
-      // 가운데 — 받은 XP, 그 아래 연속 보너스
+      // 가운데 — 받은 XP, 그 아래 패스 XP(시즌 3부터) · 연속 보너스
       k.box(
-        { flexDirection: "column", alignItems: "flex-start" },
+        { flexDirection: "column", alignItems: "flex-start", marginTop: RC ? 34 : 0 },
         k.box(
           { alignItems: "flex-end" },
-          k.box({ fontSize: fitSize(amount, 860, 150, -4), fontWeight: 900, lineHeight: 0.84, letterSpacing: -4 }, amount),
-          k.box({ fontSize: 52, fontWeight: 900, color: W(0.5), marginLeft: 10, marginBottom: 2 }, "XP")
+          k.box({ fontSize: fitSize(amount, 860, RC ? 132 : 150, -4), fontWeight: 900, lineHeight: 0.84, letterSpacing: -4 }, amount),
+          k.box({ fontSize: 52, fontWeight: 900, color: dim, marginLeft: 10, marginBottom: 2 }, "XP")
         ),
-        bonus
-          ? k.line(bonus, { marginTop: 26, height: 52, maxWidth: 1056, paddingLeft: 22, paddingRight: 22, borderRadius: 26, border: `2px solid ${rgba(ACCENT, 0.75)}`, backgroundColor: rgba(ACCENT, 0.14), alignItems: "center", fontSize: 28, fontWeight: 900, color: "#ff8a9d" })
+        got.length
+          ? k.box(
+              { marginTop: 40 },
+              got.map((g, i) =>
+                k.box(
+                  { alignItems: "flex-end", marginLeft: i ? 48 : 0 },
+                  g.l ? k.box({ fontSize: 28, fontWeight: 700, color: dim, marginRight: 12, marginBottom: 2, whiteSpace: "nowrap" }, g.l) : null,
+                  k.box({ fontSize: 38, fontWeight: 900, lineHeight: 1, letterSpacing: -1, whiteSpace: "nowrap" }, g.v)
+                )
+              )
+            )
           : null
       ),
-      // 아랫줄 — 7칸 도장 · 최고 연속 · 누적 출석
+      // 아랫줄 — 7칸 도장 · 연속 · 최고 연속 · 누적 출석
       k.box(
         { alignItems: "flex-end" },
         k.box(
-          { flexDirection: "column" },
-          k.box(
-            { alignItems: "center", fontSize: 28, fontWeight: 700, color: W(0.45) },
-            "연속",
-            k.box({ color: "#ffffff", fontWeight: 900, marginLeft: 10 }, `${num(streak)}일`),
-            week > 1 ? k.box({ marginLeft: 14, color: W(0.35) }, `· ${week}주차`) : null
-          ),
-          k.box(
-            { marginTop: 16 },
-            [1, 2, 3, 4, 5, 6, 7].map((n) => {
-              const done = n <= today;
-              const isToday = n === today;
-              return k.box(
-                {
-                  width: STAMP,
-                  height: STAMP,
-                  borderRadius: STAMP / 2,
-                  marginRight: n < 7 ? 10 : 0,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: done ? (isToday ? ACCENT : rgba(ACCENT, 0.3)) : "transparent",
-                  border: done ? `3px solid ${isToday ? "#ff5c77" : rgba(ACCENT, 0.3)}` : `3px solid ${W(0.14)}`,
-                  fontSize: 28,
-                  fontWeight: 900,
-                  color: W(0.3),
-                },
-                done ? k.img(svgUri(checkSvg(isToday ? "#ffffff" : W(0.85))), 40, 40) : String(n)
-              );
-            })
-          )
+          {},
+          [1, 2, 3, 4, 5, 6, 7].map((n) => {
+            const done = n <= today;
+            const isToday = n === today;
+            return k.box(
+              {
+                width: STAMP,
+                height: STAMP,
+                borderRadius: STAMP / 2,
+                marginRight: n < 7 ? 10 : 0,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: done ? (isToday ? AC : rgba(AC, 0.3)) : k.scene ? "rgba(0,0,0,0.35)" : W(0.05),
+                fontSize: 28,
+                fontWeight: 900,
+                color: W(k.scene ? 0.6 : 0.35),
+              },
+              done ? k.img(svgUri(checkSvg(isToday ? ON : W(0.85))), 40, 40) : String(n)
+            );
+          })
         ),
         k.box(
           { marginLeft: "auto" },
-          [
-            { l: "최고 연속", v: num(d.bestStreak) },
-            { l: "누적 출석", v: num(d.attendCount) },
-          ].map((c, i) =>
+          stats.map((c, i) =>
             k.box(
-              { flexDirection: "column", paddingLeft: 34, marginLeft: i ? 34 : 0, borderLeft: `2px solid ${W(0.1)}` },
-              k.box({ fontSize: 28, fontWeight: 700, color: W(0.45), whiteSpace: "nowrap" }, c.l),
+              { flexDirection: "column", marginLeft: i ? 50 : 0 },
+              k.box({ fontSize: 28, fontWeight: 700, color: dim, whiteSpace: "nowrap" }, c.l),
               k.box(
                 { alignItems: "flex-end", marginTop: 10 },
-                k.box({ fontSize: fitSize(c.v, 150, 56, -1), fontWeight: 900, lineHeight: 1, letterSpacing: -1 }, c.v),
-                k.box({ fontSize: 28, fontWeight: 700, color: W(0.45), marginLeft: 6, marginBottom: 4 }, "일")
+                k.box({ fontSize: statSize, fontWeight: 900, lineHeight: 1, letterSpacing: -1 }, c.v),
+                k.box({ fontSize: 28, fontWeight: 700, color: dim, marginLeft: 6, marginBottom: statSize >= 50 ? 4 : 1 }, "일")
               )
             )
           )
@@ -2159,12 +2214,12 @@ function passWindowCard(k, kind, d, text, art) {
       { position: "absolute", left: 72, top: 316, width: barW, flexDirection: "column" },
       k.box(
         { justifyContent: "space-between", fontSize: 24, fontWeight: 700, color: PW.sub, whiteSpace: "nowrap" },
-        k.box({}, "패스 경험치"),
+        k.box({}, "패스 XP"),
         !max ? null : maxed ? k.box({ fontWeight: 900, color: CREAM }, "MAX") : k.box({}, k.box({ fontWeight: 900, color: CREAM }, num(d.cur)), k.box({ marginLeft: 7 }, `/ ${num(d.span)}`))
       ),
       k.box({ marginTop: 10, width: barW, height: 22, borderRadius: 11, backgroundColor: "#0e0915", border: "3px solid #0e0915", overflow: "hidden" }, pct > 0 ? k.box({ width: Math.max(16, Math.round((barW - 6) * pct)), height: 16, borderRadius: 8, backgroundColor: PW.gold }) : null),
       up
-        ? k.box({ marginTop: 18, alignItems: "center", fontSize: 26, fontWeight: 900, color: CREAM }, k.img(svgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 7 5" shape-rendering="crispEdges"><path d="M0 0h1v1H0zM3 0h1v1H3zM6 0h1v1H6zM0 1h2v1H0zM3 1h1v1H3zM5 1h2v1H5zM0 2h7v3H0z" fill="${PW.gold}"/></svg>`), 35, 25, { marginRight: 13 }), "패스 업그레이드")
+        ? k.box({ marginTop: 8, height: 68, alignItems: "center", color: CREAM, whiteSpace: "nowrap" }, pic.card ? k.img(pic.card, 48, 68, { marginLeft: 4, marginRight: 20, transform: "rotate(-7deg)" }) : null, k.box({ flexDirection: "column", lineHeight: 1.15 }, k.box({ fontSize: 19, fontWeight: 900, color: "#c9b8ea" }, "시즌 패스"), k.box({ fontSize: 33, fontWeight: 900 }, "업그레이드")))
         : null
     ),
     hero
@@ -2195,6 +2250,10 @@ function passWindowCard(k, kind, d, text, art) {
 //    /시즌패스는 다음 보상이 한 줄이면 PASS_H1, 두 줄이면 CARD_SIZE, 시즌 3부터는 PW_H. /인벤토리 · 새 /시즌패스는 카드 테두리를 입으면 SKIN_PAD 만큼 길다. 나머지는 CARD_SIZE 그대로.
 //    봇 renderCard · 사이트 미리보기가 그릴 때 이 값을 쓴다
 export function cardSizeOf(kind, data) {
+  const s = cardBodyOf(kind, data), o = s && SKIN_CARD_KINDS.includes(kind) ? outOf(data) * 2 : 0; // 밖으로 나오는 테두리 — 사방 OUT_M 만큼 큰 그림
+  return o ? { width: s.width + o, height: s.height + o } : s;
+}
+function cardBodyOf(kind, data) {
   const base = CARD_SIZE[kind];
   if (kind === "cmdQuest" && base) return { width: base.width, height: Math.min(base.height, questHeight(data)) };
   if (kind === "cmdPass" && base) return { width: base.width, height: passNew(data) ? passHeight(data) : Math.min(base.height, passHeight(data)) };
@@ -2220,13 +2279,15 @@ export function buildCard(kind, data, h, opts = {}) {
   k.scene = SKIN_CARD_KINDS.includes(kind) ? cardSceneOf(d.scene) : null;
   // 레벨 막대 모양 — data.bar 가 없으면 입은 배경의 짝 막대, 있으면 그 막대("" · "none" 기본 — 위 cardBarStyleOf)
   k.bar = SKIN_CARD_KINDS.includes(kind) ? cardBarStyleOf(d.bar) : "";
-  // 📌 유물(2026-11-02 「사건의 지평선」) — /레벨 · 레벨업 카드만. data.relic { key, core, frame, border, bg, bar } 이 있으면 카드 배경 · 테두리 · 막대 · 사진 고리를 통째로(스킨 · 배경 · 막대 · 테두리는 끈다)
-  k.relic = (kind === "levelUp" || kind === "cmdLevel") && d.relic && typeof d.relic === "object" ? normRelic(d.relic) : null;
+  // 📌 유물(2026-11-02 「사건의 지평선」) — /레벨 · 레벨업 · 출석 카드만. data.relic { key, core, frame, border, bg, bar } 이 있으면 카드 배경 · 테두리 · 막대 · 사진 고리를 통째로(스킨 · 배경 · 막대 · 테두리는 끈다)
+  k.relic = RELIC_GEO[kind] && d.relic && typeof d.relic === "object" ? normRelic(d.relic) : null;
+  k.relicColors = k.relic ? relicColors(k.relic) : null;
   if (k.relic) { k.skin = null; k.scene = null; k.bar = ""; }
   k.relicGif = !!opts.relicGif; // 유물 GIF — 글 · 사진만 그린다(renderRelicGif)
   k.sceneArt = typeof opts.scene === "function" ? opts.scene : null;
   k.passArt = opts.pass;
-  k.size = cardSizeOf(kind, d);
+  k.size = cardBodyOf(kind, d);
+  k.out = !!(k.skin && isOutSkin(k.skin.key));
   const text = (s) => cardText(s, opts.has);
   const art = typeof opts.art === "function" ? opts.art : null;
   if (kind === "levelUp") return levelUpCard(k, kind, d, text);
@@ -2456,8 +2517,8 @@ export async function fetchImageDataUri(url, timeoutMs = 1500) {
  */
 export async function renderCard(kind, data, { timeoutMs = 3000 } = {}) {
   if (!isCardKind(kind)) return null;
-  // 📌 유물을 입은 /레벨 · 레벨업 카드는 움직이는 GIF(2026-11-02 운영자 "봇 카드 gif") — 몇 초 걸려 시간 한도를 넉넉히(명령은 1.5초 넘으면 미뤄 두고 채운다)
-  if ((kind === "levelUp" || kind === "cmdLevel") && data?.relic && typeof data.relic === "object") return renderRelicGif(kind, data, { timeoutMs: Math.max(timeoutMs, 20000) });
+  // 📌 유물을 입은 /레벨 · 레벨업 · 출석 카드는 움직이는 GIF(2026-11-02 운영자 "봇 카드 gif") — 몇 초 걸려 시간 한도를 넉넉히(명령은 1.5초 넘으면 미뤄 두고 채운다)
+  if (RELIC_GEO[kind] && data?.relic && typeof data.relic === "object") return renderRelicGif(kind, data, { timeoutMs: Math.max(timeoutMs, 20000) });
   const ctrl = new AbortController();
   let timer;
   const work = (async () => {
@@ -2490,24 +2551,27 @@ export async function renderCard(kind, data, { timeoutMs = 3000 } = {}) {
 
 // 📌 유물 카드 GIF(2026-11-02 운영자 "봇 카드 gif랬지 않나?") — 글 · 사진은 satori 로 한 번(투명 바탕), 유물 바탕 · 앞 겹만 장마다 resvg 로 그려 겹친다.
 //    resvg 화소는 미리 곱한 알파 — 겹치기는 src + dst × (1 − a). 600 폭(디스코드에서 400~520 으로 보인다) · 40장 × 88ms ≈ 3.5초 한 바퀴(사이트 7초 바퀴를 두 배 빠르게).
-//    팔레트는 몇 장에서 뽑은 하나(장마다 색이 흔들려 깜빡이지 않게). 반환 GIF Buffer(첫 바이트 "GIF" — botMessages 가 파일 이름을 card.gif 로)
+//    팔레트는 몇 장에서 뽑은 하나(장마다 색이 흔들려 깜빡이지 않게). 렌즈 테 · 지평선 잠식은 카드 밖으로 나온다(2026-12-30) — 사방 relicOutPad 만큼 큰 그림, 바깥은 투명.
+//    반환 GIF Buffer(첫 바이트 "GIF" — botMessages 가 파일 이름을 card.gif 로)
 const RELIC_GIF_W = 600, RELIC_GIF_N = 40, RELIC_GIF_MS = 88;
 async function renderRelicGif(kind, data, { timeoutMs }) {
   const started = Date.now();
   try {
     const { fonts, has } = loadFonts();
-    const { width, height } = cardSizeOf(kind, data);
+    const { width, height } = CARD_SIZE[kind], geo = RELIC_GEO[kind], pad = relicOutPad(data.relic), bare = kind === "cmdAttend" || kind === "autoAttend";
     const svg = await satori(buildCard(kind, data, h, { has, art, scene: sceneLayer, relicGif: true }), { width, height, fonts });
-    const opt = { fitTo: { mode: "width", value: RELIC_GIF_W }, font: { loadSystemFonts: false } };
-    const contentImg = await renderAsync(svg, opt);
+    const scale = RELIC_GIF_W / geo.W, opt = { fitTo: { mode: "width", value: Math.round((geo.W + pad * 2) * scale) }, font: { loadSystemFonts: false } };
+    // 글 · 사진도 여백까지 같은 판에(유물 바탕 · 앞 겹과 자리가 맞게)
+    const box = `${-pad} ${-pad} ${geo.W + pad * 2} ${geo.H + pad * 2}`, inner = svg.replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
+    const contentImg = await renderAsync(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${geo.W + pad * 2}" height="${geo.H + pad * 2}" viewBox="${box}"><g transform="scale(${geo.W / width})">${inner}</g></svg>`, opt);
     const W2 = contentImg.width, H2 = contentImg.height, content = contentImg.pixels;
     const level = Math.max(1, int(data.level)), pct = level >= CARD_MAX_LEVEL ? 1 : clamp01(data.progress);
     const frames = [];
     for (let f = 0; f < RELIC_GIF_N; f++) {
       if (Date.now() - started > timeoutMs) { console.warn(`[카드] ${kind} 유물 GIF — ${timeoutMs}ms 안에 못 그렸습니다. 글만 보냅니다.`); return null; }
-      const { under, over } = relicCardSvgs(data.relic, RELIC_GEO[kind], pct, W2, H2, f / RELIC_GIF_N, f);
+      const { under, over } = relicCardSvgs(data.relic, geo, pct, W2, H2, f / RELIC_GIF_N, f, { pad, bare });
       const [u, o] = await Promise.all([renderAsync(under, opt), renderAsync(over, opt)]);
-      const out = Buffer.from(u.pixels); // 유물 바탕 — 불투명
+      const out = Buffer.from(u.pixels); // 유물 바탕 — 카드 몸은 불투명, 밖으로 나온 테 바깥은 투명
       const blend = (src) => {
         for (let i = 0; i < out.length; i += 4) {
           const a = src[i + 3];
@@ -2516,7 +2580,7 @@ async function renderRelicGif(kind, data, { timeoutMs }) {
           out[i] = src[i] + ((out[i] * k + 127) / 255 | 0);
           out[i + 1] = src[i + 1] + ((out[i + 1] * k + 127) / 255 | 0);
           out[i + 2] = src[i + 2] + ((out[i + 2] * k + 127) / 255 | 0);
-          out[i + 3] = 255;
+          out[i + 3] = a + ((out[i + 3] * k + 127) / 255 | 0);
         }
       };
       blend(content);
@@ -2524,9 +2588,16 @@ async function renderRelicGif(kind, data, { timeoutMs }) {
       frames.push(out);
     }
     const { GIFEncoder, quantize, applyPalette } = gifenc;
-    const palette = quantize(Buffer.concat([0, 10, 20, 30].map((i) => frames[i])), 256);
+    // 투명 자리 = 알파 절반 미만(색 하나를 투명에 쓴다), 나머지는 짙은 바탕에 얹은 색 그대로 — 가장자리가 하얗게 뜨지 않게
+    const holes = pad ? frames.map((fr) => { const z = new Uint8Array(fr.length / 4); for (let i = 0; i < z.length; i++) { if (fr[i * 4 + 3] < 128) z[i] = 1; fr[i * 4 + 3] = 255; } return z; }) : null;
+    const colors = quantize(Buffer.concat([0, 10, 20, 30].map((i) => frames[i])), pad ? 255 : 256), clear = colors.length;
+    const palette = pad ? [...colors, [0, 0, 0]] : colors;
     const gif = GIFEncoder();
-    frames.forEach((fr, i) => gif.writeFrame(applyPalette(fr, palette), W2, H2, i ? { delay: RELIC_GIF_MS } : { palette, delay: RELIC_GIF_MS, repeat: 0 }));
+    frames.forEach((fr, i) => {
+      const ix = applyPalette(fr, colors);
+      if (holes) holes[i].forEach((z, j) => { if (z) ix[j] = clear; });
+      gif.writeFrame(ix, W2, H2, { ...(i ? {} : { palette, repeat: 0 }), delay: RELIC_GIF_MS, ...(pad ? { transparent: true, transparentIndex: clear, dispose: 2 } : {}) });
+    });
     gif.finish();
     return Buffer.from(gif.bytes());
   } catch (e) {

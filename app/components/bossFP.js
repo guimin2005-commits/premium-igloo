@@ -2,6 +2,7 @@
 //   3D 장면(기함 모형 · 눈 · 탄 · 잔해)을 낮은 해상도 판에 그리고 정수 배로 키운다 → 모든 것이 같은 도트 크기
 //   기함은 모형 조각을 직접 칸칸이 칠한다(깊이 판 + 면이 바뀌는 자리 짙은 이음선 — 승인된 기함 세 각도 그림과 같은 결)
 //   흐린 번짐 · 광택 그라데이션 없음: 평평한 색 + 또렷한 테, 사라짐 · 그늘은 바둑 점
+import { landF } from "./bossGun3D";
 import { flagMesh, FLAG_PTS } from "./bossFlagModel";
 import { FX_MESH_KINDS, FX_OVER_KINDS } from "./boss3dFx";
 
@@ -161,7 +162,7 @@ export function loadBossArt(eyeSrc = "/explore/boss/eye16.png") {
 const EYE_W = 410, EYE_H = 278, EYE_LENS = 154;
 export const EYE_R = 230;
 
-export function makeBossFP(imgs, { phone = false } = {}) {
+export function makeBossFP(imgs, { phone = false, land = false } = {}) {
   const S = makeSprites();
   const neb = { flag: [0, 1, 2, 3, 4, 5].map((k) => cloudSprite(150 + (k % 3) * 40, [null, "#0d0a22", "#140e30", "#1c1442", "#271a55"], 3 + k)), eye: [0, 1, 2, 3, 4, 5].map((k) => cloudSprite(150 + (k % 3) * 40, [null, "#120826", "#1b0c33", "#281143", "#391852"], 11 + k)) };
   // 성운 덩이 — 기운 띠(은하수처럼) 둘레에 몰리게
@@ -181,7 +182,7 @@ export function makeBossFP(imgs, { phone = false } = {}) {
   const resize = (dw, dh) => {
     PX = pixelScale(dw, dh, phone); iw = Math.ceil(dw / PX); ih = Math.ceil(dh / PX);
     shipC.width = iw; shipC.height = ih;
-    f = fBase = iw / 2 / Math.tan((phone ? 60 : 70) * Math.PI / 360);
+    f = fBase = land ? landF(iw, ih) : iw / 2 / Math.tan((phone ? 60 : 70) * Math.PI / 360);
     img = SX.createImageData(iw, ih); u32 = new Uint32Array(img.data.buffer); zb = new Float32Array(iw * ih); fid = new Int32Array(iw * ih).fill(-1);
   };
   // 별 · 잔해 · 먼지

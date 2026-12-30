@@ -242,7 +242,7 @@ export const Sparkline = ({ history = [], h = 96 }) => {
 const RankRow = ({ rank, name, level, xp, value = null, mine, badges }) => {
     const podium = rank <= 3;
     return (
-      <div className={`relative flex items-center gap-[11px] h-[46px] border-b border-[#ededed] transition-colors ${mine ? "bg-[#e91e3f]/[0.05]" : "hover:bg-black/[0.02]"}`}>
+      <div data-pet-floor="rank" className={`relative flex items-center gap-[11px] h-[46px] border-b border-[#ededed] transition-colors ${mine ? "bg-[#e91e3f]/[0.05]" : "hover:bg-black/[0.02]"}`}>
         {mine && <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#e91e3f]"></span>}
           {/* 순위 칸 — 1위는 채움, 2·3위는 테두리, 나머지는 숫자만(28 × 28 가운데) */}
           <span

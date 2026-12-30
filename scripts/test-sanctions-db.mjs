@@ -45,15 +45,38 @@ await t("제재 중 첫 확인 — 30 → 25 → 20 → 15 → 10 → 10(바닥)
   assert.equal(L.afkSanctionWaitMin(8, 3), 8, "기본이 10분보다 짧으면 그 값이 바닥");
   assert.equal(L.afkSanctionWaitMin(undefined, 0), 30, "설정 없음 → 30분");
 });
+await t("24시간 안 반복 — 첫 확인 혼자 15 → 10(바닥) · 마이크 끔 30 → 25 → 20 → 15 → 10(바닥)", () => {
+  const S = { afkCheckFirstMin: 15, afkCheckMutedMin: 30, afkCheckSanctionMin: 30 };
+  assert.deepEqual([0, 1, 2, 5].map((n) => L.afkFirstMin(S, "alone", null, n)), [15, 10, 10, 10]);
+  assert.deepEqual([0, 1, 2, 3, 4, 9].map((n) => L.afkFirstMin(S, "muted", null, n)), [30, 25, 20, 15, 10, 10]);
+  assert.equal(L.afkFirstMin(S, "alone", null), 15, "횟수를 안 주면 예전 그대로");
+  assert.equal(L.afkFirstMin(S, "muted", 1, 3), 15, "제재 중 25분 · 반복 15분 → 짧은 쪽");
+  assert.equal(L.afkFirstMin(S, "muted", 4, 1), 10, "제재 중 10분 · 반복 25분 → 짧은 쪽");
+  assert.equal(L.afkFirstMin({ afkCheckFirstMin: 6 }, "alone", null, 3), 6, "기본이 10분보다 짧으면 그 값이 바닥");
+});
+await t("24시간 안 반복 — 응답 시간 5 → 4 → 3 → 2(바닥)", () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 9].map((n) => L.afkReplyMin({ afkCheckReplyMin: 5 }, n)), [5, 4, 3, 2, 2, 2]);
+  assert.equal(L.afkReplyMin({}, 0), 5, "설정 없음 → 5분");
+  assert.equal(L.afkReplyMin({ afkCheckReplyMin: 1 }, 3), 1, "기본이 2분보다 짧으면 그 값이 바닥");
+});
+await t("24시간 안 이동 횟수 — 24시간이 지난 것은 빼고, 관리자가 횟수를 지우면 0", () => {
+  const now = Date.now(), H = 3600e3, times = [now - 30 * H, now - 24 * H, now - 23 * H, now - H];
+  assert.equal(L.afkRecentMoves(times, 11, now), 2);
+  assert.equal(L.afkRecentMoves(times, 0, now), 0, "횟수 지우기 → 0");
+  assert.equal(L.afkRecentMoves(times, 1, now), 1, "지운 뒤 다시 한 번 옮겨짐 → 1");
+  assert.equal(L.afkRecentMoves(times, null, now), 2, "XP 기록이 없는 사람은 기록 수대로");
+  assert.equal(L.afkRecentMoves(undefined, 3, now), 0);
+});
 await t("봇 afkCheck.js 의 식이 사이트와 글자 그대로 같다", () => {
-  const body = (src) => {
-    const a = src.indexOf("export function afkSanctionWaitMin");
+  const body = (src) => ["afkSanctionWaitMin", "afkFirstMin", "afkReplyMin", "afkRecentMoves"].map((n) => {
+    const a = src.indexOf(`export function ${n}(`);
+    assert.ok(a >= 0, n);
     return src.slice(a, src.indexOf("\n}", a) + 2).replace(/\r/g, "");
-  };
+  }).join("\n");
   const site = fs.readFileSync(path.join(ROOT, "lib/afkCheck.js"), "utf8");
   const bot = fs.readFileSync(path.join(ROOT, "bot/src/features/afkCheck.js"), "utf8");
   assert.equal(body(bot), body(site));
-  for (const k of ["SANCTION_STEP_MIN = 5", "SANCTION_FLOOR_MIN = 10"]) assert.ok(site.includes(k) && bot.includes(k), k);
+  for (const k of ["SANCTION_STEP_MIN = 5", "SANCTION_FLOOR_MIN = 10", "REPEAT_HOURS = 24", "REPLY_STEP_MIN = 1", "REPLY_FLOOR_MIN = 2"]) assert.ok(site.includes(k) && bot.includes(k), k);
 });
 await t("봇 · 사이트 UserXp 칸 · AfkLog 칸이 같다", () => {
   const site = fs.readFileSync(path.join(ROOT, "models/UserXp.js"), "utf8") + fs.readFileSync(path.join(ROOT, "models/AfkLog.js"), "utf8");
@@ -120,6 +143,11 @@ try {
     assert.equal(d.logs.length, 1);
     assert.deepEqual(brief(d.mod), ["서냥 xpstop ended"]);
     assert.equal(d.rule.floorMin, 10);
+    assert.deepEqual([d.user.recentMoves, d.user.replyMin], [1, 4], "24시간 안 1회 → 응답 4분");
+    const n = (await get(`?userId=${D}`)).user;
+    assert.deepEqual([n.recentMoves, n.nextWaitMin, n.nextWaitMutedMin, n.replyMin], [1, 55, 25, 4], "제재 중이 아니어도 24시간 안에 옮겨졌으면 줄어든다");
+    const c = (await get(`?userId=${E}`)).user;
+    assert.deepEqual([c.recentMoves, c.nextWaitMin, c.nextWaitMutedMin, c.replyMin], [0, 60, 30, 5]);
     assert.equal((await get(`?userId=${E}`)).mod.length, 0);
   });
   await t("서포터즈에게 보이기 — 줄만 있던 제재는 이때 기록이 되고 id 가 바뀐다, 다시 눌러도 한 줄", async () => {
@@ -219,7 +247,8 @@ try {
     const u = await UserXp.findOne({ userId: A }).lean();
     assert.deepEqual([u.afkMoves, u.afkSanctionMoves], [0, 0]);
     assert.equal(await AfkLog.countDocuments({ userId: A }), 1);
-    assert.equal((await get(`?userId=${A}`)).user.nextWaitMin, 30, "지우면 다시 30분");
+    const a = (await get(`?userId=${A}`)).user; // 앞에서 XP 획득 중단을 풀었다 — 제재 중이 아니니 일반 값(혼자 60)
+    assert.deepEqual([a.sanctioned, a.recentMoves, a.nextWaitMin, a.replyMin], [false, 0, 60, 5], "지우면 24시간 안 이동도 0 — 기록은 남아 있어도 처음 값");
     assert.equal((await post({ userId: "abc", action: "resetAfk" })).status, 400);
     assert.equal((await post({ userId: A, action: "x" })).status, 400);
     assert.equal((await post({ userId: "199999999999999999", action: "resetAfk" })).status, 404);

@@ -270,7 +270,7 @@ async function profileOf(userId, doc, memberP) {
   ]);
   // 역할 · 부스터를 확인 못 하면(null) 구매 건만 — /api/xp/me 와 같다
   const info = roleInfoOf(r);
-  const perks = perksOfItems(ownedItems({ purchases, items, shopItems, heldRoles: info.roles, booster: info.booster === true }));
+  const perks = perksOfItems(ownedItems({ purchases, items, shopItems, heldRoles: info.roles, booster: info.booster === true, roleOff: doc?.roleWear?.off }));
   return {
     avatarUrl: avatarOf(userId, r),
     cardSkin: pickCardSkin(withSeasonSkin(perks.cardSkins, doc), doc?.cardSkinPick || ""),

@@ -15,7 +15,8 @@ export const OUT_MS = 180;
 
 // 창이 꺼져도 ms 동안 그대로 그려 두고 leaving 을 켠다 — 창 판에 ux-out(또는 OUT_ANIM), 바탕막에 ux-out-bg 를 붙이면 내려가며 흐려진 뒤 빠진다.
 //   const { shown, leaving } = usePresence(open);  if (!shown) return null;
-export function usePresence(open, ms = OUT_MS) {
+//   cut: 닫힘 움직임 없이 그 자리에서 뺀다(창 사이를 탭으로 옮길 때 — HubNav)
+export function usePresence(open, ms = OUT_MS, cut = false) {
   const [shown, setShown] = useState(!!open);
   const [leaving, setLeaving] = useState(false);
   useEffect(() => {
@@ -25,7 +26,7 @@ export function usePresence(open, ms = OUT_MS) {
       return undefined;
     }
     if (!shown) return undefined;
-    if (reduced()) {
+    if (cut || reduced()) {
       setShown(false);
       setLeaving(false);
       return undefined;
@@ -37,7 +38,7 @@ export function usePresence(open, ms = OUT_MS) {
     }, ms);
     return () => clearTimeout(t);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { shown: shown || !!open, leaving: leaving && !open };
+  return { shown: (shown && !(cut && !open)) || !!open, leaving: leaving && !open };
 }
 
 // 닫히는 동안 비워진 값 대신 마지막 값을 쥐고 있는다(부모가 고른 칸을 null 로 지우며 창을 닫는 경우)

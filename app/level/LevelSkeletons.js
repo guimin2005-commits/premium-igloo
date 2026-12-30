@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useState } from "react";
-import { EXPLORE_ON, PETS_ON } from "@/lib/wip";
+import { EXPLORE_ON } from "@/lib/wip";
 import { ACHIEVEMENTS_ON } from "@/lib/achievements";
 
 // 📌 LEVEL 탭 로딩 뼈대(2026-10-31 운영자 "랭킹창 등 들어갈 때 로딩되는 탭 좀 개선 · 모든 탭") — 다 불러온 화면과 같은 틀 · 같은 크기로 미리 그린다.
@@ -9,7 +9,7 @@ import { ACHIEVEMENTS_ON } from "@/lib/achievements";
 //    📌 기준은 로그인한 화면(운영자 "왜 자꾸 로그아웃 기준 뼈대야 · 당연히 로그인 기준이지")
 //    · 평평한 단색 칸만(그라데이션 · 번지는 빛 없음). 위에서 아래로 차례로 옅어졌다 진해진다(animate-pulse + 칸마다 늦춤)
 //    · 크기는 실제 화면 값 그대로 — 랭킹 줄(page.js rankLine · py-3.5 + 이름 13px · Lv 11px), 시상대(PC 사진 w-28 · w-20, 단상 h-24 · h-16 · h-11 / 폰 한 사람씩 넘기는 장),
-//      TOP 10 줄(Hud.js RankRows · h-[46px]), 대시보드(그리드 4 : 8 · 카드 rounded-3xl · 폰 이벤트 단추 h-14 · 섹션 줄 h-14)
+//      TOP 10 줄(Hud.js RankRows · h-[46px]), 대시보드(그리드 4 : 8 · 카드 rounded-3xl · 폰 이벤트 단추 h-14 · 탭 줄 h-52)
 //    · 글자 자리는 그 글자의 줄 높이 칸(크기 × 1.5, leading 지정이면 그 값) 안에 막대를 세운다 — 칸 높이가 실제 줄과 같아야 다 불러올 때 아래가 안 밀린다
 //    📌 2026-11-14 space — PC 항해 우주 바탕(page.js spaceOn)이면 오른쪽 판 칸 · 글자 · 선을 어두운 바탕용으로(lg 부터만 — 폰은 늘 흰 바탕)
 
@@ -125,32 +125,38 @@ export function PanelSkeleton({ i = 0, space = false }) {
 
 // ── 대시보드 전체 — 로그인한 화면 값 그대로(page.js 대시보드):
 //    카드(p-5 md:p-7 · 링 86/96 · 이름 20/26px · LEVEL 52/60px · 등급 줄 32 · 경험치 막대 h-2.5 · 바로가기 줄 · 현재 XP + 세 칸),
-//    바로가기 = 인벤토리 · 시즌 패스 · (폰만) 항해 · 강화 · 업적. 항해 칸은 page.js 와 같은 키(localStorage explore-on)로 지난번 답을 따른다
-//    폰 순서 = 카드 → 「이벤트」 단추(mt-3 · h-14 · 흰 둥근 판) → 섹션 아이콘 줄(오늘 기록 목표 시즌 랭킹 안내 · h-14 + 밑선) → 퀘스트
+//    바로가기 = 인벤토리 · 시즌 패스 · 강화 · 업적. 폰 항해 띠는 page.js 와 같은 키(localStorage explore-on)로 지난번 답을 따른다
+//    폰 순서 = 탭 줄(h-52) → 카드 → 항해 띠(mt-3 · h-76 · 짙은 판) → 「이벤트」 단추(mt-3 · h-14 · 흰 둥근 판) → 퀘스트
 //    오른쪽(PC: 제목 탭 줄 「오늘 기록 목표 | 시즌 (항해) 랭킹 안내」 + 이벤트 알약 · 퀘스트 줄 3개 · 서버 랭킹 「내 순위」 판 + TOP 10 · 획득 피드 「오늘」 판 + 줄)
 //    view = rank · intro · season(주소로 바로 연 경우) — PC 는 카드 · 대시보드 판 없이 제목 줄만(탭 묶음 · 밑선이 왼쪽 끝까지), 켜진 탭 자리만 진하게
 //    space = PC 항해 우주 바탕(page.js spaceOn) — 오른쪽 칸 · 선을 어두운 바탕용으로, 제목 줄에 「항해」 탭 자리
-export function DashSkeleton({ view = "my", space = false }) {
+export function DashSkeleton({ view = "my", space = false, topTabs = false }) {
   const wide = view !== "my";
-  // 항해 칸(폰 바로가기) — 하이드레이션이 어긋나지 않게 그린 뒤 읽는다
+  // 항해 띠(폰) — 하이드레이션이 어긋나지 않게 그린 뒤 읽는다
   const [explore, setExplore] = useState(false);
-  // 펫을 낀 사람은 폰에서 카드가 24px 내려앉는다(page.js 카드 묶음 max-lg:mt-6) — 지난번 값(localStorage lv-pet)을 따라 뼈대도 같은 자리에
-  const [pet, setPet] = useState(false);
   useEffect(() => {
     try {
       setExplore(EXPLORE_ON && window.localStorage.getItem("explore-on") === "1");
-      setPet(PETS_ON && window.localStorage.getItem("lv-pet") === "1");
     } catch {}
   }, []);
   const tabs = ["quest", "record", "table", "season", ...(space ? ["voyage"] : []), "rank", "intro"];
   const tabOn = (k) => (wide ? view === k : k === "quest");
-  // 📌 lib/wip — 본 사이트에서 꺼 둔 항해 · 업적 칸은 뼈대에도 없다(page.js 단추 줄과 칸 수를 맞춘다)
-  const shortcuts = ["bag", "pass", ...(explore ? ["explore"] : []), "enhance", ...(ACHIEVEMENTS_ON ? ["ach"] : [])];
+  // 📌 lib/wip — 본 사이트에서 꺼 둔 항해 띠 · 업적 칸은 뼈대에도 없다(page.js 단추 줄과 칸 수를 맞춘다)
+  const shortcuts = ["bag", "pass", "enhance", ...(ACHIEVEMENTS_ON ? ["ach"] : [])];
   return (
     <div role="status" aria-label="불러오는 중" className="lv-grid grid grid-cols-1 lg:grid-cols-12 gap-x-10 gap-y-5 lg:gap-y-14 items-start">
+      {/* 폰 — 탭 줄(오늘 · 기록 · 목표 · 시즌 · 랭킹 · 안내) — 사이트 바 바로 아래 · h-52 + 밑선 1px(page.js nav) */}
+      {topTabs && (
+      <div className="lg:hidden -mt-6 md:-mt-10 -mx-5 px-5 md:-mx-8 md:px-8 bg-white border-b border-[#ededed]">
+        <div className="flex justify-between md:justify-start md:gap-9 h-[52px] items-center">
+          {[0, 1, 2, 3, 4, 5].map((k) => <Sk key={k} i={k} className="h-[18px] w-8 rounded" />)}
+        </div>
+      </div>
+      )}
+
       {/* 카드 묶음 — 프로필 카드 + (폰) 이벤트 단추. 넓은 판이면 PC 에서만 숨긴다(폰은 섹션 줄 아래에 판만 바뀐다) */}
       <div className="lv-cardcol lg:col-span-4 min-w-0">
-        <div className={`${wide ? "lg:hidden" : ""} ${pet ? "max-lg:mt-6" : ""}`}>
+        <div className={wide ? "lg:hidden" : ""}>
           <div className="relative rounded-3xl overflow-hidden bg-[#151515] p-5 md:p-7">
             {/* 정체성 — 링 86(폰) · 96(PC), 이름 20 · 26px 줄 */}
             <div className="flex items-center gap-4 lg:gap-5">
@@ -175,10 +181,10 @@ export function DashSkeleton({ view = "my", space = false }) {
               <Sk dark i={3} className="h-2.5 w-full rounded-full" />
               <div className="flex justify-between items-center mt-2.5 h-[16.5px]"><Sk dark i={3} className="h-[11px] w-24 rounded-sm" /><Sk dark i={3} className="h-[11px] w-28 rounded-sm" /></div>
             </div>
-            {/* 바로가기 — page.js 카드 단추 줄(grid-flow-col · py-3 · 아이콘 24px · 이름 12px 줄 18). 항해는 폰만(PC 는 바탕이 항해) */}
+            {/* 바로가기 — page.js 카드 단추 줄(grid-flow-col · py-3 · 아이콘 24px · 이름 12px 줄 18) */}
             <div className="grid grid-flow-col auto-cols-fr mt-6">
               {shortcuts.map((k) => (
-                <div key={k} className={`min-w-0 flex-col items-center justify-center gap-2 py-3 ${k === "explore" ? "flex lg:hidden" : "flex"}`}>
+                <div key={k} className="min-w-0 flex flex-col items-center justify-center gap-2 py-3">
                   <Sk dark i={4} className="w-6 h-6 rounded-md" />
                   <span className="h-[18px] flex items-center"><Sk dark i={4} className="h-3 w-11 max-w-full rounded-sm" /></span>
                 </div>
@@ -200,6 +206,12 @@ export function DashSkeleton({ view = "my", space = false }) {
               </div>
             </div>
           </div>
+          {/* 폰 — 항해 띠 자리(./VoyageStrip.js) */}
+          {explore && (
+            <div aria-hidden className="relative mt-3 lg:hidden h-[76px] rounded-[20px] bg-[#07061a]">
+              <span className="absolute left-5 inset-y-0 flex flex-col justify-center gap-[7px]"><Sk dark i={7} className="h-[17px] w-24 rounded" /><Sk dark i={7} className="h-[13px] w-16 rounded-sm" /></span>
+            </div>
+          )}
           {/* 폰 — 「이벤트」 단추 자리(page.js eventBtn · mt-3 · h-14 · rounded-2xl · 선물 아이콘 20 · 이름 15px · ›) */}
           <div aria-hidden className="mt-3 flex lg:hidden items-center gap-3 h-14 pl-5 pr-4 rounded-2xl bg-white border border-black/[0.06]">
             <Sk i={7} className="shrink-0 w-5 h-5 rounded-md" />
@@ -224,7 +236,8 @@ export function DashSkeleton({ view = "my", space = false }) {
           <Sk i={0} space={space} className="ml-auto shrink-0 h-12 w-[132px] rounded-full" />
           <span aria-hidden className={`absolute bottom-0 right-0 h-px ${space ? "bg-white/30" : "bg-[#131313]"}`} style={{ left: wide ? "var(--lv-shift, calc(-50% - 20px))" : 0 }}></span>
         </div>
-        {/* 폰 — 섹션 아이콘 줄(오늘 · 기록 · 목표 · 시즌 · 랭킹 · 안내) — 칸 h-14 + 밑선 1px(page.js nav) */}
+        {/* 시즌 3 전 폰 — 예전 섹션 아이콘 줄 자리(page.js !foldOn) */}
+        {!topTabs && (
         <div className="lg:hidden -mx-5 px-5 md:-mx-8 md:px-8 border-b border-[#ededed]">
           <div className="grid grid-cols-6">
             {[0, 1, 2, 3, 4, 5].map((k) => (
@@ -235,6 +248,7 @@ export function DashSkeleton({ view = "my", space = false }) {
             ))}
           </div>
         </div>
+        )}
         {/* 퀘스트 — 머리 두 겹(제목 / 글자 탭 + 진행 수 ……… 바꾸기 · 남은 시간) · 상자 없는 줄 3개(퀘스트는 주기마다 3개 — 2026-11-02 운영자 "제발 3개만").
                줄 = 진행 고리 | 이름(14.5px · 줄 20) · 설명(11.5px · 줄 18.7) · 정확한 수(12px · 줄 18) | 보상 · 단추(PC 나란히 96 · 64, 폰 위아래).
                폰은 섹션 줄과 격자 틈(gap-y-5)만큼 띄운다 */}

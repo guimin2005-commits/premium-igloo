@@ -14,6 +14,7 @@ import { shortNameOf } from "@/lib/itemCategory";
 import { rarityOf } from "@/lib/rarity";
 import { CURRENCY_PIXEL } from "@/lib/currencyIcons";
 import { playTone } from "@/lib/sfx";
+import { isOutSkin } from "@/lib/cardSkins/outKeys";
 
 // 📌 「친구 초대」 창 — 이벤트 창(./EventTabs.js EventHub) 안 탭 하나(embedded). 서버는 app/api/invite(GET 상태 · POST redeem · POST claim — lib/invite.js).
 //    초대 수 · 받을 단계 · 코드를 넣을 수 있는지(enter.show)는 서버가 센다 — 화면은 받은 대로만 그린다.
@@ -665,7 +666,7 @@ function IvPreview({ r, onClose }) {
                     <div className="iv-pvd">
                       {/* 칸은 카드 비율(1200 × 630)로 먼저 잡아 둔다 — 그림이 늦게 와도 자리가 그대로 */}
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img key={discordSrc} src={discordSrc} alt="" draggable={false} decoding="async" onError={() => setDiscordFail(true)} />
+                      <img key={discordSrc} style={isOutSkin(skin) ? { aspectRatio: "1272 / 702", background: "none" } : undefined} src={discordSrc} alt="" draggable={false} decoding="async" onError={() => setDiscordFail(true)} />
                     </div>
                   </div>
                 )}

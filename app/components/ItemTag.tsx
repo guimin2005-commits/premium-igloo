@@ -2,6 +2,7 @@
 
 // 📌 글 속 아이템 태그 그림(2026-10-18 — lib/itemTag · GET /api/items/tags) — FormattedText 가 본문의 자리(<span class='itag' data-itag>)에 끼운다.
 //    알약(문장 안): 작은 어두운 칸 아이콘 · 이름 · 희귀도 색 테. 카드(태그만 있는 줄): 아이콘 칸(희귀도 띠) · 희귀도 알약 · 분류 · 이름 · 효과(꾸미기는 적용 범위 두 줄) · 가격.
+//    칸(공지 글 판에서 이어진 태그 — 12/30): 아이콘 칸(희귀도 띠) · 이름 · 효과(꾸미기는 분류). 상자 없이 나란히.
 //    판매 중인 상품이 있으면 누르면 상품 상세, 없으면 누를 수 없다. 지워진 아이템(값 없음)은 태그의 이름만 회색 글자. 읽는 동안은 이름만(자리 그대로)
 //    dark — 어두운 바탕(대회 글)
 import React, { useContext, useEffect, useState } from "react";
@@ -80,7 +81,7 @@ function Wrap({ href, className, style, children }: { href: string; className: s
   return href ? <Link href={href} className={className} style={style}>{children}</Link> : <span className={className} style={style}>{children}</span>;
 }
 
-export function ItemTag({ name, info, loaded, solo, dark = false }: { name: string; info: ItemTagInfo | null; loaded: boolean; solo: boolean; dark?: boolean }) {
+export function ItemTag({ name, info, loaded, solo, cell = false, dark = false }: { name: string; info: ItemTagInfo | null; loaded: boolean; solo: boolean; cell?: boolean; dark?: boolean }) {
   const linkable = useContext(ItemTagLinkCtx);
   const label = info?.name || name || "아이템";
   // 지워진 아이템 — 이름만 회색(누를 수 없다)
@@ -91,6 +92,21 @@ export function ItemTag({ name, info, loaded, solo, dark = false }: { name: stri
   const href = linkable && info.product ? `/arctic/item/${info.product.id}` : "";
   const ink = dark ? "text-white" : "text-[#131313]";
   const sub = dark ? "text-white/55" : "text-[#5a5a5a]";
+  if (cell) {
+    const sub2 = info.scope || !info.effect.length ? [info.category] : info.effect;
+    return (
+      <Wrap href={href} className="group flex items-center gap-2.5 md:gap-3.5 min-w-0 no-underline text-inherit">
+        <span aria-hidden className="relative shrink-0 w-[46px] h-[46px] md:w-14 md:h-14 rounded-xl flex items-center justify-center overflow-hidden" style={{ background: "#141b30" }}>
+          <ItemIcon icon={info.icon} imageUrl={info.imageUrl} type={info.type} size={32} color={info.color || undefined} />
+          <span className="absolute inset-x-0 bottom-0 h-[3px]" style={{ background: r.c }} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className={`block text-[14px] md:text-[15px] font-bold leading-[1.4] break-keep ${href ? "group-hover:underline underline-offset-2" : ""}`}>{label}</span>
+          {sub2.filter(Boolean).map((l, i) => <span key={i} className="block text-[12.5px] md:text-[13px] leading-[1.5] break-keep text-[#6f6f6f]">{l.replace(/ · /g, ", ")}</span>)}
+        </span>
+      </Wrap>
+    );
+  }
   if (!solo) {
     return (
       <Wrap href={href}

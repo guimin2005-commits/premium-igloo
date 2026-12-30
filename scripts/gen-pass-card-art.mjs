@@ -22,7 +22,9 @@ const s3 = async () => {
     .png()
     .toBuffer();
   const title = await sharp(path.join(dir, "totality.png")).resize(486, 69, N).png(png).toBuffer();
-  return { sky: uri(await sharp(all).removeAlpha().png(png).toBuffer()), skyW: 1200, skyH: 480, title: uri(title), titleW: 486, titleH: 69 };
+  // 「시즌 패스 업그레이드」 표시의 작은 패스 카드(24 × 34칸 → 4배) — 사이트 창과 같은 public/pass/s3/card.png
+  const card = await sharp(path.join(dir, "card.png")).png(png).toBuffer();
+  return { card: uri(card), sky: uri(await sharp(all).removeAlpha().png(png).toBuffer()), skyW: 1200, skyH: 480, title: uri(title), titleW: 486, titleH: 69 };
 };
 
 // 재화 도트 — 한 줄에 이어진 같은 색 칸은 한 조각으로

@@ -10,6 +10,8 @@ import { currentSeason, seasonEndMs } from "@/lib/season";
 import { playTone } from "@/lib/sfx";
 import TierEmblem from "./components/TierEmblem";
 import { VOICE_TIERS, getTierIndex } from "@/lib/voiceTiers";
+import { HOME_NEW } from "@/lib/wip";
+import HomeFirst, { type HomeSlide } from "./components/HomeFirst";
 
 // 📌 홈 — 화이트 & 블랙 편집형 골격 (승인된 2안 목업).
 //    마스트헤드(상자 없음) → 헤어라인 티커 → 소식(공지사항 · 지금 진행 중, 번호 없음)
@@ -23,6 +25,7 @@ import { VOICE_TIERS, getTierIndex } from "@/lib/voiceTiers";
 //       바로가기 → 랭킹(현재 XP TOP 10, 폰 5 — 순위 · 엠블럼 · 이름 · Lv 한 줄, 내 순위는 바로가기 줄에 있어 안 넣음) → 소식 → 지금 이글루.
 //       세 구역 제목 크기 · 위아래 여백 같게. 소식 = 두 칸 머리 같은 줄 · 줄 높이 같게 · 태그 회색 · 진행 중 한 줄(짧은 기간 + 접수 중) · 압정은 제목 뒤.
 //       지금 이글루 = 숫자 | 곡선 한 줄 띠(1024 부터, 아래는 위아래), 숫자마다 긋던 검은 선 → 회색 한 줄, 곡선 아래 번지는 면 → 평평한 연한 면
+//    📌 2026-12-26 첫 화면(마스트헤드 · 바로가기 · 배너 띠)을 components/HomeFirst 로 바꿈 — lib/wip HOME_NEW 가 꺼진 본 사이트는 아래 예전 것 그대로
 //    소식이 맨 위라 조금만 내려도 공지가 바로 보인다. 커튼(sticky) 구조는 없앴다.
 
 // 이벤트가 지금 진행 중인지 — /event 목록(app/event/page.tsx getEventStatus)과 같은 기준.
@@ -187,6 +190,10 @@ export default function Home() {
   const [scheduleLoaded, setScheduleLoaded] = useState(false);
   const [notices, setNotices] = useState<any[]>([]);
   const [banners, setBanners] = useState<HomeBanner[]>([]);
+  // 새 첫 화면(HomeFirst) — 이벤트 배너 · 진행 중 이벤트 수 · 대회 상태
+  const [evSlides, setEvSlides] = useState<HomeSlide[]>([]);
+  const [evCount, setEvCount] = useState(0);
+  const [cup, setCup] = useState("");
 
   useEffect(() => {
     fetch("/api/stats")
@@ -211,6 +218,10 @@ export default function Home() {
         const live = statusOf(p) === "진행중";
         return { chip: "대회", live, title: p.title, status: live ? "진행 중" : "접수 중", path: `/tournament/${p._id}`, when: p.tournamentDate || p.tournamentPeriod || "" };
       });
+      const evOn = (Array.isArray(ev?.data) ? ev.data : []).filter(isEventOngoing);
+      setEvCount(evOn.length);
+      setEvSlides(evOn.filter((p: any) => p.bannerUrl).map((p: any) => ({ key: String(p._id), title: p.title || "", src: p.bannerUrl, href: `/event/${p._id}` })));
+      setCup(tnOpen.some((p: any) => statusOf(p) === "진행중") ? "진행 중" : tnOpen.length ? "접수 중" : "");
       setBanners([
         ...promosNow().map((p) => ({ id: p.key, title: p.title, src: p.src, href: p.href })),
         ...(Array.isArray(ev?.data) ? ev.data : []).filter((p: any) => isEventOngoing(p) && p.bannerUrl)
@@ -248,6 +259,9 @@ export default function Home() {
 
   return (
     <main className="flex-1 w-full flex flex-col text-[#131313]">
+      {HOME_NEW ? (
+        <HomeFirst status={status} info={info} events={evSlides} eventCount={evCount} cup={cup} />
+      ) : (<>
       {/* ── 마스트헤드 — 상자 없이 흰 종이 위 큰 활자와 로고 ── */}
       <section className="relative w-full overflow-hidden">
         <div aria-hidden className="absolute inset-0 pointer-events-none"
@@ -318,10 +332,11 @@ export default function Home() {
 
       {/* ── 이벤트 배너 띠 — 진행 중 이벤트 배너가 없으면 구역째 없음 ── */}
       <HomeBanners list={banners} />
+      </>)}
 
       {/* ── 랭킹 — 현재 XP TOP 10(PC 두 칸 1~5 | 6~10, 폰은 5). 줄을 누르면 LEVEL. 읽는 동안은 같은 높이 뼈대, LEVEL 비공개 · 못 읽음이면 구역째 접는다 ── */}
       {(!info || info.top.length > 0) && (
-        <section className="w-full border-b border-[#ededed]">
+        <section className={`w-full border-b border-[#ededed] ${HOME_NEW ? "hf-wideoff" : ""}`}>
           <div className={secIn}>
             <SecHead title="랭킹" right={<Link href="/level" className={`${moreCls} pb-1`}>전체 보기 ›</Link>} />
             <style>{`.homeRankGrid{display:grid;grid-template-columns:1fr;column-gap:56px}@media (min-width:768px){.homeRankGrid{grid-template-columns:1fr 1fr}}`}</style>

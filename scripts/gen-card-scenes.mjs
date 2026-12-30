@@ -34,6 +34,8 @@ const SCENES = [
   { key: "sc_ecrogue", src: "assets/card-scenes/sc_ecrogue-bot.png", cell: 3, bot: {} },
   { key: "sc_eccave", src: "assets/card-scenes/sc_eccave-bot.png", cell: 3, bot: {} },
   // 여명의 운해 세트(2026-12-25) — .claude/mockups/season3-dawn/_port_dawn.mjs bot
+  // 항해 진 엔딩 「귀환」(2026-12-30) — .claude/mockups/season3-events/_port_home.mjs
+  { key: "sc_echome", src: "assets/card-scenes/sc_echome-bot.png", srcClear: "assets/card-scenes/sc_echome-bot-clear.png", cell: 3, bot: {} },
   { key: "sc_ecwhale", src: "assets/card-scenes/sc_ecwhale-bot.png", srcClear: "assets/card-scenes/sc_ecwhale-bot-clear.png", cell: 3, bot: {} },
   // 📌 상점 테마 「신화의 새해」(2026-12-25) — .claude/mockups/base-deco/_port_myth.mjs bot. srcClear 는 동물을 글 뒤에 짙은 색 몇 가지로만 눌러 둔 벌
   { key: "sc_gold", src: "assets/card-scenes/sc_gold-bot.png", srcClear: "assets/card-scenes/sc_gold-bot-clear.png", cell: 3, bot: {} },

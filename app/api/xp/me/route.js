@@ -13,6 +13,8 @@ import Item from "@/models/Item";
 import ShopItem from "@/models/ShopItem";
 import BotSetting from "@/models/BotSetting";
 import { hotTimeOutlook } from "@/lib/hotTime";
+import { hotClaimEntry, hotRewardState, hotPending, hotTodayPending } from "@/lib/hotReward";
+import { hotClaimUntil } from "@/lib/hotRewardRules";
 import { kstToday } from "@/lib/kst";
 import { fetchMemberRoleInfo } from "@/lib/discordMember";
 import { serverMemberCount } from "@/lib/serverMembers";
@@ -27,6 +29,7 @@ import { couponItemView } from "@/lib/enhanceCoupon";
 import { normPick } from "@/lib/relic/meta";
 import { VOICE_TIERS, getTier } from "@/lib/voiceTiers";
 import { giftOf } from "@/lib/levelGift";
+import { gearOpen, gearFrom, gearedOwned } from "@/lib/itemGearServer";
 
 // 📌 지난 시즌 기록(UserXp.seasonHistory — 봇 시즌 결산이 붙인다) — 최근 시즌부터, 시즌마다 한 줄. 등급 키가 낯설면 그때 레벨로 다시 고른다
 const TIER_KEYS = new Set(VOICE_TIERS.map((t) => t.key));
@@ -51,6 +54,9 @@ const seasonHistoryOf = (doc) => {
         maxLevel: toInt(h?.maxLevel),
         passTier: toInt(h?.passTier),
         passMax: toInt(h?.passMax),
+        // 📌 2026-12-26 그 시즌의 음성(초) · 출석(일) — 이 칸이 생기기 전 줄은 null(화면 「—」)
+        voiceSec: h?.voiceSec == null ? null : toInt(h.voiceSec),
+        attendDays: h?.attendDays == null ? null : toInt(h.attendDays),
       };
     })
     .filter((h) => h.season > 0 && !seen.has(h.season) && seen.add(h.season))
@@ -112,7 +118,9 @@ export async function GET() {
     ]);
     const heldRoles = roleInfo.roles;
     // 📌 서버 부스터면 부스터 혜택 아이템(Item.boosterPerk)도 가진 것 — 봇 채팅 · 음성 · 출석 가산과 같은 판정(lib/booster.js ↔ bot/src/booster.js)
-    const owned = ownedItems({ purchases: myPurchases, items: itemsAll, shopItems, heldRoles, booster: roleInfo.booster === true });
+    const ownedAll = ownedItems({ purchases: myPurchases, items: itemsAll, shopItems, heldRoles, booster: roleInfo.booster === true, roleOff: doc?.roleWear?.off });
+    // 📌 2026-12-27 장착 · 강화(시즌 3부터 — lib/itemGear) — 채팅 · 음성 능력은 장착한 것만, 강화한 값으로. 나머지 능력은 그대로
+    const owned = gearOpen() ? gearedOwned(ownedAll, gearFrom({ purchases: myPurchases, items: itemsAll, shopItems, gear: doc?.gear }), doc?.gear) : ownedAll;
     // 📌 상시 효과(강화 할인 · 캐시백 · 퀘스트 보상 …) · 프로필 배지 · 카드 스킨 — lib/itemPerks.js getPerks 와 같은 계산
     const perks = perksOfItems(owned);
 
@@ -269,9 +277,15 @@ export async function GET() {
         //    📌 2026-11-14 핫타임 일정 — 시간대가 있는 일정이면 오늘 그 시간대(windowFrom · windowUntil)로 센다(운영자 "오늘 24:00까지 이런 건 빼자" — 글 없이 숫자만)
         //    📌 2026-12-05 예고 — 운영자 "기간이 예정되어 있거나 진행 중인 기간에는 그냥 배너 띄우도록": on 은 지금 배수가 붙는 때만(XP 계산 줄이 쓴다),
         //       state 로 띠를 띄운다 — live(지금) · wait(기간 안 · 시간대 밖) · soon(기간 전) · none. wait · soon 은 from · until 이 일정 기간, next 가 다음 시간대 시작, mult 는 그 시간대 배수
-        hotTime: (() => {
+        //    📌 2026-12-31 참여 보상(lib/hotReward) — pending 은 받을 칸 수(띠의 노란 점). 끝난 뒤 받을 것이 남았으면 state "claim" 으로 띠를 하루 더 띄운다
+        hotTime: await (async () => {
           const h = hotTimeOutlook(setting, now.getTime());
-          if (h.state === "live") return { on: true, state: "live", mult: h.mult, weekend: h.weekend, name: h.name, from: h.windowFrom ?? h.from, until: h.windowUntil ?? h.until };
+          const ended = h.state === "none" ? hotClaimEntry(setting, now.getTime()) : null;
+          if (ended) {
+            const pending = hotPending(await hotRewardState(session.user.id, ended, now.getTime()));
+            if (pending > 0) return { on: false, state: "claim", mult: 1, name: ended.name, from: ended.from, until: hotClaimUntil(ended), pending };
+          }
+          if (h.state === "live") return { on: true, state: "live", pending: await hotTodayPending(session.user.id, h.entry, doc?.voiceTodayDate === today ? toInt(doc?.voiceTodayMin) : 0, now.getTime()), mult: h.mult, weekend: h.weekend, name: h.name, from: h.windowFrom ?? h.from, until: h.windowUntil ?? h.until };
           if (h.state === "none") return { on: false, state: "none", mult: 1 };
           return { on: false, state: h.state, mult: h.mult, name: h.name, from: h.from, until: h.until, next: h.next };
         })(),

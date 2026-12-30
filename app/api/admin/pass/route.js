@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { denyIfNotAdmin } from "@/lib/apiAuth";
-import { normalizeTiers, rewardsOf, DEFAULT_UNLOCK_PRICE, MAX_REWARD_DAYS } from "@/lib/seasonPass";
+import { normalizeTiers, rewardsOf, passPriceOf, DEFAULT_UNLOCK_PRICE, MAX_REWARD_DAYS } from "@/lib/seasonPass";
 import SeasonPass from "@/models/SeasonPass";
 import Item from "@/models/Item";
 import { SESSION_KEY_RE } from "@/lib/levelSessions";
@@ -49,6 +49,7 @@ const itemRewardsOf = (tiers) =>
 const toConfig = (doc) => ({
   enabled: !!doc?.enabled,
   unlockPrice: doc?.unlockPrice == null ? DEFAULT_UNLOCK_PRICE : doc.unlockPrice,
+  sale: ((p) => (p.saleUntil ? { price: p.price, until: p.saleUntil } : null))(passPriceOf(doc)), // 이벤트 할인(보여 주기만)
   tiers: normalizeTiers(doc?.tiers, doc?.nextTid).tiers,
   updatedAt: doc?.updatedAt ?? null,
 });

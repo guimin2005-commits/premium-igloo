@@ -81,7 +81,7 @@ function KindIcon({ kind }: { kind: ToastKind }) {
   );
 }
 
-const NUM = /([+\-−]?\d[\d,]*(?:\.\d+)?\s?(?:XP|빙옥|개|일|%)?|Lv\.\s?\d+)/;
+const NUM = /([+\-−]?\d[\d,]*(?:\.\d+)?\s?(?:패스 XP|XP|빙옥|개|일|%)?|Lv\.\s?\d+)/;
 function ToastText({ t }: { t: Item }) {
   const red = t.kind === "ok";
   if (t.strong && t.msg.includes(t.strong)) {

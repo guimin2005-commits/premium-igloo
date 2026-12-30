@@ -12,6 +12,7 @@ import { rarityOf } from "@/lib/rarity";
 import { effectTileOfLine } from "@/lib/itemEffects";
 import { isFoldNow, isWideFoldNow } from "@/lib/foldMedia";
 import { usePresence, useFocusTrap } from "./usePresence";
+import { HubTabs, HUB_H, useHubSlide } from "./HubNav";
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -75,7 +76,7 @@ const leftOf = (it) => {
 const untilOf = (it, time) => new Date(it.expiresAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric", ...(time ? { hour: "2-digit", minute: "2-digit", hour12: false } : {}) });
 // 칸 이름 아래 작은 줄 — [{ t, clock, red }]
 export function tileSubOf(it) {
-  const out = [];
+  const out = it.gear?.lv > 0 ? [{ t: `+${it.gear.lv}`, up: true }] : [];
   if (it.status === "pending") out.push({ t: "지급 대기" });
   if (it.status === "missing") out.push({ t: "확인 필요", red: true });
   const left = leftOf(it);
@@ -102,32 +103,66 @@ function termsOf(it) {
 const subResize = (cb) => { window.addEventListener("resize", cb); return () => window.removeEventListener("resize", cb); };
 // 폭은 세로 막대를 뺀 실제 자리(꽉 찬 창 오른쪽에 틈이 생기지 않게)
 const readSize = () => `${document.documentElement.clientWidth || window.innerWidth}x${window.innerHeight}`;
-export function useInvFit() {
+// 📌 2026-12-27 gear: 0 장착 없음 · 1 장착 창 닫힘(PC 손잡이 60 · 폰 접힌 줄 52 + 8) · 2 열림(PC 옆 292 + 12 · 폰 위 236 + 8) — 그만큼 배율 · 키를 다시 잡는다
+//    tight: 옆에 놓으면 너무 작아지는 화면(폴더블 등) — 배율 대신 인벤토리 폭을 줄인다(「전체」 탭 모양만 버틴다)
+// 옆 장착 창 폭 + 틈 12 — 화면이 좁으면(tight) 칸을 덜 넓힌다. 장착 칸 가로 76 → 92(운영자 12/27 "장착칸 가로로 좀만 더")
+const SIDE = 352, SIDE_S = 304, HAND = 60;
+export const isTightW = (w) => (w - 48) / (1100 + SIDE) < 0.84;
+// hub: 창 위에 이동 탭이 서는 창(네 창이 같은 자리 · 같은 크기를 쓴다 — 탭 줄이 안 움직이게). 꽉 찬 화면은 탭이 화면 맨 위 줄
+export function useInvFit(gear = 0, hub = false) {
   const s = useSyncExternalStore(subResize, readSize, () => "1440x900");
   return useMemo(() => {
     const [w, h] = s.split("x").map(Number);
     // 펼친 폴더블 · 눕힌 폰은 화면을 꽉 채운다(글자가 덜 작아지게)
     const full = isFoldNow() || isWideFoldNow() || (w >= 640 && h < 560);
     if (w < 640 || (!full && h > w && w < 900)) {
-      const z = clamp(w / 390, 0.8, 1.4);
-      const winH = Math.round(h * (h / z < 780 ? 0.94 : 0.9));
-      return { pc: false, full: false, z, winW: "100%", winH, W: Math.floor(w / z), H: Math.floor(winH / z) };
+      let z = clamp(w / 390, 0.8, 1.4);
+      if (gear === 2) z = Math.min(z, Math.max(0.62, h / 800));
+      const tab = hub ? HUB_H.m : 0, low = h / z < 780;
+      const winH = hub
+        ? Math.min(Math.round(h * 0.9), Math.floor(h - (gear === 2 ? 244 : 60) * z) - tab - (gear === 2 || low ? 8 : 24))
+        : Math.min(Math.round(h * (low ? 0.94 : 0.9)), gear ? Math.floor(h - (gear === 2 ? 268 : 68) * z) : h);
+      return { pc: false, full: false, tight: false, tab, z, winW: "100%", winH, W: Math.floor(w / z), H: Math.floor(winH / z) };
     }
-    const aw = full ? w : w - 48, ah = full ? h : h * 0.92;
-    const z = Math.min(full ? 1.2 : 1, aw / 1100, ah / 680);
-    const H = full ? Math.floor(ah / z) : Math.min(800, Math.floor(ah / z)), W = full ? Math.floor(aw / z) : 1100;
+    const tab = !hub ? 0 : h < 560 ? HUB_H.m : HUB_H.pc;
+    const ah = full ? h - tab : hub ? Math.min(h * 0.92, h - tab - 16) : h * 0.92, side = gear === 2, tight = side && (full || isTightW(w));
+    const aw = full ? w : side && tight ? w - 24 : w - 48;
+    const z = Math.min(full ? 1.2 : 1, aw / (side && !tight ? 1100 + SIDE : 1100), gear === 1 && !full ? (w - 24) / (1100 + HAND) : 9, ah / 680);
+    const H = full ? Math.floor(ah / z) : Math.min(800, Math.floor(ah / z)), W = tight ? Math.min(1100, Math.floor(aw / z) - SIDE_S) : full ? Math.floor(aw / z) : 1100;
     // 창을 정수 px 에 앉힌다(가운데 맞춤이 반 픽셀에 떨어지면 글자가 번진다)
     const even = (v, all) => v - ((all - v) % 2 ? 1 : 0);
-    return { pc: true, full, z, winW: full ? w : even(Math.round(W * z), w), winH: full ? h : even(Math.round(H * z), h), W, H };
-  }, [s]);
+    const winW = full && !tight ? w : even(Math.round(W * z), w);
+    // 손잡이가 화면 밖으로 나가지 않게 창을 그만큼 오른쪽으로
+    const push = gear === 1 && !full ? Math.max(0, Math.ceil(HAND * z + 8 - (w - winW) / 2)) * 2 : 0;
+    return { pc: true, full, tight, tab, z, winW, winH: full ? h - tab : even(Math.round(H * z), h), W, H, push, sideW: (tight ? SIDE_S : SIDE) - 12 };
+  }, [s, gear, hub]);
+}
+
+// 강화 · 시즌 패스 창의 크기 — 인벤토리와 같은 자리 · 같은 크기(탭 줄이 안 움직이게). 두 창의 판은 1100 × 800 한 장이라 그 안에 배율로 앉히고, 남는 폭 · 키는 바탕이 채운다:
+//    z 배율 · SW × SH 판 크기(배율 전) · ox oy 1100 × 800 이 앉는 자리. 폰은 sheetH(창 키)만 같다. hub 가 아니면 예전 계산 그대로
+export function useStageFit(hub) {
+  const f = useInvFit(1, true);
+  const s = useSyncExternalStore(subResize, readSize, () => "1440x900");
+  return useMemo(() => {
+    const [w, h] = s.split("x").map(Number);
+    const zM = clamp(w / 390, 0.8, 1.12);
+    if (w < 640) { const winH = hub ? f.winH : Math.round(h * 0.9); return { pc: false, full: false, tab: f.tab, push: 0, z: zM, winW: "100%", winH }; }
+    if (hub && f.pc) {
+      const z = Math.min(f.winW / 1100, f.winH / 800), SW = Math.ceil(f.winW / z), SH = Math.ceil(f.winH / z);
+      return { pc: true, full: f.full, tab: f.tab, push: f.push, z, winW: f.winW, winH: f.winH, SW, SH, ox: Math.floor((SW - 1100) / 2), oy: Math.floor((SH - 800) / 2) };
+    }
+    const z = clamp(Math.min((w - 48) / 1100, (hub ? Math.min(h * 0.92, h - 58) : h * 0.92) / 800), 0.4, 1);
+    return { pc: true, full: false, tab: HUB_H.pc, push: 0, z, winW: Math.round(1100 * z), winH: Math.round(800 * z), SW: 1100, SH: 800, ox: 0, oy: 0 };
+  }, [f, s, hub]);
 }
 
 const reduced = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-// ══ 창 틀 ══ tabs: [{ id, label }] · avail: 탭 줄이 쓸 폭(넘치면 모든 탭 글자를 같이 줄인다 — 탭마다 다르지 않게)
-export function InvShell({ open, onClose, fit, count, warn = "", tabs, tab, onTab, avail, children }) {
-  const { shown, leaving } = usePresence(open, 220);
-  const panelRef = useRef(null), closeRef = useRef(null), bodyRef = useRef(null);
+// ══ 창 틀 ══ side: 옆 장착 창(PC 왼쪽 · 폰 위) · handle: 닫힌 장착 창의 손잡이(PC 바깥) · headBtn: 머리 단추(꽉 찬 화면). tabs: [{ id, label }] · avail: 탭 줄이 쓸 폭(넘치면 모든 탭 글자를 같이 줄인다 — 탭마다 다르지 않게)
+export function InvShell({ open, onClose, nav = null, fit, count, warn = "", tabs, tab, onTab, avail, side = null, handle = null, headBtn = null, sideKey = "", children }) {
+  const swap = !!nav?.swap;
+  const { shown, leaving } = usePresence(open, 220, swap);
+  const panelRef = useRef(null), closeRef = useRef(null), bodyRef = useRef(null), holdRef = useRef(null), heldX = useRef(null);
   useFocusTrap(panelRef, !!open);
   useEffect(() => { if (open) closeRef.current?.focus({ preventScroll: true }); }, [open]);
   useEffect(() => {
@@ -143,34 +178,50 @@ export function InvShell({ open, onClose, fit, count, warn = "", tabs, tab, onTa
     seen.current = tab;
     if (open && !reduced()) bodyRef.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });
   }, [tab, open]);
+  // 장착 창을 여닫으면 인벤토리가 옆으로 미끄러진다(PC) — 자리는 이미 새 자리, 옛 자리에서 당겨 온다
+  useLayoutEffect(() => {
+    const el = holdRef.current;
+    if (!el || !open || !fit.pc) { heldX.current = null; return; }
+    const x = el.getBoundingClientRect().left, old = heldX.current;
+    heldX.current = { x, sideKey };
+    if (old && old.sideKey !== sideKey && Math.abs(old.x - x) > 1 && !reduced()) el.animate?.([{ transform: `translateX(${old.x - x}px)` }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(.16,1,.3,1)" });
+  }, [open, sideKey, fit]);
+  useHubSlide(holdRef, { open: !!nav && open, swap, pc: fit.pc, sig: `${sideKey}|${fit.winW}|${fit.winH}` });
   if (!shown) return null;
-  const { pc, full, z, W, H, winW, winH } = fit;
+  const { pc, full, z, W, H, winW, winH, tab: tabH } = fit;
   return (
     <div
-      className={`fixed inset-0 z-[120] flex justify-center ${pc ? "items-center" : "items-end"}${leaving ? " ux-out-bg" : ""}`}
+      ref={panelRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="인벤토리"
+      className={`fixed inset-0 z-[120] flex justify-center ${pc ? "items-center" : "items-end"}${!pc && side ? " flex-col !items-stretch !justify-end" : ""}${leaving ? " ux-out-bg out" : ""}`}
       style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}
       onClick={leaving ? undefined : onClose}
     >
       <style dangerouslySetInnerHTML={{ __html: INV_WINDOW_CSS }} />
+      {side}
+      {nav && full && <HubTabs nav={nav} id="bag" fit={fit} />}
+      <div ref={holdRef} className={`iv-hold${pc ? "" : " m"}${nav && !leaving ? (swap ? " swap" : " in") : ""}${nav && leaving ? " out" : ""}`} style={{ marginLeft: fit.push || undefined, marginTop: nav && full ? tabH : undefined }} onClick={(e) => { if (e.target !== e.currentTarget) e.stopPropagation(); }}>
+      {nav && !full && <HubTabs nav={nav} id="bag" fit={fit} />}
+      {!leaving && handle}
       <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="인벤토리"
         data-no-fit
         onClick={(e) => e.stopPropagation()}
         className={`iv-win ${pc ? "pc" : "m"}${full ? " full" : ""}${leaving ? " out" : ""}`}
         style={{ width: winW, height: winH }}
       >
-        <div className={`iv ${pc ? "pc" : "m"}`} style={{ width: pc ? W : "100%", height: H, zoom: z === 1 ? undefined : String(z) }}>
+        <div className={`iv ${pc ? "pc" : "m"}${swap ? " hn-in" : ""}`} style={{ width: pc ? W : "100%", height: H, zoom: z === 1 ? undefined : String(z) }}>
           <div ref={bodyRef} className="iv-body">{children}</div>
           {!pc && <i aria-hidden className="iv-grip"></i>}
           <div className="iv-head">
-            <p className="iv-ttl"><span>인벤토리</span><b>{count}</b>{warn && <em>{warn}</em>}</p>
+            <p className="iv-ttl"><span>{nav ? "보유" : "인벤토리"}</span><b>{count}</b>{warn && <em>{warn}</em>}</p>
             <TabRow tabs={tabs} tab={tab} onTab={onTab} avail={avail} />
           </div>
+          {headBtn}
           <button ref={closeRef} type="button" className="iv-x" aria-label="닫기" onClick={onClose}>{XMARK}</button>
         </div>
+      </div>
       </div>
     </div>
   );
@@ -247,12 +298,14 @@ function useLines(ref, lines, min, key) {
   }, [ref, lines, min, key]);
 }
 
+// 아이템 강화 단계 — 이름 옆 「+3」(0단계면 없음)
+export const GearLv = ({ gear }) => (gear?.lv > 0 ? <em className="iv-lv">{"\u00a0"}+{gear.lv}</em> : null);
 // ══ 상세 글 — 희귀도 · 이름 · 설명 · 기간 ══
 export function DetailText({ it, tone, name, desc }) {
   return (
     <>
       {tone.l && <p className="iv-rar" style={{ color: tone.c }}>{tone.l}</p>}
-      <p className="iv-nm">{name}</p>
+      <p className="iv-nm">{name}<GearLv gear={it.gear} /></p>
       {desc && <p className="iv-ds">{desc}</p>}
       {termsOf(it).map((t) => (
         <p key={t.icon} className={`iv-tm ${t.cls || ""}`}>{TERM_ICON[t.icon]}<b>{t.t}</b>{t.sub && <span>{t.sub}</span>}</p>
@@ -283,13 +336,15 @@ export function Facts({ rows = [], lines = [] }) {
 }
 
 // ══ 단추 ══ list: [{ label, main, href, onClick, disabled }] — 둘씩 한 줄, 홀수면 마지막 하나가 한 줄 전체
-export function Actions({ list, fav = null, onFav, stack = false, favSize }) {
-  if (!list.length && fav == null) return null;
+// noEnh: 장착 · 강화 없이 늘 적용되는 아이템(서버 부스터 · 서포터즈 같은 역할까지) — 단추 자리에 같은 크기로(단추 하나면 반반 · 둘이면 왼쪽에 작게 · 셋부터는 윗줄) 「상시 적용」 한 마디만(아랫줄은 "개짜치다" — 설명 줄 붙이지 말 것 · 운영자 12/27 이 준 후보에서 고름 — 「항상 적용되는 아이템」 · 「고정 효과」 · 「보유 효과」는 반려)
+export function Actions({ list, fav = null, onFav, stack = false, favSize, noEnh = false }) {
+  if (!list.length && fav == null && !noEnh) return null;
   return (
     <div className="iv-act">
       {fav != null && <FavBtn on={fav} onClick={onFav} size={favSize} />}
-      {list.length > 0 && (
-        <div className={`iv-btns${stack || list.length === 1 ? " one" : ""}`}>
+      {(list.length > 0 || noEnh) && (
+        <div className={`iv-btns${stack || list.length + (noEnh ? 1 : 0) === 1 ? " one" : noEnh && list.length === 2 ? " no2" : ""}`}>
+          {noEnh && <p className="iv-no" style={list.length > 2 ? { gridColumn: "1 / -1" } : undefined}>상시 적용</p>}
           {list.map((b, i) => {
             const cls = `iv-bn${b.main ? " p" : ""}${list.length > 1 && list.length % 2 && i === list.length - 1 ? " w" : ""}`;
             return b.href
@@ -335,7 +390,7 @@ export function Drop({ name, label, list, value, onPick, open, onOpen, right = f
 }
 
 // ══ 칸 ══ 아래에서 은은한 등급 색 · 아래 등급 줄 · 착용은 오른쪽 위 크림 세모 · 즐겨찾기는 왼쪽 위 별
-export function Tile({ uid, title, name, tone, on, worn, fav, dead, sub = [], plate = 38, art, onPick, onWear, bare = false }) {
+export function Tile({ uid, title, name, tone, on, worn, fav, dead, sub = [], plate = 38, art, onPick, onWear, bare = false, mark = "", off = false }) {
   const nameRef = useRef(null);
   useLines(nameRef, sub.length ? 1 : 2, 9.5, `${name}|${sub.length}`);
   // 창을 연 뒤 새로 착용한 칸만 세모가 톡
@@ -343,16 +398,17 @@ export function Tile({ uid, title, name, tone, on, worn, fav, dead, sub = [], pl
   useEffect(() => { born.current = true; }, []);
   return (
     <button type="button" data-inv-uid={uid} title={title} aria-label={bare ? name : undefined} aria-pressed={!!on}
-      className={`iv-t${on ? " sel" : ""}${dead ? " dead" : ""}`} style={{ background: dead ? "#141d33" : tileBg(tone) }}
+      className={`iv-t${on ? " sel" : ""}${dead ? " dead" : ""}${off ? " off" : ""}`} style={{ background: dead ? "#141d33" : tileBg(tone) }}
       onClick={(e) => { if (e.detail > 1 && onWear) return; onPick?.(); }} onDoubleClick={onWear}>
       <span aria-hidden className="pic" style={{ bottom: bare ? 3 : plate }}>{art}</span>
       {!bare && (
         <span className="pl" style={{ minHeight: plate }}>
           <b ref={nameRef}>{name}</b>
-          {sub.length > 0 && <i>{sub.map((x) => <u key={x.t} className={x.red ? "red" : ""}>{x.clock && <Clock s={11} w={2.8} />}{x.t}</u>)}</i>}
+          {sub.length > 0 && <i>{sub.map((x) => <u key={x.t} className={x.red ? "red" : x.up ? "up" : ""}>{x.clock && <Clock s={11} w={2.8} />}{x.t}</u>)}</i>}
         </span>
       )}
       {!dead && <span aria-hidden className="bt" style={{ color: tone.c }}></span>}
+      {mark && <em className="mk">{mark}</em>}
       {fav && <span aria-hidden className="fv"><Star on s={13} rim /></span>}
       {worn && !dead && <WornCheck born={born} />}
     </button>
@@ -464,6 +520,57 @@ export function EquipSlot({ id, slot, on, size, width, onClick, label, showName 
   );
 }
 
+// ══ 배지 칸 셋 ══ 📌 2026-12-27 배지 창을 없애고 여기서(운영자 "배지 착용도 굳이 창을 띄워야 할까" → 시안 「이대로 만들기」). 순서 = 이름 옆 순서.
+//    cells: [{ tone, name, art, worn } | null] · on: 고른 칸 · onTap(i) · onMove(from, to): 끌어서 자리 바꾸기(마우스 · 손가락 같이) · z: 판 배율(끄는 거리를 배율만큼 나눈다)
+export function BadgeSlots({ cells, on = -1, size = 46, z = 1, busy = false, onTap, onMove }) {
+  const box = useRef(null), drag = useRef(null), ate = useRef(false);
+  const [mv, setMv] = useState(null); // 끄는 중 { i, dx, to }
+  // 가장 가까운 칸 — 잡은 순간의 칸 가운데로 잰다(끄는 동안 비켜난 칸 자리에 흔들리지 않게)
+  const near = (x) => drag.current.cs.reduce((a, c, i, cs) => (Math.abs(x - c) < Math.abs(x - cs[a]) ? i : a), 0);
+  const down = (i) => (e) => {
+    if (busy || e.button > 0 || !cells[i]?.worn) return;
+    const cs = [...box.current.children].map((el) => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; });
+    drag.current = { i, id: e.pointerId, x: e.clientX, cs, on: false };
+  };
+  const move = (e) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    if (!d.on) {
+      if (Math.abs(e.clientX - d.x) < 6) return;
+      d.on = true;
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+    }
+    const to = near(e.clientX);
+    setMv({ i: d.i, dx: (e.clientX - d.x) / z, to, back: (d.cs[d.i] - d.cs[to]) / z }); // back: 밑에 깔린 배지가 비켜 갈 거리(내 빈자리로)
+  };
+  const up = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    const to = d.on && e.type === "pointerup" ? near(e.clientX) : d.i;
+    drag.current = null;
+    if (!d.on) return;
+    setMv(null);
+    ate.current = true;
+    setTimeout(() => { ate.current = false; }, 0);
+    if (to !== d.i) onMove(d.i, to);
+  };
+  return (
+    <span ref={box} className={`iv-bgs${mv ? " dr" : ""}`}>
+      {cells.map((c, i) => (
+        <button key={i} type="button" aria-label={`배지 ${i + 1}번 칸 ${c ? c.name : "비어 있음"}`} aria-pressed={i === on} title={c?.name || ""} disabled={busy && !c}
+          className={`bx${c ? "" : " none"}${(mv ? mv.i === i : i === on) ? " sel" : ""}${mv?.i === i ? " mv" : ""}${c?.worn ? " mvb" : ""}`}
+          style={{ width: size, height: size, ...(c ? { background: tileBg(c.tone) } : null), ...(mv?.i === i ? { transform: `translateX(${mv.dx}px)` } : mv?.to === i ? { transform: `translateX(${mv.back}px)` } : null) }}
+          onPointerDown={down(i)} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+          onClick={() => { if (!ate.current) onTap(i); }}>
+          {c ? <span key={c.key} aria-hidden className="in">{c.art(Math.round(size * 0.8))}</span> : PLUS}
+          {c && <span aria-hidden className="bt" style={{ color: c.tone.c }}></span>}
+        </button>
+      ))}
+    </span>
+  );
+}
+export const BADGE_BACK = <svg aria-hidden viewBox="0 0 16 16" width="16" height="16"><path d="M10.5 2.5L5 8l5.5 5.5" {...S({ strokeWidth: 2.4 })} /></svg>;
+
 // ── 모양 ─────────────────────────────────────────────────────────────────
 //    색: 바닥 #0d1526 · 목록 판 #0a1120 · 칸 #17223b · 크림 #fff4dc · 보조 글자 #9fb0d0 · 줄 #1f2d4c · 어두운 단추 #24345a
 export const INV_WINDOW_CSS = `
@@ -545,6 +652,12 @@ export const INV_WINDOW_CSS = `
 .iv-fx b{display:block;font-size:calc(19px*var(--k));line-height:calc(23px*var(--k));font-weight:900}
 .iv-fx .tx{font-size:calc(13.5px*var(--k));line-height:calc(20px*var(--k))}
 .iv-fx .w{grid-column:1/-1}
+.iv-lv{font-style:normal;color:#ffd35a}
+/* 폰 — 장착 창을 펼친 동안 낮은 상세(그림 84 · 능력 두 칸) */
+.iv-mini .iv-nm{font-size:calc(18px*var(--k))!important;line-height:calc(23px*var(--k))!important}
+.iv-mini .iv-fx{margin-top:calc(5px*var(--k))!important;gap:calc(1px*var(--k)) 10px!important}
+.iv-mini .iv-fx p:not(.tx){justify-content:flex-start!important;gap:6px;white-space:nowrap}
+.iv-mini .iv-fx span,.iv-mini .iv-fx b,.iv-mini .iv-fx .tx{font-size:calc(13px*var(--k))!important;line-height:calc(18px*var(--k))!important}
 .iv-fx.in{margin-top:calc(12px*var(--k))}
 .iv-more{margin-top:calc(16px*var(--k))}
 .iv-more>.iv-fx:first-child{padding-top:calc(14px*var(--k));border-top:1px solid #1f2d4c}
@@ -568,6 +681,13 @@ export const INV_WINDOW_CSS = `
 .iv button.iv-fav{background:#24345a;color:#d5dff2}.iv button.iv-fav.on{color:#ffd35a}.iv button.iv-fav:hover{background:#2d406d}
 .iv-btns{flex:1;min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .iv-btns.one{grid-template-columns:1fr}
+.iv-no{min-width:0;height:42px;border-radius:21px;background:#16203a;color:#9fb0d0;font-size:14px;line-height:42px;font-weight:800;text-align:center;white-space:nowrap}
+.iv.m .iv-no{height:40px;border-radius:20px;line-height:40px}
+.iv.m .slim .iv-no{height:34px;border-radius:17px;line-height:34px}
+.iv-btns.no2{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);gap:6px}
+.no2 .iv-no{padding:0 12px}
+.iv.m .no2 .iv-no,.iv.m .no2 .iv-bn{font-size:13px}
+.iv.m .no2 .iv-no{padding:0 10px}
 .iv-bn{min-width:0;height:42px;border-radius:21px;display:flex;align-items:center;justify-content:center;font-size:14px;line-height:20px;font-weight:800;white-space:nowrap;transition:background .15s,transform .12s}
 .iv.m .iv-bn{height:40px;border-radius:20px}
 .iv button.iv-bn,.iv a.iv-bn{background:#24345a;color:#fff4dc}
@@ -587,19 +707,21 @@ export const INV_WINDOW_CSS = `
 /* 폰 꾸미기 — 단추가 셋이거나 화면이 낮으면 조금 낮은 단추 */
 .iv.m .slim .iv-bn{height:34px;border-radius:17px}.iv.m .slim .iv-fav{width:34px;height:34px}.iv.m .slim .iv-act{gap:6px}.iv.m .slim{gap:6px!important}
 /* 칸 */
-.iv-t{position:relative;min-width:0;border-radius:11px;display:block;text-align:center;transition:filter .15s,transform .12s;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.iv-t{position:relative;min-width:0;border-radius:11px;display:block;text-align:center;transition:filter .15s,transform .12s,opacity .18s;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 button.iv-t:hover{filter:brightness(1.14)}button.iv-t:active{transform:scale(.96)}
 .iv-t.empty{background:#0d1629}.iv.m .iv-t.empty{background:#111b30}
 .iv-t.sel,.iv button.iv-t.sel:focus-visible{outline:3px solid #fff4dc;outline-offset:2px}
 .iv-t .pic{position:absolute;left:0;right:0;top:0;display:grid;place-items:center;overflow:hidden;border-radius:11px 11px 0 0;pointer-events:none}
 .iv-t.dead .pic{opacity:.4}
+.iv-t.off:not(.sel){opacity:.28}
 .iv-t .pl{position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:0 5px 6px;pointer-events:none}
 .iv-t .pl b{width:100%;font-size:11.5px;line-height:1.18;font-weight:900;word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance}
 .iv.m .iv-t .pl b{font-size:11px}
 .iv-t .pl i{display:flex;justify-content:center;gap:7px;font-style:normal;font-size:11px;line-height:13px;font-weight:900;color:#c0cde8;white-space:nowrap}
-.iv-t .pl u{display:inline-flex;align-items:center;gap:3px;text-decoration:none}.iv-t .pl u.red{color:#ff8a9c}
+.iv-t .pl u{display:inline-flex;align-items:center;gap:3px;text-decoration:none}.iv-t .pl u.red{color:#ff8a9c}.iv-t .pl u.up{color:#ffd35a}
 /* 아래 색 줄 — 둥근 모서리를 따라가며 끝이 얇아진다(띠를 잘라 내면 양 끝이 뭉툭하다 · 2026-12-23) */
-.iv-t .bt,.iv-slot .bt,.iv-half>i.rd{position:absolute;left:0;right:0;bottom:0;height:22px;box-sizing:border-box;border-bottom:3px solid currentColor;border-radius:0 0 11px 11px;pointer-events:none}
+.iv-t .bt,.iv-slot .bt,.iv-bgs .bt,.iv-half>i.rd{position:absolute;left:0;right:0;bottom:0;height:22px;box-sizing:border-box;border-bottom:3px solid currentColor;border-radius:0 0 11px 11px;pointer-events:none}
+.iv-t .mk{position:absolute;right:7px;top:6px;font-style:normal;font-size:12.5px;line-height:15px;font-weight:900;color:#ffd35a;pointer-events:none}.iv.m .iv-t .mk{left:0;right:0;top:auto;bottom:6px;font-size:12px;text-align:center;text-shadow:0 0 3px #0d1526,0 0 3px #0d1526}
 .iv-t .fv{position:absolute;left:7px;top:7px;color:#ffd35a;pointer-events:none}
 .iv-t .ck{position:absolute;right:0;top:0;width:24px;height:24px;border-radius:0 11px 0 0;background:#fff4dc;color:#1a2440;clip-path:polygon(0 0,100% 0,100% 100%);pointer-events:none}
 .iv-t .ck svg{position:absolute;right:3px;top:3px;width:9px;height:9px}
@@ -639,15 +761,31 @@ button.iv-t:hover{filter:brightness(1.14)}button.iv-t:active{transform:scale(.96
 .iv.m .iv-slot .k{margin-top:4px;font-size:10.5px;line-height:13px;letter-spacing:-.05em}
 .iv-slot .v{display:block;width:100%;margin-top:2px;font-size:13px;line-height:1.25;font-weight:900;word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance}
 .iv-wire{position:absolute;z-index:3;height:1.5px;background:#3b4f7c}
+.iv-bgs{flex:none;display:flex;gap:8px}
+.iv-bgs .bx{position:relative;flex:none;display:grid;place-items:center;border-radius:11px;transition:filter .15s}
+.iv-bgs.dr .bx:not(.mv){transition:transform .16s ease-out}
+.iv-bgs .bx:hover{filter:brightness(1.14)}
+.iv .iv-bgs .bx.none{background:#131e37;color:#8ea3cf}
+.iv-bgs .bx.none svg{width:13px;height:13px;opacity:.75}
+.iv-bgs .bx.sel{outline:2.5px solid #fff4dc;outline-offset:2px}
+.iv-bgs .bx.mvb{touch-action:none}
+.iv .iv-bgs .bx.mv{z-index:2;filter:brightness(1.14);cursor:grabbing}
+.iv-bgs .in{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;border-radius:11px;pointer-events:none;animation:ivBg .16s ease-out}
+.iv-bgs .in>*{flex:none}
+@keyframes ivBg{from{transform:scale(.8);opacity:.4}}
+.iv-bgm{position:absolute;z-index:4;display:flex;align-items:center;gap:9px}
+.iv .iv-bgm .bk{flex:none;width:34px;height:46px;display:grid;place-items:center;color:#fff4dc}
+.iv-bgm .iv-pill{padding:0 13px;gap:7px}
+.iv-bgm .iv-pill .u{font-size:14px}
 .iv-badge{position:absolute;z-index:4;display:flex;align-items:center;gap:12px}
 .iv-badge .n{flex:none;font-size:12px;line-height:1.35;font-weight:900;color:#9fb0d0}.iv-badge .n b{display:block;font-size:13px;font-weight:900;color:#fff4dc}
-.iv-badge .w{flex:none;width:36px;height:1.5px;margin:0 4px;background:#3b4f7c}
+.iv-badge .w{flex:none;width:20px;height:1.5px;margin:0 4px;background:#3b4f7c}
 .iv-pill{flex:1;min-width:0;height:46px;display:flex;align-items:center;gap:10px;padding:0 18px;border-radius:23px;background:#17223b;font-weight:900}
 .iv-pill .s{flex:none;font-size:12.5px;color:#9fb0d0}
 .iv-pill .u{min-width:0;font-size:15px;line-height:1.15;word-break:break-all}
 .iv-pill .bd{flex:none;display:flex;gap:3px}
 .iv-pill img{flex:none}
-@media (prefers-reduced-motion: reduce){.iv-win,.iv-win.out,.iv-pop,.iv-bob,.iv.m .iv-bob,.iv-hop,.iv-t .ck.pop{animation:none!important}.iv-ln.go,.iv-t,.iv-bn,.iv-fav,.iv-slot .bx{transition:none}}
+@media (prefers-reduced-motion: reduce){.iv-win,.iv-win.out,.iv-pop,.iv-bob,.iv.m .iv-bob,.iv-hop,.iv-t .ck.pop,.iv-bgs .in{animation:none!important}.iv-ln.go,.iv-t,.iv-bn,.iv-fav,.iv-slot .bx{transition:none}}
 /* 겹쳐 뜨는 창(배지 · 아이콘 · 유물)이 쓰는 움직임 · 기본 카드 격자 — 이 창이 열려 있는 동안 싣는다 */
 @keyframes tierIn{from{opacity:0;transform:translateY(16px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
 .pop-anim{animation:tierIn .32s cubic-bezier(.16,1,.3,1)}

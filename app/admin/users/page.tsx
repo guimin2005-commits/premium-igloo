@@ -36,6 +36,7 @@ import ItemIcon from "../../components/ItemIcon";
 import TierEmblem from "../../components/TierEmblem";
 import { invIconType, invTierOf } from "../../components/Inventory";
 import { FitBox, ProfileCardPreview, type Who, type Badge } from "../../arctic/CosmeticPreview";
+import { isOutSkin } from "@/lib/cardSkins/outKeys";
 import { itemTypeLabel } from "@/lib/items";
 import { getTier, tierPaint, VOICE_TIERS } from "@/lib/voiceTiers";
 import { getCumulativeXpByLevel } from "@/lib/leveling";
@@ -1303,7 +1304,7 @@ export default function AdminUsersPage() {
             <div className="flex items-start gap-4 md:gap-5">
               {who && profile && (
                 <div className="relative shrink-0 w-[140px] h-[218px] md:w-[200px] md:h-[312px]">
-                  <FitBox pad={1} max={1}>
+                  <FitBox pad={isOutSkin(profile.cardSkin) ? 0.9 : 1} max={1}>
                     <ProfileCardPreview who={who} skin={profile.cardSkin || ""} scene={profile.cardScene || ""} bar={profile.cardBar || ""} frame={profile.avatarFrame || ""} cardIcons={profile.cardIcons} />
                   </FitBox>
                 </div>
@@ -1342,7 +1343,7 @@ export default function AdminUsersPage() {
                   <>
                     <Kv k="빙옥">{num(u.point)}</Kv>
                     <Kv k="강화" sub={`음성 ${u.voiceEnhance}`}>채팅 {u.chatEnhance}</Kv>
-                    <Kv k="패스" sub={u.pass.current ? `${u.pass.season >= 3 ? "패스 경험치" : "시즌 XP"} ${num(u.pass.seasonXp)}` : undefined}>{passText}</Kv>
+                    <Kv k="패스" sub={u.pass.current ? `${u.pass.season >= 3 ? "패스 XP" : "시즌 XP"} ${num(u.pass.seasonXp)}` : undefined}>{passText}</Kv>
                     <Kv k="출석" sub={`연속 ${u.attendStreak} 최고 ${u.attendBestStreak}`}>{num(u.attendCount)}일</Kv>
                     <Kv k="마지막 출석">{mdOfDate(u.lastAttendDate)}</Kv>
                   </>

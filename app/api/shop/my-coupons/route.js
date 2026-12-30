@@ -97,7 +97,7 @@ export async function POST(request) {
 
     const coupon = await Coupon.findOne({ code: normalized }).lean();
     // 금액 조건(minTotal)은 사용할 때 따지므로 등록 시점에는 total=0으로 제외하고 검사
-    if (!coupon || !coupon.active) {
+    if (!coupon || !coupon.active || coupon.ownedOnly) {
       return NextResponse.json({ success: false, message: "유효하지 않은 쿠폰입니다." }, { status: 404 });
     }
     if (coupon.expiresAt && new Date(coupon.expiresAt) < new Date()) {

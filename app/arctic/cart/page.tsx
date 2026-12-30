@@ -5,7 +5,7 @@ import { useSession } from "next-auth/react";
 import Link from "next/link";
 import ArcticStoreBar from "../ArcticStoreBar";
 import CardArt from "../CardArt";
-import { basePrice, salePrice, durationLabel, isPointOnly, isDual, payView, altPointOf, isTimed, priceText, shownPrice, priceUnit } from "@/lib/shopPricing";
+import { basePrice, salePrice, durationLabel, isPointOnly, isDual, payView, altPointOf, isTimed, priceText, shownPrice, priceUnit, perkPrice } from "@/lib/shopPricing";
 import { isUnitSale, maxPerOrderOf, qtyCapOf } from "@/lib/unitSale";
 import { planPayment } from "@/lib/shopPay";
 import { itemTypeColor } from "@/lib/items";
@@ -68,6 +68,7 @@ export default function CartPage() {
   const [items, setItems] = useState<any[]>([]);
   const [myXp, setMyXp] = useState<number | null>(null);
   const [myPoint, setMyPoint] = useState(0);
+  const [shopPct, setShopPct] = useState(0); // 내 ARCTIC 할인 %(아이템 효과 shopDiscount) — 결제 화면과 같은 perkPrice 로 합계에서 깎는다
   // 내 구매 — 기간제를 가진 상품을 기간제로 담았으면 '연장'으로 표시한다 (owned.ts)
   const [orders, setOrders] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -112,7 +113,7 @@ export default function CartPage() {
       setLoadFailed(!ok);
       // 📌 세트(lib/bundle.js)는 장바구니에 둘 수 없다(바로 구매만) — 기준에서 빼 두면 아래 정리가 담겨 있던 세트를 뺀다
       if (ok) setValidIds(new Set(list.filter((i: { type?: string }) => !isBundle(i)).map((i: { _id: string }) => String(i._id))));
-      if (me?.success) { setMyXp(me.data.xp); setMyPoint(me.data.point || 0); }
+      if (me?.success) { setMyXp(me.data.xp); setMyPoint(me.data.point || 0); setShopPct(Number(me.data.perks?.shopDiscount) || 0); }
       setOrders(Array.isArray(ord?.data) ? ord.data : []);
     }).finally(() => setIsLoading(false));
   }, [status, isAdmin, reloadKey]);
@@ -183,7 +184,7 @@ export default function CartPage() {
   const hasDual = pickedRaw.some((r) => isDual(r.item));
   const planBy = (by: "xp" | "point", pointUse: number | "max" = 0) =>
     planPayment({
-      lines: pickedRaw.map((r) => ({ ...r, item: payView(r.item, by) })).flatMap((r) => Array.from({ length: r.qty }, () => ({ price: salePrice(r.item, r.days), pointOnly: isPointOnly(r.item), xpOnly: !!r.item.xpOnly }))),
+      lines: pickedRaw.map((r) => ({ ...r, item: payView(r.item, by) })).flatMap((r) => Array.from({ length: r.qty }, () => ({ price: perkPrice(r.item, salePrice(r.item, r.days), shopPct), pointOnly: isPointOnly(r.item), xpOnly: !!r.item.xpOnly }))),
       pointUse, pointBalance: myPoint,
     });
   const okBy = (by: "xp" | "point") => { const m = planBy(by, "max"); return myXp != null && m.point <= myPoint && m.chargedXp <= myXp; };
@@ -202,7 +203,12 @@ export default function CartPage() {
   const planMax = planBy(payBy, "max"); // 빙옥을 섞을 수 있는 만큼 다 섞었을 때 — 모자라는지 여기서 본다
   const poLabel = hasDual && payBy === "point" ? "빙옥 결제" : "빙옥 전용";
   const total = plan.normalTotal;
-  const discount = listTotal - total;
+  // ARCTIC 할인 몫 — 일반 줄(XP) · 빙옥 줄(빙옥). 상품 할인과 따로 한 줄
+  const cutOf = (r: (typeof picked)[number]) => { const s = salePrice(r.item, r.days); return (shownPrice(r.item, s) - shownPrice(r.item, perkPrice(r.item, s, shopPct))) * r.qty; };
+  const perkXp = normal.reduce((n, r) => n + cutOf(r), 0);
+  const perkPoint = picked.filter((r) => isPointOnly(r.item)).reduce((n, r) => n + cutOf(r), 0);
+  const perkText = [perkXp > 0 ? `−${perkXp.toLocaleString()} XP` : "", perkPoint > 0 ? `−${perkPoint.toLocaleString()} 빙옥` : ""].filter(Boolean).join(", ");
+  const discount = listTotal - total - perkXp;
   const poPoint = plan.pointOnlyPoint;
   const hasPO = picked.some((r) => isPointOnly(r.item));
   // 빙옥 전용 몫이 보유 빙옥보다 크면 결제할 수 없다
@@ -483,12 +489,13 @@ export default function CartPage() {
                       <div className="flex justify-between"><span className="text-[#5a5a5a]">상품 금액</span><span className="font-bold tabular-nums"><Roll value={listTotal} /> XP</span></div>
                     )}
                     {discount > 0 && (
-                      <div className="flex justify-between"><span className="text-[#5a5a5a]">상품 할인</span><span className="font-bold text-[#e91e3f] tabular-nums">-<Roll value={discount} /> XP</span></div>
+                      <div className="flex justify-between"><span className="text-[#5a5a5a]">상품 할인</span><span className="font-bold text-[#e91e3f] tabular-nums">−<Roll value={discount} /> XP</span></div>
                     )}
                     {/* 빙옥 전용 상품 — 빙옥으로만 결제 (줄마다 보인 값의 합) */}
                     {hasPO && (
-                      <div className="flex justify-between"><span className="text-[#5a5a5a]">{poLabel}</span><span className="font-bold tabular-nums"><Roll value={poPoint} /> 빙옥</span></div>
+                      <div className="flex justify-between"><span className="text-[#5a5a5a]">{poLabel}</span><span className="font-bold tabular-nums"><Roll value={poPoint + perkPoint} /> 빙옥</span></div>
                     )}
+                    {perkText && <div className="flex justify-between gap-3"><span className="shrink-0 text-[#5a5a5a]">ARCTIC 할인 {shopPct}%</span><span className="text-right font-bold text-[#e91e3f] tabular-nums">{perkText}</span></div>}
                     <div className="flex justify-between"><span className="text-[#5a5a5a]">보유 XP</span><span className="font-bold tabular-nums">{(myXp ?? 0).toLocaleString()} XP</span></div>
                     {(myPoint > 0 || hasPO) && <div className="flex justify-between"><span className="text-[#5a5a5a]">보유 빙옥</span><span className={`font-bold tabular-nums ${pointShort ? "text-[#d01634]" : ""}`}>{myPoint.toLocaleString()} 빙옥</span></div>}
                   </div>
@@ -514,7 +521,8 @@ export default function CartPage() {
                   <div className="text-[14px]">
                     {(!hasPO || normal.length > 0) && sumLine("상품 금액", <><Roll value={listTotal} /> XP</>)}
                     {discount > 0 && sumLine("상품 할인", <>−<Roll value={discount} /> XP</>, true)}
-                    {hasPO && sumLine(poLabel, <><Roll value={poPoint} /> 빙옥</>)}
+                    {hasPO && sumLine(poLabel, <><Roll value={poPoint + perkPoint} /> 빙옥</>)}
+                    {perkText && sumLine(`ARCTIC 할인 ${shopPct}%`, perkText, true)}
                   </div>
                   <div className="mt-2 pt-4 border-t border-[#f0f0f0]">
                     {(!hasPO || normal.length > 0) && (

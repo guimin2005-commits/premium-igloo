@@ -190,8 +190,10 @@ export default function ExploreSky({ camRef, W, H, scale = 3, fast = true, calm 
       g.globalAlpha = 1;
     };
 
+    // 📌 2026-12-30 "렉" — 그릴 때까지 잔다. 화면이 바뀔 때마다(320Hz 면 1초에 320번) 깨우면 다른 애니메이션 계산까지 매번 같이 돈다
+    let timer = 0;
     const loop = (now) => {
-      raf = requestAnimationFrame(loop);
+      timer = setTimeout(() => { raf = requestAnimationFrame(loop); }, calm || !fastRef.current ? 27 : 10);
       const camKey = `${camRef.current?.x}|${camRef.current?.y}`;
       if (calm) {
         if (camKey === lastCam) return;
@@ -201,7 +203,7 @@ export default function ExploreSky({ camRef, W, H, scale = 3, fast = true, calm 
       draw(now);
     };
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    return () => { clearTimeout(timer); cancelAnimationFrame(raf); };
   }, [W, H, scale, calm, camRef]);
 
   return <canvas ref={ref} aria-hidden style={{ position: "absolute", left: 0, top: 0, width: W, height: H, pointerEvents: "none" }} />;

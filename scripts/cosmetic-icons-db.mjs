@@ -22,6 +22,7 @@ const SKIN = {
   hw_pumpkin: "skin-pumpkin-patch", hw_ghost: "skin-ghost-party", hw_witch: "skin-witch-night", hw_candy: "skin-candy-shop", hw_grave: "skin-moon-grave", hw_blackcat: "skin-black-cat",
   ev_ghost: "skin-ghost-invite", ev_clover: "skin-clover", bs_feather: "skin-booster-feather",
   ec_ring: "skin-ec-ring", ec_multi: "skin-ec-multi", ec_rogue: "skin-ec-rogue", ec_crystal: "skin-ec-crystal", ec_voyage: "skin-ec-voyage", ec_cloud: "skin-ec-cloud",
+  lion_gold: "skin-lion-gold", lion_silver: "skin-lion-silver", lion_bronze: "skin-lion-bronze",
 };
 const TIERS = ["bronze", "silver", "gold", "platinum", "diamond", "master", "grandmaster", "challenger", "igloo"];
 const DECO = {
@@ -29,9 +30,10 @@ const DECO = {
   hwf_mummy: "deco-mummy", hwf_window: "deco-haunted-window", hwf_blackcat: "deco-black-cat", hwf_patch: "deco-pumpkin-patch", hwf_party: "deco-ghost-party", hwf_witch: "deco-witch-night", hwf_shop: "deco-candy-shop", hwf_grave: "deco-moon-grave", nwf_world: "deco-new-world", nwf_chart: "deco-sea-chart", nwf_airship: "deco-airship",
   evf_ghost: "deco-ghost-tail", evf_clover: "deco-clover", bsf_aura: "deco-booster-aura", evf_rec: "deco-rec", ecf_glint: "deco-ec-glint", ecf_moons: "deco-ec-moons", ecf_ring: "deco-ec-ring", ecf_crystal: "deco-ec-crystal", ecf_voyage: "deco-ec-voyage", ecf_meteor: "deco-ec-meteor", ecf_sunrise: "deco-ec-sunrise",
   myf_gold: "deco-gold", myf_aurora: "deco-aurora", myf_ice: "deco-ice", myf_crimson: "deco-crimson",
+  lionf_gold: "deco-lion-gold", lionf_silver: "deco-lion-silver", lionf_bronze: "deco-lion-bronze",
 };
 // 카드 배경(2026-10-15 — lib/cosmeticArt.js SCENE_ART 와 같은 값)
-const SCENE = { sc_ghost: "scene-ghost-night", sc_clover: "scene-clover-hill", sc_eclipse: "scene-ec-eclipse", sc_ecdawn: "scene-ec-dawn", sc_ecrogue: "scene-ec-rogue", sc_eccave: "scene-ec-cave", sc_ecwhale: "scene-ec-whale", sc_gold: "scene-gold", sc_aurora: "scene-aurora", sc_ice: "scene-ice", sc_crimson: "scene-crimson" };
+const SCENE = { sc_ghost: "scene-ghost-night", sc_clover: "scene-clover-hill", sc_eclipse: "scene-ec-eclipse", sc_ecdawn: "scene-ec-dawn", sc_ecrogue: "scene-ec-rogue", sc_eccave: "scene-ec-cave", sc_ecwhale: "scene-ec-whale", sc_echome: "scene-ec-home", sc_gold: "scene-gold", sc_aurora: "scene-aurora", sc_ice: "scene-ice", sc_crimson: "scene-crimson" };
 const artOfSkin = (s) => SKIN[s] || (typeof s === "string" && s.startsWith("rank_") && TIERS.includes(s.slice(5)) ? "tier-skin-" + s.slice(5) : "");
 const artOfFrame = (f) => (TIERS.includes(f) ? "tier-frame-" + f : f === "all" ? "avatar-frame" : DECO[f] || "");
 const artOfScene = (s) => SCENE[s] || "";

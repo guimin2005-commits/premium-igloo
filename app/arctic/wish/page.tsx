@@ -50,6 +50,7 @@ export default function WishPage() {
   const [orders, setOrders] = useState<any[]>([]);
   // 내 빙옥 — 빙옥 전용 상품은 모자라면 담기를 잠근다 (지갑을 못 읽었으면 null — 잠그지 않는다)
   const [myPoint, setMyPoint] = useState<number | null>(null);
+  const [shopPct, setShopPct] = useState(0); // 내 ARCTIC 할인 %(아이템 효과 shopDiscount)
 
   // 📌 2026-10-04 로그인 전 — 빈 찜 목록 위에 로그인 창(ARCTIC · 구매), 닫으면 상점 메인으로 (../useGuestShopLogin)
   useGuestShopLogin();
@@ -93,7 +94,7 @@ export default function WishPage() {
         .catch(() => {});
       fetch("/api/xp/me", { cache: "no-store" })
         .then((r) => r.json())
-        .then((d) => { if (d?.success) setMyPoint(d.data.point ?? 0); })
+        .then((d) => { if (d?.success) { setMyPoint(d.data.point ?? 0); setShopPct(Number(d.data.perks?.shopDiscount) || 0); } })
         .catch(() => {});
     }
   }, [status, isAdmin, isLoggedIn]);
@@ -146,7 +147,7 @@ export default function WishPage() {
   };
   // 📌 빙옥 전용 상품 — 카드에 걸린 값(담길 값)을 빙옥으로 낼 수 없으면 담기 잠금
   //    세트는 이 사람이 낼 값(가진 구성만큼 깎은 값 — owned.ts bundlePickOf)으로
-  const pointShort = (it: any) => isLoggedIn && isPointOnly(it) && myPoint != null && !affordFor(it, 0, myPoint)(isBundle(it) ? (bundlePickOf(orders, it, items)?.price ?? 0) : (cardPick(it)?.price ?? 0));
+  const pointShort = (it: any) => isLoggedIn && isPointOnly(it) && myPoint != null && !affordFor(it, 0, myPoint, shopPct)(isBundle(it) ? (bundlePickOf(orders, it, items)?.price ?? 0) : (cardPick(it)?.price ?? 0));
   // 📌 세트는 장바구니에 넣지 않는다(장바구니 결제가 받지 않는다) — 담기 대신 바로 구매: 이 세트 하나만 결제 화면으로 넘긴다(상품 상세의 구매와 같다)
   const buyNow = (it: { _id: string }) => {
     if (!isLoggedIn) return openLogin({ context: LOGIN_CTX.arcticBuy });

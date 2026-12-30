@@ -13,7 +13,7 @@ import { refundValueOf, clawFromWallet, returnOrderCoupon, returnBundleStock } f
 
 // 📌 관리자 테스트 초기화 — 관리자 본인 계정만 되돌린다. body { what: "enhance" | "pass" | "shop" }
 //    관리자도 일반 유저와 똑같이 차감되므로(상점 · 강화 · 시즌 패스) 초기화는 낸 값을 돌려준다.
-//    · enhance: 채팅 · 음성 강화 단계를 0 으로. 강화에 낸 값(enhancePaid)만큼 돌려준다.
+//    · enhance: 채팅 · 음성 · 아이템 강화 단계와 산 장착 칸을 0 으로. 낸 값(enhancePaid · gear.paid)만큼 돌려준다.
 //    · pass: 프리미엄 해금 · 수령 기록을 지운다. 해금 때 낸 값(passUnlockPaid)만큼 돌려준다.
 //      이미 받은 보상(XP · 빙옥 · 역할)은 회수하지 않는다 — 다시 받을 수 있게 되는 것뿐이다.
 //    · shop: 상점에서 산 건을 모두 되돌린다. 대기 건은 취소, 지급된 건은 환불(봇이 역할을 뗀다).
@@ -69,11 +69,12 @@ export async function POST(request) {
     if (what === "enhance") {
       const before = await UserXp.findOneAndUpdate(
         { userId },
-        { $set: { chatEnhance: 0, voiceEnhance: 0, enhancePaid: { xp: 0, point: 0 }, updatedAt: new Date() } },
-        { new: false, projection: { enhancePaid: 1 } }
+        // 📌 2026-12-27 아이템 강화 · 산 장착 칸도 같이 되돌린다(장착한 것은 그대로)
+        { $set: { chatEnhance: 0, voiceEnhance: 0, enhancePaid: { xp: 0, point: 0 }, updatedAt: new Date() }, $unset: { "gear.lv": 1, "gear.fail": 1, "gear.slots": 1, "gear.paid": 1 } },
+        { new: false, projection: { enhancePaid: 1, gear: 1 } }
       ).lean();
-      const xpBack = before?.enhancePaid?.xp || 0;
-      const pointBack = before?.enhancePaid?.point || 0;
+      const xpBack = (before?.enhancePaid?.xp || 0) + (before?.gear?.paid?.xp || 0);
+      const pointBack = (before?.enhancePaid?.point || 0) + (before?.gear?.paid?.point || 0);
       const msg = await refund(userId, xpBack, pointBack);
       await logBack(userId, "enhance", "강화 초기화 환불", xpBack, pointBack);
       return NextResponse.json({ success: true, message: `강화 단계를 초기화했습니다${msg}.` });

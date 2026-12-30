@@ -149,14 +149,14 @@ try {
 
   console.log("시즌 3 첫날 (1/1)");
   setClock("2027-01-01T00:03:00");
-  await test("아무도 패스를 열기 전에 번 것 — 음성 5분 7.5 · 출석 240 이 따로 쌓인다", async () => {
+  await test("아무도 패스를 열기 전에 번 것 — 음성은 5분마다 50, 가속은 음성 5분 7.5 · 출석 240 이 따로 쌓인다", async () => {
     for (const id of ["a", "b", "c"]) { await voice(id, 300); await attend(id); }
     await flush();
     assert.equal((await row("a")).passBoostXp, 247.5);
     assert.equal((await row("b")).passBoostXp || 0, 0);
     // 봇은 아직 넘어가지 않은 문서도 로그로 되짚는다
     const d = await D.UserXp.findOne({ userId: "a" }).lean();
-    assert.equal(await BP.passXpFor("a", d, BL.currentSeason(), false), 1600 + 247);
+    assert.equal(await BP.passXpFor("a", d, BL.currentSeason(), false), 50 + 1600 + 247);
   });
   await test("누적 · 이번 달 순위는 시즌 3 에 번 것만 센다", async () => {
     const B = await bot("rankBoards.js");
@@ -170,17 +170,19 @@ try {
   });
   await test("첫 조회가 모두의 출발점을 찍는다 — 시즌 2 몫은 안 넘어오고 가속은 남는다", async () => {
     const a = await P.getPassState("a");
-    assert.equal(a.season.number, 3); assert.equal(a.progress, 1600 + 247);
+    assert.equal(a.season.number, 3); assert.equal(a.progress, 50 + 1600 + 247);
+    // 화면이 「+N 패스 XP」를 적을 재료 — 20% 더 받는지 · 시즌 시작 뒤에 번 것만
+    assert.deepEqual(a.gain, { premium: false, from: S.seasonStartMs(S.seasonByNumber(3)) });
     const [ra, rb, rc] = [await row("a"), await row("b"), await row("c")];
     assert.deepEqual([ra.passSeason, rb.passSeason, rc.passSeason], [3, 3, 3]);
     assert.deepEqual([ra.passVoiceBase, ra.passAttendBase, ra.passBoostXp], [600, 1, 247.5]);
     assert.deepEqual([rc.passUnlocked, rc.passClaimedFree.length], [false, 0]);
-    assert.equal((await P.getPassState("b")).progress, 1600);
+    assert.equal((await P.getPassState("b")).progress, 1650);
   });
   await test("그 뒤로 번 것도 바로 더해진다 — 짧은 음성이 새지 않는다", async () => {
     for (let i = 0; i < 6; i++) { await voice("a", 250); await voice("b", 250); }
     await flush();
-    // 음성 300 + 1500 = 1800초 → 한 칸 300. 가속은 300초 7.5 + 1500초 37.5
+    // 음성 300 + 1500 = 1800초 → 300. 가속은 300초 7.5 + 1500초 37.5
     assert.equal((await row("a")).passBoostXp, 285);
     assert.equal((await P.getPassState("a")).progress, 1900 + 285);
     assert.equal((await P.getPassState("b")).progress, 1900);
@@ -195,7 +197,8 @@ try {
   await test("패스를 연 사람은 20% 더 — 가속은 그 위에 더한다, 봇 /시즌패스도 같은 값", async () => {
     await UserXp.updateOne({ userId: "c" }, { $set: { passUnlocked: true } });
     const c = await P.getPassState("c");
-    assert.equal(c.progress, Math.floor(1600 * 1.2) + 247);
+    assert.equal(c.progress, Math.floor(1650 * 1.2) + 247);
+    assert.equal(c.gain.premium, true);
     for (const id of ["a", "b", "c"]) {
       const d = await D.UserXp.findOne({ userId: id }).lean();
       assert.equal(await BP.passXpFor(id, d, BL.currentSeason(), !!d.passUnlocked), (await P.getPassState(id)).progress, id);

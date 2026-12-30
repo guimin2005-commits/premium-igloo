@@ -7,6 +7,8 @@ import { authOptions } from "@/lib/authOptions";
 import BotSetting from "@/models/BotSetting";
 import XpLog from "@/models/XpLog";
 import { hotTimeOutlook, hotTimeDays, hotTimeMults } from "@/lib/hotTime";
+import { hotClaimEntry, hotRewardState } from "@/lib/hotReward";
+import { hotClaimUntil } from "@/lib/hotRewardRules";
 
 // 📌 핫타임 진행도 — 레벨 화면 카드 아래 핫타임 띠를 누르면 뜨는 창(app/level/HotTime.js). 2026-10-25 운영자 "클릭하면 핫타임 이벤트 진행도가 보이게"
 //    기간 · 날마다 배수(lib/hotTime hotTimeDays) + 이번 핫타임 동안 내가 더 받은 XP(XpLog.hot — 봇 bot/src/xp.js 가 채팅 · 음성 줄에 남긴다).
@@ -31,10 +33,14 @@ export async function GET() {
     ).lean();
     const now = Date.now();
     // 📌 2026-12-05 예고 — 시간대 밖(wait) · 기간 전(soon)에도 그 일정으로 창을 채운다(on 은 「보여 줄 일정 있음」, state 로 나눔). soon 이면 더 받은 XP 는 셀 게 없다
-    const h = hotTimeOutlook(setting, now);
+    let h = hotTimeOutlook(setting, now);
+    // 📌 2026-12-31 끝났지만 참여 보상을 받을 수 있는 동안 — 그 일정으로 채운다(state "claim")
+    const ended = h.state === "none" ? hotClaimEntry(setting, now) : null;
+    if (ended) h = { state: "claim", entry: ended, name: ended.name, mult: Math.max(ended.weekdayMult, ended.weekendMult), weekend: false, from: ended.from, until: ended.until, next: null };
     if (h.state === "none") return NextResponse.json({ success: true, on: false });
 
     const today = kstDayStart(now);
+    const rewards = await hotRewardState(session.user.id, h.entry, now);
     const rows = h.state === "soon" ? [] : await XpLog.aggregate([
       { $match: { userId: session.user.id, hot: { $gt: 0 }, createdAt: { $gte: new Date(h.from), $lt: new Date(h.until) } } },
       {
@@ -67,6 +73,9 @@ export async function GET() {
       mults: hotTimeMults(h.entry),
       days: hotTimeDays(h.entry),
       xp,
+      id: h.entry.id,
+      claimUntil: h.state === "claim" ? hotClaimUntil(h.entry) : null,
+      rewards, // 참여 보상 { claimUntil, steps, days } · 보상 없는 일정이면 null
     });
   } catch (e) {
     console.error("[xp/hot-time]", e);

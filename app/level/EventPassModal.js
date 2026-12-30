@@ -13,6 +13,7 @@ import { FRAME_OF } from "@/lib/itemEffects";
 import { shortNameOf } from "@/lib/itemCategory";
 import { CURRENCY_PIXEL } from "@/lib/currencyIcons";
 import { playTone } from "@/lib/sfx";
+import { isOutSkin } from "@/lib/cardSkins/outKeys";
 
 // 📌 이벤트 패스 「유령 펭귄의 초대」 창 — 레벨 대시보드 카드 아래 바로가기 띠로 연다(app/level/page.js openEventPass).
 //    서버는 app/api/event-pass(GET 상태 · POST claim — lib/eventPass.js). 진행도 · 받을 수 있는지는 서버가 다시 센다 — 화면은 받은 상태만 그린다.
@@ -805,7 +806,7 @@ function EpPreview({ r, onClose }) {
                       <div className="ep-pvd ep-pp">
                         {/* 칸은 카드 비율(1200 × 630)로 먼저 잡아 둔다 — 그림이 늦게 와도 자리가 그대로 */}
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img key={discordSrc} src={discordSrc} alt="" draggable={false} decoding="async" onError={() => setDiscordFail(true)} />
+                        <img key={discordSrc} style={isOutSkin(skin) ? { aspectRatio: "1272 / 702", background: "none" } : undefined} src={discordSrc} alt="" draggable={false} decoding="async" onError={() => setDiscordFail(true)} />
                       </div>
                     </div>
                   )}

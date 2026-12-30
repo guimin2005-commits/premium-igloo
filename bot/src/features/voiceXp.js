@@ -28,6 +28,7 @@ import { claimAttendance, streakBonusText } from "../attend.js";
 import { isXpStopped } from "../xpStop.js";
 import { buildMessageWithCard, cardAvatar, commonVars } from "../botMessages.js";
 import { config } from "../config.js";
+import { attendPassXp } from "../views/pass.js";
 
 // 📌 자동 출석 알림 — /출석체크(cmdAttend)와 같은 변수 · 같은 카드. 꺼진 메시지 · 채널 없음 · 권한 없음이면 조용히 넘긴다(출석 지급은 이미 끝났다).
 //    지급을 기다리게 하지 않는다 — 아바타 받기 · 카드 그리기는 따로 돈다. 파일 첨부 권한이 없으면 카드 없이 글만
@@ -54,6 +55,7 @@ async function sendAutoAttend(member, res) {
         streak: res.streak,
         bestStreak: res.bestStreak,
         attendCount: res.attendCount,
+        passXp: await attendPassXp(member),
         streakBonus,
       })
     : null;

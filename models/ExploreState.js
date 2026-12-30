@@ -40,7 +40,7 @@ const ExploreStateSchema = new mongoose.Schema({
   corona: { type: Number, default: 0 },
   pending: { type: mongoose.Schema.Types.Mixed, default: null },
   landing: { type: mongoose.Schema.Types.Mixed, default: null },
-  // 항행 중(11/7 실제 도착 시간) — { from, to, mode: base | hyper | warp(연습 이동), cost, startAt, endAt }. endAt 이 지난 뒤 처음 읽을 때 도착 처리(lib/explore.js settleTravel)
+  // 항행 중(11/7 실제 도착 시간) — { from, to, mode: base | hyper | warp(연습 이동), cost, startAt, endAt }. endAt 이 지난 뒤 처음 읽을 때 도착 처리(lib/explore.js settleTravel). 항행 중 초고속 전환(12/30)이면 mode 가 hyper 로 · startAt · endAt 이 당겨진다
   travel: { type: mongoose.Schema.Types.Mixed, default: null },
   // 행성마다 마지막으로 탐사한 날(KST) { node: "YYYY-MM-DD" } — 11/7 운영자 "탐사는 행성마다 하루 1번". 첫 도착 탐사도 그날 탐사로 친다
   scanDay: { type: mongoose.Schema.Types.Mixed, default: {} },
@@ -51,6 +51,8 @@ const ExploreStateSchema = new mongoose.Schema({
   //    log — 최근 30건 { t, k: depart | arrive | first | scan | event, node, from, to, mode, ms, hit, again, text, rewards:[글] }
   // 프롤로그 「끊기지 않은 신호」를 본 때(11/8) — 없으면 항해에 처음 들어올 때 한 번 띄운다(출항 · 건너뛰기에서 적음)
   prologueAt: { type: Date, default: null },
+  // 📌 12/30 시즌 3 시작 영상(app/level/OpeningFilm)을 본 때 — 없으면 LEVEL 에 들어올 때 한 번 튼다(끝 화면 · 건너뛰기에서 적음 — lib/explore.js exploreSeenOpening)
+  openingAt: { type: Date, default: null },
   // 📌 11/15 첫 안내(코치마크 "이대로 넣어")를 끝냈거나 건너뛴 때 — { stage: PC LEVEL 화면, win: 창(폰) } 화면마다 따로(안내 칸이 다르다)
   guideAt: { type: mongoose.Schema.Types.Mixed, default: {} },
   // 실제로 출발해 지나간 길 "가|나"(이름 차례 정렬) — 지도에 그리는 「다녀온 길」(11/8 운영자 "이거 왜 루트가 다 보이냐": 두 곳 다 가 봤다고 안 지난 길까지 그리던 것 고침)

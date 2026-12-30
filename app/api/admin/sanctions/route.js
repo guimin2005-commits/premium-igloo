@@ -7,7 +7,7 @@ import { requireAdmin } from "@/lib/apiAuth";
 import UserXp from "@/models/UserXp";
 import AfkLog from "@/models/AfkLog";
 import BotSetting from "@/models/BotSetting";
-import { afkFirstMin, SANCTION_STEP_MIN, SANCTION_FLOOR_MIN } from "@/lib/afkCheck";
+import { afkFirstMin, afkReplyMin, afkRecentMoves, SANCTION_STEP_MIN, SANCTION_FLOOR_MIN } from "@/lib/afkCheck";
 import { xpStopRecord } from "@/lib/xpStop";
 import { PAGE_SIZE, liveSanctions, pastSanctions, sanctionDocOf, sanctionRowOf, sanctionsOfUser } from "@/lib/sanctions";
 import { RECORD_KINDS, SANCTION_LABEL, VC_KINDS } from "@/lib/sanctionKinds";
@@ -45,8 +45,8 @@ const isSanctioned = (u) => u?.voiceXpOff === true || u?.xpStopUntil != null;
 
 // 📌 2026-12-07 첫 확인은 경우마다(혼자 · 2인 이상 마이크 끔, lib/afkCheck afkFirstMin) — 제재 중 시작 값도 경우마다 다르다(그 경우 값과 30분 중 짧은 쪽)
 async function ruleOf() {
-  const s = await BotSetting.findOne({ key: "main" }, { afkCheckSanctionMin: 1, afkCheckFirstMin: 1, afkCheckMutedMin: 1, afkCheckOn: 1 }).lean();
-  const cfg = { afkCheckSanctionMin: s?.afkCheckSanctionMin, afkCheckFirstMin: s?.afkCheckFirstMin, afkCheckMutedMin: s?.afkCheckMutedMin };
+  const s = await BotSetting.findOne({ key: "main" }, { afkCheckSanctionMin: 1, afkCheckFirstMin: 1, afkCheckMutedMin: 1, afkCheckReplyMin: 1, afkCheckOn: 1 }).lean();
+  const cfg = { afkCheckSanctionMin: s?.afkCheckSanctionMin, afkCheckFirstMin: s?.afkCheckFirstMin, afkCheckMutedMin: s?.afkCheckMutedMin, afkCheckReplyMin: s?.afkCheckReplyMin };
   const baseMin = Math.max(1, Number(s?.afkCheckSanctionMin) || 30);
   return {
     on: s?.afkCheckOn !== false, baseMin, stepMin: SANCTION_STEP_MIN, floorMin: Math.min(baseMin, SANCTION_FLOOR_MIN),
@@ -66,14 +66,18 @@ const userRow = (u) => ({
   afkMovedAt: iso(u.afkMovedAt),
   sanctioned: isSanctioned(u),
 });
-const sanctionRow = (u, cfg, now) => {
+const sanctionRow = (u, cfg, now, logs) => {
   const stop = xpStopRecord(u, now);
+  const sMoves = isSanctioned(u) ? num(u.afkSanctionMoves) : null;
+  const recentMoves = afkRecentMoves(logs.map((l) => new Date(l.createdAt).getTime()), num(u.afkMoves), now); // 최근 24시간 안 이동(2026-12-27 — 제재 중이 아니어도 단축)
   return {
     ...userRow(u),
     voiceOff: u.voiceXpOff === true ? { at: iso(u.voiceXpOffAt), by: String(u.voiceXpOffBy || "") } : null,
     xpStop: stop ? { from: iso(stop.from), until: iso(stop.until), by: stop.by, reason: stop.reason, status: stop.status } : null,
-    nextWaitMin: afkFirstMin(cfg, "alone", num(u.afkSanctionMoves)), // 혼자
-    nextWaitMutedMin: afkFirstMin(cfg, "muted", num(u.afkSanctionMoves)), // 2인 이상 · 마이크 끔
+    recentMoves,
+    nextWaitMin: afkFirstMin(cfg, "alone", sMoves, recentMoves), // 혼자
+    nextWaitMutedMin: afkFirstMin(cfg, "muted", sMoves, recentMoves), // 2인 이상 · 마이크 끔
+    replyMin: afkReplyMin(cfg, recentMoves),
   };
 };
 
@@ -122,7 +126,7 @@ export async function GET(request) {
         success: true,
         data: {
           rule: publicRule(rule),
-          user: u ? sanctionRow(u, rule.cfg, now) : null,
+          user: u ? sanctionRow(u, rule.cfg, now, logs) : null,
           logs: logs.map((l) => ({
             id: String(l._id),
             channelName: String(l.channelName || ""),

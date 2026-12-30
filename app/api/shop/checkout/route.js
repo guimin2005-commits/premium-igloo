@@ -12,7 +12,7 @@ import Coupon from "@/models/Coupon";
 import UserCoupon from "@/models/UserCoupon";
 import ShopLock from "@/models/ShopLock";
 import BotSetting from "@/models/BotSetting";
-import { salePrice, couponError, couponClaimFilter, couponReleaseUpdate, isTimed, durationPrice, isDual, payView } from "@/lib/shopPricing";
+import { salePrice, couponError, couponClaimFilter, couponReleaseUpdate, isTimed, durationPrice, isDual, payView, perkPrice } from "@/lib/shopPricing";
 import { getLevelByXp } from "@/lib/leveling";
 import { planPayment, splitByPrice } from "@/lib/shopPay";
 import { denyIfMaintenance } from "@/lib/apiAuth";
@@ -202,10 +202,9 @@ export async function POST(request) {
     //    재고 · 쿠폰을 잡기 전에 읽는다. 읽지 못하면 캐시백 없이 결제한다(결제를 막지 않는다)
     //    📌 상한 · 빙옥 몫 포함 여부는 관리자 설정(상점 관리 › 설정 — lib/itemEffects cashbackRuleOf). 설정을 못 읽으면 기본값(30% · XP 몫만)
     //    📌 XP 획득 중단(관리자 — lib/xpStop.js) 중이면 캐시백 없음 — 캐시백도 아이템 효과로 받는 XP 다. 결제 자체는 막지 않는다. 확인하지 못하면 캐시백 없이
-    const [perkPct, cashRule, xpStopped] = await Promise.all([
-      getPerks(userId)
-        .then((p) => p.shopCashback || 0)
-        .catch((e) => { console.error("캐시백 조회 실패:", e); return 0; }),
+    //    📌 2026-12-30 ARCTIC 할인 %(shopDiscount — lib/shopPricing perkPrice)도 여기서 같이 — 읽지 못하면 할인 없이
+    const [perks, cashRule, xpStopped] = await Promise.all([
+      getPerks(userId).catch((e) => { console.error("상시 효과 조회 실패:", e); return {}; }),
       BotSetting.findOne({ key: "main" }, { shopCashbackCap: 1, cashbackOnPoint: 1 }).lean()
         .then(cashbackRuleOf)
         .catch((e) => { console.error("캐시백 설정 조회 실패:", e); return cashbackRuleOf(null); }),
@@ -213,15 +212,20 @@ export async function POST(request) {
         .then((until) => !!until)
         .catch((e) => { console.error("XP 획득 중단 조회 실패:", e); return true; }),
     ]);
-    const cashPct = xpStopped ? 0 : Math.min(perkPct, cashRule.cap);
+    const cashPct = xpStopped ? 0 : Math.min(perks.shopCashback || 0, cashRule.cap);
+    const shopPct = perks.shopDiscount || 0;
 
     // 📌 단가는 여기서 한 번만 — 할인 종료 시각이 요청 도중에 지나도 청구액과 기록(Purchase.price)이 같은 값이 되게
-    const unitPrice = new Map(docs.map((d) => [String(d._id), salePrice(d, daysOf.get(String(d._id)))]));
-    const subtotal = docs.reduce((sum, d) => sum + unitPrice.get(String(d._id)) * wanted.get(String(d._id)), 0);
+    //    판매가에서 내 ARCTIC 할인까지 뺀 값 — 쿠폰은 그다음(subtotal 로 잰다)
+    const saleUnit = new Map(docs.map((d) => [String(d._id), salePrice(d, daysOf.get(String(d._id)))]));
+    const unitPrice = new Map(docs.map((d) => [String(d._id), perkPrice(d, saleUnit.get(String(d._id)), shopPct)]));
+    const sumOf = (unit) => docs.reduce((sum, d) => sum + unit.get(String(d._id)) * wanted.get(String(d._id)), 0);
+    const subtotal = sumOf(unitPrice);
 
     // 📌 화면에서 본 상품 합계(쿠폰 전)와 다르면(보는 사이 할인이 끝났거나 가격이 바뀜) 결제하지 않는다 — 모르는 사이 더 빠져나가지 않게
     //    쿠폰 할인액은 화면이 적용 시점에 받아 둔 값이라 여기서 비교하지 않는다(서버가 다시 계산한다)
-    if (body?.expectedSubtotal != null && Number(body.expectedSubtotal) !== subtotal) {
+    //    ARCTIC 할인을 모르는 옛 화면(할인 전 합계)도 받는다 — 본 값보다 덜 빠질 뿐이다
+    if (body?.expectedSubtotal != null && Number(body.expectedSubtotal) !== subtotal && Number(body.expectedSubtotal) !== sumOf(saleUnit)) {
       return NextResponse.json({ success: false, code: "PRICE_CHANGED", message: "가격이 바뀌었습니다. 바뀐 금액을 확인하고 다시 결제해 주세요." }, { status: 409 });
     }
     // 📌 빙옥 전용 여부도 화면과 맞춘다 — 값이 같아도 보는 사이 빙옥 전용으로 바뀌면(또는 풀리면) 빠지는 화폐가 달라진다
@@ -289,15 +293,29 @@ export async function POST(request) {
 
     // 1-2) 쿠폰 사용권 선점 — 한도 검사와 사용 기록을 조건부 갱신 한 번으로 한다(동시 결제가 한도를 넘지 못하게).
     //      결제 · 기록이 실패하면 releaseCoupon 으로 되돌린다
+    //      📌 2026-12-30 받은 사람만 쓰는 쿠폰(ownedOnly — 시즌 패스 할인권)은 쿠폰함의 한 장을 먼저 잡는다(한 장으로 두 번 결제하지 못하게)
+    let heldTicket = null;
+    if (coupon?.ownedOnly) {
+      heldTicket = await UserCoupon.findOneAndUpdate({ userId, couponId: String(coupon._id), status: "unused" }, { $set: { status: "used", usedAt: new Date() } }, { sort: { issuedAt: 1 } }).lean();
+      if (!heldTicket) {
+        await releaseStock();
+        return NextResponse.json({ success: false, message: "보유하지 않은 쿠폰입니다." }, { status: 409 });
+      }
+    }
+    const releaseTicket = async () => {
+      if (heldTicket) await UserCoupon.updateOne({ _id: heldTicket._id, status: "used" }, { $set: { status: "unused" }, $unset: { usedAt: 1 } });
+    };
     if (coupon) {
       const took = await Coupon.updateOne(couponClaimFilter(coupon, userId), { $inc: { usedCount: 1 }, $push: { usedBy: userId } });
       if (!took.modifiedCount) {
+        await releaseTicket();
         await releaseStock();
         return NextResponse.json({ success: false, message: "이미 사용했거나 한도가 찬 쿠폰입니다." }, { status: 409 });
       }
     }
     const releaseCoupon = async () => {
       if (coupon) await Coupon.updateOne({ _id: coupon._id }, couponReleaseUpdate(userId), { updatePipeline: true });
+      await releaseTicket();
     };
 
     // 2-2) 결제 — 위에서 세운 계획(pay) 그대로
@@ -372,6 +390,7 @@ export async function POST(request) {
         itemType: d.type,
         roleId: d.roleId || "",
         price: unitPrice.get(String(d._id)),
+        perkPct: shopPct,
         payMethod: line.payMethod,
         pointOnly: !!d.pointOnly,
         paidXp: line.paidXp,
@@ -403,7 +422,7 @@ export async function POST(request) {
     }
 
     // 쿠폰 사용권은 위에서 이미 잡았다 — 지갑에 있으면 그 건도 사용 처리
-    if (coupon) {
+    if (coupon && !heldTicket) {
       await UserCoupon.updateOne(
         { userId, couponId: String(coupon._id), status: "unused" },
         { $set: { status: "used", usedAt: new Date() } }

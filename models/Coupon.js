@@ -37,6 +37,8 @@ const CouponSchema = new mongoose.Schema({
   usedCount: { type: Number, default: 0 },
   perUserLimit: { type: Number, default: 1 },       // 1인당 사용 횟수 (0 = 무제한)
   usedBy: { type: [String], default: [] },          // 사용한 userId 목록 (중복 포함)
+  // 📌 2026-12-30 받은 사람만 쓰는 쿠폰(시즌 패스 할인권 — lib/passShopCoupon). 코드를 입력해 담거나 쓸 수 없고, 쿠폰함의 한 장마다 결제 1번
+  ownedOnly: { type: Boolean, default: false },
   active: { type: Boolean, default: true },
   expiresAt: { type: Date },
   createdAt: { type: Date, default: Date.now },

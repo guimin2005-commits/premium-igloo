@@ -17,7 +17,7 @@ import { xpStopText } from "./xpStop.js";
 import { buildMessage, buildMessageWithCard, cardAvatar, commonVars, progressBar, tierOf, SITE_URL } from "./botMessages.js";
 import { questView, questCardData } from "./views/quests.js";
 import { inventoryView, inventoryCardData } from "./views/inventory.js";
-import { passView, passCardData } from "./views/pass.js";
+import { passView, passCardData, attendPassXp } from "./views/pass.js";
 import { perksOf, pickAvatarFrame, withSeasonFrame, streakShieldHolders } from "./itemEffects.js";
 
 const MAX_LEVEL = 1000; // leveling.js getLevelByXp 의 끝
@@ -161,6 +161,7 @@ async function handleAttend(interaction, r) {
       streak: res.streak,
       bestStreak: res.bestStreak,
       attendCount: res.attendCount,
+      passXp: await attendPassXp(member),
       streakBonus,
     }),
     `출석 완료 · +${(res.amount || 0).toLocaleString("ko-KR")} XP · 연속 ${res.streak}일${streakBonus ? ` · ${streakBonus}` : ""}`

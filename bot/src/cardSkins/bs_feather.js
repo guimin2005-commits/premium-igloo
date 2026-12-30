@@ -8,6 +8,8 @@
 //     · 테 위 깃 여섯: 차례로 한 칸 바깥으로 들썩(24장마다 4장 — 물결처럼 하나씩)
 //     · 반짝이 다섯: 크기를 바꿔 반짝 · 잠깐 꺼짐(32장마다)
 //     · 떨어지는 깃 하나: 엔젤 링 아래에서 좌우로 흔들리며(흔들리는 쪽으로 기운 그림) 오른쪽 띠를 따라 내려와 레벨 막대 위에서 사라진다(앞 72장 · 뒤 24장은 쉼)
+import { roundRing } from "./round.js";
+
 export const meta = { key: "bs_feather", label: "흩날리는 깃털과 엔젤 링", grid: "line", tint: "#ffffff", gridOp: 0.05 };
 
 const N = 96, STEP_MS = 120, FALL_ON = 72;
@@ -60,21 +62,23 @@ const fallAt = (Lay, f) => {
 };
 
 // 칸 그림판
-function painter(cw, ch) {
+function painter(cw, ch, E = 0) { // E — 판 밖으로 넘어가도 되는 칸
   const m = new Map();
-  const put = (x, y, c) => { if (x >= 0 && y >= 0 && x < cw && y < ch && c) m.set(x + "," + y, c); };
+  const put = (x, y, c) => { if (x >= -E && y >= -E && x < cw + E && y < ch + E && c) m.set(x + "," + y, c); };
   const stamp = (rows, cx, cy, dx = 0, dy = 0) => { const x0 = Math.round(cx - rows[0].length / 2) + dx, y0 = Math.round(cy - rows.length / 2) + dy; rows.forEach((r, j) => [...r].forEach((k, i) => put(x0 + i, y0 + j, PAL[k]))); };
   return { m, put, stamp };
 }
 // 테 · 엔젤 링(움직이지 않는 칸)
-function baseCells(Lay) {
-  const { cw, ch, o } = Lay, g = painter(cw, ch);
+//   out: 카드 밖으로 나온 판(2026-12-27) — 같은 두 줄을 카드 모서리처럼 둥글게, 바깥에 깃 테와 같은 색 한 줄(흰 화면에 흰 줄이 묻히지 않게)
+function baseCells(Lay, out = false) {
+  const { cw, ch, o } = Lay, g = painter(cw, ch, out ? 4 : 0);
   const ring = (inset, c, cut) => {
     for (let x = inset + cut; x <= cw - 1 - inset - cut; x++) { g.put(x, inset, c); g.put(x, ch - 1 - inset, c); }
     for (let y = inset + cut; y <= ch - 1 - inset - cut; y++) { g.put(inset, y, c); g.put(cw - 1 - inset, y, c); }
     for (let k = 1; k < cut; k++) [[inset + k, inset + cut - k], [cw - 1 - inset - k, inset + cut - k], [inset + k, ch - 1 - inset - cut + k], [cw - 1 - inset - k, ch - 1 - inset - cut + k]].forEach(([x, y]) => g.put(x, y, c));
   };
-  ring(o, LINE, 3); ring(o + 1, LINE_IN, 3);
+  if (out) roundRing(cw, ch, 0, 10, 3, (x, y, e) => g.put(x, y, [PAL.o, LINE, LINE_IN][e]));
+  else { ring(o, LINE, 3); ring(o + 1, LINE_IN, 3); }
   g.stamp(HALO, ...Lay.halo);
   return g.m;
 }
@@ -116,11 +120,11 @@ const hashOf = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h
 //   떨어지는 깃: 사이트는 레벨 막대(ctx.barY · barBottom) 위 8칸에서 사라진다 · 막대를 모르면 시안 비율 높이
 //   키프레임 이름: 상태는 장 묶음 그대로(bsf-k<첫 장>-<장 수>… — 같은 이름은 같은 내용), 떨어지는 깃 길은 카드 크기마다 달라 내용 해시(bsf-m<해시>)
 export function deco(w, h, S = 1, site = true, ctx = {}) {
-  const P = site ? 3 : Math.max(3, Math.round(2.25 * S));
-  const cw = Math.floor(w / P), ch = Math.floor(h / P);
+  const P = site ? 3 : Math.max(3, Math.round(2.25 * S)), K = site && ctx.out ? 2 : 0; // K — 카드 밖으로(2026-12-27) 판을 사방 2칸 크게
+  const cw = Math.floor(w / P) + K * 2, ch = Math.floor(h / P) + K * 2;
   const ox = Math.floor((w - cw * P) / 2), oy = Math.floor((h - ch * P) / 2);
   const tx = site ? [ctx.lineX0, ctx.goalLeft].find((v) => Number.isFinite(v)) : undefined;
-  const o = Number.isFinite(tx) ? Math.max(1, Math.min(3, Math.floor((tx - 1 - ox) / P) - 6)) : 3;
+  const o = K ? 1 : Number.isFinite(tx) ? Math.max(1, Math.min(3, Math.floor((tx - 1 - ox) / P) - 6)) : 3;
   if (!site) return { defs: "", under: "", over: svgOf(featherCells(cw, ch, o), P, ox, oy) };
 
   const barTop = Number.isFinite(ctx.barY) ? (Number.isFinite(ctx.barBottom) ? 2 * ctx.barY - ctx.barBottom : ctx.barY - 5) : null;
@@ -136,8 +140,8 @@ export function deco(w, h, S = 1, site = true, ctx = {}) {
     return "bsf-a " + name;
   };
   const frames = Array.from({ length: N }, (_, f) => f);
-  const cells = (rows, cx, cy, dx = 0, dy = 0) => { const g = painter(cw, ch); g.stamp(rows, cx, cy, dx, dy); return g.m; };
-  let over = svgOf(baseCells(Lay), P, ox, oy);
+  const cells = (rows, cx, cy, dx = 0, dy = 0) => { const g = painter(cw, ch, K ? 4 : 0); g.stamp(rows, cx, cy, dx, dy); return g.m; };
+  let over = svgOf(baseCells(Lay, K > 0), P, ox, oy);
   // 깃 — 쉴 때(기본으로 보임) · 들썩일 때
   for (const ft of Lay.feathers) {
     const up = frames.filter((f) => liftOn(ft, f)), rest = frames.filter((f) => !liftOn(ft, f));

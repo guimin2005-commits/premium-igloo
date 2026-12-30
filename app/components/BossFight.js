@@ -11,10 +11,11 @@
 //          4 눈 앞은 단단하고 뒤통수가 약점(노려보기 뒤 2초 굳음) · 5 검은 껍질을 미사일 · 코로나 폭발로 깨면 10초 노출
 //          맞으면 조준점 둘레에 맞은 쪽 붉은 호 + 체력 옆에 공격 이름 · 화면 밖에서 오는 탄은 가장자리 경고
 //          ⚠ Ctrl(Ctrl+W 탭 닫힘) · 오른쪽 클릭(브라우저 마우스 제스처)은 쓰지 않는다
-//          폰: 왼쪽 반 엄지 = 움직이기 스틱, 왼쪽 가장자리 ▲ ▼ = 위아래, 오른쪽 반 끌기 = 고개, 오른쪽 아래 단추 쏘기 · 부스터 · 고정, 아래 가운데 코로나 폭발
+//          폰(BossPad): 왼쪽 반 엄지 = 움직이기 스틱, 그 위 화살표 = 위아래, 오른쪽 반 끌기 = 고개(쏘기를 누른 채 끌어도), 쏘기 둘레에 부스터 · 회피 · 미사일 · 일식 · 고정(켜고 끔) · 장전
 //   그림 — ./bossFP.js(도트 1인칭, 그래픽 손보기는 나중) · 소리 — lib/bossSfx · lib/bossBgm(웅장 + 긴박 + 우주)
 //   결과는 부모가 서버로(onEnd → /api/explore/boss end, 연습은 서버 안 거침). 이 부품은 깬 단계 · 이김 · 쓴 코로나만 알린다
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { bossSfx as sfx, loadBossSamples } from "@/lib/bossSfx";
 import { startBossBgm, stopBossBgm, setBossBgmLevel, applyBossBgmVolume } from "@/lib/bossBgm";
 import { getBgmVolume, isBgmMuted, setBgmVolume, setBgmMuted } from "@/lib/exploreBgm";
@@ -28,7 +29,20 @@ import { FLAG_PTS, FLAG_HIT as FLAG_HIT_M } from "./bossFlagModel";
 import { RINGS, ringNormal, ringFrame, ringPoint, RING_EYES } from "./bossEyeModel";
 import { makeBoss3D } from "./boss3d";
 import BossPause from "./BossPause";
+import BossPad from "./BossPad";
+import { bossFilm, FILM_SEC, FILM_CUES, bossEnding, END_SEC, END_LINES, END_CUES, loadStation, drawStation, stationReady } from "./bossFilm";
+import { EXPLORE_ENDINGS } from "@/lib/exploreStory";
 import { useAdminView } from "./AdminView";
+
+// 📌 12/30 첫 도전 — 조작 연습(직접 해 보면 넘어감 · 글은 키와 동작 이름만) → 시작 애니(bossFilm.js) → 전투. 이 기기에서 한 번만, 관리 도구 「문지기 연습」은 볼 때마다
+const PRE_KEY = "bossIntro";
+const TUT = [
+  { k: "move", name: "움직이기", keys: ["W", "A", "S", "D"], touch: "왼쪽 화면 끌기" },
+  { k: "fire", name: "쏘기", keys: ["왼쪽 클릭"], touch: "쏘기" },
+  { k: "phase", name: "회피", keys: ["F"], touch: "회피" },
+  { k: "mis", name: "미사일", keys: ["Q"], touch: "미사일" },
+  { k: "ult", name: "일식", keys: ["X"], touch: "일식" },
+];
 
 export const BOSS_STAGES = [
   // 11/19 운영자 "눈 뜸이 뭐냐 눈 뜸이.." — 단계 이름을 지금 공격에 맞게(1 일제사 · 2 방어막 + 들이받기 · 4 노려보기)
@@ -40,8 +54,6 @@ export const BOSS_STAGES = [
 ];
 // 단계마다 체력 줄 색(기함은 갈수록 붉게 · 눈은 금빛 → 주황)
 const LAYER = [{ col: "#b98cff", dark: "#7d4fc0" }, { col: "#ff7ad1", dark: "#b03f8c" }, { col: "#ff5a6e", dark: "#b02a3c" }, { col: "#ffc35a", dark: "#e8892e" }, { col: "#ff8a3d", dark: "#c4501b" }];
-// 격추 화면 공략 한 줄(단계마다)
-const TIPS = ["기함이 스쳐 지나간 뒤 포탑이 달아올라요. 그때 포탑을 쏘세요.", "방어막 발생기 셋을 먼저 부수세요. 방어막이 14초 꺼질 때 몸통을 노리세요.", "레일포는 잔해 판 뒤에 숨어서 피하세요. 쏜 뒤 충전구가 달아올라요.", "노려보는 빛은 위아래로 피하고, 그동안 열린 눈동자를 쏘세요.", "동공이 빨아들이면 멀리 빠지세요. 터진 뒤 눈동자가 열려요."];
 // 단계 결산 — 점수 · 등급
 const stageScore = (st) => { const acc = st.shots ? st.hits / st.shots : 0, weakR = st.hits ? st.weak / st.hits : 0, sc = Math.round(1000 + Math.max(0, 90 - st.t) * 8 + acc * 600 + weakR * 600 + Math.max(0, 100 - st.taken) * 4); return { sc, acc, grade: sc >= 2600 ? "S" : sc >= 2100 ? "A" : sc >= 1600 ? "B" : "C" }; };
 const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
@@ -58,17 +70,17 @@ const BOSS_NAME = { flag: "잠식된 선발대 기함", eye: "지평선의 눈" 
 const BIG = ["flyby", "ram", "rail", "abyss", "suck"]; // 11/22 눈 새 패턴(운영자 "패턴 그대로 만들어") — 4단계 심연 포격 · 5단계 지평선 흡입(예전 시선 쓸기 · 동공 붕괴 대신) // 11/22 2단계 큰 공격은 들이받기(충격파는 방어막이 다시 켜질 때만)
 const SMALL = [["broadside", "launch"], ["launch", "mines"], ["rotor", "debris"], ["ringeyes", "watchers"], ["guil", "ringeyes", "tentacles"]]; // 12/23 운영자 승인 — 2단계는 큰 공격(들이받기)이 작은 공격에도 있어 셋 중 둘이 들이받기였음 → 함재기 · 기뢰 / 4 · 5단계는 큰 공격 둘이 번갈아 나오니 작은 공격에서 뺌
 const BIG2 = [null, null, "rotor", "guil2", "abyss"], BIG2_HALF = [0, 0, 1, 0, 0]; // 번갈아 나오는 두 번째 큰 공격(3단계는 절반부터)
-const CUE = { flyby: ["측면 사격", "계속 움직이기", 1.1], ram: ["들이받기", "옆으로 크게 비키기", 1.3], rail: ["레일포", "잔해 뒤로 숨기", 1.4], rotor: ["회전 레이저", "빛줄기 사이로 빠지기", 0.9], abyss: ["심연 포격", "빛기둥 밖으로 비키기", 1.4], suck: ["지평선 흡입", "눈에서 멀어지기", 3.0], guil2: ["고리 참수", "앞이나 뒤로 거리 바꾸기", 1.25] }; // 큰 공격 예고 — 이름 · 피하는 법 · 맞기 시작할 때까지(초, 띠가 줄어듦)
+const CUE = { flyby: ["측면 사격", 1.1], ram: ["들이받기", 1.3], rail: ["레일포", 1.4], rotor: ["회전 레이저", 0.9], abyss: ["심연 포격", 1.4], suck: ["지평선 흡입", 3.0], guil2: ["고리 참수", 1.25] }; // 큰 공격 예고 — 이름 · 맞기 시작할 때까지(초, 띠가 줄어듦)
 const RAM = { warn: 1.3, lock: 0.5, go: 1.1, v: 680 }, RWAVE = { warn: 0.7, v: 620, max: 780, tube: 26 }; // 11/22 눈 작은 공격 = 고리 눈 일제 사격 · 고리 참수 · 감시자 / 5단계는 심연 포격 · 고리 참수 · 고리 눈 · 촉수
 const HALF_ADD = ["mines", null, null, null, null]; // 11/22 눈 단계는 그림판 배치대로(끌림은 지평선 흡입이 맡음)
 const CONFLICT = { guil: ["ringeyes", "abyss", "guil"], ringeyes: ["guil", "ringeyes"], abyss: ["guil", "abyss", "suck"], suck: ["abyss", "suck"] }; // 같이 나오면 안 되는 것(바깥 고리를 둘이 같이 씀 · 큰 빛 둘)
-const ABYSS = { warn: 1.4, lock: 0.5, fire: 2.0, turnW: 1.1, turnF: 0.12, r: 95 }, SUCK = { pull: 3.0, acc0: 120, acc1: 520, horizon: 300, shellV: 1500, shellMax: 2600 }, GUIL = { warn: 1.25, lock: 0.25, sweep: 1.6, back: 0.4, pad: 12 }, REYES = { warn: 0.6, gap: 0.3, v: 900 }; // 11/22 2단계 「틈」(막 안에 들어가기) 없앰
+const ABYSS = { warn: 1.4, lock: 0.5, fire: 2.0, turnW: 1.1, turnF: 0.2, r: 95 }, SUCK = { pull: 3.0, acc0: 120, acc1: 520, horizon: 300, shellV: 1500, shellMax: 2600 }, GUIL = { warn: 1.25, lock: 0.25, sweep: 1.35, back: 0.4, pad: 12, track: 230, next: 0.45 }, REYES = { warn: 0.6, gap: 0.3, v: 1080 }; // 11/22 2단계 「틈」(막 안에 들어가기) 없앰
 // 5단계 구간(체력 66% · 15%) — 1 위 패턴 + 중력 / 2 전장 줄어듦 + 동공 붕괴 / 3 초신성(신경 마디 셋을 부숴 끊기)
 const P5 = [["sweep", "ring2", "watchers", "tentacles", "orbs"], ["collapse", "sweep", "ring2", "watchers", "collapse", "tentacles"], ["orbs", "ring2"]];
 const phase5 = (hp) => (hp > BOSS_STAGES[4].hp * 0.66 ? 0 : hp > BOSS_STAGES[4].hp * 0.15 ? 1 : 2);
 const BEAM_EXT = 0.38, beamLen = (dt0) => 2600 * (0.04 + 0.96 * (1 - (1 - Math.min(1, Math.max(0, dt0 / BEAM_EXT))) ** 2)); // 11/22 빛 기둥이 뻗는 길이(그림 boss3dFx 와 같은 식) — 뻗은 데까지만 맞음
-const PAT_DUR = { guil2: 6.5, abyss: 3.8, suck: 4.9, guil: 3.3, ringeyes: 1.6, flyby: 4.2, shock: 2.6, breach: 1.0, sweep: 3.2, watchers: 1.6, ring2: 3.0, collapse: 3.8, broadside: 2.6, turret: 1.4, launch: 1.2, ram: 3.4, mines: 1.6, rotor: 4.4, rail: 2.3, debris: 1.6, gaze: 2.5, cage: 3.4, orbs: 1.8, tentacles: 1.2, pull: 3.3, eclipse: 1.0, ring: 0.9, wall: 2.4 };
-const DMG = { abyss: 35, suck: 40, guil: 30, wave: 30, sweep: 35, watcher: 20, ringorb: 14, nova: 50, node: 0, orb: 12, dart: 10, shard: 12, mine: 22, drone: 18, missile: 20, rail: 40, beam: 30, gaze: 35, body: 20, edge: 10, ram: 40, fighter: 15, chunk: 18, eyeorb: 18 };
+const PAT_DUR = { guil2: 7.6, abyss: 3.8, suck: 4.9, guil: 5.3, ringeyes: 1.6, flyby: 4.2, shock: 2.6, breach: 1.0, sweep: 3.2, watchers: 1.6, ring2: 3.0, collapse: 3.8, broadside: 2.6, turret: 1.4, launch: 1.2, ram: 3.4, mines: 1.6, rotor: 4.4, rail: 2.3, debris: 1.6, gaze: 2.5, cage: 3.4, orbs: 1.8, tentacles: 1.2, pull: 3.3, eclipse: 1.0, ring: 0.9, wall: 2.4 };
+const DMG = { abyss: 42, suck: 48, guil: 30, wave: 30, sweep: 35, watcher: 25, ringorb: 14, nova: 50, node: 0, orb: 12, dart: 10, shard: 12, mine: 22, drone: 18, missile: 20, rail: 40, beam: 30, gaze: 35, body: 20, edge: 10, ram: 40, fighter: 15, chunk: 18, eyeorb: 18 };
 const MAXHP = 100;
 // 📌 11/16 운영자 "기본 쏘는 양도 너무 적고, 부스터 쿨은 너무 빠르게 돌고" — 연사 0.1 → 0.07초 · 과열까지 약 3초 → 5초(한 번 0.032 → 0.014) · 부스터 1.6 → 4초
 //    "딜량도 좀.." — 한 발 피해 1.2(계속 맞히면 한 단계 약 1분)
@@ -108,10 +120,11 @@ const TURRET_HP = 45, GEN_HP = 20, HULL_SEC = 14, CUT_NEED = 28, SHELL_HP = 6, B
 // 📌 11/22 평타(운영자 "평타에 콤보가 생긴다거나 전통 fps면 치명타 부분이라도" → 세 줄 안 "이대로 만들어")
 //   치명타 부위(헤드샷) — 기함 함교 · 눈 동공 한가운데: 언제나 2배(장갑 무시) · 약점이 열린 동안이면 곱해서 4배 · 금색 큰 숫자 + 「딩」
 //   콤보 — 보스를 맞힐 때마다 +1(치명타 +2) · 10콤보마다 피해 +10%(최대 +50%) · 1초 못 맞히면 끊김(장전 중엔 안 셈)
-const CRIT = { x: 2, eyeR: 60 }, COMBO = { step: 16, add: 0.1, max: 5, gap: 1 }; // 11/22 연사 빨라져 10 → 16맞힘마다 한 단(단 오르는 시간은 그대로)
+// 12/30 운영자 "눈까리 보스전 난이도 더 올려 · 치명타 때리기도 사실 너무 쉬워서" — 눈 단계만: 동공 치명타 반지름 60 → 34 · 약점 3 → 2초(WEAK_PUPIL) · 쉬는 틈 0.9 → 0.45초(EYE_GAP) · 4단계도 늘 겹침 · 추적 · 연사 · 피해 · 떠도는 폭 올림(예고 시간은 그대로)
+const CRIT = { x: 2, eyeR: 34 }, COMBO = { step: 16, add: 0.1, max: 5, gap: 1 }; // 11/22 연사 빨라져 10 → 16맞힘마다 한 단(단 오르는 시간은 그대로)
 const BRIDGE_HIT = FLAG_HIT_M.reduce((bi, h, i, a) => (h[1] === 0 && Math.hypot(h[0] - FLAG_PTS.bridge[0], h[2] - FLAG_PTS.bridge[2]) < Math.hypot(a[bi][0] - FLAG_PTS.bridge[0], a[bi][2] - FLAG_PTS.bridge[2]) ? i : bi), 0); // 함교 맞는 공
 // 11/20 약점 — 큰 공격을 버틴 뒤 3초만 ×2 · 그 밖은 기함 장갑 ×0.3 · 눈 몸 ×1 · 공격 사이 0.9초 · 돌파 구멍(방어막) · 엄폐 잔해 판
-const WEAK_SEC = 3, WEAK_X = 2, ARMOR_FLAG = 0.35, EYE_BODY = 1.25, PAT_GAP = 0.9, GATE_COS = 0.77, SLAB_R = 70;
+const WEAK_SEC = 3, WEAK_PUPIL = 2, WEAK_X = 2, ARMOR_FLAG = 0.35, EYE_BODY = 1.25, PAT_GAP = 0.9, EYE_GAP = 0.45, GATE_COS = 0.77, SLAB_R = 70;
 const WEAK_NAME = { turrets: "포탑 과열", core: "노심 노출", hull: "방어막 꺼짐", port: "충전구 과열", pupil: "눈동자 노출" };
 // 11/19 기함 = flag5 승인 모형(bossFlagModel) — 찢긴 노심 · 레일포 충전구 · 포탑 넷 · 맞는 공
 const CORE = FLAG_PTS.core, NOSE = FLAG_PTS.nose;
@@ -205,7 +218,6 @@ function CallC({ call, phone }) {
         <span style={{ display: "flex", alignItems: "center", gap: phone ? 8 : 10, padding: phone ? "0 14px" : "0 22px" }}>
           <CallIcon t={call.type} s={phone ? 13 : 16} />
           <span style={{ fontSize: phone ? 15 : 18, fontWeight: 900, color: "#fff", letterSpacing: ".08em", whiteSpace: "nowrap", textShadow: INK_SH }}>{call.text}</span>
-          {call.hint && <span style={{ fontSize: phone ? 12 : 15, fontWeight: 800, color: "#ffd0d8", whiteSpace: "nowrap", textShadow: INK_SH }}>{call.hint}</span>}
         </span>
         <i style={{ display: "block", ...side }} />
       </div>
@@ -252,7 +264,17 @@ function Chips({ list, phone, align = "flex-start" }) {
   );
 }
 
-export default function BossFight({ run, craft = "silver", phone = false, onEnd, onClose }) {
+export default function BossFight({ run, craft = "silver", phone: phoneIn = false, onEnd, onClose }) {
+  // 📌 12/30 운영자 "걍 가로로 돌릴까 강제로" → 폰 보스전은 늘 가로. 세로로 들고 있으면 화면을 시계 방향 90도 눕혀 그리고(iOS 는 회전 잠금 API 가 없음), 폰을 돌려 화면이 가로가 되면 그대로.
+  //    phone 은 열릴 때 정해 둠(돌리면 폭이 640 을 넘어 PC 판으로 바뀌던 것). 손가락 자리는 toLocal 로 눕힌 좌표로 바꿈
+  //    12/31 펼친 폴드(1020x678) · 태블릿도 손가락이면 이 판 — 짧은 변 600 이상이면 PC 판(키보드 조작만)이 떠 터치로 움직일 수 없었다
+  const [phone] = useState(() => phoneIn || (typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches));
+  const outRef = useRef(null), rotRef = useRef(false), [box, setBox] = useState(null);
+  useLayoutEffect(() => {
+    if (!phone) return undefined;
+    const el = outRef.current, fit = () => { const w = el.clientWidth, h = el.clientHeight, rot = h > w; if (rotRef.current !== rot && G.current) G.current.stick = { move: null, look: null }; rotRef.current = rot; setBox((b) => (b && b.w === w && b.h === h ? b : { w, h, rot })); };
+    fit(); const ro = new ResizeObserver(fit); ro.observe(el); return () => ro.disconnect();
+  }, [phone]);
   const wrapRef = useRef(null), canvasRef = useRef(null), gunRef = useRef(null), hudCvRef = useRef(null), glRef = useRef(null);
   const [art, setArt] = useState(null);
   const from = Math.max(1, Math.min(5, run?.from || 1));
@@ -277,7 +299,10 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
   useEffect(() => { startBossBgm(from >= 4 ? "eye" : "flag"); setBossBgmLevel(0, from >= 4); return () => stopBossBgm(); }, [from]); // 11/22 기함 곡 · 눈 곡(눈 단계부터 도전하면 처음부터 눈 곡)
 
   // ── 게임 상태 ──
-  const reset = useCallback(() => {
+  const fadeRef = useRef(null);
+  const practice = !!run?.practice, again = !!run?.again;
+  const reset = useCallback((pre = null) => {
+    const wasLocked = !!G.current?.locked;
     const st = from - 1, kind = BOSS_STAGES[st].boss;
     const P0 = kind === "eye" ? [0, 80, 820] : [0, 60, 1500]; // 11/29 운영자 "시작할 때 함선이랑 나랑 마주보는 느낌으로 좀 멀리" — 기함 단계는 760 → 1500 에서 뱃머리와 마주 보고 시작
     G.current = {
@@ -291,12 +316,30 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       cleared: from - 1, coronaUsed: 0, bombT: 0, screenFlash: 0, chain: 0, score: 0, stat: { t: 0, shots: 0, hits: 0, weak: 0, taken: 0 }, clearFx: null, hold: 0,
       intro: st >= 3 ? 2.8 : 1.8, dead: false, won: false, deadT: 0, stick: { move: null, look: null }, mouse: null, aimCss: null, locked: false,
     };
+    const G0 = G.current;
+    G0.locked = wasLocked;
+    G0.pre = pre;
+    if (pre === "film") G0.filmT = 0;
+    if (pre === "end") { G0.endT = 0; G0.won = true; G0.deadT = 9; G0.cleared = 5; }
+    if (pre === "tut") { G0.intro = 0; G0.tut = { i: 0, begun: false, moved: 0, done: false, hold: 0 }; G0.boss.home = [0, 0, -60000]; G0.boss.z = -60000; } // 연습 동안 기함은 없음(아주 멀리 + 안 그림)
     ended.current = false;
     input.current = { fire: false, lock: false, up: false, down: false, boost: false, look: [0, 0] };
     if (st === 1) G.current.gens = [0, 1, 2].map((i) => ({ a: (i / 3) * TAU, h: rnd(-0.4, 0.4), hp: GEN_HP }));
-    setHud({ stage: from, frac: 1, lag: 1, hp: MAXHP, hpLag: MAXHP, boost: 1, heat: 0, hot: false, mis: 0, sh: 0, shOn: false, ult: 0, hurtMsg: null, call: null, clear: null, down: false, banner: BOSS_STAGES[from - 1].name, over: null, paused: false });
+    setHud({ stage: from, frac: 1, lag: 1, hp: MAXHP, hpLag: MAXHP, boost: 1, heat: 0, hot: false, mis: 0, sh: 0, shOn: false, ult: 0, hurtMsg: null, call: null, clear: null, down: false, banner: pre ? "" : BOSS_STAGES[from - 1].name, over: null, paused: false, pre, tut: 0, tutDone: false, line: "" });
   }, [from]);
-  useEffect(() => { reset(); }, [reset]);
+  // 엔딩 — 결산 「계속」(이겼을 때) · 관리 도구 「엔딩 보기」(run.show)
+  const endKind = useRef("door"), overRef = useRef(null);
+  const playEnding = useCallback((kind, over) => { endKind.current = kind === "true" ? "true" : "door"; overRef.current = over; loadStation(); reset("end"); ended.current = true; }, [reset]);
+  const show = run?.show || null;
+  useEffect(() => {
+    loadStation();
+    if (show) { playEnding(show, null); return; }
+    let seen = false;
+    try { seen = localStorage.getItem(PRE_KEY) === "1"; } catch {}
+    reset(from === 1 && !again && (practice || !seen) ? "tut" : null);
+  }, [reset, from, practice, again, show, playEnding]);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
 
   const onEndRef = useRef(onEnd);
   useEffect(() => { onEndRef.current = onEnd; }, [onEnd]);
@@ -319,7 +362,8 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
     const down = (e) => {
       const k = e.key.toLowerCase();
       if (["w", "a", "s", "d", "c", "e", "q", "r", "f", "x", "arrowup", "arrowdown", "arrowleft", "arrowright", " ", "shift"].includes(k)) e.preventDefault();
-      if (k === "escape") { e.preventDefault(); setHud((h) => (h.over || h.paused ? h : { ...h, paused: true })); return; }
+      if (k === "escape") { e.preventDefault(); setHud((h) => (h.over || h.paused || h.pre === "end" ? h : { ...h, paused: true })); return; }
+      if (k === "enter") { if (G.current?.pre && !e.repeat) { e.preventDefault(); keys.current.skip = true; } return; }
       if (k === "q") { if (!e.repeat) keys.current.mis = true; return; }
       if (k === "f") { if (!e.repeat) keys.current.phase = true; return; } // 11/22 F 위상 회피(11/20 렌즈 뺀 자리)
       if (k === "x") { if (!e.repeat) keys.current.ult = true; return; }
@@ -329,7 +373,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       keys.current[k] = true;
     };
     const up = (e) => { const k = e.key.toLowerCase(); keys.current[k] = false; if (k === "e") input.current.lock = false; if (k === "shift") keys.current.boost = false; };
-    const blur = () => { input.current.fire = false; input.current.lock = false; input.current.boost = false; keys.current.boost = false; setHud((h) => (h.over ? h : { ...h, paused: true })); };
+    const blur = () => { input.current.fire = false; input.current.lock = false; input.current.boost = false; keys.current.boost = false; setHud((h) => (h.over || h.pre === "end" ? h : { ...h, paused: true })); };
     const lockChange = () => {
       const g = G.current, on = document.pointerLockElement === wrapRef.current;
       if (g) g.locked = on;
@@ -357,7 +401,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
   const onPointer = useCallback((type, e) => {
     const g = G.current, cv = canvasRef.current;
     if (!g || !cv) return;
-    const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const r = cv.getBoundingClientRect(), rot = rotRef.current, x = rot ? e.clientY - r.top : e.clientX - r.left, y = rot ? r.right - e.clientX : e.clientY - r.top;
     if (e.pointerType === "mouse") {
       if (type === "move") g.mouse = { x, y };
       if (type === "down") {
@@ -371,7 +415,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
     }
     const S = g.stick;
     if (type === "down") {
-      if (x < r.width / 2 && !S.move) S.move = { id: e.pointerId, ox: x, oy: y, x, y };
+      if (x < (rot ? r.height : r.width) / 2 && !S.move) S.move = { id: e.pointerId, ox: x, oy: y, x, y };
       else if (!S.look) S.look = { id: e.pointerId, x, y };
     } else if (type === "move") {
       if (S.move?.id === e.pointerId) { S.move.x = x; S.move.y = y; }
@@ -383,10 +427,10 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
   useEffect(() => {
     if (!art) return undefined;
     const cv = canvasRef.current, wrapEl = wrapRef.current, ctx = cv.getContext("2d"), gcv = gunRef.current, gctx = gcv.getContext("2d"), hcv = hudCvRef.current, hctx = hcv.getContext("2d");
-    const R = makeBossFP(art, { phone });
+    const R = makeBossFP(art, { land: phone });
     // 11/19 3D 판 — 캔버스마다 한 번만 만든다(WebGL2 없으면 null → 도트로 그림)
     const glcv = glRef.current;
-    if (glcv.__r3 === undefined) { let off = false; try { off = localStorage.getItem("bossGl") === "0"; } catch {} try { glcv.__r3 = off ? null : makeBoss3D(glcv, { phone }); } catch { glcv.__r3 = null; } } // bossGl=0 이면 예전 도트 그리기
+    if (glcv.__r3 === undefined) { let off = false; try { off = localStorage.getItem("bossGl") === "0"; } catch {} try { glcv.__r3 = off ? null : makeBoss3D(glcv); } catch { glcv.__r3 = null; } } // bossGl=0 이면 예전 도트 그리기
     const r3 = glcv.__r3;
     glcv.style.display = r3 ? "block" : "none";
     const mkC = () => document.createElement("canvas"), lA = mkC(), lB = mkC(), aC = lA.getContext("2d"), bC = lB.getContext("2d");
@@ -396,7 +440,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
     // 캔버스는 낮은 해상도 판 크기 그대로(CSS 로 키움 · 이미지 픽셀 그대로) — 매 장 큰 화면으로 다시 늘려 그리지 않게(11/16 렉)
     // 쌍포 겹 캔버스 — 기기 해상도(매끈한 3D · bossGun3D). 크기가 바뀌면 다시 굽는다(분홍 · 과열 두 장)
     let gun = null, gunKey = "", gunDirty = 0;
-    const bake = () => { const dw = gcv.width, dh = gcv.height; gun = { pink: bakeGun(dw, dh, phone, "pink", craft), off: bakeGun(dw, dh, phone, "off", craft), ck: bakeCockpit(dw, dh, phone, craft), dw }; gunKey = ""; gunDirty = 0; };
+    const bake = () => { const dw = gcv.width, dh = gcv.height; gun = { pink: bakeGun(dw, dh, false, "pink", craft, phone), off: bakeGun(dw, dh, false, "off", craft, phone), ck: bakeCockpit(dw, dh, phone, craft), dw }; gunKey = ""; gunDirty = 0; };
     const size = () => { dpr = Math.min(3, window.devicePixelRatio || 1); W = wrapEl.clientWidth; H = wrapEl.clientHeight; const [lw, lh] = R.sizeFor(Math.round(W * dpr), Math.round(H * dpr)); cv.width = lw; cv.height = lh; lA.width = lB.width = lw; lA.height = lB.height = lh;
       if (r3) { const dw = Math.round(W * dpr), dh = Math.round(H * dpr), rs = Math.min(1, Math.sqrt(2.2e6 / Math.max(1, dw * dh))), sc = dpr * rs; try { r3.resize(Math.max(1, Math.round(dw * rs)), Math.max(1, Math.round(dh * rs)), sc < 1.5 && !glLite ? 2 : 1, sc); } catch { /* 판을 못 만들면 도트로 */ } } if (hcv.width !== Math.round(W * dpr) || hcv.height !== Math.round(H * dpr)) { hcv.width = Math.round(W * dpr); hcv.height = Math.round(H * dpr); } if (gcv.width !== Math.round(W * dpr) || gcv.height !== Math.round(H * dpr)) { gcv.width = Math.round(W * dpr); gcv.height = Math.round(H * dpr); gunKey = ""; if (gun) gunDirty = performance.now(); else bake(); } };
     size();
@@ -452,7 +496,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       if (p.hp <= 0) { g.killedBy = { name: DMG_NAME[kind] || "탄", v: Math.round(dmg) }; g.dead = true; g.deadT = 0; g.screenFlash = 0.3; boom(p.pos, "L", 60, 1); sfx.boom(2); setHud((h) => ({ ...h, down: true })); }
       return true;
     };
-    const call = (text, type = "info", hint = "", sec = 0) => setHud((h) => ({ ...h, call: { text, type, hint, sec, at: performance.now() } })); // 11/22 HUD C — 종류(danger 위험 · heal 회복 · good 잘함 · info)마다 경고 띠 색
+    const call = (text, type = "info", sec = 0) => setHud((h) => ({ ...h, call: { text, type, sec, at: performance.now() } })); // 11/22 HUD C — 종류(danger 위험 · heal 회복 · good 잘함 · info)마다 경고 띠 색
     // 보스에 피해 — type: weak(금색 큰 숫자 · 무거운 소리 · 궁극기 차오름) · armor(회색 작은 숫자 · 「팅」) · normal
     const dealt = (v, pos, type) => {
       const g = g0();
@@ -518,7 +562,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
     // 게이지 — 칸(1/3)이 찰 때마다 소리 + 계기판 번쩍
     const gainUlt = (v) => { const g = g0(), a = g.ult; g.ult = Math.min(1, g.ult + v); const s0 = Math.floor(a * 3 + 1e-6), s1 = Math.floor(g.ult * 3 + 1e-6); if (s1 > s0) { g.segFx = { t: 0, n: s1 }; if (s1 < 3) sfx.ultSeg(s1); } };
     // 약점 3초 열기(큰 공격을 버텼을 때 · 궁극기가 처음 닿을 때) — 2단계는 방어막이 꺼짐
-    const openWeak = (kind, sec = kind === "hull" ? 4.5 : WEAK_SEC) => { // 11/20 자동 비행 — 2단계는 방어막 꺼진 동안만 들어가서 4.5초
+    const openWeak = (kind, sec = kind === "hull" ? 4.5 : kind === "pupil" ? WEAK_PUPIL : WEAK_SEC) => { // 11/20 자동 비행 — 2단계는 방어막 꺼진 동안만 들어가서 4.5초
       const g = g0(); g.weakKind = kind; g.weakT = Math.max(g.weakT || 0, sec); g.weakMax = g.weakT; if (kind === "hull") { g.shieldUp = false; g.inBubble = false; g.gate = null; } sfx.stage(); };
     const weakKindNow = () => { const g = g0(), st = g.stage; if (g.bossKind === "eye") return "pupil"; return st === 0 ? (g.turrets.some((t) => t.hp > 0) ? "turrets" : "core") : st === 1 ? "hull" : "port"; };
     // 3단계 엄폐 잔해 판 — 레일포를 막음(두 발에 부서짐) · 부서지면 5초 뒤 함교에서 새 판이 떨어져 나옴
@@ -624,7 +668,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       return 1;
     };
     const launchTorp = (T) => {
-      const g = g0(), p = g.p, gp = GUN(phone), fc = (R.f * R.PX) / dpr;
+      const g = g0(), p = g.p, gp = GUN(false), fc = (R.f * R.PX) / dpr;
       const o = V3.add(p.pos, V3.add(V3.mul(p.F, 74), V3.mul(p.Up, (-(H * gp.y - H / 2) * 74) / fc))); // 두 포구 가운데 앞
       Object.assign(T, { ph: "fly", t: 0, pos: o, F: p.F.slice(), Up: p.Up.slice(), yaw: p.yaw, pit: p.pit, wy: p.yaw, wp: p.pit, v: TORP.v0, roll: 0, trail: [o.slice()], tt: 0, from: o.slice() });
       g.shake = Math.max(g.shake, 14); g.screenFlash = 0.06; g.screenFlashCol = "#fff6dc";
@@ -723,7 +767,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       else { g.intro = 1.4; banner(g.stage); setBossBgmLevel(bgmLevel(g.stage), g.stage >= 3); }
     };
     // ── 공격 시작 ──
-    const cue = (k, sec) => { const c = CUE[k]; if (c) call(c[0], "danger", c[1], sec || c[2]); };
+    const cue = (k, sec) => { const c = CUE[k]; if (c) call(c[0], "danger", sec || c[1]); };
     const startPat = (name, big = false) => {
       const g = g0(), b = g.boss, half = g.hp < BOSS_STAGES[g.stage].hp / 2, P = g.p.pos;
       if (big) cue(name);
@@ -793,11 +837,53 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       if (ph5 === 2) return [["ringeyes", "guil"][k % 2]];
       if (k === 0) { const alt = BIG2[st] && (!BIG2_HALF[st] || half); if (!alt) return [BIG[st]]; g.pat.b = (g.pat.b || 0) + 1; return [(g.pat.b % 2 === 1) === !!BIG2_HALF[st] ? BIG2[st] : BIG[st]]; } // 12/23 두 큰 공격이 번갈아(3단계는 절반이 되면 새 공격부터)
       const pool = SMALL[st].concat(half && HALF_ADD[st] ? [HALF_ADD[st]] : []).filter((x) => !(st === 2 && half && x === "rotor")).concat(st === 2 && half ? ["launch"] : []), a = pool[Math.floor(Math.random() * pool.length)];
-      if (a !== "breach" && (st === 4 || (half && Math.random() < 0.5))) { const rest = pool.filter((x) => x !== a && x !== "breach" && !(CONFLICT[a] || []).includes(x)); if (rest.length) return [a, rest[Math.floor(Math.random() * rest.length)]]; }
+      if (a !== "breach" && (st >= 3 || (half && Math.random() < 0.5))) { const rest = pool.filter((x) => x !== a && x !== "breach" && !(CONFLICT[a] || []).includes(x)); if (rest.length) return [a, rest[Math.floor(Math.random() * rest.length)]]; }
       return [a];
     };
+    // ── 12/30 연습 한 단계씩 ── 표적은 가만히 있는 드론(tut) · 다 하면 시작 애니로
+    const tutTargets = (n, dist, gap) => { const g = g0(), p = g.p, rt = right(p), F0 = V3.norm([p.F[0], p.F[1] * 0.3, p.F[2]]); for (let i = 0; i < n; i++) { const o = V3.add(p.pos, V3.add(V3.mul(F0, dist), V3.add(V3.mul(rt, (i - (n - 1) / 2) * gap), [0, i % 2 ? 34 : -6, 0]))); shoot(o, [0, 0, 1], 0, "drone", { life: 999, hp: 6, tut: true }); } sfx.drone(); };
+    const tutStep = (dt) => {
+      const g = g0(), p = g.p, T = g.tut, S = TUT[T.i], alive = g.eb.some((e) => e.tut && e.life > 0);
+      if (T.done) { T.hold -= dt; if (T.hold <= 0) { if (T.i >= TUT.length - 1) { g.preEnd = true; return; } T.i += 1; T.begun = false; T.done = false; setHud((h) => ({ ...h, tut: T.i, tutDone: false })); } return; }
+      if (!T.begun) {
+        T.begun = true;
+        if (S.k === "fire") tutTargets(2, 420, 130);
+        if (S.k === "phase") { p.phN = PHASE.n; p.phAt = -9; T.at = g.t; }
+        if (S.k === "mis") { p.misCd = 0; T.used = false; tutTargets(3, 520, 170); }
+        if (S.k === "ult") { g.ult = 1; tutTargets(4, 900, 90); }
+        return;
+      }
+      let ok = false;
+      if (S.k === "move") { T.moved += V3.len(p.vel) * dt; ok = T.moved > 700; }
+      else if (S.k === "fire") ok = !alive;
+      else if (S.k === "phase") ok = p.phAt >= T.at;
+      else if (S.k === "mis") { if (p.misCd > 0) T.used = true; if (!alive && !g.pm.length) { if (T.used) ok = true; else T.begun = false; } }
+      else if (S.k === "ult") { if (g.coronaUsed > 0) ok = !g.torp; else g.ult = 1; }
+      if (ok) { T.done = true; T.hold = 0.8; sfx.ultSeg(1); setHud((h) => ({ ...h, tutDone: true })); }
+    };
+    // 애니가 끝나거나 건너뛰면 — 조종석으로 툭 돌아와 단계 이름 띠부터
+    const filmEnd = () => { const g = g0(); g.pre = null; g.film = null; g.screenFlash = 0.1; g.screenFlashCol = "#ffffff"; if (fadeRef.current) fadeRef.current.style.opacity = 0; try { localStorage.setItem(PRE_KEY, "1"); } catch {} setHud((h) => ({ ...h, pre: null, banner: BOSS_STAGES[g.stage].name })); };
+    const filmStep = (dt) => {
+      const g = g0(), t0 = g.filmT; g.filmT += dt;
+      for (const [at, s] of FILM_CUES) if (t0 < at && g.filmT >= at) { if (s === "drone") sfx.wall(); else if (s === "clank") { sfx.shieldOn(); g.shake = Math.max(g.shake, 3); } else if (s === "on") { sfx.stage(); g.shake = Math.max(g.shake, 6); } else if (s === "servo") sfx.railCharge(); else if (s === "lock") sfx.lock(); }
+      if (g.filmT >= FILM_SEC) { filmEnd(); return; }
+      g.film = bossFilm(g.filmT);
+      if (fadeRef.current) fadeRef.current.style.opacity = g.film.fade;
+    };
+    const endStep = (dt) => {
+      const g = g0(), kind = endKind.current, t0 = g.endT; g.endT += dt;
+      if (!(r3 && r3.ok) && kind === "true" && t0 < 13.4 && g.endT >= 13.4 && !stationReady() && (g.endWait = (g.endWait || 0) + dt) < 8) g.endT = t0; // 달 그림이 아직이면 암전에서 기다림
+      for (const [at, s] of END_CUES[kind]) if (t0 < at && g.endT >= at) { if (s === "open") { sfx.wall(); sfx.stage(); } else if (s === "beep") sfx.lock(); else if (s === "shut") sfx.pull(); else if (s === "thud") sfx.boom(2); else if (s === "fly") sfx.boost(); else if (s === "lamp") sfx.ultSeg(1); else if (s === "home") sfx.win(); }
+      if (g.endT >= END_SEC[kind]) { endDone(); return; }
+      g.film = bossEnding(kind, g.endT);
+      if (fadeRef.current) fadeRef.current.style.opacity = g.film.fade;
+      const L = END_LINES[kind].filter(([a, b]) => g.endT >= a && g.endT < b).flatMap((x) => EXPLORE_ENDINGS[kind].lines.slice(x[2], x[3])).join("\n");
+      if (L !== g.lineK) { g.lineK = L; setHud((h) => ({ ...h, line: L })); }
+    };
+    const endDone = () => { const g = g0(); if (g.closed) return; g.closed = true; if (fadeRef.current) fadeRef.current.style.opacity = 1; onCloseRef.current?.(overRef.current || {}); };
     const step = (now) => {
       raf = requestAnimationFrame(step);
+      if (g0()?.preEnd) reset("film");
       const g = g0();
       if (!g) return;
       let dt = Math.min(0.05, (now - last) / 1000);
@@ -822,10 +908,17 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       if (g.perfFx && raw) { g.perfFx.t += raw; if (g.perfFx.t > 0.7) g.perfFx = null; }
       if (g.ecl && raw) { g.ecl.bt += raw; if (g.ecl.off) g.ecl.H = V3.add(bossPos(), g.ecl.off); if (g.ecl.bt > 2) g.ecl = null; } // 일식 폭발 그림 시간(보스에 붙었으면 따라감)
       g.dt = dt; g.t += dt;
+      if (g.pre && dt) {
+        if (keys.current.skip) { keys.current.skip = false; if (g.pre === "tut") { reset("film"); return; } if (g.pre === "end") { endDone(); return; } filmEnd(); }
+        else if (g.pre === "film") filmStep(dt);
+        else if (g.pre === "end") endStep(dt);
+        else tutStep(dt);
+        if (g.pre === "film" || g.pre === "end") { input.current.look = [0, 0]; for (const k of ["mis", "phase", "ult", "reload"]) keys.current[k] = false; }
+      }
       const p = g.p, b = g.boss, K = keys.current, I = input.current, st = g.stage, half = g.hp < BOSS_STAGES[st].hp / 2;
 
       // ── 나 — 고개 · 움직임 · 부스터 · 쏘기 ──
-      if (dt && !g.dead && !g.won) {
+      if (dt && !g.dead && !g.won && g.pre !== "film") {
         // 고개: 잠긴 마우스 · 폰 끌기(쌓인 만큼) / 안 잠긴 마우스는 가운데서 벗어난 만큼 돈다
         const SEN = SENS_BASE * sensRef.current;
         let yaw = I.look[0] * SEN, pitch = I.look[1] * SEN;
@@ -911,7 +1004,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
           p.fireT = BOLT.dt; p.idle = 0;
           if (!ov) { p.ammo -= 1; if (p.ammo <= 0) { p.reloadT = RELOAD; sfx.reload(); } }
           const up = p.Up, rt = right(p), aim = V3.add(p.pos, V3.mul(p.F, aimDist()));
-          const gp = GUN(phone), fc = (R.f * R.PX) / dpr, zd = 70;
+          const gp = GUN(false), fc = (R.f * R.PX) / dpr, zd = 70;
           p.flashT = 0.06; p.lastSide = -(p.lastSide || 1);
           g.stat.shots += 1;
           for (const s of [p.lastSide]) { const ox = W * gp.x * s, oy = H * gp.y - H / 2, mv = g.craft3d && g.muzV ? g.muzV[s > 0 ? 0 : 1] : null, o = mv ? V3.add(p.pos, V3.add(V3.mul(p.F, mv[2] + 1), V3.add(V3.mul(rt, mv[0]), V3.mul(up, mv[1])))) : V3.add(p.pos, V3.add(V3.mul(p.F, zd), V3.add(V3.mul(rt, (ox * zd) / fc), V3.mul(up, (-oy * zd) / fc)))), dir = V3.norm(V3.sub(aim, o)); g.pb.push({ x: o[0], y: o[1], z: o[2], vx: dir[0] * 5200, vy: dir[1] * 5200, vz: dir[2] * 5200, life: 0.45, big: false, dmg: BOLT.dmg * cx, pw: BOLT.pw * cx, mob: BOLT.mob * cx, ctr: cx > 1, o0: o }); /* 11/16 탄 2400 → 3200 · 11/22 "총 나가는 속도 느림" → 5200(사거리 2340) */ }
@@ -945,11 +1038,11 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
         // Q 유도 미사일 — 양 포구에서 번갈아 6발, 지금 단계 약점으로
         if (K.mis) { K.mis = false; if (p.misCd <= 0 && ready) { p.misCd = SKILL.mis.cd; g.misLock = { t: 0.7, at: g.t }; const cand = [], addC = (m, P0) => { if (!P0) return; const d = V3.sub(P0, p.pos), l = V3.len(d); if (l < 1) return; const a = Math.acos(clamp(V3.dot(V3.mul(d, 1 / l), p.F), -1, 1)); if (a < 1.4) cand.push({ m, a }); };
           for (const e of g.eb) if (e.hp > 0 && e.life > 0 && e.kind !== "slab" && !(e.warp > 0)) addC({ k: "enemy", o: e }, [e.x, e.y, e.z]);
-          if (g.bossKind === "flag" && g.stage === 0) for (const tr of g.turrets) if (tr.hp > 0) addC({ k: "turret", o: tr }, flagWorld(g.boss, tr.q));
+          if (g.bossKind === "flag" && g.stage === 0 && !g.pre) for (const tr of g.turrets) if (tr.hp > 0) addC({ k: "turret", o: tr }, flagWorld(g.boss, tr.q));
           for (const gn of g.gens || []) if (gn.hp > 0) addC({ k: "gen", o: gn }, genPos(gn));
-          { const bt = misTarget(0); addC(bt, misPos(bt)); }
+          if (!g.pre) { const bt = misTarget(0); addC(bt, misPos(bt)); }
           cand.sort((x, y) => x.a - y.a); const top = cand.slice(0, 3), pick = top.length ? Array.from({ length: SKILL.mis.n }, (_, i) => top[Math.floor(i / 2) % top.length].m) : [];
-          g.misLock.list = [...new Set(pick.map((m) => (m.k === "enemy" ? m.o : null)))]; /* 11/22 운영자 "Q 에임 근처에 있는 것부터 타겟 · 안 되면 그다음 옆에 있는 것" — 잡몹 · 포탑 · 발생기 · 보스 약점을 조준점 각도 순으로 줄 세워 가까운 셋에 두 발씩(예전엔 26도 안 잡몹만 보고 나머지는 보스로) */ const rt = right(p), gp = GUN(phone), fc = (R.f * R.PX) / dpr; for (let i = 0; i < SKILL.mis.n; i++) later(i * 0.07, () => { const s2 = i % 2 ? 1 : -1, o = V3.add(p.pos, V3.add(V3.mul(p.F, 70), V3.add(V3.mul(rt, (W * gp.x * s2 * 70) / fc), V3.mul(p.Up, (-(H * gp.y - H / 2) * 70) / fc)))), d0 = V3.norm(V3.add(p.F, V3.add(V3.mul(p.Up, 0.35), V3.mul(rt, s2 * 0.3)))); g.pm.push({ ...(pick[i] || misTarget(i)), x: o[0], y: o[1], z: o[2], v: V3.mul(d0, 520), life: 3.2 }); sfx.missileOut(); }); } else sfx.bad(); }
+          g.misLock.list = [...new Set(pick.map((m) => (m.k === "enemy" ? m.o : null)))]; /* 11/22 운영자 "Q 에임 근처에 있는 것부터 타겟 · 안 되면 그다음 옆에 있는 것" — 잡몹 · 포탑 · 발생기 · 보스 약점을 조준점 각도 순으로 줄 세워 가까운 셋에 두 발씩(예전엔 26도 안 잡몹만 보고 나머지는 보스로) */ const rt = right(p), gp = GUN(false), fc = (R.f * R.PX) / dpr; for (let i = 0; i < SKILL.mis.n; i++) later(i * 0.07, () => { const s2 = i % 2 ? 1 : -1, o = V3.add(p.pos, V3.add(V3.mul(p.F, 70), V3.add(V3.mul(rt, (W * gp.x * s2 * 70) / fc), V3.mul(p.Up, (-(H * gp.y - H / 2) * 70) / fc)))), d0 = V3.norm(V3.add(p.F, V3.add(V3.mul(p.Up, 0.35), V3.mul(rt, s2 * 0.3)))); g.pm.push({ ...(pick[i] || misTarget(i)), x: o[0], y: o[1], z: o[2], v: V3.mul(d0, 520), life: 3.2 }); sfx.missileOut(); }); } else sfx.bad(); }
         // F 과부하 사격 — 5초 동안 연사 2배 · 장전 없음(장전 중이었으면 바로 채움) · 굵은 탄
         if (K.sh) { K.sh = false; if (p.ovCd <= 0 && ready) { p.ovCd = SKILL.ov.cd; p.ovT = SKILL.ov.t; p.reloadT = 0; p.ammo = MAG; sfx.overdrive(); } else sfx.bad(); }
         if (p.ovT > 0) p.ovT -= dt;
@@ -970,12 +1063,12 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       if (g.torp && dt) torpWorld(g.torp);
       { const cv = g.torp ? torpCam(g.torp) : null, k = cv ? cv.k : 0, mix = (a, c) => V3.add(a, V3.mul(V3.sub(c, a), k));
         const C0 = k > 0 ? mix(P, cv.C) : P, F0 = k > 0 ? V3.norm(mix(p.F, cv.F)) : p.F, U0 = k > 0 ? V3.norm(mix(p.Up, cv.U)) : p.Up;
-        g.camPos = C0; g.camUp = U0; g.camTarget = V3.add(C0, V3.mul(F0, 100)); g.torpView = k; g.weakView = g.torp && g.torp.ph === "fly" ? weakSpots() : null; }
+        g.camPos = C0; g.camUp = U0; g.camTarget = V3.add(C0, V3.mul(F0, 100)); g.torpView = k; g.weakView = g.torp && g.torp.ph === "fly" ? weakSpots() : null; if (g.film) { g.camPos = g.film.C; g.camTarget = g.film.T; g.camUp = [0, 1, 0]; } }
       g.aimCss = { x: W / 2, y: H / 2 };
 
       // ── 보스 ──
       if (dt && !g.won) {
-        if (g.intro > 0) g.intro -= dt;
+        if (g.intro > 0 && !g.pre) g.intro -= dt;
         for (const ev of g.q) ev.t -= dt;
         const due = g.q.filter((ev) => ev.t <= 0);
         g.q = g.q.filter((ev) => ev.t > 0);
@@ -986,7 +1079,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
           if (every("chain", 0.09)) { const k = 1 - g.chain / 2.4, side = Math.random() < 0.5 ? 1 : -1; boom(flagWorld(b, [-12 + side * k * 40 + rnd(-5, 5), rnd(-13, 13), rnd(-6, 8) - k * 10 * side]), Math.random() < 0.45 ? "L" : "M", rnd(50, 95), rnd(0.6, 0.95)); if (Math.random() < 0.5) sfx.boom(1); }
           if (g.chain <= 0) { g.chain = 0; g.bossKind = "eye"; b.open = 0; g.screenFlash = 0.32; g.screenFlashCol = C.cream; g.intro = 2.8; g.timers = {}; banner(g.stage); setBossBgmLevel(bgmLevel(g.stage), true); }
         }
-        const live = g.intro <= 0 && !g.dead && !g.chain && !g.clearFx;
+        const live = g.intro <= 0 && !g.dead && !g.chain && !g.clearFx && !g.pre;
         if (g.hangarOpen > 0) g.hangarOpen -= dt;
         if (live && !g.started) { g.started = true; setBossBgmLevel(bgmLevel(st), st >= 3); }
         // 공격 차례
@@ -997,11 +1090,11 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
         if (g.shock && live) { const sk = g.shock; sk.t += dt; if (sk.ph === "charge") { g.shieldR = BUBBLE_R * (1 + 0.22 * Math.min(1, sk.t / 1.5)); g.shake = Math.max(g.shake, sk.t * 2); if (sk.t >= 1.5) { sk.ph = "wave"; sk.t = 0; sfx.bomb(); g.shake = Math.max(g.shake, 16); } } else { const k = Math.min(1, sk.t / 0.7), R0 = BUBBLE_R * 1.22, Rw = R0 + (950 - R0) * (1 - (1 - k) * (1 - k)); g.shieldR = Rw; const dP = V3.len(V3.sub(P, bossPos())); if (!sk.hit && dP < Rw + 30) { sk.hit = true; hurt(DMG.wave, "wave", bossPos()); } if (k >= 1) { g.shock = null; g.shieldR = BUBBLE_R; } } }
         if (g.gate) { g.gate.t -= dt; if (g.gate.t <= 0 || !g.shieldUp) { if (g.inBubble && g.shieldUp) { const n = V3.norm(V3.sub(P, bossPos())); p.pos = V3.add(bossPos(), V3.mul(n, BUBBLE_R + 40)); p.vel = V3.add(p.vel, V3.mul(n, 260)); hurt(DMG.wave, "wave", bossPos()); } g.inBubble = false; g.gate = null; sfx.wall(); } }
         if (st === 1) for (const gn of g.gens) { gn.a += dt * 0.5; gn.pos = genPos(gn); }
-        if (live) { if (!b.flyby && !b.ram && !b.rwave) g.pat.wait -= dt; if (g.pat.wait <= 0) { const isBig = g.pat.i % 3 === 0 && !(st === 4 && phase5(g.hp) === 2), names = pickPats(st, half); for (const nm of names) startPat(nm, isBig); g.pat.wait = Math.max(...names.map((nm) => (nm === "flyby" || nm === "ram" ? 1.6 : PAT_DUR[nm] || 1.5))) + (st === 4 && phase5(g.hp) === 2 ? 0.6 : PAT_GAP); } }
+        if (live) { if (!b.flyby && !b.ram && !b.rwave) g.pat.wait -= dt; if (g.pat.wait <= 0) { const isBig = g.pat.i % 3 === 0 && !(st === 4 && phase5(g.hp) === 2), names = pickPats(st, half); for (const nm of names) startPat(nm, isBig); g.pat.wait = Math.max(...names.map((nm) => (nm === "flyby" || nm === "ram" ? 1.6 : PAT_DUR[nm] || 1.5))) + (st === 4 && phase5(g.hp) === 2 ? 0.3 : st >= 3 ? EYE_GAP : PAT_GAP); } }
         if (g.bossKind === "flag") {
           // 무거운 함선(11/17 "너무 걍 막움직여") — 내 옆 자리(450~650)를 골라 크게 돌아 지나감 · 천천히 가속 · 9~13초마다(닿으면 바로) 다음 자리
           const home = b.home || [0, 0, 0];
-          if (g.standoff && g.intro <= 0) g.standoff = false; // 11/29 시작 대치 — 시작 연출 동안 기함은 제자리에서 나를 마주 봄(연출이 끝나면 평소대로 움직임)
+          if (g.standoff && g.intro <= 0 && !g.pre) g.standoff = false; // 11/29 시작 대치 — 시작 연출 동안 기함은 제자리에서 나를 마주 봄(연출이 끝나면 평소대로 움직임)
           b.wpT = (b.wpT ?? 0) - dt;
           if (!b.wp || b.wpT <= 0 || V3.len(V3.sub(b.wp, home)) < 80) { const toMe = V3.norm(V3.sub(P, home)); let side = V3.norm(V3.cross(toMe, [0, 1, 0])); if (Math.random() < 0.5) side = V3.mul(side, -1); let w = V3.add(P, V3.add(V3.mul(side, st === 1 ? rnd(320, 440) : rnd(450, 650)), [0, rnd(-160, 160), 0])); if (V3.len(w) > 750) w = V3.mul(V3.norm(w), 750); b.wp = w; b.wpT = rnd(9, 13); }
           const goal = b.wp, toGo = V3.sub(goal, home), dl = V3.len(toGo), vmax = g.standoff || b.stunT > 0 || (b.ram && b.ram.ph === "warn") ? 0 : st === 2 ? 190 : 165;
@@ -1024,7 +1117,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
           if (b.dash) { b.dash.t -= dt; if (b.dash.t > 0) b.dashOff = V3.add(b.dashOff, V3.mul(b.dash.dir, 560 * dt)); else { b.dashOff = V3.mul(b.dashOff, Math.pow(0.12, dt)); if (V3.len(b.dashOff) < 4) b.dash = null; } }
           // 들이받기 — 1초 붉게 달아오르며 나를 겨눔(앞 0.65초는 따라옴) → 1.1초 돌진 → 2초 비틀거림(약점)
           if (b.rwave) { const w = b.rwave; w.t += dt; if (w.t >= 0) { if (!w.on) { w.on = true; sfx.bomb(); g.shake = Math.max(g.shake, 14); } const R0 = w.R; w.R = 60 + w.t * RWAVE.v; const d = V3.len(V3.sub(P, w.c)); if (!w.hit && d > R0 - RWAVE.tube && d < w.R + RWAVE.tube) { w.hit = true; hurt(DMG.wave, "wave", w.c); } if (w.R > RWAVE.max) b.rwave = null; } }
-          if (b.ram) { b.ram.t -= dt; if (b.ram.ph === "warn") { b.ram.w = ramW(); if (b.ram.t > RAM.lock) b.ram.dir = V3.norm(V3.sub(P, V3.add(drift, b.dashOff))); else if (!b.ram.lk) { b.ram.lk = true; sfx.lock(); } if (b.ram.t <= 0) { b.ram.ph = "go"; b.ram.t = RAM.go; sfx.boost(); g.shake = Math.max(g.shake, 8); } } else { b.dashOff = V3.add(b.dashOff, V3.mul(b.ram.dir, RAM.v * dt)); const bp = V3.add(drift, b.dashOff); if (ramW() > 200 ? V3.len(V3.sub(P, bp)) < ramW() + 10 : hitSpheres().some(([x, y, z, q]) => V3.len(V3.sub(P, [x, y, z])) < q + 30)) ramHit(bp); if (b.ram.t <= 0) { b.ram = null; if (half && st === 1) { b.rwave = { t: -RWAVE.warn, c: bp, R: 0, hit: false }; call("충격파", "danger", "멀어지거나 회피", RWAVE.warn); sfx.railCharge(); } b.dash = { t: 0, dir: [0, 0, 0] }; sfx.boom(1); } } }
+          if (b.ram) { b.ram.t -= dt; if (b.ram.ph === "warn") { b.ram.w = ramW(); if (b.ram.t > RAM.lock) b.ram.dir = V3.norm(V3.sub(P, V3.add(drift, b.dashOff))); else if (!b.ram.lk) { b.ram.lk = true; sfx.lock(); } if (b.ram.t <= 0) { b.ram.ph = "go"; b.ram.t = RAM.go; sfx.boost(); g.shake = Math.max(g.shake, 8); } } else { b.dashOff = V3.add(b.dashOff, V3.mul(b.ram.dir, RAM.v * dt)); const bp = V3.add(drift, b.dashOff); if (ramW() > 200 ? V3.len(V3.sub(P, bp)) < ramW() + 10 : hitSpheres().some(([x, y, z, q]) => V3.len(V3.sub(P, [x, y, z])) < q + 30)) ramHit(bp); if (b.ram.t <= 0) { b.ram = null; if (half && st === 1) { b.rwave = { t: -RWAVE.warn, c: bp, R: 0, hit: false }; call("충격파", "danger", RWAVE.warn); sfx.railCharge(); } b.dash = { t: 0, dir: [0, 0, 0] }; sfx.boom(1); } } }
           [b.x, b.y, b.z] = V3.add(drift, b.dashOff);
           const face = Math.atan2(P[0] - b.x, P[2] - b.z), lift = Math.atan2(P[1] - b.y, Math.hypot(P[0] - b.x, P[2] - b.z)), yaw0 = b.yaw;
           if (b.flyby && !g.chain) { const fy = Math.atan2(b.flyby.dir[0], b.flyby.dir[2]); let dd = ((fy - b.yaw) % TAU + TAU) % TAU; if (dd > Math.PI) dd -= TAU; b.yaw += clamp(dd, -dt * 1.3, dt * 1.3); b.pitch += clamp(clamp(Math.asin(clamp(b.flyby.dir[1], -1, 1)), -0.6, 0.6) - b.pitch, -dt * 0.9, dt * 0.9); }
@@ -1059,7 +1152,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
           }
         } else {
           // 천천히 떠돎(5단계는 더 크게) — 처음 뜰 땐 기함이 터진 자리에서 가운데 쪽으로 미끄러져 옴
-          if (!(b.frozenT > 0)) { const k = st === 4 ? 1.6 : 1, goal = [Math.sin(g.t * 0.33) * 170 * k, Math.sin(g.t * 0.51) * 90 * k, Math.cos(g.t * 0.27) * 150 * k]; const e = Math.min(1, dt * 0.8); b.x += (goal[0] - b.x) * e; b.y += (goal[1] - b.y) * e; b.z += (goal[2] - b.z) * e; }
+          if (!(b.frozenT > 0)) { const k = st === 4 ? 1.6 : 1, goal = [Math.sin(g.t * 0.5) * 190 * k, Math.sin(g.t * 0.77) * 110 * k, Math.cos(g.t * 0.41) * 170 * k]; const e = Math.min(1, dt * 1.1); b.x += (goal[0] - b.x) * e; b.y += (goal[1] - b.y) * e; b.z += (goal[2] - b.z) * e; }
           b.open = Math.min(1, b.open + dt / 2.4);
           { const toP = V3.norm(V3.sub(P, bossPos())); if (!b.face) b.face = toP; if (b.frozenT > 0) b.frozenT = 0; if (!b.sweeping && !b.abyss) b.face = turnToward(b.face, toP, (b.gaze && b.gaze.t > 1.0 ? 3 : st === 3 ? 0.8 : 0.6) * dt); }
           { const want = (b.gaze && b.gaze.t > 0) || b.sweeping || b.abyss || (g.nova && g.nova.t > 0) ? 1 : 0; g.gateK = (g.gateK || 0) + (want - (g.gateK || 0)) * Math.min(1, dt * 2.5); } // 11/22 고리의 문지기 — 큰 공격(노려보기 · 시선 쓸기 · 초신성)을 모으는 동안 고리 셋이 정면으로 겹쳐 「문」
@@ -1082,16 +1175,20 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
               else { const R0 = Sk.R; Sk.R += SUCK.shellV * dt; if (!Sk.hit && dl > R0 - 26 && dl < Sk.R + 26) { Sk.hit = true; hurt(DMG.wave, "wave", E0); } if (Sk.R > SUCK.shellMax) { b.suck = null; openWeak("pupil"); } } }
             g.flatK = (g.flatK || 0) + ((b.suck && b.suck.ph === "pull" ? 1 : 0) - (g.flatK || 0)) * Math.min(1, dt * 3.5);
             // 3 고리 참수 — 바깥 고리가 내 거리(R)만큼 커짐 1초(나를 정면으로 봄) → 1.6초 동안 나를 지나는 판으로 반 바퀴 휩씀(테두리 30 · 구멍 안 · 거리 밖은 안전) → 0.4초 돌아옴
+            // 12/30 운영자 "주변 링이 회전하면서 타격하는 거 별 위협이 안 돼" — 휘두르는 동안에도(나를 지날 때까지) 거리 R 이 초당 track 만큼 나를 따라옴 · 줄어들지 않고 바로 다음 베기(작은 것 가로 → 세로 · 큰 것 가로 → 세로 → 비스듬히, 다음 예고 0.8초)
             const Gl = b.guil;
             if (Gl) { Gl.t += dt; if (Gl.t < GUIL.warn - GUIL.lock) { const d0 = V3.sub(P, E0); Gl.R = clamp(V3.len(d0), 420, 1150); Gl.dW = V3.norm(d0); } else if (!Gl.lk) { Gl.lk = true; sfx.lock(); }
+              if (Gl.lk && Gl.t < GUIL.warn + GUIL.sweep / 2) { const dR = clamp(V3.len(V3.sub(P, E0)), 420, 1150) - Gl.R; Gl.R += clamp(dR, -GUIL.track * dt, GUIL.track * dt); }
               const Rm = RINGS[2].R * 230, tw = Gl.t, sMax = Gl.R / Rm;
-              const sc = tw < GUIL.warn ? 1 + (sMax - 1) * ez(tw / GUIL.warn) : tw < GUIL.warn + GUIL.sweep ? sMax : 1 + (sMax - 1) * (1 - clamp((tw - GUIL.warn - GUIL.sweep) / GUIL.back, 0, 1));
+              const t0 = Gl.n ? GUIL.next : 0, s0 = Gl.s0 || 1;
+              const sc = tw < GUIL.warn ? s0 + (sMax - s0) * ez((tw - t0) / (GUIL.warn - t0)) : tw < GUIL.warn + GUIL.sweep ? sMax : 1 + (sMax - 1) * (1 - clamp((tw - GUIL.warn - GUIL.sweep) / GUIL.back, 0, 1));
               const ph = tw < GUIL.warn ? -Math.PI / 2 : tw < GUIL.warn + GUIL.sweep ? -Math.PI / 2 + Math.PI * ((tw - GUIL.warn) / GUIL.sweep) : Math.PI / 2;
               let dm = toM(Gl.dW); { const l = Math.hypot(...dm) || 1; dm = dm.map((v) => v / l); }
-              let Am = V3.cross(dm, [0, 1, 0]); Am = V3.len(Am) < 1e-3 ? [1, 0, 0] : V3.norm(Am); if (Gl.turn) Am = V3.norm(V3.cross(dm, Am)); Gl.Aw = toW(Am); const Cm = V3.cross(Am, dm), Bm = V3.add(V3.mul(dm, Math.cos(ph)), V3.mul(Cm, Math.sin(ph))), Nm = V3.cross(Am, Bm);
+              let Am = V3.cross(dm, [0, 1, 0]); Am = V3.len(Am) < 1e-3 ? [1, 0, 0] : V3.norm(Am); if (Gl.n) { const Av = V3.norm(V3.cross(dm, Am)); Am = Gl.n === 1 ? Av : V3.norm(V3.add(Am, Av)); } Gl.Aw = toW(Am); const Cm = V3.cross(Am, dm), Bm = V3.add(V3.mul(dm, Math.cos(ph)), V3.mul(Cm, Math.sin(ph))), Nm = V3.cross(Am, Bm);
               g.guilS = sc; g.guilM = [...Am, ...Bm, ...Nm];
               if (tw >= GUIL.warn && tw < GUIL.warn + GUIL.sweep) { const Nw = toW(Nm), d = V3.sub(P, E0), z = V3.dot(d, Nw), rp = V3.len(V3.sub(d, V3.mul(Nw, z))); const rw = RINGS[2].w * 230 * sc + GUIL.pad, hz = RINGS[2].h * 230 * 1.6 + GUIL.pad, z0 = Gl.zp ?? z, vz = (z - z0) / Math.max(dt, 1e-3), front = V3.dot(d, toW(Bm)) > 0; Gl.zp = z; Gl.dr = rp - Rm * sc; Gl.tw = rw; Gl.vz = Math.abs(vz); Gl.z = front ? -Math.abs(z) * (z * vz < 0 ? 1 : -1) : undefined; if (!Gl.hit && Math.abs(Gl.dr) < rw && (Math.abs(z) < hz || z * z0 < 0)) { Gl.hit = true; hurt(DMG.guil, "guil", E0); } if (!Gl.sw) { Gl.sw = true; sfx.railFire(); } }
-              if (tw >= GUIL.warn + GUIL.sweep + GUIL.back) { if (Gl.big && !Gl.turn) { const d = V3.sub(P, E0); b.guil = { t: 0, R: clamp(V3.len(d), 420, 1150), dW: V3.norm(d), big: true, turn: true }; sfx.ring(); cue("guil2"); } else { b.guil = null; if (Gl.big) openWeak("pupil"); } g.guilS = 0; } }
+              if (tw >= GUIL.warn + GUIL.sweep && (Gl.n || 0) < (Gl.big ? 2 : 1)) { const d = V3.sub(P, E0); b.guil = { t: GUIL.next, n: (Gl.n || 0) + 1, s0: sMax, R: clamp(V3.len(d), 420, 1150), dW: V3.norm(d), big: Gl.big }; sfx.ring(); if (Gl.big) cue("guil2", GUIL.warn - GUIL.next); }
+              else if (tw >= GUIL.warn + GUIL.sweep + GUIL.back) { b.guil = null; if (Gl.big) openWeak("pupil"); g.guilS = 0; } }
             else g.guilS = 0;
             // 4 고리 눈 일제 사격 — 0.6초 고리 눈이 붉게 뜸 → 안쪽 고리부터 0.3초 간격 세 번, 고리 눈마다 내 자리로 한 발
             const Re = b.reyes;
@@ -1141,16 +1238,16 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
           // 11/22 잡몹 빌드업 — 모이는 동안은 멈춤(기함 구멍에서 나오는 건 구멍을 따라감) · 끝나면 섬광 · 「퐁」 · 함재기 · 드론은 튀어 나감
           if (e.warp > 0) { e.warp -= dt; if (e.anc && g.bossKind === "flag" && g.boss) { const w = flagWorld(g.boss, e.anc); e.x = w[0]; e.y = w[1]; e.z = w[2]; } if (!e.popped && e.warp <= (e.warpMax || 1) * 0.1) { e.popped = true; (g.muzzleFx = g.muzzleFx || []).push({ at: [e.x, e.y, e.z], r: e.kind === "drone" ? 18 : e.kind === "tentacle" ? 32 : e.kind === "watcher" ? 28 : 21, col: e.kind === "tentacle" || e.kind === "watcher" ? 1 : 0, rot: Math.random() * 6.28, life: 0.12 }); sfx.warpPop(); } if (e.warp <= 0) { e.warp = 0; if (e.kind === "fighter" || e.kind === "drone") { const l = Math.hypot(e.vx, e.vy, e.vz) || 1, k = 520 / l; e.vx *= k; e.vy *= k; e.vz *= k; } } continue; }
           if (e.kind === "missile") { const want = V3.norm(V3.sub(P, [e.x, e.y, e.z])), cur = V3.norm([e.vx, e.vy, e.vz]), nd = V3.norm(V3.add(cur, V3.mul(V3.sub(want, cur), Math.min(1, dt * 1.6)))), sp = Math.min(300, V3.len([e.vx, e.vy, e.vz]) + 200 * dt); [e.vx, e.vy, e.vz] = V3.mul(nd, sp); if (Math.random() < 0.3) g.fx.push({ kind: "spark", x: e.x, y: e.y, z: e.z, gold: true, life: 0.12, max: 0.18 }); }
-          if (e.kind === "drone") { const want = V3.norm(V3.sub(P, [e.x, e.y, e.z])); const v = V3.add([e.vx, e.vy, e.vz], V3.mul(want, 420 * dt)), l = V3.len(v); [e.vx, e.vy, e.vz] = l > 250 ? V3.mul(v, 250 / l) : v; e.fireT -= dt; if (e.fireT <= 0 && !g.dead) { e.fireT = 2.2; shoot([e.x, e.y, e.z], V3.sub(P, [e.x, e.y, e.z]), 300, "dart"); } }
+          if (e.kind === "drone" && !e.tut) { const want = V3.norm(V3.sub(P, [e.x, e.y, e.z])); const v = V3.add([e.vx, e.vy, e.vz], V3.mul(want, 420 * dt)), l = V3.len(v); [e.vx, e.vy, e.vz] = l > 250 ? V3.mul(v, 250 / l) : v; e.fireT -= dt; if (e.fireT <= 0 && !g.dead) { e.fireT = 2.2; shoot([e.x, e.y, e.z], V3.sub(P, [e.x, e.y, e.z]), 300, "dart"); } }
           // 함재기 — 내 둘레 420 고리를 돌며(높낮이 섞어) 1.4~2.4초마다 앞질러 쏨
           if (e.kind === "fighter") { e.orb += dt * 0.8; const ringP = V3.add(P, [Math.cos(e.orb) * 420, Math.sin(e.orb * 1.3) * 160, Math.sin(e.orb) * 420]), want = V3.norm(V3.sub(ringP, [e.x, e.y, e.z])), v = V3.add([e.vx, e.vy, e.vz], V3.mul(want, 520 * dt)), l = V3.len(v); [e.vx, e.vy, e.vz] = l > 290 ? V3.mul(v, 290 / l) : v; e.fireT -= dt; if (e.fireT <= 0 && !g.dead) { e.fireT = rnd(1.4, 2.4); const o = [e.x, e.y, e.z]; shoot(o, V3.sub(lead(o, 0.6), o), 340, "dart"); } }
           // 눈 구슬 — 3초 쫓아옴(쏘면 터짐) → 터짐
           if (e.kind === "eyeorb") { e.t += dt; const want = V3.norm(V3.sub(P, [e.x, e.y, e.z])), cur = V3.norm([e.vx, e.vy, e.vz]), sp2 = Math.min(230, V3.len([e.vx, e.vy, e.vz]) + 120 * dt); [e.vx, e.vy, e.vz] = V3.mul(V3.norm(V3.add(cur, V3.mul(V3.sub(want, cur), Math.min(1, dt * 2.2)))), sp2); }
           // 촉수 — 박혀서 2.2초마다 쏨
-          if (e.kind === "watcher") { e.t += dt; e.y += Math.sin(e.t * 1.7 + e.ord) * 12 * dt; e.aimT -= dt; if (e.aimT < 1.0) { if (e.aimT > 0.3) e.aim = V3.norm(V3.sub(P, [e.x, e.y, e.z])); if (e.aimT <= 0 && !g.dead) { const o = [e.x, e.y, e.z]; if (segDist(P, o, V3.add(o, V3.mul(e.aim, 2600))) < 24 + 8) hurt(DMG.watcher, "watcher", o); e.shotT = 0.16; e.aimT = 4.6; sfx.railFire(); } } else e.aim = null; if (e.shotT > 0) e.shotT -= dt; }
+          if (e.kind === "watcher") { e.t += dt; e.y += Math.sin(e.t * 1.7 + e.ord) * 12 * dt; e.aimT -= dt; if (e.aimT < 1.0) { if (e.aimT > 0.3) e.aim = V3.norm(V3.sub(P, [e.x, e.y, e.z])); if (e.aimT <= 0 && !g.dead) { const o = [e.x, e.y, e.z]; if (segDist(P, o, V3.add(o, V3.mul(e.aim, 2600))) < 24 + 8) hurt(DMG.watcher, "watcher", o); e.shotT = 0.16; e.aimT = 3.4; sfx.railFire(); } } else e.aim = null; if (e.shotT > 0) e.shotT -= dt; }
           if (e.kind === "ringorb") { e.a += e.w * dt; e.rad += 175 * dt; const q = V3.add(V3.add(e.c, V3.mul(V3.add(V3.mul(e.A, Math.cos(e.a)), V3.mul(e.Bv, Math.sin(e.a))), e.rad)), e.off); [e.x, e.y, e.z] = q; if (e.rad > 1500) e.life = 0; }
           if (e.kind === "node") { const bp = bossPos(), f = b.face || [0, 0, 1], u = [0, 1, 0], s2 = V3.norm(V3.cross(u, f)), u2 = V3.cross(f, s2), d = V3.norm(V3.add(V3.mul(f, 0.55), V3.add(V3.mul(s2, Math.cos(e.na) * 0.85), V3.mul(u2, Math.sin(e.na) * 0.85 + e.nb * 0.2)))); [e.x, e.y, e.z] = V3.add(bp, V3.mul(d, 245)); e.vx = 0; e.vy = 0; e.vz = 0; }
-          if (e.kind === "tentacle") { e.vx = 0; e.vy = 0; e.vz = 0; e.fireT -= dt; if (e.fireT <= 0 && !g.dead && !g.clearFx) { e.fireT = 2.2; const o = [e.x, e.y, e.z]; shoot(o, V3.sub(lead(o, 0.5), o), 330, "dart"); sfx.missile(); } }
+          if (e.kind === "tentacle") { e.vx = 0; e.vy = 0; e.vz = 0; e.fireT -= dt; if (e.fireT <= 0 && !g.dead && !g.clearFx) { e.fireT = 1.6; const o = [e.x, e.y, e.z]; shoot(o, V3.sub(lead(o, 0.5), o), 380, "dart"); sfx.missile(); } }
           // 11/22 일식 어뢰 블랙홀 — 둘레 520 안 탄 · 잡몹이 소용돌이치며 빨려 듦(가까울수록 빠르게) · 한가운데 닿으면 사라짐(잡몹은 터짐)
           if (HL && e.life > 0 && !TORP_FIXED.has(e.kind)) {
             const dx = HL.H[0] - e.x, dy = HL.H[1] - e.y, dz = HL.H[2] - e.z, d = Math.hypot(dx, dy, dz);
@@ -1232,17 +1329,20 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
         if (g.wave) { g.wave.t += dt; if (g.wave.t > 0.9) g.wave = null; }
         if (g.screenFlash > 0) g.screenFlash -= dt;
         g.shake *= Math.pow(0.02, dt);
-        if (g.dead || g.won) { g.deadT += dt; if (g.deadT > 1.8) finish(g.won); }
+        if ((g.dead || g.won) && g.pre !== "end") { g.deadT += dt; if (g.deadT > 1.8) finish(g.won); }
       }
       // ── 그리기 ──
       const gl3 = r3 && r3.ok;
+      if (g.film && !g.film.noBoss) { const m = g.film; b.x = m.pos[0]; b.y = m.pos[1]; b.z = m.pos[2]; b.yaw = 0; b.pitch = 0; }
       g.hpMaxP = MAXHP; g.craft = craft; g.reloadMax = RELOAD; g.magN = MAG; g.phCdMax = PHASE.cd; g.comboStep = COMBO.step; g.craft3d = !!gl3; g.flagWorld = flagWorld; g.hpMax = BOSS_STAGES[g.stage].hp; // 3D 판이면 쌍포 · 기수도 3D 판이 그림(11/19 새 총)
-      R.draw(ctx, g, { dw: Math.round(W * dpr), dh: Math.round(H * dpr), dpr, aim: g.aimCss, stick: g.stick, dt, layers: gl3 ? { a: aC, b: bC } : null });
+      R.draw(ctx, g, { dw: Math.round(W * dpr), dh: Math.round(H * dpr), dpr, aim: g.aimCss, stick: null, dt, layers: gl3 ? { a: aC, b: bC } : null });
+      if (g.pre === "tut") g.bgWrecks = []; // 연습 표적이 잔해와 헷갈리지 않게
+      if (g.film && g.film.noBoss) { if (g.film.calm) g.bgWrecks = []; if (gl3) { ctx.clearRect(0, 0, cv.width, cv.height); } else { if (g.film.calm) { ctx.fillStyle = "#0a0a24"; ctx.fillRect(0, 0, cv.width, cv.height); } drawStation(ctx, cv.width, cv.height, g.film); } }
       if (gl3 && !r3.render(g, R, lA, lB, dt)) glcv.style.display = "none";
       // 쌍포 — 바뀐 게 있을 때만 다시 그림(쏘는 동안 반동 · 불꽃 · 과열 깜빡임)
       if (gunDirty && now - gunDirty > 160) bake();
       if (gun && !gunDirty) {
-        const vis = !g.dead && !(g.won && g.deadT > 0.4) && !((g.torpView || 0) > 0.02), firing = p.flashT > 0, blink = p.hot && Math.floor(now / 125) % 2 === 0;
+        const vis = !g.dead && !g.film && !(g.won && g.deadT > 0.4) && !((g.torpView || 0) > 0.02), firing = p.flashT > 0, blink = p.hot && Math.floor(now / 125) % 2 === 0;
         // 장전 — 포가 툭 내려가(탄창 빼기) → 잠깐 흔들 → 올라오며 살짝 넘침(철컥) · 11/19 "장전 모션도 없고" 크게
         const rk = p.reloadT > 0 ? 1 - p.reloadT / RELOAD : 1, ez = (x) => 1 - (1 - x) * (1 - x);
         const rl = p.reloadT <= 0 ? 0 : rk < 0.22 ? ez(rk / 0.22) : rk < 0.7 ? 1 + 0.05 * Math.sin(rk * 70) : rk < 0.9 ? 1 - ((rk - 0.7) / 0.2) * 1.18 : -0.18 * (1 - (rk - 0.9) / 0.1);
@@ -1256,7 +1356,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
         if (key !== gunKey) {
           gunKey = key;
           gctx.setTransform(1, 0, 0, 1, 0, 0); gctx.clearRect(0, 0, gcv.width, gcv.height);
-          if (vis) { drawGuns(gctx, blink ? gun.off : gun.pink, gun.dw, { kick: firing ? Math.round(gun.dw * 0.01) : 0, flash: firing, flashLeft: GUN(phone).x * (p.lastSide || 1) < 0, dip, ox, oy, flashOnly: g.craft3d, flashAt: g.craft3d && g.muzS ? (() => { const m = g.muzS[(p.lastSide || 1) > 0 ? 0 : 1]; return [m[0] * gcv.width, m[1] * gcv.height]; })() : null }); drawCockpit(gctx, gun.ck, ox, oy); }
+          if (vis) { drawGuns(gctx, blink ? gun.off : gun.pink, gun.dw, { kick: firing ? Math.round(gun.dw * 0.01) : 0, flash: firing, flashLeft: GUN(false).x * (p.lastSide || 1) < 0, dip, ox, oy, flashOnly: g.craft3d, flashAt: g.craft3d && g.muzS ? (() => { const m = g.muzS[(p.lastSide || 1) > 0 ? 0 : 1]; return [m[0] * gcv.width, m[1] * gcv.height]; })() : null }); drawCockpit(gctx, gun.ck, ox, oy); }
         }
       }
       drawHud(hctx, g, R, { dw: hcv.width, dh: hcv.height, dpr, phone });
@@ -1284,7 +1384,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
     };
     raf = requestAnimationFrame(step);
     return () => { cancelAnimationFrame(raf); ro.disconnect(); };
-  }, [art, phone, craft, finish]);
+  }, [art, phone, craft, finish, reset]);
 
   useEffect(() => { hudRef.current = hud; }, [hud]);
   useEffect(() => { if (!hud.hurtMsg) return undefined; const id = setTimeout(() => setHud((h) => ({ ...h, hurtMsg: null })), 1400); return () => clearTimeout(id); }, [hud.hurtMsg]);
@@ -1299,15 +1399,11 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
     { k: "phase", key: "F", name: "회피", cd: hud.ph > 0 ? 0 : Math.ceil(hud.phCd || 0), n: hud.ph ?? 2, fillN: hud.ph < 2 ? 1 - (hud.phCd || 0) / 4 : 1, col: C.cyL },
     { k: "ult", key: "X", name: "일식", fill: hud.torp ? 1 : hud.ult, col: C.cyL }, // 어뢰를 모는 동안은 켜진 채 — 다시 누르면 그 자리에서 터짐
   ];
-  const pressSkill = (k) => (e) => { e.stopPropagation(); keys.current[k] = true; };
-  const holdBtn = (k) => ({ onPointerDown: (e) => { e.stopPropagation(); e.currentTarget.setPointerCapture?.(e.pointerId); input.current[k] = true; }, onPointerUp: (e) => { e.stopPropagation(); input.current[k] = false; }, onPointerCancel: () => { input.current[k] = false; } });
-  const btnStyle = (size, col) => ({ position: "absolute", width: size, height: size, clipPath: cutPoly(10), background: col, border: 0, display: "flex", alignItems: "center", justifyContent: "center", touchAction: "none" });
-  const btnIn = { position: "absolute", inset: 2, clipPath: cutPoly(9), background: "rgba(8,10,30,.86)" };
-  const btnTx = (c) => ({ position: "relative", fontSize: 12, fontWeight: 900, color: c });
+  const film = hud.pre === "film" || hud.pre === "end", lines = hud.pre === "end" && hud.line ? hud.line.split("\n") : [], tut = hud.pre === "tut" ? TUT[hud.tut || 0] : null;
   const paused = hud.paused || hud.over;
   const ink = "0 1px 0 #05040c, 1px 0 0 #05040c, -1px 0 0 #05040c, 0 -1px 0 #05040c";
-  return (
-    <div ref={wrapRef} data-boss="" onContextMenu={(e) => e.preventDefault()} style={{ position: "absolute", inset: 0, background: "#08061a", overflow: "hidden", touchAction: "none", userSelect: "none", cursor: phone || paused ? "default" : "crosshair" }}>
+  const tree = (
+    <div ref={wrapRef} data-boss="" onContextMenu={(e) => e.preventDefault()} style={{ position: "absolute", ...(box?.rot ? { left: box.w, top: 0, width: box.h, height: box.w, transform: "rotate(90deg)", transformOrigin: "0 0" } : { inset: 0 }), background: "#08061a", overflow: "hidden", touchAction: "none", userSelect: "none", cursor: phone || paused ? "default" : "crosshair" }}>
       {(hud.down || (hud.over && !hud.over.won)) && <style>{"[data-boss] > canvas{filter:grayscale(1) brightness(.85)}"}</style>}
       {/* 3D 판(하늘 · 블랙홀 · 보스) — 맨 아래 */}
       <canvas ref={glRef} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }} />
@@ -1325,7 +1421,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       {/* 화면 표시(매끈한 선 · 기기 해상도) */}
       <canvas ref={hudCvRef} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }} />
       {/* 위 — 보스: 이름(왼쪽) · 단계 이름(오른쪽) · 체력 줄(오른쪽부터 줄어듦 · 뒤에 다음 줄). 단계 수 마름모는 뺌(11/17 "스포도 아니고") */}
-      <div style={{ position: "absolute", ...(phone ? { left: 58, right: 12, top: 10 } : { left: "50%", top: 12, transform: "translateX(-50%)", width: 680 }), pointerEvents: "none", textShadow: ink }}>
+      {!hud.pre && <div style={{ position: "absolute", ...(phone ? { left: "50%", top: 8, transform: "translateX(-50%)", width: 420 } : { left: "50%", top: 12, transform: "translateX(-50%)", width: 680 }), pointerEvents: "none", textShadow: ink }}>
         {/* 11/22 HUD C 계기 — 이름 탭(▶) · 단계 이름 / 갈매기 토막 띠 */}
         <div style={{ display: "flex", alignItems: "flex-end", gap: 8 }}>
           <span style={{ display: "flex", alignItems: "center", gap: 7, padding: phone ? "3px 14px 3px 8px" : "4px 18px 4px 12px", background: "rgba(8,10,30,.9)", clipPath: "polygon(0 0,calc(100% - 10px) 0,100% 100%,0 100%)" }}>
@@ -1335,66 +1431,59 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
           <span style={{ marginLeft: "auto", fontSize: phone ? 12 : 15, fontWeight: 900, color: SP.amber, letterSpacing: ".06em", whiteSpace: "nowrap", padding: phone ? "3px 8px 3px 14px" : "4px 10px 4px 18px", lineHeight: 1.2, background: "rgba(8,10,30,.9)", clipPath: "polygon(10px 0,100% 0,100% 100%,0 100%)" }}>{BOSS_STAGES[Math.max(0, st)].name}</span>
         </div>
         <BossBarC frac={hud.frac} lag={hud.lag} col={LAYER[Math.max(0, Math.min(4, st))].col} under={st === 4 ? (hud.ph5 >= 0 && hud.ph5 < 2 ? ["#ff5a6e", "#ff2e63"][hud.ph5] : null) : st >= 0 && st < 4 && BOSS_STAGES[st + 1].boss === BOSS_STAGES[st].boss ? LAYER[st + 1].col : null} phone={phone} />
-        <div style={{ marginTop: phone ? 6 : 8 }}><Chips list={hud.bossChips} phone={phone} align={phone ? "flex-end" : "center"} /></div>
-      </div>
+        <div style={{ marginTop: phone ? 6 : 8 }}><Chips list={hud.bossChips} phone={phone} align="center" /></div>
+      </div>}
       {/* 일시정지 */}
       <button type="button" aria-label="일시정지" onClick={() => pause(true)} style={{ position: "absolute", left: phone ? 12 : 16, top: phone ? 12 : 16, width: phone ? 36 : 40, height: phone ? 32 : 36, clipPath: cutPoly(8), background: SP.line, border: 0, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 4 }}>
         <span style={{ position: "absolute", inset: 1, clipPath: cutPoly(7.5), background: SP.fill }} />
         <i style={{ position: "relative", width: 4, height: 13, background: "#e6efff" }} /><i style={{ position: "relative", width: 4, height: 13, background: "#e6efff" }} />
       </button>
       {/* 내 기체 — 큰 숫자 + 「기체」 + 띠(부스터 · 포 열은 조준점 옆 게이지) */}
-      <div style={{ position: "absolute", ...(phone ? { left: 0, top: 58 } : { left: 58, bottom: 134 }), pointerEvents: "none", textShadow: ink }}>
+      {!film && <div style={{ position: "absolute", ...(phone ? { left: 0, top: 58 } : { left: 58, bottom: 134 }), pointerEvents: "none", textShadow: ink }}>
         {/* 11/22 운영자 시안 A 「계기판으로」 — PC 는 계기판 왼쪽 날개(bossCockpit 판 · bossHud 글 · 칸)가 그리고 칩만 날개 위, 폰은 같은 결 판(CraftC) */}
         <CraftC hp={(hud.hp / MAXHP) * 100} lag={(hud.hpLag / MAXHP) * 100} shown={hud.hp} low={low} hurt={hud.hurtMsg ? `${hud.hurtMsg.name} −${hud.hurtMsg.v}` : ""} phone={phone} />
         <div style={{ marginTop: 6, paddingLeft: phone ? 12 : 0 }}><Chips list={hud.myChips} phone={phone} /></div>
-      </div>
-      <style>{"@keyframes bossUltReady{0%{filter:brightness(1)}100%{filter:brightness(1.7)}}"}</style>
-      {/* 기체 스킬 — PC 오른쪽 아래 세 칸(Q · F · X) · 폰은 오른쪽 단추 무리 옆 */}
-      {phone && <div style={{ position: "absolute", display: "flex", gap: 8, right: 14, bottom: 250 }}>
-        {skills.map((sk) => {
-          const ok = sk.k === "ult" ? sk.fill >= 1 : !(sk.cd > 0), sz = phone ? 48 : 64;
-          return (
-            <button key={sk.k} type="button" aria-label={sk.name} onPointerDown={pressSkill(sk.k)} style={{ position: "relative", width: sz, height: sz, clipPath: cutPoly(10), background: ok ? sk.col : "rgba(127,233,255,.25)", border: 0, padding: 0, cursor: "pointer", touchAction: "none", animation: sk.k === "ult" && ok ? "bossUltReady .5s steps(2, jump-none) infinite" : "none" }}>
-              <span style={{ position: "absolute", inset: 2, clipPath: cutPoly(9), background: sk.on ? "rgba(0,240,255,.28)" : "rgba(8,10,30,.9)" }} />
-              {sk.k === "ult" && <span style={{ position: "absolute", left: 2, right: 2, bottom: 2, height: `calc((100% - 4px) * ${Math.min(1, sk.fill)})`, background: ok ? "rgba(255,195,90,.32)" : "rgba(255,195,90,.18)" }} />}
-              {/* F 칸 둘 — 찬 칸은 밝게 · 차는 중인 칸은 차오른 만큼 */}
-              {sk.k === "phase" && <span style={{ position: "absolute", left: 9, right: 9, bottom: 6, height: 3, display: "flex", gap: 3 }}>{[0, 1].map((i) => <i key={i} style={{ position: "relative", flex: 1, background: "rgba(147,166,207,.3)" }}><i style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${(i < sk.n ? 1 : i === sk.n ? clamp(sk.fillN, 0, 1) : 0) * 100}%`, background: i < sk.n ? C.cyL : "rgba(200,254,255,.5)" }} /></i>)}</span>}
-              <span style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", gap: 3 }}>
-                <span style={{ fontSize: phone ? 13 : 12, fontWeight: 900, color: ok ? sk.col : SP.sub, lineHeight: 1, whiteSpace: "nowrap" }}>{sk.cd > 0 ? <BossNum v={sk.cd} h={20} col="#fff" /> : sk.name}</span>
-                {!phone && <span style={{ fontSize: 10, fontWeight: 900, color: ok ? sk.col : SP.sub, border: `1px solid ${ok ? sk.col : "rgba(147,166,207,.5)"}`, padding: "1px 5px", lineHeight: 1.2 }}>{sk.key}</span>}
-              </span>
-            </button>
-          );
-        })}
       </div>}
-      {/* 폰 — 쏘기 · 부스터 · 고정 · 위아래 */}
-      {phone && (
-        <>
-          <button type="button" aria-label="위로" {...holdBtn("up")} style={{ ...btnStyle(48, SP.line), left: 12, top: "44%" }}><span style={btnIn} /><span style={btnTx(C.cyL)}>▲</span></button>
-          <button type="button" aria-label="아래로" {...holdBtn("down")} style={{ ...btnStyle(48, SP.line), left: 12, top: "calc(44% + 58px)" }}><span style={btnIn} /><span style={btnTx(C.cyL)}>▼</span></button>
-          <button type="button" aria-label="쏘기" {...holdBtn("fire")} style={{ ...btnStyle(76, SP.hi), right: 14, bottom: 84 }}><span style={btnIn} /><span style={btnTx(C.cyL)}>쏘기</span></button>
-          <button type="button" aria-label="장전" onPointerDown={(e) => { e.stopPropagation(); keys.current.reload = true; }} style={{ ...btnStyle(44, SP.line), right: 30, bottom: 30 }}><span style={btnIn} /><span style={btnTx(SP.sub)}>장전</span></button>
-          <button type="button" aria-label="부스터" {...holdBtn("boost")} style={{ ...btnStyle(56, SP.line), right: 100, bottom: 88 }}><span style={btnIn} /><span style={btnTx(hud.boost >= 0.25 ? C.cyL : SP.sub)}>부스터</span></button>
-          <button type="button" aria-label="고정" {...holdBtn("lock")} style={{ ...btnStyle(56, SP.line), right: 24, bottom: 172 }}><span style={btnIn} /><span style={btnTx(SP.amber)}>고정</span></button>
-        </>
-      )}
+      <style>{"@keyframes bossUltReady{0%{filter:brightness(1)}100%{filter:brightness(1.7)}}"}</style>
+      {/* 폰 조작부 — 스틱 · 위아래 · 쏘기 둘레 부채꼴(BossPad). PC 는 계기판(bossHud) */}
+      {phone && !film && <BossPad rot={rotRef} G={G} input={input} keys={keys} skills={skills} tut={tut?.k} mag={MAG} />}
       {/* 공략 알림 */}
       {hud.call && !hud.over && !hud.banner && <CallC key={hud.call.at} call={hud.call} phone={phone} />}
       {/* 단계 시작 타이틀(11/17 "1/5 잠식된 포격 이게 뭐냐") — 가운데서 열리는 잉크 띠 · 위아래 금 빗금 · 보스 이름 작게 + 단계 이름 크게(단계 수 없음) */}
       <style>{"@keyframes bossTitleBand{0%{transform:scaleY(0)}12%{transform:scaleY(1)}88%{transform:scaleY(1)}100%{transform:scaleY(0)}}@keyframes bossTitleText{0%,10%{opacity:0;letter-spacing:.4em}26%{opacity:1;letter-spacing:.06em}86%{opacity:1}96%,100%{opacity:0}}"}</style>
       {hud.banner && !hud.over && (
-        <div key={hud.banner + hud.stage} style={{ position: "absolute", left: 0, right: 0, top: phone ? "27%" : "31%", height: phone ? 104 : 136, pointerEvents: "none", animation: "bossTitleBand 2.2s linear both" }}>
+        <div key={hud.banner + hud.stage} style={{ position: "absolute", left: 0, right: 0, top: phone ? "27%" : "31%", height: phone ? 96 : 136, pointerEvents: "none", animation: "bossTitleBand 2.2s linear both" }}>
           <div style={{ position: "absolute", inset: 0, background: "rgba(5,4,12,.8)", borderTop: "1px solid rgba(255,195,90,.4)", borderBottom: "1px solid rgba(255,195,90,.4)" }} />
-          {[0, 1].map((i) => <div key={i} style={{ position: "absolute", left: "50%", transform: "translateX(-50%)", width: phone ? "88%" : 1040, height: 10, [i ? "bottom" : "top"]: -11, background: "repeating-linear-gradient(-45deg, #ffc35a 0 8px, #05040c 8px 16px)", outline: "1px solid #05040c" }} />)}
+          {[0, 1].map((i) => <div key={i} style={{ position: "absolute", left: "50%", transform: "translateX(-50%)", width: phone ? "80%" : 1040, height: 10, [i ? "bottom" : "top"]: -11, background: "repeating-linear-gradient(-45deg, #ffc35a 0 8px, #05040c 8px 16px)", outline: "1px solid #05040c" }} />)}
           <div style={{ position: "relative", height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: phone ? 6 : 10, animation: "bossTitleText 2.2s linear both", whiteSpace: "nowrap" }}>
             <span style={{ fontSize: phone ? 11 : 14, fontWeight: 900, color: SP.amber, letterSpacing: ".4em" }}>{BOSS_NAME[kind]}</span>
             <span style={{ fontSize: phone ? 34 : 60, fontWeight: 900, color: "#fff", lineHeight: 1, textShadow: ink }}>{hud.banner}</span>
           </div>
         </div>
       )}
+      {/* 12/30 시작 애니 — 위아래 검은 띠 · 장면 사이 어둠 */}
+      <div ref={fadeRef} style={{ position: "absolute", inset: 0, background: "#05040c", opacity: film ? 1 : 0, pointerEvents: "none" }} />
+      {[0, 1].map((i) => <div key={"bar" + i} style={{ position: "absolute", left: 0, right: 0, [i ? "bottom" : "top"]: 0, height: phone ? "15%" : "11%", background: "#05040c", transform: film ? "none" : `translateY(${i ? 101 : -101}%)`, transition: "transform .45s cubic-bezier(.3,.7,.2,1)", pointerEvents: "none" }} />)}
+      {/* 12/30 엔딩 글 — 장면마다 한 줄 */}
+      <style>{"@keyframes bossEndLine{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}"}</style>
+      {lines.length > 0 && <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: phone ? "15%" : "11%", padding: "0 20px", display: "flex", flexDirection: "column", justifyContent: "center", textAlign: "center", pointerEvents: "none" }}>{lines.map((x, i) => <p key={x} style={{ marginTop: i ? (phone ? 0 : 2) : 0, fontSize: phone ? 15 : 24, fontWeight: 900, lineHeight: phone ? 1.4 : 1.5, textWrap: "balance", color: x.startsWith("「") ? "#ffe2a8" : "#fff", wordBreak: "keep-all", animation: "bossEndLine .6s ease both" }}>{x}</p>)}</div>}
+      {/* 12/30 조작 연습 — 키 · 동작 이름 · 다섯 칸 */}
+      {tut && !hud.over && (
+        <div style={{ position: "absolute", left: phone ? "max(50%, 332px)" : "50%", top: phone ? 76 : 92, transform: "translateX(-50%)", pointerEvents: "none", display: "flex", flexDirection: "column", alignItems: "center", gap: phone ? 10 : 14 }}>
+          <div key={tut.k} style={{ display: "flex", alignItems: "center", gap: phone ? 12 : 18, padding: phone ? "12px 18px" : "16px 28px", background: "rgba(5,4,12,.86)", borderTop: `2px solid ${hud.tutDone ? C.cyL : SP.amber}`, whiteSpace: "nowrap" }}>
+            {phone ? tut.touch !== tut.name && <span style={{ fontSize: 13, fontWeight: 900, color: SP.amber, lineHeight: "24px" }}>{tut.touch}</span>
+              : <span style={{ display: "flex", gap: 6 }}>{tut.keys.map((x) => <span key={x} style={{ minWidth: 40, height: 40, padding: "0 12px", boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 17, fontWeight: 900, color: "#1a1000", background: hud.tutDone ? C.cyL : SP.amber, clipPath: cutPoly(7) }}>{x}</span>)}</span>}
+            <span style={{ fontSize: phone ? 18 : 26, fontWeight: 900, color: "#fff", lineHeight: phone ? "24px" : "40px" }}>{tut.name}</span>
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>{TUT.map((x, i) => <i key={x.k} style={{ width: phone ? 28 : 40, height: 5, background: i < (hud.tut || 0) || (i === hud.tut && hud.tutDone) ? C.cyL : i === (hud.tut || 0) ? SP.amber : "rgba(201,195,255,.3)" }} />)}</div>
+        </div>
+      )}
+      {hud.pre && !hud.over && !hud.paused && (
+        <button type="button" onPointerDown={(e) => { e.stopPropagation(); keys.current.skip = true; }} style={{ position: "absolute", right: phone ? 12 : 20, top: phone ? 12 : 16, height: 36, padding: "0 14px", display: "flex", alignItems: "center", gap: 8, background: "rgba(8,10,30,.9)", border: 0, clipPath: cutPoly(8), color: "#e6efff", fontSize: 13, fontWeight: 900, cursor: "pointer", whiteSpace: "nowrap" }}>{!phone && <span style={{ color: SP.amber }}>Enter</span>}건너뛰기</button>
+      )}
       {/* 일시정지 창 */}
       {hud.paused && !hud.over && (
-        <BossPause stage={BOSS_STAGES[Math.max(0, Math.min(4, st))].name} bgm={bgmV} setBgm={setBgmV} vol={sfxV} setVol={setSfxV} sens={sens} setSens={setSensV}
+        <BossPause low={phone} stage={BOSS_STAGES[Math.max(0, Math.min(4, st))].name} bgm={bgmV} setBgm={setBgmV} vol={sfxV} setVol={setSfxV} sens={sens} setSens={setSensV}
           onResume={() => pause(false)}
           onSkip={adminView ? () => { const g = G.current; if (g && !g.dead && !g.won && !g.chain && !g.clearFx) g.hp = 0; pause(false); } : null}
           onQuit={() => { const g = G.current; if (g) g.dead = true; finish(false); }} />
@@ -1410,9 +1499,9 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
         return (
           <div style={{ position: "absolute", inset: 0, background: "rgba(4,4,12,.9)", display: "flex", alignItems: "center", justifyContent: "center", padding: phone ? 14 : 24, cursor: "default", textShadow: ink }}>
             <style>{"@keyframes bossResIn{0%{opacity:0;transform:translateY(14px)}100%{opacity:1;transform:none}}@keyframes bossResBand{0%{transform:scaleX(0)}100%{transform:scaleX(1)}}"}</style>
-            <div style={{ width: phone ? "100%" : 780, display: "flex", flexDirection: "column", alignItems: "center", gap: phone ? 14 : 20 }}>
+            <div style={{ width: "100%", maxWidth: phone ? 640 : 780, display: "flex", flexDirection: "column", alignItems: "center", gap: phone ? 12 : 20 }}>
               {/* 띠 — 금 빗금(격추는 붉은) + 작은 글자 + 큰 제목 */}
-              <div style={{ position: "relative", width: "100%", padding: phone ? "16px 0" : "22px 0", textAlign: "center", background: "rgba(5,4,12,.85)", borderTop: `1px solid ${head}66`, borderBottom: `1px solid ${head}66`, animation: "bossResBand .35s ease-out both" }}>
+              <div style={{ position: "relative", width: "100%", padding: phone ? "10px 0" : "22px 0", textAlign: "center", background: "rgba(5,4,12,.85)", borderTop: `1px solid ${head}66`, borderBottom: `1px solid ${head}66`, animation: "bossResBand .35s ease-out both" }}>
                 {[0, 1].map((i) => <div key={i} style={{ position: "absolute", left: "50%", transform: "translateX(-50%)", width: "92%", height: 8, [i ? "bottom" : "top"]: -9, background: `repeating-linear-gradient(-45deg, ${head} 0 8px, #05040c 8px 16px)` }} />)}
                 <p style={{ fontSize: phone ? 11 : 13, fontWeight: 900, color: head, letterSpacing: ".4em" }}>{won ? "격파" : "격추"}</p>
                 <p style={{ marginTop: phone ? 6 : 8, fontSize: phone ? 24 : 38, fontWeight: 900, color: "#fff", lineHeight: 1.15 }}>{won ? "지평선의 문이 열렸다" : `「${BOSS_STAGES[st].name}」에서 격추`}</p>
@@ -1436,7 +1525,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
                 })}
               </div>
               {/* 전체 기록 + 총점 */}
-              <div style={{ width: "100%", display: "flex", alignItems: "stretch", gap: phone ? 8 : 12, flexDirection: phone ? "column" : "row", animation: "bossResIn .4s .2s ease-out both" }}>
+              <div style={{ width: "100%", display: "flex", alignItems: "stretch", gap: phone ? 8 : 12, animation: "bossResIn .4s .2s ease-out both" }}>
                 <div style={{ flex: 1, display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 1, background: "rgba(127,233,255,.18)", clipPath: cutPoly(10) }}>
                   {[["걸린 시간", mmss(sum("t"))], ["명중", Math.round(avg("acc") * 100) + "%"], ["약점", Math.round(avg("weak") * 100) + "%"], ["받은 피해", Math.round(sum("taken"))]].map(([l, v]) => (
                     <div key={l} style={{ background: "rgba(8,10,30,.94)", padding: phone ? "10px 4px" : "14px 6px", textAlign: "center" }}>
@@ -1445,7 +1534,7 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
                     </div>
                   ))}
                 </div>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: phone ? 12 : 16, padding: phone ? "8px 0" : "0 22px", background: "rgba(8,10,30,.94)", clipPath: cutPoly(10), boxShadow: "inset 0 0 0 1px rgba(255,195,90,.35)" }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: phone ? 12 : 16, padding: phone ? "0 16px" : "0 22px", background: "rgba(8,10,30,.94)", clipPath: cutPoly(10), boxShadow: "inset 0 0 0 1px rgba(255,195,90,.35)" }}>
                   <span style={{ fontSize: phone ? 44 : 60, fontWeight: 900, lineHeight: 1, color: gcol(grade) }}>{grade}</span>
                   <div>
                     <p style={{ fontSize: phone ? 10 : 12, fontWeight: 800, color: SP.sub }}>점수</p>
@@ -1453,11 +1542,10 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
                   </div>
                 </div>
               </div>
-              {!won && <p style={{ color: C.cyL, fontSize: phone ? 13 : 14, fontWeight: 800, textAlign: "center", lineHeight: 1.5, animation: "bossResIn .4s .3s ease-out both" }}>{TIPS[st]}</p>}
               {o.result?.error && <p style={{ color: C.red, fontSize: 13, fontWeight: 800 }}>{o.result.error}</p>}
               <div style={{ display: "flex", gap: 10, animation: "bossResIn .4s .35s ease-out both" }}>
-                {!won && !o.result?.error && <button type="button" onClick={() => onClose?.(o, { retry: true })} style={{ height: 50, width: phone ? 150 : 190, clipPath: cutPoly(10), background: SP.hi, border: 0, color: "#06101e", fontSize: 16, fontWeight: 900, cursor: "pointer" }}>다시 도전</button>}
-                <button type="button" onClick={() => onClose?.(o)} style={won ? { height: 50, width: 190, clipPath: cutPoly(10), background: SP.hi, border: 0, color: "#06101e", fontSize: 16, fontWeight: 900, cursor: "pointer" } : { height: 50, width: phone ? 120 : 150, clipPath: cutPoly(10), background: "rgba(127,233,255,.16)", border: 0, color: "#e6efff", fontSize: 15, fontWeight: 900, cursor: "pointer" }}>{won ? "계속" : "나가기"}</button>
+                {!won && !o.result?.error && <button type="button" onClick={() => onClose?.(o, { retry: true })} style={{ height: phone ? 44 : 50, width: phone ? 150 : 190, clipPath: cutPoly(10), background: SP.hi, border: 0, color: "#06101e", fontSize: 16, fontWeight: 900, cursor: "pointer" }}>다시 도전</button>}
+                <button type="button" onClick={() => { if (won && !o.result?.error) { sfx.ultSeg(1); playEnding(o.result?.ending, o); } else onClose?.(o); }} style={won ? { height: phone ? 44 : 50, width: 190, clipPath: cutPoly(10), background: SP.hi, border: 0, color: "#06101e", fontSize: 16, fontWeight: 900, cursor: "pointer" } : { height: phone ? 44 : 50, width: phone ? 120 : 150, clipPath: cutPoly(10), background: "rgba(127,233,255,.16)", border: 0, color: "#e6efff", fontSize: 15, fontWeight: 900, cursor: "pointer" }}>{won ? "계속" : "나가기"}</button>
               </div>
             </div>
           </div>
@@ -1466,4 +1554,6 @@ export default function BossFight({ run, craft = "silver", phone = false, onEnd,
       {!art && <p style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: SP.sub, fontWeight: 800 }}>불러오는 중</p>}
     </div>
   );
+  // 폰 — 항해 창 밖(화면 전체)에 띄움: 돌리는 동안 창 크기가 바뀌어도 그대로
+  return phone ? createPortal(<div ref={outRef} style={{ position: "fixed", inset: 0, zIndex: 9990, background: "#05040c", overflow: "hidden", touchAction: "none" }}>{tree}</div>, document.body) : tree;
 }

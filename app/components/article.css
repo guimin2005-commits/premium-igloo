@@ -1,0 +1,58 @@
+/* 📌 공지 글 판(12/30 운영자 시안 1 「다듬은 글」) — mdRender.ts renderArticleHtml 이 그린 글의 모양.
+   공지 보기(app/notice/[id]) · 글쓰기의 공지 미리보기만. 폰 값이 기본, 768 부터 PC 값 */
+.md-article{font-size:15px;line-height:1.75;color:#131313;word-break:keep-all;overflow-wrap:break-word}
+.md-article>*{margin:0}
+.md-article>:first-child{margin-top:0!important}
+.md-article p+p{margin-top:14px}
+.md-article strong{font-weight:800}
+.md-article h2,.md-article h3,.md-article h4{text-wrap:balance;letter-spacing:-.02em}
+.md-article h2{margin:48px 0 10px;font-size:22px;line-height:1.35;font-weight:900}
+.md-article h2+h2{margin-top:0}
+.md-article h2.md-open{margin-top:60px;padding-top:28px;border-top:2px solid #131313;font-size:25px;margin-bottom:12px}
+.md-article h3{margin:44px 0 8px;font-size:19px;line-height:1.4;font-weight:800}
+.md-article h2+h3{margin-top:22px}
+.md-article h4{margin:24px 0 3px;font-size:15.5px;line-height:1.5;font-weight:800}
+.md-article h3+h4{margin-top:12px}
+.md-article hr{height:0;margin:44px 0;border:0;border-top:1px solid #e6e6e6}
+.md-article figure{margin:20px 0}
+.md-article figure+figure{margin-top:0}
+.md-article figure img{display:block;width:100%;height:auto;border-radius:12px}
+.md-article figcaption{margin-top:8px;font-size:13px;line-height:1.5;color:#6f6f6f}
+.md-article .md-note{margin-top:8px;font-size:13.5px;line-height:1.65;color:#6f6f6f}
+.md-article .md-note+.md-note{margin-top:2px}
+.md-article .md-note+p:not(.md-note){margin-top:14px}
+.md-article blockquote{margin:10px 0;padding-left:14px;border-left:3px solid #dcdcdc;color:#5a5a5a}
+.md-article .md-list{display:grid;gap:7px;margin:16px 0;padding:0;list-style:none}
+.md-article .md-list li{display:flex;min-width:0}
+.md-article .md-list i{flex:none;width:16px;font-style:normal}
+.md-article .md-list i:not(.md-num):before{content:"";display:block;width:5px;height:5px;margin-top:calc((1lh - 5px)/2);background:#8a8a8a}
+.md-article .md-list .md-num{width:auto;min-width:1.6em;padding-right:.35em;font-weight:800;font-variant-numeric:tabular-nums}
+.md-article .md-list span{min-width:0;flex:1}
+.md-article .md-table{margin:18px 0;overflow-x:auto}
+.md-article table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.55;font-variant-numeric:tabular-nums}
+.md-article th{padding:0 10px 9px 0;border-bottom:2px solid #131313;text-align:left;font-size:13px;font-weight:700;color:#6f6f6f}
+.md-article td{padding:12px 10px 12px 0;border-bottom:1px solid #e6e6e6;vertical-align:top}
+.md-article td:first-child{font-weight:700}
+.md-article th:last-child,.md-article td:last-child{padding-right:0}
+.md-article .md-items{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 14px;margin:20px 0}
+.md-article .md-items .itag{display:block;min-width:0}
+
+@media (min-width:768px){
+  .md-article{font-size:16px}
+  .md-article h2{margin:64px 0 12px;font-size:26px}
+  .md-article h2.md-open{margin-top:88px;padding-top:40px;font-size:30px;margin-bottom:14px}
+  .md-article h3{margin:56px 0 10px;font-size:22px}
+  .md-article h2+h3{margin-top:28px}
+  .md-article h4{margin:26px 0 3px;font-size:17px}
+  .md-article h3+h4{margin-top:14px}
+  .md-article hr{margin:64px 0}
+  .md-article figure{margin:28px 0}
+  .md-article figure img{border-radius:16px}
+  .md-article .md-note{font-size:14px}
+  .md-article .md-table{margin:22px 0}
+  .md-article table{font-size:15px}
+  .md-article th{padding-right:16px}
+  .md-article td{padding:13px 16px 13px 0}
+  .md-article .md-items{grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 20px;margin:24px 0}
+  .md-article .md-items.md-two{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

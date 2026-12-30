@@ -4,6 +4,7 @@
 //    GET /api/admin/activity?period= (셈의 정의는 lib/adminActivity.js). 받은 것을 여기서 정렬 · 검색한다. 정렬 · 기간은 주소(?sort= · ?period=)에 싣는다
 //    줄을 누르면 오른쪽 칸 — 이동 기록 · 이동 횟수 지우기 · 제재하기. 칸이 열려 좁아지면 표는 앞의 중요한 열만 남긴다
 //    제재 중인 유저의 다음 첫 확인 = 경우마다의 값 − 제재 중 이동 횟수 × 5분, 10분이 바닥(lib/afkCheck.js)
+//    2026-12-27 제재 중이 아니어도 24시간 안에 옮겨졌으면 줄어든다 — 그때도 「다음 첫 확인」 · 「응답 시간」을 보인다
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Btn, ConfirmDialog, DefRow, DetailPane, MenuBtn, SearchInput, sfxTick, type MenuItem } from "../ui";
@@ -23,7 +24,7 @@ type ActRow = {
 };
 type Act = { period: Period; approx?: boolean; rows: ActRow[] };
 type LogRow = { id: string; channelName: string; sanctioned: boolean; waitMin: number; at: string | null };
-type Pane = { id: string; failed?: boolean; user: { afkMoves: number; afkSanctionMoves: number; afkMovedAt: string | null; voiceOff: object | null; xpStop: object | null; nextWaitMin: number; nextWaitMutedMin: number | null } | null; logs: LogRow[]; mod: SRow[] };
+type Pane = { id: string; failed?: boolean; user: { afkMoves: number; afkSanctionMoves: number; afkMovedAt: string | null; voiceOff: object | null; xpStop: object | null; nextWaitMin: number; nextWaitMutedMin: number | null; recentMoves: number; replyMin: number } | null; logs: LogRow[]; mod: SRow[] };
 const PERIODS: [Period, string][] = [["today", "오늘"], ["7d", "7일"], ["30d", "30일"]];
 
 const dur = (sec: number) => {
@@ -216,7 +217,9 @@ export default function AfkTab({ turn, toast, onSanction }: { turn: number; toas
               </DefRow>
               {(pd?.user?.afkMovedAt || sel.movedAt) && <DefRow k="마지막 이동"><span className="tabular-nums">{dt(pd?.user?.afkMovedAt || sel.movedAt)}</span></DefRow>}
               {heldNow.length > 0 && <DefRow k="제재 중"><span className="flex flex-wrap gap-x-3">{heldNow.map((m) => <span key={m.id} className={KIND_CLS[m.kind]}>{labelOf(m.kind)}</span>)}</span></DefRow>}
-              {pd?.user && (pd.user.voiceOff || pd.user.xpStop) && <DefRow k="다음 첫 확인"><span className="tabular-nums">혼자 {pd.user.nextWaitMin}분{pd.user.nextWaitMutedMin != null ? `, 마이크 끔 ${pd.user.nextWaitMutedMin}분` : ""}</span></DefRow>}
+              {!!pd?.user?.recentMoves && <DefRow k="24시간 안 이동"><span className="tabular-nums">{num(pd.user.recentMoves)}회</span></DefRow>}
+              {pd?.user && (pd.user.voiceOff || pd.user.xpStop || pd.user.recentMoves > 0) && <DefRow k="다음 첫 확인"><span className="tabular-nums">혼자 {pd.user.nextWaitMin}분{pd.user.nextWaitMutedMin != null ? `, 마이크 끔 ${pd.user.nextWaitMutedMin}분` : ""}</span></DefRow>}
+              {!!pd?.user?.recentMoves && <DefRow k="응답 시간"><span className="tabular-nums">{pd.user.replyMin}분</span></DefRow>}
             </dl>
             <p className="mt-[18px] mb-1 text-[13px] font-bold text-[#5a5a5a]">활동 {PERIODS.find(([p]) => p === (act?.period || period))?.[1]}</p>
             <div className="grid grid-cols-2 gap-x-6">

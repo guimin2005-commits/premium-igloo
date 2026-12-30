@@ -163,3 +163,101 @@ export function renderMarkdownHtml(input: string, { dark = false }: { dark?: boo
   });
   return out;
 }
+
+// ── 📌 공지 글 판(12/30 운영자 시안 네 가지 가운데 1 「다듬은 글」 "가장 괜찮네") — 같은 서식 기호를 읽어 글 꼴만 다르게 그린다. 모양은 ./article.css(.md-article) ──
+//    공지 보기(app/notice/[id]) · 글쓰기의 공지 미리보기만 쓴다. 이벤트 · 대회 · 서포터즈 · 구인은 위 renderMarkdownHtml 그대로
+//    · 구분선(---) 바로 뒤의 # · ## 는 굵은 선으로 시작하는 큰 묶음, 그 밖의 구분선은 옅은 줄
+//    · 제목 전체를 감싼 ** · == · [ ] 는 떼고 이름만(전부 빨강 · 괄호면 어수선해서). 제목 일부만 감쌌거나 링크면 그대로
+//    · 굵은 글씨만 있는 짧은 줄 + 바로 아래 글 = 작은 이름(「**난이도**」 아래 한 줄) · 이어진 아이템 태그는 칸으로 나란히(하나면 예전 카드)
+//    · 빈 줄은 문단 사이 한 번만 — 여러 줄이어도 간격은 같다
+const bareHead = (t: string): string => {
+  let s = t.trim();
+  for (let k = 0; k < 4; k++) {
+    const m = /^\*\*((?:(?!\*\*).)+)\*\*$/.exec(s) || /^==((?:(?!==).)+)==$/.exec(s) || /^\[([^[\]]+)\]$/.exec(s);
+    if (!m) break;
+    s = m[1].trim();
+  }
+  return s;
+};
+const labelOf = (line: string, next: string | undefined): string => {
+  const m = /^\*\*((?:(?!\*\*).)+)\*\*$/.exec(line.trim());
+  if (!m || !next?.trim()) return "";
+  const t = bareHead(m[1]);
+  const k = lineKindOf(next);
+  if (t.length > 30 || /[:.!?]/.test(t) || (k && k.kind !== "bullet" && k.kind !== "number" && k.kind !== "quote")) return "";
+  return t;
+};
+const onlyImage = (line: string) => /^\s*!\[([^\]]*)\]\(([^)]+)\)\s*$/.exec(line);
+
+export function renderArticleHtml(input: string): string {
+  const lines = String(input || "").replace(/\r\n?/g, "\n").split("\n");
+  const out: string[] = [];
+  let para: string[] = [];
+  const flush = () => {
+    if (para.length) out.push(`<p>${para.join("<br>")}</p>`);
+    para = [];
+  };
+  let afterHr = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim()) { flush(); continue; }
+    const k = lineKindOf(line);
+    if (k?.kind === "hr") { flush(); afterHr = true; continue; }
+    const head = k?.kind === "h1" || k?.kind === "h2";
+    if (afterHr && !head) out.push("<hr>");
+    const open = afterHr && head;
+    afterHr = false;
+
+    if (line.trim().startsWith("|")) {
+      const rows: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith("|")) rows.push(lines[i++]);
+      i--;
+      const cells = (r: string) => r.trim().replace(/\|$/, "").split("|").slice(1).map((c) => formatInline(c.trim(), true));
+      if (rows.length > 1 && /^\|[\s|:-]+\|$/.test(rows[1].trim())) {
+        flush();
+        out.push(`<div class='md-table'><table><thead><tr>${cells(rows[0]).map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${rows.slice(2).map((r) => `<tr>${cells(r).map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+      } else para.push(...rows.map((r) => formatInline(r)));
+      continue;
+    }
+
+    const solo = soloItemTagOf(line);
+    if (solo) {
+      flush();
+      const run = [solo];
+      for (let n; i + 1 < lines.length && (n = soloItemTagOf(lines[i + 1])); i++) run.push(n);
+      if (run.length === 1) out.push(itemTagSlot(solo.id, escapeHtml(solo.name), true));
+      else out.push(`<div class='md-items${run.length % 3 ? " md-two" : ""}'>${run.map((t) => { const nm = escapeHtml(t.name).trim() || "아이템"; return `<span class='itag' data-itag='${t.id}' data-iname='${nm}' data-cell='1'><b>${nm}</b></span>`; }).join("")}</div>`);
+      continue;
+    }
+
+    const im = onlyImage(line), src = im ? safeUrl(im[2]) : "";
+    if (im && src) {
+      flush();
+      const cap = im[1].replace(/[<>"']/g, "").trim();
+      out.push(`<figure><img src='${src}' alt='${cap}' loading='lazy'>${cap ? `<figcaption>${cap}</figcaption>` : ""}</figure>`);
+      continue;
+    }
+
+    if (k && (head || k.kind === "h3")) {
+      flush();
+      const tag = k.kind === "h3" ? "h3" : "h2";
+      out.push(`<${tag}${open ? " class='md-open'" : ""}>${formatInline(bareHead(k.body))}</${tag}>`);
+      continue;
+    }
+    if (k?.kind === "small") { flush(); out.push(`<p class='md-note'>${formatInline(k.body)}</p>`); continue; }
+    if (k?.kind === "quote" || k?.kind === "bullet" || k?.kind === "number") {
+      flush();
+      const kind = k.kind, run = [k];
+      for (let n; i + 1 < lines.length && (n = lineKindOf(lines[i + 1])) && n.kind === kind; i++) run.push(n);
+      // 인용 한 줄은 옆 선 글, 두 줄부터는 점 목록(「이용 안내」 아래 > 여러 줄)
+      if (kind === "quote" && run.length === 1) out.push(`<blockquote>${formatInline(k.body) || "&nbsp;"}</blockquote>`);
+      else out.push(`<ul class='md-list'>${run.map((r) => `<li${r.depth ? ` style='margin-left:${r.depth * 1.2}em'` : ""}><i aria-hidden${kind === "number" ? ` class='md-num'>${r.n}.` : ">"}</i><span>${formatInline(r.body) || "&nbsp;"}</span></li>`).join("")}</ul>`);
+      continue;
+    }
+    const label = labelOf(line, lines[i + 1]);
+    if (label) { flush(); out.push(`<h4>${formatInline(label)}</h4>`); continue; }
+    para.push(formatInline(line.trim()));
+  }
+  flush();
+  return out.join("");
+}

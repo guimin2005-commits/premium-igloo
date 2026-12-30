@@ -5,7 +5,7 @@ import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import BackLink from "../../components/BackLink";
-import { salePrice, basePrice, durationLabel, isPointOnly, isDual, payView, shownPrice, priceUnit, couponScopeTail } from "@/lib/shopPricing";
+import { salePrice, basePrice, durationLabel, isPointOnly, isDual, payView, shownPrice, priceUnit, couponScopeTail, perkPrice } from "@/lib/shopPricing";
 import { POINT_RATE } from "@/lib/pointRate";
 import { planPayment } from "@/lib/shopPay";
 import { getLevelByXp } from "@/lib/leveling";
@@ -38,6 +38,8 @@ export default function CheckoutPage() {
   const [items, setItems] = useState<any[]>([]);
   const [myXp, setMyXp] = useState<number | null>(null);
   const [myPoint, setMyPoint] = useState<number | null>(null);
+  // 📌 2026-12-30 내 ARCTIC 할인 %(아이템 효과 shopDiscount — /api/xp/me perks). 줄마다 판매가에서 깎고 쿠폰은 그다음 — 결제 API 와 같은 perkPrice
+  const [shopPct, setShopPct] = useState(0);
   // 내 구매 — 기간제를 가진 상품을 기간제로 사면 '연장'(지금 만료 뒤에 이어 붙음)으로 표시한다 (owned.ts)
   const [orders, setOrders] = useState<any[]>([]);
   // 📌 쓸 빙옥 개수 — 나머지는 XP 로 낸다. 화면 · 요청은 0 ~ 최대로 자른 값(usePoint)만 쓴다
@@ -101,7 +103,7 @@ export default function CheckoutPage() {
       fetch("/api/shop/purchase", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
     ]).then(([it, me, ord]) => {
       setItems(Array.isArray(it?.data) ? it.data : []);
-      if (me?.success) { setMyXp(me.data.xp); setMyPoint(me.data.point ?? 0); }
+      if (me?.success) { setMyXp(me.data.xp); setMyPoint(me.data.point ?? 0); setShopPct(Number(me.data.perks?.shopDiscount) || 0); }
       setOrders(Array.isArray(ord?.data) ? ord.data : []);
     }).finally(() => setIsLoading(false));
   }, [status, reloadKey]);
@@ -156,7 +158,7 @@ export default function CheckoutPage() {
     const sv = setViewBy(by);
     return rawRows.filter((r) => !only || only(r.item)).flatMap((r) => {
       const v = payView(r.item, by);
-      return Array.from({ length: r.qty }, () => ({ price: sv ? Number(sv.quote.price) || 0 : salePrice(v, r.days), pointOnly: isPointOnly(v), xpOnly: !!v.xpOnly }));
+      return Array.from({ length: r.qty }, () => ({ price: perkPrice(v, sv ? Number(sv.quote.price) || 0 : salePrice(v, r.days), shopPct), pointOnly: isPointOnly(v), xpOnly: !!v.xpOnly }));
     });
   };
   const okBy = (by: PayBy) => { const m = planPayment({ lines: linesBy(by), pointUse: "max", pointBalance: myPoint ?? 0 }); return myXp != null && m.point <= (myPoint ?? 0) && m.chargedXp <= myXp; };
@@ -170,8 +172,10 @@ export default function CheckoutPage() {
   const setAll = !!setView?.quote.all;
   // 줄 판매가 — 세트는 이 사람이 낼 값, 나머지는 고른 기간의 판매가
   const linePrice = (r: (typeof rows)[number]) => (setRow && r === setRow ? setPrice : salePrice(r.item, r.days));
+  // 실제로 낼 줄 값 — 판매가에서 내 ARCTIC 할인까지. 줄에 적는 값은 판매가 그대로 두고 깎은 몫은 「결제 금액」 한 줄(ARCTIC 할인)
+  const payPrice = (r: (typeof rows)[number]) => perkPrice(r.item, linePrice(r), shopPct);
   // 상품 합계(쿠폰 전, 일반 + 빙옥 전용 — XP 로 친 값). 쿠폰 조건 · 서버의 가격 확인(expectedSubtotal)이 이 값을 본다
-  const subtotal = rows.reduce((n, r) => n + linePrice(r) * r.qty, 0);
+  const subtotal = rows.reduce((n, r) => n + payPrice(r) * r.qty, 0);
   const count = rows.reduce((n, r) => n + r.qty, 0);
   const needsContact = rows.some((r) => r.item.type === "physical");
   // 📌 소모품(1회 소모권 · 보호막 — 상품 목록 API consumable)이 있으면 [필수] 확인 줄에 '사용 후 환불 불가'를 붙인다(바로 구매 창 · 상품 상세와 같은 안내)
@@ -184,7 +188,7 @@ export default function CheckoutPage() {
   const hasNormal = normalRows.length > 0;
   const hasPO = poRows.length > 0;
   const hasMix = normalRows.some((r) => !r.item.xpOnly); // 빙옥을 섞어 낼 수 있는 줄이 있나 — 없으면 빙옥 입력 칸을 감춘다
-  const planLines = rows.flatMap((r) => Array.from({ length: r.qty }, () => ({ price: linePrice(r), pointOnly: isPointOnly(r.item), xpOnly: !!r.item.xpOnly })));
+  const planLines = rows.flatMap((r) => Array.from({ length: r.qty }, () => ({ price: payPrice(r), pointOnly: isPointOnly(r.item), xpOnly: !!r.item.xpOnly })));
   type CouponSpecIn = { type: string; value: number; maxDiscount?: number; payScope?: string } | null | undefined;
   const couponSpec = (c: CouponSpecIn) => (c ? { type: c.type, value: c.value, maxDiscount: c.maxDiscount || 0, payScope: c.payScope || "both" } : null);
   const plan = planPayment({ lines: planLines, coupon: setRow ? null : couponSpec(coupon), pointUse, pointBalance: myPoint ?? 0 });
@@ -197,7 +201,11 @@ export default function CheckoutPage() {
   const listTotal = normalRows.reduce((n, r) => n + basePrice(r.item, r.days) * r.qty, 0);
   // 세트 — 가진 구성만큼 깎은 몫은 상품 할인과 따로 한 줄(보유 제외)
   const setOwnedCut = setView && setRow && !isPointOnly(setRow.item) ? Math.max(0, (Number(setView.quote.full) || 0) - setPrice) : 0;
-  const itemDiscount = listTotal - plan.normalSubtotal - setOwnedCut;
+  // ARCTIC 할인 — 일반 줄 몫(XP) · 빙옥 줄 몫(빙옥)
+  const perkXp = normalRows.reduce((n, r) => n + (linePrice(r) - payPrice(r)) * r.qty, 0);
+  const perkPoint = poRows.reduce((n, r) => n + (shownPrice(r.item, linePrice(r)) - shownPrice(r.item, payPrice(r))) * r.qty, 0);
+  const perkText = [perkXp > 0 ? `−${perkXp.toLocaleString()} XP` : "", perkPoint > 0 ? `−${perkPoint.toLocaleString()} 빙옥` : ""].filter(Boolean).join(", ");
+  const itemDiscount = listTotal - plan.normalSubtotal - setOwnedCut - perkXp;
   const couponXp = plan.normalDiscount; // 쿠폰 할인 중 일반 줄 몫(XP)
   const couponPoint = plan.pointOnlyListPoint - plan.pointOnlyPoint; // 쿠폰 할인 중 빙옥 전용 줄 몫(빙옥)
   const poPoint = plan.pointOnlyPoint;
@@ -359,7 +367,7 @@ export default function CheckoutPage() {
         ? await fetch("/api/shop/purchase", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ itemId: setRow.itemId, pointUse: usePoint, expectedPrice: setPrice, expectedPointOnly: isPointOnly(setRow.item), ...(hasDual ? { payBy } : {}) }),
+            body: JSON.stringify({ itemId: setRow.itemId, pointUse: usePoint, expectedPrice: payPrice(setRow), expectedPointOnly: isPointOnly(setRow.item), ...(hasDual ? { payBy } : {}) }),
           })
         : await fetch("/api/shop/checkout", {
         method: "POST",
@@ -557,7 +565,8 @@ export default function CheckoutPage() {
         {hasNormal && li("상품 금액", `${listTotal.toLocaleString()} XP`)}
         {itemDiscount > 0 && li("상품 할인", `−${itemDiscount.toLocaleString()} XP`, "red")}
         {setOwnedCut > 0 && li("보유 제외", `−${setOwnedCut.toLocaleString()} XP`, "red")}
-        {hasPO && li(hasDual && payBy === "point" ? (hasNormal ? `빙옥 결제 ${poRows.reduce((n, r) => n + r.qty, 0)}개` : "상품 금액") : `빙옥 전용 ${poRows.reduce((n, r) => n + r.qty, 0)}개`, `${plan.pointOnlyListPoint.toLocaleString()} 빙옥`)}
+        {hasPO && li(hasDual && payBy === "point" ? (hasNormal ? `빙옥 결제 ${poRows.reduce((n, r) => n + r.qty, 0)}개` : "상품 금액") : `빙옥 전용 ${poRows.reduce((n, r) => n + r.qty, 0)}개`, `${(plan.pointOnlyListPoint + perkPoint).toLocaleString()} 빙옥`)}
+        {perkText && li(`ARCTIC 할인 ${shopPct}%`, perkText, "red")}
         {!setRow && li("쿠폰", couponDiscount > 0 ? couponText : "0 XP", couponDiscount > 0 ? "red" : "faint")}
         {hasMix && li(usePoint > 0 ? `빙옥 ${usePoint.toLocaleString()}` : "빙옥", usePoint > 0 ? `−${(usePoint * POINT_RATE).toLocaleString()} XP` : "0 XP", usePoint > 0 ? "red" : "faint")}
       </div>

@@ -22,7 +22,7 @@
 //               chatJackpot(features/chatXp) · voiceParty(features/voiceXp) · welcomeReply(features/chatXp) · attendLucky · attendPoint(attend.js)
 //               voiceCandy(features/voiceXp payVoiceCycle) · wispHunt(features/chatXp → features/wispHunt) — 2026-10-14 할로윈 부스터
 //      상시형  — 들고 있는 동안. 조건 없음, 같은 효과는 합산 후 상한 — perksOf
-//               봇: passBoost(xp.js grantXp) · cooldownCut(chatXp) · muteRelief(voiceXp) / 사이트만: enhanceDiscount · shopCashback · questBonus
+//               봇: passBoost(xp.js grantXp) · cooldownCut(chatXp) · muteRelief(voiceXp) / 사이트만: enhanceDiscount · shopCashback · shopDiscount · questBonus
 //      소모형  — streakShield(attend.js) — 구매 하나를 consumeStreakShield 로 소모(Purchase.consumedAt)
 //      꾸미기형 — cardSkin(이미지 카드 스킨 — perksOf().cardSkins 중 유저가 고른 것, pickCardSkin) · cardScene(카드 배경 — perksOf().cardScenes, pickCardScene) · cardBar(레벨 막대 — perksOf().cardBars, pickCardBar)
 //               / 프로필 배지 profileBadge(/레벨 카드) · avatarFrame(perksOf().avatarFrames, pickAvatarFrame)
@@ -40,8 +40,9 @@
 // ═══════════════════════════════════════════════════════
 import { Item, ShopItem, Purchase, UserXp } from "./db.js";
 import { isBoosterMember, isBoosterPerkItem } from "./booster.js";
-import { kstToday } from "./leveling.js";
+import { kstToday, SEASONS, seasonStartMs } from "./leveling.js";
 import { getSettings } from "./botSettings.js";
+import { atOfId, isGearItem, isGearEffect, splitOwned, gearStateOf, gearEffects, gearLvOf } from "./itemGear.js";
 
 const REFRESH_MS = 60 * 1000;
 const ROLE_LIKE = new Set(["role", "perk", "item"]);
@@ -72,6 +73,7 @@ const EFFECT_TRIGGERS = {
   // ── 상시형 (합산 후 상한 — perksOf / 사이트 lib/itemPerks.js) ──
   enhanceDiscount: { kind: "perk", modes: ["percent"], cap: 50 },  // 사이트 — 강화 비용 −%
   shopCashback: { kind: "perk", modes: ["percent"], cap: 100 },    // 사이트 — ARCTIC 결제 캐시백 % (실제 상한은 사이트 관리자 설정 BotSetting.shopCashbackCap)
+  shopDiscount: { kind: "perk", modes: ["percent"], cap: 50 },     // 사이트 — ARCTIC 상품 할인 % (lib/shopPricing perkPrice)
   questBonus: { kind: "perk", modes: ["percent"], cap: 100 },      // 사이트 — 퀘스트 보상 +%
   passBoost: { kind: "perk", modes: ["percent"], cap: 50 },        // 시즌 패스 진행 +% (xp.js grantXp)
   cooldownCut: { kind: "perk", modes: ["add"], needs: "seconds", cap: 3600 }, // 채팅 쿨타임 −초 (실제 상한은 쿨타임의 절반 — perksOf)
@@ -105,7 +107,9 @@ const BS_SKIN_KEYS = ["bs_feather"];
 const EC_SKIN_KEYS = ["ec_ring", "ec_multi", "ec_rogue", "ec_crystal", "ec_voyage", "ec_cloud"]; // ec_cloud 여명의 운해 세트(2026-12-25)
 // 📌 2026-12-17 크리스마스 카드 테두리 둘(황금 종소리 · 한밤의 썰매)
 const XM_SKIN_KEYS = ["xm_bells", "xm_sleigh"];
-const SKIN_KEYS = new Set(["gold", "aurora", "ice", "crimson", "newworld", "chart", "airship", ...RANK_SKIN_KEYS, SKIN_RANK_ALL, ...HW_SKIN_KEYS, ...EV_SKIN_KEYS, ...BS_SKIN_KEYS, ...EC_SKIN_KEYS, ...XM_SKIN_KEYS]);
+// 📌 랭커 전용 카드 테두리 셋(2026-12-30)
+const LION_SKIN_KEYS = ["lion_gold", "lion_silver", "lion_bronze"];
+const SKIN_KEYS = new Set(["gold", "aurora", "ice", "crimson", "newworld", "chart", "airship", ...RANK_SKIN_KEYS, SKIN_RANK_ALL, ...HW_SKIN_KEYS, ...EV_SKIN_KEYS, ...BS_SKIN_KEYS, ...EC_SKIN_KEYS, ...XM_SKIN_KEYS, ...LION_SKIN_KEYS]);
 // 효과의 skin 값 → 가진 것으로 치는 스킨 키들 — 사이트 skinsOf 와 같다
 export const skinsOf = (skin) => (skin === SKIN_RANK_ALL ? RANK_SKIN_KEYS : SKIN_KEYS.has(skin) ? [skin] : []);
 // 📌 유저가 고른 스킨 적용 — 사이트 lib/itemEffects.js pickCardSkin 과 같은 규칙
@@ -117,7 +121,7 @@ export function pickCardSkin(skins, pick) {
   return list.includes(pick) ? pick : "";
 }
 // 📌 카드 배경 키 sc_<영문>(2026-10-15) — 사이트 lib/itemEffects.js SCENES · botCards.js CARD_SCENES 와 같아야 한다(모르는 키는 저장 때처럼 버린다)
-const SCENE_KEYS = new Set(["sc_ghost", "sc_clover", "sc_eclipse", "sc_ecdawn", "sc_ecrogue", "sc_eccave", "sc_ecwhale", "sc_holynight", "sc_gold", "sc_aurora", "sc_ice", "sc_crimson"]);
+const SCENE_KEYS = new Set(["sc_ghost", "sc_clover", "sc_eclipse", "sc_ecdawn", "sc_ecrogue", "sc_eccave", "sc_ecwhale", "sc_echome", "sc_holynight", "sc_gold", "sc_aurora", "sc_ice", "sc_crimson"]);
 // 효과의 scene 값 → 가진 것으로 치는 배경 키들 — 사이트 scenesOf 와 같다
 export const scenesOf = (scene) => (SCENE_KEYS.has(scene) ? [scene] : []);
 // 📌 유저가 고른 배경(UserXp.cardScenePick) — 사이트 pickCardScene 과 같은 규칙(카드 스킨과 같다: "" 안 고름 · "none" 끔)
@@ -139,7 +143,7 @@ export function pickCardBar(bars, pick) {
 // 📌 아바타 테두리 키(등급 키) — 사이트 lib/itemEffects.js FRAMES 와 같아야 한다(모르는 키는 저장 때처럼 버린다)
 //    앞 9개는 등급 키(시즌 티어 보상), 뒤는 꾸미기 테두리(할로윈 hwf_* · A New World nwf_* · 이벤트 evf_* · 서버 부스터 bsf_*)
 const TIER_FRAME_KEYS = ["bronze", "silver", "gold", "platinum", "diamond", "master", "grandmaster", "challenger", "igloo"];
-const FRAME_KEYS = new Set([...TIER_FRAME_KEYS, "hwf_pumpkin", "hwf_crystal", "hwf_ghost", "hwf_candy", "hwf_mummy", "hwf_window", "hwf_blackcat", "hwf_patch", "hwf_party", "hwf_witch", "hwf_shop", "hwf_grave", "nwf_world", "nwf_chart", "nwf_airship", "evf_ghost", "evf_clover", "bsf_aura", "evf_rec", "ecf_glint", "ecf_moons", "ecf_ring", "ecf_crystal", "ecf_voyage", "ecf_meteor", "ecf_sunrise", "xmf_bells", "xmf_sleigh", "xmf_hat", "myf_gold", "myf_aurora", "myf_ice", "myf_crimson"]); // 📌 2026-12-17 크리스마스 xmf_*
+const FRAME_KEYS = new Set([...TIER_FRAME_KEYS, "hwf_pumpkin", "hwf_crystal", "hwf_ghost", "hwf_candy", "hwf_mummy", "hwf_window", "hwf_blackcat", "hwf_patch", "hwf_party", "hwf_witch", "hwf_shop", "hwf_grave", "nwf_world", "nwf_chart", "nwf_airship", "evf_ghost", "evf_clover", "bsf_aura", "evf_rec", "ecf_glint", "ecf_moons", "ecf_ring", "ecf_crystal", "ecf_voyage", "ecf_meteor", "ecf_sunrise", "xmf_bells", "xmf_sleigh", "xmf_hat", "myf_gold", "myf_aurora", "myf_ice", "myf_crimson", "lionf_gold", "lionf_silver", "lionf_bronze"]); // 📌 2026-12-17 크리스마스 xmf_*
 // 📌 단 배지 id — 사이트 lib/itemEffects.js pickBadges 와 같은 규칙(유저가 정한 순서 · 가진 것만 · 중복 없이 · 최대 3, 안 골랐으면 없음).
 //    owned: 가진 배지 아이템 id, pick: UserXp.badgePick. /인벤토리 착용 표시(views/inventory) · /레벨 카드(botMessages withSkin)가 쓴다
 export const MAX_BADGES = 3;
@@ -313,7 +317,24 @@ function itemEffectList(item) {
 //    byUser            : 유저 id → 구매 건 [{ pid, itemId, roleId, exp }] — (A) 를 미리 풀어 둔 것. 만료(exp)는 쓸 때 다시 본다
 //    itemByRole · shopRef : (A) 해석용 표 — 보호막 소모(consumeStreakShield)가 방금 읽은 구매 건을 같은 규칙으로 풀 때 쓴다
 //    ⚠️ effectsById 는 아이템 순서(sortOrder · createdAt)대로 넣는다 — perksOf 의 카드 스킨 "관리자 순서상 첫 번째" 가 이 순서를 따른다
-let state = { effectsById: new Map(), visibleItemByRole: new Map(), byUser: new Map(), itemByRole: new Map(), shopRef: new Map(), itemIds: new Set(), boosterItemIds: [] };
+//    gearItems · gearByUser · gearMemo : 📌 2026-12-27 장착 · 강화(./itemGear.js) — 장착하는 아이템 id · 유저 id → UserXp.gear · 유저마다 풀어 둔 장착(부를 때 한 번)
+let state = { effectsById: new Map(), visibleItemByRole: new Map(), byUser: new Map(), itemByRole: new Map(), shopRef: new Map(), itemIds: new Set(), boosterItemIds: [], gearItems: new Set(), gearByUser: new Map(), gearMemo: new Map() };
+
+// 📌 2026-12-27 채팅 · 음성 능력이 붙은 영구 아이템은 시즌 3 시작부터 「장착」한 것만(강화한 값으로) 적용 — 그 전에는 예전처럼 갖고만 있으면 적용.
+//    규칙은 ./itemGear.js(사이트 lib/itemGear.js 와 글자 그대로 같은 파일), 저장은 사이트 app/api/xp/gear → UserXp.gear. 바꾼 것은 1분 안에 반영
+const GEAR_FROM = seasonStartMs(SEASONS.find((s) => s.number === 3));
+const gearOpen = (now = Date.now()) => now >= GEAR_FROM;
+function gearOf(userId) {
+  let g = state.gearMemo.get(userId);
+  if (!g) {
+    const gear = state.gearByUser.get(userId);
+    const { perm } = splitOwned((state.byUser.get(userId) || []).map((r) => ({ id: r.itemId, exp: r.exp, at: atOfId(r.pid) })));
+    const own = new Map([...perm].filter(([id]) => state.gearItems.has(id)));
+    g = { own, gear, on: new Set(gearStateOf({ own, gear, from: GEAR_FROM }).on) };
+    state.gearMemo.set(userId, g);
+  }
+  return g;
+}
 
 // 방금 소모한 구매 _id → 소모 시각(ms). 캐시가 소모 전에 읽은 값이어도 보유에서 빼도록 몇 분 들고 있다
 const consumedPids = new Map();
@@ -340,10 +361,14 @@ function purchaseItemId(p, itemIds, shopRef, itemByRole) {
 
 export async function refreshItemEffects() {
   try {
-    const [items, shopItems, purchases] = await Promise.all([
+    const [items, shopItems, purchases, gears, offs] = await Promise.all([
       Item.find({}).sort({ sortOrder: 1, createdAt: 1 }).lean(),
       ShopItem.find({}, { itemId: 1 }).lean(),
       Purchase.find(ownFilter(), { userId: 1, itemRef: 1, itemId: 1, roleId: 1, itemType: 1, expiresAt: 1 }).lean(),
+      // 장착 · 강화 — 시즌 3 시작 3분 전부터만 읽는다
+      gearOpen(Date.now() + 3 * 60 * 1000) ? UserXp.find({ gear: { $exists: true } }, { userId: 1, "gear.on": 1, "gear.off": 1, "gear.slots": 1, "gear.lv": 1 }).lean() : [],
+      // 벗어 둔 역할(2026-12-28 roleWear.js) — 그 역할로 산 건은 능력을 내지 않는다
+      UserXp.find({ "roleWear.off.0": { $exists: true } }, { userId: 1, "roleWear.off": 1 }).lean(),
     ]);
 
     const itemIds = new Set();
@@ -351,10 +376,12 @@ export async function refreshItemEffects() {
     const visibleItemByRole = new Map(); // (B) — 보이는 것 중 첫 아이템
     const effectsById = new Map();
     const boosterItemIds = []; // (C) 서버 부스터 혜택 아이템 — 아이템 순서대로
+    const gearItems = new Set(); // 장착하는 아이템(채팅 · 음성 능력)
     for (const i of items) {
       const id = String(i._id);
       itemIds.add(id);
       if (isBoosterPerkItem(i)) boosterItemIds.push(id);
+      if (isGearItem(i)) gearItems.add(id);
       if (i.roleId) {
         if (!itemByRole.has(i.roleId)) itemByRole.set(i.roleId, id);
         if (i.visible !== false && !visibleItemByRole.has(i.roleId)) visibleItemByRole.set(i.roleId, id);
@@ -380,7 +407,7 @@ export async function refreshItemEffects() {
       else byUser.set(p.userId, [row]);
     }
 
-    state = { effectsById, visibleItemByRole, byUser, itemByRole, shopRef, itemIds, boosterItemIds };
+    state = { effectsById, visibleItemByRole, byUser, itemByRole, shopRef, itemIds, boosterItemIds, gearItems, gearByUser: new Map(gears.map((d) => [d.userId, d.gear])), gearMemo: new Map(), roleOff: new Map(offs.map((d) => [d.userId, new Set(d.roleWear.off.map(String))])) };
     const old = Date.now() - CONSUMED_KEEP_MS;
     for (const [pid, at] of consumedPids) if (at < old) consumedPids.delete(pid);
   } catch (e) {
@@ -397,18 +424,20 @@ function ownedItemIds(member, now = Date.now()) {
   const owned = new Set();
   const seenRoles = new Set();
   const userId = member?.id || member?.user?.id;
-  // (A) 구매 건 — 디스코드 역할 유무와 무관
+  // 캐시에 없는 멤버(명령어의 API 모양 멤버)는 roles 가 id 배열이다
+  const cache = member?.roles?.cache;
+  const list = !cache && Array.isArray(member?.roles) ? new Set(member.roles) : null;
+  const roles = cache || list;
+  const off = state.roleOff?.get(userId);
+  // (A) 구매 건 — 디스코드 역할 유무와 무관(벗어 둔 역할만 뺀다 — 다시 붙어 있으면 착용 중)
   for (const p of state.byUser.get(userId) || []) {
     if (p.exp && p.exp <= now) continue;
+    if (off && p.roleId && off.has(p.roleId) && !roles?.has(p.roleId)) continue;
     if (consumedPids.size && consumedPids.has(p.pid)) continue; // 방금 소모한 건
     if (p.itemId) owned.add(p.itemId);
     if (p.roleId) seenRoles.add(p.roleId);
   }
   // (B) 구매로 보지 못한 실보유 역할 → 그 역할의 첫 보이는 아이템
-  //    캐시에 없는 멤버(명령어의 API 모양 멤버)는 roles 가 id 배열이다
-  const cache = member?.roles?.cache;
-  const list = !cache && Array.isArray(member?.roles) ? new Set(member.roles) : null;
-  const roles = cache || list;
   if (roles) {
     for (const [roleId, itemId] of state.visibleItemByRole) {
       if (!seenRoles.has(roleId) && roles.has(roleId)) owned.add(itemId);
@@ -551,9 +580,18 @@ function effectChannelOk(e, channel) {
 export function heldEffects(member, on) {
   const out = [];
   if (!state.effectsById.size) return out; // 효과가 붙은 아이템이 하나도 없으면 판정할 것도 없다
-  for (const itemId of ownedItemIds(member)) {
-    const list = state.effectsById.get(itemId);
+  const now = Date.now();
+  const userId = member?.id || member?.user?.id;
+  const g = isGearEffect({ on }) && gearOpen(now) ? gearOf(userId) : null; // 장착 · 강화(2026-12-27)
+  for (const itemId of ownedItemIds(member, now)) {
+    let list = state.effectsById.get(itemId);
     if (!list) continue;
+    // 영구로 가진 장착 아이템 — 장착했으면 강화한 값, 안 했으면 빠진다(기간제로도 가졌으면 기본 능력은 붙는다)
+    if (g?.own.has(itemId)) {
+      const put = g.on.has(itemId);
+      const base = !put && (state.byUser.get(userId) || []).some((r) => r.itemId === itemId && r.exp > now);
+      list = gearEffects(list, { gear: true, on: put, base, lv: gearLvOf(g.gear, itemId) }, CANDY_TIERS);
+    }
     for (const e of list) if (e.on === on) out.push({ ...e, itemId });
   }
   return out;
@@ -571,7 +609,7 @@ export function effectXp(member, on, { base = 0, channel = null, kst = kstNow(),
       if (e.mode === "percent") pct += e.amount;
       else add += e.amount;
     }
-    return add + Math.floor((Math.max(0, Number(base) || 0) * pct) / 100);
+    return add + Math.floor((Math.max(0, Number(base) || 0) * pct) / 100 + 1e-6); // 강화한 % 는 소수 — 소수 오차로 1 이 깎이지 않게
   } catch (e) {
     console.error(`아이템 효과 계산 오류 (${on}):`, e.message);
     return 0;
@@ -618,7 +656,7 @@ export function voiceStayPct(member, staySec, { channel = null, kst = kstNow() }
 }
 // 1회분(5분)에 더할 머물수록 증가 XP — base(기본 + 강화)의 지금 %(내림). 음성 1회당 % 효과와 같은 기준
 export const voiceStayXp = (member, { base = 0, staySec = 0, channel = null, kst = kstNow() } = {}) =>
-  Math.floor((Math.max(0, Number(base) || 0) * voiceStayPct(member, staySec, { channel, kst })) / 100);
+  Math.floor((Math.max(0, Number(base) || 0) * voiceStayPct(member, staySec, { channel, kst })) / 100 + 1e-6);
 
 // 출석 1회에 더할 효과 XP — "출석 시"(기본 효과 포함) 합 + "출석 N번째마다"(누적 출석 수가 N 의 배수일 때) 합
 export function getAttendEffectXp(member, attendCount, kst = kstNow()) {

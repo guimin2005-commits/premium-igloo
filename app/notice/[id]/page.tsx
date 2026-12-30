@@ -5,6 +5,7 @@ import BackLink from "../../components/BackLink";
 import { useParams, useRouter } from "next/navigation";
 import { Reveal } from "../../components/Lux";
 import { RenderFormattedText } from "../../components/FormattedText";
+import NoticeHead from "../../components/NoticeHead";
 import { useAdminView } from "../../components/AdminView";
 import { Sk, SkWrap } from "../../arctic/skeletons/Sk";
 
@@ -14,18 +15,20 @@ import { Sk, SkWrap } from "../../arctic/skeletons/Sk";
 const DetailSkeleton = () => (
   <main className="flex-1 w-full flex flex-col text-[#131313]">
     <article className="w-full px-5 md:px-8 pt-10 pb-20">
-      <SkWrap className="max-w-[820px] mx-auto">
+      <SkWrap className="max-w-[860px] mx-auto">
         <div className="flex items-center gap-3 mb-6">
           <Sk className="h-4 w-20 rounded" />
           <span className="h-px flex-1 bg-[#ededed]" />
         </div>
-        <Sk i={1} className="h-[13px] w-10 rounded mb-4" />
-        <Sk i={1} className="h-[30px] md:h-[40px] w-4/5 rounded" />
-        <div className="flex items-center gap-3 mt-5 pb-5 border-b border-[#ededed]">
-          <Sk i={2} className="h-[13px] w-24 rounded" />
-          <Sk i={2} className="ml-auto h-[27px] w-[70px] rounded-full" />
+        <div className="flex items-center gap-3 h-8">
+          <Sk i={1} className="h-[14px] w-12 rounded" />
+          <Sk i={1} className="h-[14px] w-24 rounded" />
+          <Sk i={1} className="ml-auto h-8 w-[78px] rounded-full" />
         </div>
-        <Sk i={3} className="mt-7 h-4 w-full rounded" />
+        <div className="mt-2.5 pb-6 mb-6 md:pb-9 md:mb-9 border-b border-[#ededed]">
+          <Sk i={2} className="h-[35px] md:h-[49px] w-4/5 rounded" />
+        </div>
+        <Sk i={3} className="h-4 w-full rounded" />
         <Sk i={3} className="mt-3 h-4 w-11/12 rounded" />
         <Sk i={4} className="mt-3 h-4 w-3/4 rounded" />
         <Sk i={4} className="mt-3 h-4 w-2/3 rounded" />
@@ -77,7 +80,7 @@ export default function NoticeDetailPage() {
   return (
     <main className="flex-1 w-full flex flex-col text-[#131313]">
       <article className="w-full px-5 md:px-8 pt-10 pb-20">
-        <div className="max-w-[820px] mx-auto">
+        <div className="max-w-[860px] mx-auto">
           <Reveal>
             <div className="flex items-center gap-3 mb-6">
               <BackLink href="/notice" label="공지사항" inline />
@@ -88,36 +91,31 @@ export default function NoticeDetailPage() {
               )}
             </div>
 
-            <div className="flex items-center gap-2 mb-4 flex-wrap">
-              <span className={`text-[11px] font-black ${important ? "text-[#e91e3f]" : "text-[#8a8a8a]"}`}>
-                {important ? "중요" : post.noticeTag === "업데이트" ? "업데이트" : "일반"}
-              </span>
-              {post.isPinned && <span className="text-[11px] font-black text-[#a3a3a3]">고정</span>}
-            </div>
-
-            <h1 className="text-[24px] md:text-[32px] font-black tracking-tight leading-snug break-keep">{post.title}</h1>
-
-            <div className="flex items-center gap-3 mt-5 pb-5 border-b border-[#ededed]">
-              <span className="text-[11px] font-bold text-[#8a8a8a] tabular-nums">{fmt(shown)}</span>
-              <button
-                onClick={() => { navigator.clipboard.writeText(window.location.href); setCopied(true); setTimeout(() => setCopied(false), 1600); }}
-                className="ml-auto inline-grid place-items-center rounded-full px-3.5 py-1.5 text-[10px] font-bold bg-[#f2f2f2] hover:bg-[#e0e0e0] text-[#5a5a5a] transition-colors">
-                {/* 📌 두 글자를 한 칸에 겹쳐 폭을 긴 쪽에 고정 — 누른 뒤 "복사됨"으로 바뀌며 단추가 줄어들지 않게 */}
-                <span className={`col-start-1 row-start-1 ${copied ? "invisible" : ""}`}>링크 복사</span>
-                <span aria-hidden={!copied} className={`col-start-1 row-start-1 ${copied ? "" : "invisible"}`}>복사됨</span>
-              </button>
-            </div>
+            {/* 📌 12/30 시안 1 「다듬은 글」 — 머리는 NoticeHead, 본문은 article 판(글쓰기 미리보기 app/write/PostPreview 와 같이) */}
+            <NoticeHead
+              tag={important ? "중요" : post.noticeTag === "업데이트" ? "업데이트" : "일반"}
+              pinned={!!post.isPinned}
+              date={fmt(shown)}
+              title={post.title}
+              right={(
+                <button
+                  onClick={() => { navigator.clipboard.writeText(window.location.href); setCopied(true); setTimeout(() => setCopied(false), 1600); }}
+                  className="ml-auto inline-grid place-items-center rounded-full px-3.5 h-8 text-[12px] font-bold bg-[#f2f2f2] hover:bg-[#e0e0e0] text-[#5a5a5a] transition-colors">
+                  {/* 📌 두 글자를 한 칸에 겹쳐 폭을 긴 쪽에 고정 — 누른 뒤 "복사됨"으로 바뀌며 단추가 줄어들지 않게 */}
+                  <span className={`col-start-1 row-start-1 ${copied ? "invisible" : ""}`}>링크 복사</span>
+                  <span aria-hidden={!copied} className={`col-start-1 row-start-1 ${copied ? "" : "invisible"}`}>복사됨</span>
+                </button>
+              )}
+            />
 
             {post.bannerUrl && (
-              <div className="mt-7 w-full aspect-[16/7] bg-[#f2f2f2] overflow-hidden">
+              <div className="mb-7 w-full aspect-[16/7] rounded-xl md:rounded-2xl bg-[#f2f2f2] overflow-hidden">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={post.bannerUrl} alt="" className="w-full h-full object-cover" />
               </div>
             )}
 
-            <div className="mt-7 text-[14px] md:text-[15px] leading-[1.9] text-[#5a5a5a] break-keep">
-              <RenderFormattedText text={post.content || ""} />
-            </div>
+            <RenderFormattedText article text={post.content || ""} />
           </Reveal>
         </div>
       </article>

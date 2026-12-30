@@ -60,14 +60,14 @@ function Panel({ s, on, items, orders, onOn, onBuy }: { s: WallSet; on: boolean;
 }
 
 /** 네 칸 벽 — bare: 머리(제목 · 전체 ›) 없이(테마 탭). from: 결제 화면에서 돌아올 곳 */
-export default function MythWall({ items, orders, isLoggedIn, myXp, myPoint, from, bare = false }: {
-  items: any[]; orders: any[]; isLoggedIn: boolean; myXp: number | null; myPoint: number | null; from: { href: string; label: string }; bare?: boolean;
+export default function MythWall({ items, orders, isLoggedIn, myXp, myPoint, shopPct, from, bare = false }: {
+  items: any[]; orders: any[]; isLoggedIn: boolean; myXp: number | null; myPoint: number | null; shopPct: number; from: { href: string; label: string }; bare?: boolean;
 }) {
   const sets = mythSets(items) as WallSet[];
   const { track, at, go, onScroll } = useTurn(sets.length, false);
   const [over, setOver] = useState(0);
   const phone = usePhone();
-  const buy = useSetBuy({ isLoggedIn, myXp, myPoint });
+  const buy = useSetBuy({ isLoggedIn, myXp, myPoint, shopPct });
   if (!sets.length) return null;
   const cur = phone ? at : over;
   return (

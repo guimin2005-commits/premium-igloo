@@ -6,7 +6,8 @@ import { useInvFit, INV_WINDOW_CSS } from "../components/InventoryWindow";
 import { isArtKey, itemArtBody, artGridOf } from "@/lib/itemArt";
 import { playTone } from "@/lib/sfx";
 import { ACHIEVEMENTS_ON, ACH_DIFF_LABEL } from "@/lib/achievements";
-import { usePresence, useFocusTrap } from "../components/usePresence";
+import { usePresence, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
+import { HubHold } from "../components/HubNav";
 
 // 📌 업적 — 레벨 대시보드 프로필 카드의 「업적」 칸으로 여는 창 + 달성 알림 + 데이터 훅.
 //    서버는 app/api/xp/achievements (GET 목록 · POST claim / seen). 화면은 그 응답 모양만 믿는다.
@@ -442,13 +443,14 @@ const showcaseSize = (W, H, nRows, maxN) => {
 //    PC: 머리(업적 · N / M · 모두 받기 · 닫기) → 왼쪽 상세(누른 메달) + 오른쪽 진열장(분야 줄마다 메달, 쉬움 → 극악. 다음에 딸 것은 밝게 + 진행 막대)
 //    폰: 아래에서 올라오는 판 — 첫 화면(분야 12칸, 칸마다 내가 딴 가장 높은 단계 메달) → 누르면 그 분야 단계 목록(뒤로 단추 · 오른쪽으로 밀면 뒤로)
 //    줄 차례 · 메달 차례는 서버 목록(코드 표) 그대로 — 받기를 눌러도 자리가 안 움직인다
-export default function AchievementsModal({ open, onClose, data, status = "idle", busy = "", onClaim, onClaimAll, onRetry, onTone }) {
+export default function AchievementsModal({ open, onClose, nav = null, data, status = "idle", busy = "", onClaim, onClaimAll, onRetry, onTone }) {
   const items = useMemo(() => (Array.isArray(data?.items) ? data.items : []), [data]);
   const rows = useMemo(() => rowsOf(items), [items]);
   const [sel, setSel] = useState("");
   const [cat, setCat] = useState(""); // 폰: "" = 첫 화면(분야 12칸) · 분야 id = 그 분야 단계 목록
   const [wasOpen, setWasOpen] = useState(open);
-  const { pc, full, z, W, H, winW, winH } = useInvFit();
+  const fit = useInvFit(nav ? 1 : 0, !!nav);
+  const { pc, full, z, W, H, winW, winH } = fit;
   // 열 때마다 — PC 는 처음 볼 메달(받을 것 → 가장 많이 진행된 것), 폰은 첫 화면
   if (open !== wasOpen) {
     setWasOpen(open);
@@ -460,7 +462,7 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
   const closeRef = useRef(null);
   const panelRef = useRef(null);
   const touch = useRef(null);
-  const { shown, leaving } = usePresence(open, 220);
+  const { shown, leaving } = usePresence(open, 220, !!nav?.swap);
   useFocusTrap(panelRef, open);
   useEffect(() => { if (open) closeRef.current?.focus({ preventScroll: true }); }, [open]);
   useEffect(() => {
@@ -496,20 +498,17 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
       onClick={leaving ? undefined : onClose}
     >
       <style dangerouslySetInnerHTML={WINDOW_STYLE} />
+      <HubHold boxRef={panelRef} nav={nav} id="ach" fit={fit} open={open} leaving={leaving} label="업적" animation={leaving ? (pc ? OUT_ANIM : OUT_DOWN) : "ivIn .32s cubic-bezier(.16,1,.3,1)"}>
       <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="업적"
         data-no-fit
         onClick={(e) => e.stopPropagation()}
-        className={`iv-win ${pc ? "pc" : "m"}${full ? " full" : ""}${leaving ? " out" : ""}`}
-        style={{ width: winW, height: winH }}
+        className={`iv-win ${pc ? "pc" : "m"}${full ? " full" : ""}`}
+        style={{ width: winW, height: winH, animation: "none" }}
       >
-        <div className={`iv ${pc ? "pc" : "m"}${pc && top < 100 ? " low" : ""}`} style={{ width: pc ? W : "100%", height: H, zoom: z === 1 ? undefined : String(z) }}>
+        <div className={`iv ${pc ? "pc" : "m"}${pc && top < 100 ? " low" : ""}${nav?.swap ? " hn-in" : ""}`} style={{ width: pc ? W : "100%", height: H, zoom: z === 1 ? undefined : String(z) }}>
           {!pc && <i aria-hidden className="iv-grip"></i>}
           <div className="ac-hd">
-            <h3>업적</h3>
+            <h3>{nav ? "달성" : "업적"}</h3>
             <p>{data ? fmt(unlocked) : "—"}<i>/ {data ? fmt(total) : "—"}</i></p>
           </div>
           {allOn && <button type="button" className="ac-all" disabled={!!busy} onClick={onClaimAll}><Going on={busy === "all"}>모두 받기 {claimableN}</Going></button>}
@@ -596,6 +595,7 @@ export default function AchievementsModal({ open, onClose, data, status = "idle"
           )}
         </div>
       </div>
+      </HubHold>
     </div>
   );
 }

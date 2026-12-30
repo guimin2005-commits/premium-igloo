@@ -3,6 +3,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import SkinFrame from "../components/SkinFrame";
+import { isOutSkin, skinNameRoom } from "@/lib/cardSkins/outKeys";
+import { relicOut, relicIconOf } from "@/lib/relic/meta";
 import { cardIconsOf, cardIconArtOf } from "@/lib/cardIcons";
 import { SceneBack, barStyleOfKey, GhostTrailBar, CloverVineBar, EcBar } from "../components/SceneBack";
 import { sceneMetaOf } from "@/lib/cardScenes";
@@ -195,6 +197,7 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame, relic, c
   const sceneOn = !!sceneMetaOf(scene);
   const glow = `radial-gradient(420px 320px at 86% 30%, ${hexA(tier.c, 0.26)} 0%, ${hexA(tier.c, 0)} 72%)`;
   const max = who.level >= 1000;
+  const line = relic || sceneOn ? "border-transparent" : "border-white/10"; // 가로선은 기본 카드 재료 — 배경 · 유물을 끼면 안 보인다(2026-12-25, 레벨 페이지 카드와 같이)
   // 📌 2026-12-20 운영자 "카드 디자인 왜 옛날 버전이냐" — 레벨 페이지 카드(app/level/page.js)의 11/2 모양 그대로: 등급 줄 ⓘ(다음 등급 줄 없음) · 아이콘 줄 · 현재 XP 크게 + 최고 레벨 · 연속 출석 · 누적 음성 세 칸
   const vh = Math.floor((who.voiceSeconds || 0) / 3600);
   const stats: { l: string; v: string; u?: string }[] = [
@@ -202,19 +205,20 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame, relic, c
     { l: "연속 출석", v: (who.attendStreak || 0).toLocaleString(), u: "일" },
     vh > 0 ? { l: "누적 음성", v: vh.toLocaleString(), u: "시간" } : { l: "누적 음성", v: fmtVoiceTime(who.voiceSeconds) },
   ];
+  const tight = relic ? 0 : skinNameRoom(skin); // 오른쪽 위가 큰 테두리(랭커 사자) — 이름이 비켜설 폭(카드 오른쪽 끝에서), 넘치면 줄을 바꾼다
   const icons: [string, string][] = [["bag", "인벤토리"], ["star", "시즌 패스"], ["bolt", "강화"], ...(ACHIEVEMENTS_ON ? [["trophy", "업적"] as [string, string]] : [])];
   return (
     <div
-      className="relative rounded-3xl overflow-hidden shadow-[0_30px_70px_-30px_rgba(0,0,0,0.5)] text-left"
+      className={`relative rounded-3xl ${(relic ? relicOut(relic) : isOutSkin(skin)) ? "" : "overflow-hidden"} shadow-[0_30px_70px_-30px_rgba(0,0,0,0.5)] text-left`}
       style={{
         width: 360,
-        background: `${glow}, linear-gradient(180deg, #1b1b1b 0%, #131313 55%)`,
+        background: relicOut(relic) ? undefined : `${glow}, linear-gradient(180deg, #1b1b1b 0%, #131313 55%)`, // 유물 테두리가 카드 밖으로 나오면 그 모양이 곧 카드
       }}
     >
-      {relic ? <RelicLayers pick={relic} pct={max ? 1 : pct / 100} flat /> : sceneOn ? <SceneBack scene={scene} glow={glow} /> : <div className="absolute inset-0 opacity-70 pointer-events-none" style={GRID_DARK}></div>}
+      {relic ? <RelicLayers pick={relic} pct={max ? 1 : pct / 100} flat /> : sceneOn ? <div className="absolute inset-0 rounded-3xl overflow-hidden pointer-events-none"><SceneBack scene={scene} glow={glow} /></div> : <div className="absolute inset-0 rounded-3xl opacity-70 pointer-events-none" style={GRID_DARK}></div>}
       {skin && !relic && <SkinFrame skin={skin} scene={scene} />}
       {/* 레벨 페이지 카드와 같이 — 배경을 끼우면 뒤 큰 레벨 숫자는 뺀다(2026-11-15) */}
-      {!sceneOn && !relic && <span className="absolute -right-3 -bottom-10 text-[150px] font-black text-white/[0.035] leading-none tracking-tighter tabular-nums select-none pointer-events-none">{who.level}</span>}
+      {!sceneOn && !relic && <span className="absolute inset-0 rounded-3xl overflow-hidden pointer-events-none"><span className="absolute -right-3 -bottom-10 text-[150px] font-black text-white/[0.035] leading-none tracking-tighter tabular-nums select-none">{who.level}</span></span>}
 
       <div className="relative z-10 p-7">
         {/* 정체성 — 아바타(진행 링) 옆에 이름 · 배지 */}
@@ -226,13 +230,13 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame, relic, c
             <AvatarFrame frame={frame} px={68} />
           </div>
           <div className="relative min-w-0 flex-1">
-            <p className="max-w-full font-black text-white whitespace-nowrap tracking-tight leading-none" style={{ fontSize: nameFit(who.name, 168) }}>{who.name}</p>
+            <p className={`max-w-full font-black text-white tracking-tight ${tight ? "break-all leading-[1.2]" : "whitespace-nowrap leading-none"}`} style={{ fontSize: nameFit(who.name, tight ? 216 - tight : 168), maxWidth: tight ? 216 - tight : undefined }}>{who.name}</p>
             <CardBadges badges={badges ?? who.badges} room={badgeRoom} className="mt-3" />
           </div>
         </div>
 
         {/* 레벨 · 등급 */}
-        <div className="mt-7 pt-6 border-t border-white/10">
+        <div className={`mt-7 pt-6 border-t ${line}`}>
           <p className="text-[10px] font-black tracking-[0.35em] text-white/40 uppercase mb-2.5">LEVEL</p>
           <p className="text-6xl font-black text-white tabular-nums tracking-[-0.04em] leading-[0.85]">{who.level}</p>
           <div data-skin-goal className="mt-4 flex items-center gap-3">
@@ -278,7 +282,7 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame, relic, c
         <div className="grid grid-flow-col auto-cols-fr mt-6">
           {icons.map(([k, l], i) => (
             <span key={k} className="min-w-0 flex flex-col items-center justify-center gap-2 py-3">
-              {relic ? <span aria-hidden className="relative"><RelicIcon kind={k} style={relic.icon} core={relic.core} i={i} /></span> : pixIcons[k] ? (
+              {relic ? <span aria-hidden className="relative"><RelicIcon kind={k} style={relicIconOf(relic, k)} core={relic.core} /></span> : pixIcons[k] ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={pixIcons[k]} alt="" width={24} height={24} draggable={false} className="block w-6 h-6" style={{ imageRendering: "pixelated" }} />
               ) : (
@@ -292,7 +296,7 @@ export function ProfileCardPreview({ who, skin, scene = "", bar, frame, relic, c
         </div>
 
         {/* 현재 XP 크게 + 아래 세 칸 — 선은 맨 위 한 줄(스킨이 얹히는 선 data-skin-line) */}
-        <div data-skin-line className="mt-4 border-t border-white/10">
+        <div data-skin-line className={`mt-4 border-t ${line}`}>
           <div className="pt-3.5 pb-3">
             <p className="text-[11px] font-bold text-white/45 mb-2">현재 XP</p>
             <p className="text-[30px] font-black tabular-nums tracking-[-0.03em] leading-none text-white">

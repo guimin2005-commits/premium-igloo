@@ -8,6 +8,7 @@ import { FRAME_OF, MAX_BADGES } from "@/lib/itemEffects";
 import { itemTypeColor } from "@/lib/items";
 import { splitItemName } from "@/lib/itemName";
 import { playTone } from "@/lib/sfx";
+import { isOutSkin } from "@/lib/cardSkins/outKeys";
 
 // 📌 상품 상세 '적용 미리보기' — 꾸미기 상품(카드 스킨 · 아바타 테두리 · 프로필 배지 — API item.cosmetic)을 효과 칸 아래 전체 폭으로 보여 준다
 //    (2026-10-01 사용자: "미리보기 이미지가 효과 아래 부분에 들어가면 좋겠어", "미리보기는 개인의 프로필이 적용되게").
@@ -234,7 +235,7 @@ export default function AppliedPreview({ item, user, me, bare = false, stage }: 
             <div className="absolute inset-0 flex items-center justify-center p-[6%]" style={{ background: DISCORD_BG }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={discordSrc} alt="" draggable={false} decoding="async" onError={() => { setDiscordFail(true); setTab("art"); }}
-                className="block w-full rounded-lg bg-[#1b1b1b] select-none" style={{ aspectRatio: "1200 / 630" }} />
+                className="block w-full rounded-lg bg-[#1b1b1b] select-none" style={isOutSkin(skin) ? { aspectRatio: "1272 / 702", background: "none" } : { aspectRatio: "1200 / 630" }} />
             </div>
           )}
           {cur === "badge" && (
@@ -312,7 +313,7 @@ export default function AppliedPreview({ item, user, me, bare = false, stage }: 
                   {/* 📌 key 없이 src 만 바꾼다 — 테두리 자동 넘김(2.6초)마다 새 그림이 올 때까지 앞 그림을 그대로 두게(key 로 갈아 끼우면 넘길 때마다 빈 칸이 번쩍였다) */}
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={discordSrc} alt="" draggable={false} decoding="async" onError={() => setDiscordFail(true)}
-                    className="block w-full rounded-lg bg-[#1b1b1b] select-none" style={{ aspectRatio: "1200 / 630" }} />
+                    className="block w-full rounded-lg bg-[#1b1b1b] select-none" style={isOutSkin(skin) ? { aspectRatio: "1272 / 702", background: "none" } : { aspectRatio: "1200 / 630" }} />
                 </div>
               </div>
             )}

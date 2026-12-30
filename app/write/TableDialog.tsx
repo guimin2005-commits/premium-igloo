@@ -171,7 +171,7 @@ export default function TableDialog({
 
           <p className="mt-5 mb-2 text-[12px] font-bold text-[#5a5a5a]">미리보기</p>
           <PostBodyFrame category={category} className="rounded-xl border border-[#ededed] px-4 py-1 overflow-x-auto">
-            <RenderFormattedText text={md} />
+            <RenderFormattedText article={category === "공지사항"} text={md} />
           </PostBodyFrame>
         </div>
 

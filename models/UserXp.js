@@ -102,9 +102,9 @@ const UserXpSchema = new mongoose.Schema({
   // 📌 고른 유물(2026-11-02 「사건의 지평선」) — 없으면 안 입음. { key: 유물 키, core: 코어 색, frame · border · bg · bar: 조각 번호 1~3 }(lib/relic/meta normPick).
   //    입으면 카드 배경 · 테두리 · 레벨바 · 프로필 테두리를 통째로 그린다(다른 꾸미기 고른 값은 그대로 두고 가린다). 인벤토리 [착용] · 꾸미기 창(app/api/xp/relic)
   //    default: undefined — 다른 쓰기가 빈 값을 만들지 않게
-  relicPick: { type: new mongoose.Schema({ key: String, core: String, frame: Number, border: Number, bg: Number, bar: Number, icon: Number }, { _id: false }), default: undefined }, // icon — 카드 단추 아이콘 1~3(2026-11-03 · 11/13 기본 0 삭제)
+  relicPick: { type: new mongoose.Schema({ key: String, core: String, frame: Number, border: Number, bg: Number, bar: Number, icon: Number, icons: { bag: Number, star: Number, bolt: Number, trophy: Number } }, { _id: false }), default: undefined }, // icons — 카드 단추 아이콘 1~6, 단추마다 따로(2026-12-30) · icon 은 예전 값(인벤토리 단추와 같게 적는다)
   // 📌 유물 마지막 설정(2026-11-13 운영자 "다른 카드 장착 후 재착용 시 이전 설정이 초기화되지 않게") — 저장할 때마다 relicPick 과 같이 적고, 벗어도 남긴다. 다시 입으면 이 값
-  relicSaved: { type: new mongoose.Schema({ key: String, core: String, frame: Number, border: Number, bg: Number, bar: Number, icon: Number }, { _id: false }), default: undefined },
+  relicSaved: { type: new mongoose.Schema({ key: String, core: String, frame: Number, border: Number, bg: Number, bar: Number, icon: Number, icons: { bag: Number, star: Number, bolt: Number, trophy: Number } }, { _id: false }), default: undefined },
   // 📌 유물 옷장(2026-11-13) — 고른 묶음 6칸(lib/relic/meta normCloset · 빈 칸 null). 커스텀 창 「옷장」 탭(app/api/xp/relic)
   relicCloset: { type: [mongoose.Schema.Types.Mixed], default: undefined },
   // 📌 시즌 티어 테두리 — 시즌이 끝나면 봇(seasonSettle settleFrames)이 「시즌 끝 순간 등급」을 적는다(아이언은 ""). 다음 결산이 덮어쓴다 = 회수.
@@ -116,9 +116,10 @@ const UserXpSchema = new mongoose.Schema({
   //    { season, name, level(그 순간 레벨), tier(등급 키 — 아이언은 "iron"), rank(xp 내림차순 · userId 오름차순, 1부터), total(전체 문서 수), at }.
   //    📌 2026-11-02 시즌 탭 「내 시즌 기록」과 같은 값도 — seasonXp(누적 XP) · seasonRank(누적 순위, 0 = 순위 없음) · maxLevel(그 시즌 최고 레벨) · passTier / passMax(시즌 패스 단계, passMax 0 = 패스 꺼짐).
   //       이 칸들이 생기기 전 줄에는 없다(0 → 화면 「—」).
+  //    📌 2026-12-26 그 시즌의 음성(voiceSec 초) · 출석(attendDays 일). voiceTotal · attendTotal 은 시즌이 끝난 순간의 누적 값 — 다음 결산이 이만큼을 뺀다.
   //    레벨 페이지 「기록」 지난 시즌이 읽는다(app/api/xp/me). 봇(bot/src/db.js)도 같은 칸 · default: undefined — 봇 upsert 가 빈 배열을 만들지 않게
   seasonHistory: {
-    type: [new mongoose.Schema({ season: Number, name: String, level: Number, tier: String, rank: Number, total: Number, at: Date, seasonXp: Number, seasonRank: Number, maxLevel: Number, passTier: Number, passMax: Number }, { _id: false })],
+    type: [new mongoose.Schema({ season: Number, name: String, level: Number, tier: String, rank: Number, total: Number, at: Date, seasonXp: Number, seasonRank: Number, maxLevel: Number, passTier: Number, passMax: Number, voiceSec: Number, attendDays: Number, voiceTotal: Number, attendTotal: Number }, { _id: false })],
     default: undefined,
   },
   // 📌 승급 화면을 마지막으로 본 등급(lib/voiceTiers 인덱스) — LEVEL 에 들어왔을 때 지금 등급이 이보다 높으면 승급 화면을 한 번 띄운다(app/level/PromoOverlay). 등급이 내려가면 같이 내려 적어 다시 올라갈 때 또 뜬다.
@@ -148,6 +149,17 @@ const UserXpSchema = new mongoose.Schema({
   enhancePaid: {
     xp: { type: Number, default: 0 },
     point: { type: Number, default: 0 },
+  },
+  // 📌 2026-12-27 아이템 장착 · 강화 — { on: [장착한 아이템 id], off: [뺀 id], slots: 산 칸, lv: { id: 단계 }, fail: { id: 연속 실패 }, paid: { xp, point } }.
+  //    규칙은 lib/itemGear.js(봇 bot/src/itemGear.js 와 같은 파일). 사이트(app/api/xp/gear)가 적고 봇은 읽기만 한다. 시즌이 바뀌어도 남는다. 안 만졌으면 칸 없음
+  gear: { type: mongoose.Schema.Types.Mixed, default: undefined },
+  // 📌 2026-12-28 역할 「착용」 — off: 벗어 둔 역할(구매 기록 있음), kept: 벗어 둔 역할(기록 없이 역할로만 갖고 있던 것 — 이 줄이 유일한 보유 근거),
+  //    at: 마지막으로 바꾼 때, lock: 바꾸는 중 잠금. 규칙은 lib/roleWear.js(봇 bot/src/roleWear.js 와 같은 파일). 안 만졌으면 칸 없음
+  roleWear: {
+    off: { type: [String], default: undefined },
+    kept: { type: [String], default: undefined },
+    at: { type: Date },
+    lock: { type: Date },
   },
   updatedAt: { type: Date, default: Date.now },
 });

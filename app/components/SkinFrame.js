@@ -2,6 +2,8 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { STRING_SKINS } from "@/lib/cardSkins";
+import { OUT_SKINS, OUT_PAD } from "@/lib/cardSkins/out";
+import { isOutSkin } from "@/lib/cardSkins/outKeys";
 import { sceneMetaOf } from "@/lib/cardScenes";
 import LiveSkin from "./LiveSkin";
 const dia = (x, y, r) => `M${x} ${y - r}L${x + r} ${y}L${x} ${y + r}L${x - r} ${y}Z`;
@@ -155,9 +157,14 @@ export function deco(skin, w, h, ctx = {}) {
 // 📌 skin — 카드 테두리 키(예전 「카드 스킨」 전부). scene — 카드 배경 키(2026-10-15 — 카드 바탕 그림 전체, 테두리는 그 위).
 //    부르는 쪽(레벨 페이지 카드 · 인벤토리 장착 판 · 적용 미리보기)은 둘 다 넘긴다. 배경 그림은 부르는 쪽이 맨 아래 겹에 깐다(SceneBack) —
 //    여기서는 배경을 꼈는지만 테두리 그림에 알린다(ctx.onScene — 카드 전체 바탕 결을 빼고 테 · 장식만, lib/cardSkins)
+// 📌 밖으로 나오는 테두리(lib/cardSkins/out — 2026-12-26 골드 · 오로라 · 아이스 · 크림슨)는 그림 판이 카드보다 사방 OUT_PAD 만큼 크다. 부르는 카드가 isOutSkin 이면 카드 상자의 overflow-hidden 을 풀어 둔다
+//    폰 카드 접기(app/level/useCardFold.js) — 움직이는 동안([data-folding]) 카드 크기는 편 그대로라 다시 그리지 않고, 다 접히면 접힌 크기로 한 번 그린다
 export default function SkinFrame({ skin, scene = "" }) {
+  const spill = isOutSkin(skin), out = (spill && OUT_SKINS[skin]) || null; // out — 새로 그린 넷(캔버스). 그 밖의 밖으로 나오는 테두리는 원래 그림이 카드 밖 칸까지 그린다(ctx.out)
   const ref = useRef(null);
   const [box, setBox] = useState(null);
+  const openBox = useRef(null); // 편 카드에서 잰 자리 — 움직이는 동안에는 줄 · 막대가 기울어 있어 새로 재지 않는다
+  const [made] = useState(() => new Map()); // 만든 그림(편 카드 · 접힌 카드) — 펼 때 다시 만들지 않는다
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -166,10 +173,18 @@ export default function SkinFrame({ skin, scene = "" }) {
       const h = Math.round(e.contentRect.height);
       // 스탯 위 선 — 숨겨져 있으면(폰에서 스탯을 접었을 때) 없음. 카드가 확대 · 축소돼 있어도(상품 미리보기) 카드 기준 px 로 바꾼다
       const c = el.getBoundingClientRect();
+      const folding = !!el.closest("[data-folding]");
+      let shut = false;
       const at = (sel) => {
-        const n = el.parentElement?.querySelector(sel);
+        const n = el.parentElement?.parentElement?.querySelector(sel);
         if (!n || n.offsetParent === null || !(c.height > 0) || !(c.width > 0)) return null;
+        if (folding) { // 기울어 있는 동안 — 보이는 자리 대신 놓인 자리로
+          let top = 0, left = 0;
+          for (let p = n; p && p !== el.parentElement.parentElement; p = p.offsetParent) { top += p.offsetTop; left += p.offsetLeft; }
+          return { top, bottom: top + n.offsetHeight, left, right: left + n.offsetWidth };
+        }
         const r = n.getBoundingClientRect();
+        if (r.top >= c.bottom) { shut = true; return null; } // 접힌 카드(폰) — 카드 밖에 남은 자리엔 얹지 않는다
         const sy = h / c.height, sx = w / c.width;
         return { top: Math.round((r.top - c.top) * sy), bottom: Math.round((r.bottom - c.top) * sy), left: Math.round((r.left - c.left) * sx), right: Math.round((r.right - c.left) * sx) };
       };
@@ -180,15 +195,28 @@ export default function SkinFrame({ skin, scene = "" }) {
         barY: bar ? Math.round((bar.top + bar.bottom) / 2) : null, barBottom: bar ? bar.bottom : null,
         goalY: goal ? goal.top : null, goalLeft: goal ? goal.left : null,
         avoidLeft: avoid ? avoid.left : null, avoidBottom: avoid ? avoid.bottom : null,
+        ...(shut ? { flag: false } : {}), // 접힌 카드엔 등급 깃발을 걸 자리가 없다(lib/cardSkins/rank ctx.flag)
       };
-      setBox((b) => (b && Object.keys(next).every((k) => b[k] === next[k]) ? b : next));
+      const o = openBox.current;
+      if (folding && o && o.w === w && Math.abs(o.h - h) <= 48) { setBox(o); return; } // 48 — 접는 동안 이름 위에 Lv 줄이 서며 늘 수 있는 만큼
+      if (!folding && !shut) openBox.current = next;
+      setBox((b) => (b && Object.keys(next).length === Object.keys(b).length && Object.keys(next).every((k) => b[k] === next[k]) ? b : next));
     });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
   // 📌 그림은 스킨 · 카드 크기 · 자리가 바뀔 때만 다시 만든다 — 등급 카드 스킨(랭크 깃발)은 한 번에 수십 ms 라 부모가 다시 그릴 때마다 만들면 화면이 버벅인다
   const onScene = !!sceneMetaOf(scene);
-  const body = useMemo(() => (box && box.w > 60 && box.h > 60 ? deco(skin, box.w, box.h, onScene ? { ...box, onScene } : box) : null), [skin, box, onScene]);
+  const ctx = useMemo(() => (box ? { ...box, onScene, out: spill } : null), [box, onScene, spill]);
+  const body = useMemo(() => {
+    if (out || !ctx || !(ctx.w > 60 && ctx.h > 60)) return null;
+    const k = skin + JSON.stringify(ctx);
+    if (!made.has(k)) { if (made.size > 1) made.delete(made.keys().next().value); made.set(k, deco(skin, ctx.w, ctx.h, ctx)); }
+    return made.get(k);
+  }, [out, skin, ctx, made]);
+  const over = spill ? { overflow: "visible" } : undefined;
+  const bw = box?.w || 0, bh = box?.h || 0;
+  const outBox = useMemo(() => (out && bw > 60 && bh > 60 ? { w: bw + OUT_PAD * 2, h: bh + OUT_PAD * 2 } : null), [out, bw, bh]);
   const split = body && !React.isValidElement(body) && body.base ? body : null;
   // 📌 칸이 장마다 바뀌는 테두리(lib/cardSkins live — 시즌 3 다이아몬드 링) — 움직임 줄이기가 아니면 캔버스로, 그 밖에는 멈춘 그림
   const live = Object.prototype.hasOwnProperty.call(STRING_SKINS, skin) ? STRING_SKINS[skin].live : null;
@@ -202,19 +230,32 @@ export default function SkinFrame({ skin, scene = "" }) {
   }, []);
   return (
     <>
-      <div ref={ref} aria-hidden data-scene={scene || undefined} className="absolute inset-0 pointer-events-none">
+      <div aria-hidden className="absolute inset-0 pointer-events-none">
+      <div ref={ref} data-skin-h={bh || undefined} data-scene={scene || undefined} className="absolute inset-0">
         {body && (live && motionOk ? (
-          <LiveSkin live={live} box={box} />
+          <LiveSkin live={live} box={ctx} pad={spill ? OUT_PAD : 0} />
         ) : (
-          <svg width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} className="absolute inset-0 block">
+          <svg width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} className="absolute inset-0 block" style={over}>
             {split ? split.base : body}
           </svg>
         ))}
+        {outBox && (
+          <div className="absolute" style={{ left: -OUT_PAD, top: -OUT_PAD, width: outBox.w, height: outBox.h }}>
+            {motionOk ? (
+              <LiveSkin live={out} box={outBox} />
+            ) : (
+              <svg width={outBox.w} height={outBox.h} viewBox={`0 0 ${outBox.w} ${outBox.h}`} shapeRendering="crispEdges" className="absolute inset-0 block">
+                {out.still(outBox.w, outBox.h).map(([c, d]) => <path key={c} d={d} fill={c} />)}
+              </svg>
+            )}
+          </div>
+        )}
+      </div>
       </div>
       {/* 글자 겹(relative z-10) 위 · 로그인 전 덮개(z-20) 아래 */}
       {split && (
         <div aria-hidden className="absolute inset-0 pointer-events-none" style={{ zIndex: 15 }}>
-          <svg width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} className="absolute inset-0 block">
+          <svg width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} className="absolute inset-0 block" style={over}>
             {split.top}
           </svg>
         </div>

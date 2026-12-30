@@ -15,7 +15,7 @@ import ArcticHome from "./ArcticHome";
 import BannerSlider, { useBanners } from "./BannerSlider";
 import { BUILTIN_BANNER_THEME, DEFAULT_THEMES, isThemeKey, onThemes, themeNameOf } from "@/lib/shopThemes";
 import { SeasonHead, SeasonPicks, seasonPicks } from "./ArcticSeason";
-import SeasonStage from "./SeasonStage";
+import SeasonStage, { shopPctOf } from "./SeasonStage";
 import MythWall, { SeasonDuo } from "./MythWall";
 import { MythWallSk, SeasonDuoSk } from "./MythWallFrame";
 import { MYTH_THEME, mythOpen, mythSets } from "@/lib/mythWall";
@@ -157,6 +157,7 @@ export default function ArcticShopBody({
   const [myXp, setMyXp] = useState<number | null>(null);
   const [myPoint, setMyPoint] = useState<number | null>(null);
   const [me, setMe] = useState<unknown>(null); // /api/xp/me 통째 — 시즌 탭 세트 무대의 카드(./SeasonStage)
+  const shopPct = shopPctOf(me); // 내 ARCTIC 할인 %(아이템 효과 shopDiscount) — 「살 수 있는 것만」 · 바로 구매가 결제 때 낼 값으로 잰다
   const [myLevel, setMyLevel] = useState(0);
   const [myProgress, setMyProgress] = useState<{ current: number; required: number; needToNext: number } | null>(null);
   const [orders, setOrders] = useState<any[]>([]);
@@ -615,7 +616,7 @@ export default function ArcticShopBody({
     // 빙옥도 함께 낼 수 있으니 XP + 빙옥 × 10,000 까지 산다 — 빙옥 전용 상품은 빙옥만 (affordFor)
     //    가격 구간은 단위별(XP 구간엔 일반 상품, 빙옥 구간엔 빙옥 전용 상품) · 카드에 적힌 값 기준 (inBucket)
     const filtered = scoped.flatMap((it) => {
-      const afford = affordableOnly && myXp != null ? affordFor(it, myXp, myPoint ?? 0) : null;
+      const afford = affordableOnly && myXp != null ? affordFor(it, myXp, myPoint ?? 0, shopPct) : null;
       const priceOk = !priceBucket && !afford ? undefined : (p: number) => (!priceBucket || inBucket(priceBucket, it, p)) && (!afford || afford(p));
       // 📌 세트는 이 사람이 낼 값(가진 구성만큼 깎은 값 — owned.ts bundlePickOf)으로 거르고 · 줄 세우고 · 카드에 건다
       const pick = isBundle(it) ? bundlePickOf(orders, it, items, priceOk) : cardPick(it, priceOk);
@@ -631,7 +632,7 @@ export default function ArcticShopBody({
     else if (sort === "popular") sorted.sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0));
     else sorted.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     return sorted;
-  }, [scoped, priceBucket, inStockOnly, affordableOnly, sort, myXp, myPoint, orders, items]);
+  }, [scoped, priceBucket, inStockOnly, affordableOnly, sort, myXp, myPoint, shopPct, orders, items]);
 
   // 📌 시즌 탭 두 갈래 큐레이션 — 기본 상태(필터 · 정렬을 안 건)에서만. 무엇이든 걸면 지금처럼 격자 결과만.
   //    시즌 상품이 적으면 null → 바로 격자 (ArcticSeason)
@@ -857,7 +858,7 @@ export default function ArcticShopBody({
   // 유형 탭 — 고른 것만 빨간 밑줄. 고르든 말든 굵기 · 크기 · 여백이 같다(탭 줄이 안 움직이게)
   // 폰 한 줄 — 이름이 긴 테마(「신화의 새해」)가 서면 간격을 좁히고, 390 보다 좁은 폰은 글자도 한 단계 줄인다(이름이 잘리지 않게). 어느 탭을 골라도 같은 값이라 줄은 안 움직인다
   const longTabs = themeTabs.reduce((a, t) => a + t.l.length, 0) > 3;
-  const phoneRow = longTabs ? "px-5 max-[389px]:px-4 gap-2" : "px-5 gap-3", phoneNav = longTabs ? "gap-2" : "gap-3", phoneCat = longTabs ? "w-[84px] max-[389px]:w-[78px] text-[14px] max-[389px]:text-[13px]" : "w-[84px] text-[14px]";
+  const phoneRow = longTabs ? "px-5 max-[389px]:px-4 max-[359px]:px-3 gap-2 max-[359px]:gap-1.5" : "px-5 gap-3", phoneNav = longTabs ? "gap-2 max-[359px]:gap-1.5" : "gap-3", phoneCat = longTabs ? "w-[84px] max-[389px]:w-[78px] text-[14px] max-[389px]:text-[13px]" : "w-[84px] text-[14px]";
   const tabButton = (t: { v: string; l: string }) => {
     const on = tabOn(t.v);
     return (
@@ -1093,7 +1094,7 @@ export default function ArcticShopBody({
           <div className="hidden md:flex max-w-7xl mx-auto px-6 h-[50px] items-center">
             <div aria-hidden className={`flex-1 basis-0 ${dockSide}`} />
             <div className="min-w-0 h-full overflow-x-auto overflow-y-hidden no-bar">
-              <nav className="w-max mx-auto flex items-center gap-5 lg:gap-7 h-full">{pcTabs}</nav>
+              <nav className={`w-max mx-auto flex items-center gap-5 ${longTabs ? "min-[1100px]:gap-7" : "lg:gap-7"} h-full`}>{pcTabs}</nav>
             </div>
             <div className={`flex-1 basis-0 ${dockSide} flex items-center justify-end gap-2`}>
               <button type="button" onClick={dockSearch} aria-label="검색"
@@ -1133,10 +1134,10 @@ export default function ArcticShopBody({
         <ArcticHome
           items={items} isLoading={isLoading} isAdmin={isAdmin} isLoggedIn={isLoggedIn}
           failed={loadFailed} onRetry={retryItems}
-          myXp={myXp} myPoint={myPoint} myLevel={myLevel} ownedItemIds={ownedItemIds}
+          myXp={myXp} myPoint={myPoint} shopPct={shopPct} myLevel={myLevel} ownedItemIds={ownedItemIds}
           banners={homeBanner.banners} bannersLoaded={homeBanner.loaded} bannerIdx={homeBanner.idx} setBannerIdx={homeBanner.setIdx} bannerRatio={homeBanner.ratio} fitRatio={homeBanner.fitRatio}
           renderCard={renderCard} goProducts={goProducts} openEdit={() => router.push("/admin/shop?tab=products&new=1")}
-          feature={mythWait ? <><SeasonDuoSk /><MythWallSk /></> : <><SeasonDuo items={items} orders={orders} me={me} /><MythWall items={items} orders={orders} isLoggedIn={isLoggedIn} myXp={myXp} myPoint={myPoint} from={{ href: "/arctic", label: "ARCTIC" }} /></>}
+          feature={mythWait ? <><SeasonDuoSk /><MythWallSk /></> : <><SeasonDuo items={items} orders={orders} me={me} /><MythWall items={items} orders={orders} isLoggedIn={isLoggedIn} myXp={myXp} myPoint={myPoint} shopPct={shopPct} from={{ href: "/arctic", label: "ARCTIC" }} /></>}
           adminTools={
             // 📌 「유저 화면」 미리보기 토글은 계정 메뉴 「유저 화면으로 보기」로 옮겼다(사이트 전체 · 새로고침해도 유지)
             //    상태 글자 「비공개」와 링크 「공개로 바꾸기」를 따로(「 · 」로 잇지 않는다)
@@ -1168,7 +1169,7 @@ export default function ArcticShopBody({
         <BannerSlider banners={themeBannerList} bannerIdx={themeBanner.idx} setBannerIdx={themeBanner.setIdx}
           bannerRatio={themeBanner.ratio} fitRatio={themeBanner.fitRatio} isAdmin={isAdmin} loaded={themeBanner.loaded} />
       )}
-      {mythTab && (mythWait ? <MythWallSk bare /> : <MythWall bare items={items} orders={orders} isLoggedIn={isLoggedIn} myXp={myXp} myPoint={myPoint} from={{ href: "/arctic?type=myth", label: "신화의 새해" }} />)}
+      {mythTab && (mythWait ? <MythWallSk bare /> : <MythWall bare items={items} orders={orders} isLoggedIn={isLoggedIn} myXp={myXp} myPoint={myPoint} shopPct={shopPct} from={{ href: "/arctic?type=myth", label: "신화의 새해" }} />)}
       <section className="max-w-7xl mx-auto px-5 md:px-8 pt-8">
         {/* 시즌 탭 — 시즌 번호 · 이름 · D-day 머리줄. 필터 줄은 그 아래 (큐레이션이 빠져도 필터 줄이 안 움직이게) */}
         {seasonTop && !night && <SeasonHead />}

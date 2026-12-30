@@ -2,6 +2,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
 import { ICON_PATHS } from "../components/Icons";
+import { CURRENCY_PIXEL } from "@/lib/currencyIcons";
+import { hotMinText } from "@/lib/hotRewardRules";
 import { usePresence, useHeld, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
 
 // 📌 핫타임 — 카드 바로 아래 띠 + 누르면 진행도 창. 2026-10-25 운영자 "핫타임 표시 상단이 아니라 카드 아래로 · 핫타임 진행 중인 느낌으로 · 클릭하면 핫타임 이벤트 진행도가 보이게"
@@ -39,6 +41,63 @@ const dayLabel = (t) => {
   return `${k.getUTCMonth() + 1}.${pad(k.getUTCDate())} ${WD_LABEL[k.getUTCDay()]}`;
 };
 
+// 재화 도트(lib/currencyIcons) — 같은 색 가로 줄을 rect 하나로
+const HotPixel = ({ art, size }) => {
+  const rects = [];
+  art.rows.forEach((row, y) => {
+    for (let x = 0; x < row.length;) {
+      let e = x;
+      while (e + 1 < row.length && row[e + 1] === row[x]) e++;
+      if (art.pal[row[x]]) rects.push(<rect key={`${x}-${y}`} x={x} y={y} width={e - x + 1} height="1" fill={art.pal[row[x]]} />);
+      x = e + 1;
+    }
+  });
+  return <svg aria-hidden viewBox={`0 0 ${art.rows[0].length} ${art.rows.length}`} width={size} height={size} shapeRendering="crispEdges" className="shrink-0">{rects}</svg>;
+};
+
+// ── 참여 보상 네 칸 — 2026-12-31 운영자 "이 날 핫타임을 몇 시간 참여하면 이러한 보상을". 고른 날의 참여 시간만큼 위 줄이 차고, 찬 칸은 「받기」
+function HotRewards({ rewards, ymd, today, busy, onClaim }) {
+  const day = rewards.days[ymd] || { min: 0, got: [] };
+  const [, m, d] = ymd.split("-").map(Number);
+  return (
+    <>
+      <div className="flex items-baseline justify-between pt-5 mb-3">
+        <p className="text-[12px] font-black leading-[18px]">참여 보상</p>
+        <p className="text-[12px] font-black leading-[18px] text-[#e91e3f] tabular-nums">{ymd === today ? "오늘" : `${m}월 ${d}일`} {hotMinText(day.min)}</p>
+      </div>
+      <div className="grid grid-cols-4 gap-x-1.5">
+        {rewards.steps.map((s, i) => {
+          const prev = i ? rewards.steps[i - 1].min : 0;
+          const fill = Math.min(1, Math.max(0, (day.min - prev) / (s.min - prev)));
+          const got = day.got.includes(s.min);
+          const ready = !got && day.min >= s.min;
+          const name = s.kind === "point" ? "빙옥" : "연료";
+          return (
+            <div key={s.min} className="flex flex-col items-center text-center tabular-nums">
+              <span aria-hidden className="block w-full h-1 rounded-full bg-[#ededed] overflow-hidden"><span className="block h-full rounded-full bg-[#e91e3f]" style={{ width: `${fill * 100}%` }}></span></span>
+              <span className={`mt-3 ${got ? "opacity-35" : ""}`}><HotPixel art={CURRENCY_PIXEL[s.kind]} size={32} /></span>
+              <span className={`mt-1.5 text-[13px] font-black leading-[18px] whitespace-nowrap ${got ? "text-[#a3a3a3]" : "text-[#131313]"}`}>{name} {s.amount}</span>
+              {ready ? (
+                <button
+                  type="button"
+                  disabled={!!busy}
+                  onClick={() => onClaim(ymd, s.min)}
+                  aria-label={`${hotMinText(s.min)} 보상 ${name} ${s.amount} 받기`}
+                  className="mt-1.5 h-8 px-4 rounded-full bg-[#e91e3f] hover:bg-[#d81a3a] disabled:opacity-50 text-white text-[12px] font-black leading-8 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40"
+                >
+                  받기
+                </button>
+              ) : (
+                <span className="mt-1.5 h-8 text-[12px] font-extrabold leading-8 text-[#8a8a8a] whitespace-nowrap">{got ? "받음" : hotMinText(s.min)}</span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
 // 1초마다 지금 시각 — 띠 · 창 안에서만 다시 그린다(레벨 화면 전체를 초마다 다시 그리지 않게)
 function useNow(on = true) {
   const [now, setNow] = useState(() => Date.now());
@@ -64,7 +123,7 @@ const Flame = ({ className = "", core = "#ffd43b" }) => (
 // ── 카드 아래 핫타임 띠 — 기간 안일 때만(부르는 쪽이 hot.on 으로 거른다). 끝 시각이 지나면 다음 내 정보가 오기 전에도 스스로 빠진다
 // 📌 2026-12-05 예고 — 운영자 "기간이 예정되어 있거나 진행 중인 기간에는 그냥 배너 띄우도록". 띠는 live(지금 배수) · wait(기간 안 · 시간대 밖) · soon(기간 전)에 뜬다.
 //    wait · soon 은 빗금 · 불꽃이 멈추고, 오른쪽에 남은 시간 대신 다음 시작(「오늘 18:00 시작」 · 「12.07 월 18:00 시작」), 알약은 그 시간대 배수. 아래 줄은 일정 기간 진행
-export const hotShown = (h) => !!h && (h.on || h.state === "wait" || h.state === "soon");
+export const hotShown = (h) => !!h && (h.on || h.state === "wait" || h.state === "soon" || h.state === "claim");
 // 다음 시작 — 오늘 · 내일이면 그 말로, 그 뒤면 「12.07 월」. 요일은 좁은 칸(폰 · PC 1024~1279 카드 칸)에서 뺀다 — 띠 폭을 넘지 않게
 const hotStartParts = (next, now) => {
   const k = new Date(next + 9 * 3600e3), hm = `${pad(k.getUTCHours())}:${pad(k.getUTCMinutes())}`;
@@ -81,6 +140,7 @@ export function HotTimeStrip({ hot, onOpen, className = "" }) {
   const now = useNow(hotShown(hot));
   if (!hotShown(hot)) return null;
   const live = !!hot.on;
+  const claim = hot.state === "claim"; // 끝났고 참여 보상만 받을 수 있는 동안
   const from = Number(hot.from) || 0;
   const until = Number(hot.until) || 0;
   const next = Number(hot.next) || 0;
@@ -93,16 +153,18 @@ export function HotTimeStrip({ hot, onOpen, className = "" }) {
       type="button"
       onClick={onOpen}
       aria-haspopup="dialog"
-      aria-label={live ? `핫타임 ×${multText(hot.mult)} 진행도 보기` : `핫타임 ${next ? hotStartText(next, now) : "예정"} 보기`}
+      aria-label={claim ? "핫타임 보상 받기" : live ? `핫타임 ×${multText(hot.mult)} 진행도 보기` : `핫타임 ${next ? hotStartText(next, now) : "예정"} 보기`}
       title={hot.name || "핫타임"}
       className={`group relative z-10 ${className} w-full items-center h-14 pl-4 pr-4 rounded-2xl bg-[#e91e3f] hover:bg-[#d81a3a] text-white overflow-hidden transition-[transform,background-color] hover:-translate-y-px outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40`}
     >
       <span aria-hidden className={`hot-stripes${live ? "" : " hot-still"} absolute inset-0 pointer-events-none`}></span>
       <Flame className={`hot-flame${live ? "" : " hot-still"} relative shrink-0 w-[24px] h-[24px]`} />
       <span className="relative ml-2.5 text-[15px] font-black tracking-[0.02em] whitespace-nowrap">HOT TIME</span>
-      <span className="relative ml-2.5 shrink-0 inline-flex items-center h-[26px] px-2 rounded-lg bg-white text-[#e91e3f] text-[15px] font-black leading-[26px] tabular-nums">×{multText(hot.mult)}</span>
+      {!claim && <span className="relative ml-2.5 shrink-0 inline-flex items-center h-[26px] px-2 rounded-lg bg-white text-[#e91e3f] text-[15px] font-black leading-[26px] tabular-nums">×{multText(hot.mult)}</span>}
+      {/* 받을 참여 보상 있음 — 빨간 띠라 노란 점 */}
+      {hot.pending > 0 && <span aria-hidden className="ux-pop relative ml-2 shrink-0 w-2 h-2 rounded-full bg-[#ffd43b]"></span>}
       <span className="relative ml-auto pl-3 flex items-baseline text-[13px] font-extrabold tabular-nums whitespace-nowrap">
-        {live ? (
+        {claim ? "보상 받기" : live ? (
           <>
             {/* 「남은 시간」 글자 — 폭이 넉넉한 칸에서만(폰 · PC 1024~1279 좁은 카드 칸은 숫자만) */}
             <span className="hidden sm:inline lg:hidden xl:inline mr-1.5 text-[11px] font-bold text-white/70">남은 시간</span>
@@ -136,9 +198,11 @@ const WEEK = [1, 2, 3, 4, 5, 6, 0];
 //    띠 판(이름 · 배수 · 남은 시간 · 기간)은 내 정보 hotTime 으로 바로 그리고, 날짜 칸 · 더 받은 XP 는 /api/xp/hot-time 이 오면 채운다.
 //    공용 창 틀(PopShell)은 머리가 따로라 쓰지 않는다 — 바닥 · 흐림 · 바텀시트 · 여닫기는 업적 창(AchievementsModal)과 같은 방식.
 //    스크롤 잠금은 바닥의 "fixed inset-0" + z-[120] 을 보고 전역 ScrollLock 이 건다
-export function HotTimeModal({ open, onClose, hot }) {
+export function HotTimeModal({ open, onClose, hot, onGot }) {
   const [data, setData] = useState(null); // null = 불러오는 중
   const [err, setErr] = useState(false);
+  const [pick, setPick] = useState(""); // 참여 보상을 볼 날(달력에서 고름) — 비면 오늘
+  const [busy, setBusy] = useState(false);
   const closeRef = useRef(null);
   const boxRef = useRef(null);
   const load = useCallback(() => {
@@ -154,8 +218,28 @@ export function HotTimeModal({ open, onClose, hot }) {
   useEffect(() => {
     if (!open) return;
     setData(null);
+    setPick("");
     load();
   }, [open, load]);
+  // 참여 보상 한 칸 받기 — 답으로 온 새 상태로 칸을 바꾸고, 알림 · 소리는 부르는 쪽(onGot)이 낸다
+  const claimStep = async (ymd, min) => {
+    if (busy || !data?.id) return;
+    setBusy(true);
+    try {
+      const r = await fetch("/api/xp/hot-time/claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: data.id, ymd, min }) });
+      const j = await r.json();
+      if (!j?.success) {
+        onGot?.(null, j?.error || "보상을 받지 못했습니다.");
+        if (r.status === 409) load();
+      } else {
+        setData((v) => (v ? { ...v, rewards: j.rewards } : v));
+        onGot?.(j.reward);
+      }
+    } catch {
+      onGot?.(null, "보상을 받지 못했습니다. 다시 눌러 주세요.");
+    }
+    setBusy(false);
+  };
   // 📌 2026-11-14 닫힘 움직임 — 닫아도 0.22초 그대로 그려 두고(띠 값은 마지막 것을 쥔다) 판은 내려가며 흐려진다(폰 아래 시트는 아래로), 바탕막은 색 · 흐림만 걷힌 뒤 빠진다.
   //    Tab 은 창 안에서만, 닫으면 연 띠로 포커스가 돌아간다 — 가두기가 연 자리를 먼저 잡도록 닫기 단추 포커스보다 앞에 둔다
   const { shown, leaving } = usePresence(open, 220);
@@ -198,10 +282,11 @@ export function HotTimeModal({ open, onClose, hot }) {
   const state = data?.state || (h.on ? "live" : h.state);
   const live = state === "live";
   const soon = state === "soon";
+  const claim = state === "claim";
   const next = Number(data?.next ?? h.next) || 0;
 
   const from = Number(data?.from ?? h.from) || 0;
-  const until = Number(data?.until ?? h.until) || 0;
+  const until = Number(data?.claimUntil ?? data?.until ?? h.until) || 0; // claim 이면 받기 마감
   const name = data?.name || h.name || "핫타임";
   const mult = data?.mult ?? h.mult;
   const pct = from && until > from ? Math.min(100, Math.max(0, ((now - from) / (until - from)) * 100)) : 0;
@@ -215,6 +300,10 @@ export function HotTimeModal({ open, onClose, hot }) {
   const lead = days.length ? WEEK.indexOf(days[0].wd) : 0;
   const mults = data?.mults || { weekday: 1, weekend: 1 };
   const split = mults.weekend !== mults.weekday;
+  // 참여 보상 — 고른 날(없으면 오늘 · 기간 밖이면 받을 것이 남은 첫날, 그것도 없으면 첫날 · 마지막 날)
+  const rewards = on ? data.rewards : null;
+  const waitOn = (ymd) => !!rewards?.days[ymd] && rewards.steps.some((s) => rewards.days[ymd].min >= s.min && !rewards.days[ymd].got.includes(s.min));
+  const rewardDay = pick || (todayIdx >= 0 ? today : days.find((d) => waitOn(d.ymd))?.ymd || (soon ? days[0] : days[days.length - 1])?.ymd || today);
   const weOf = (wd) => split && [5, 6, 0].includes(wd);
 
   return (
@@ -278,15 +367,15 @@ export function HotTimeModal({ open, onClose, hot }) {
               </span>
             </div>
             <div className="ml-auto self-end pb-1 text-right">
-              <p className="text-[11px] font-bold leading-4 text-white/80">{live || ended ? "남은 시간" : "시작까지"}</p>
-              <p className="mt-1 text-[18px] sm:text-[26px] font-black leading-[18px] sm:leading-[26px] tabular-nums whitespace-nowrap">{ended ? "종료" : hotLeft((live ? until : next || until) - now)}</p>
+              <p className="text-[11px] font-bold leading-4 text-white/80">{claim ? "받기 마감까지" : live || ended ? "남은 시간" : "시작까지"}</p>
+              <p className="mt-1 text-[18px] sm:text-[26px] font-black leading-[18px] sm:leading-[26px] tabular-nums whitespace-nowrap">{ended ? "종료" : hotLeft((live || claim ? until : next || until) - now)}</p>
             </div>
           </div>
           {/* 기간 — 첫날 · 오늘이 며칠째 · 마지막 날, 아래 진행 막대(흰 바탕과 붙지 않게 띠 안쪽에) */}
           <div className="absolute left-[18px] right-[18px] sm:left-[22px] sm:right-[22px] bottom-7 flex justify-between text-[11px] font-extrabold leading-4 text-white/80 tabular-nums">
             <span>{from ? dayLabel(from) : ""}</span>
             {days.length > 0 && dayNo > 0 && <b className="font-black text-white">{dayNo} / {days.length}일</b>}
-            <span>{until ? dayLabel(until - 1) : ""}</span>
+            <span>{until ? dayLabel((claim ? Number(data?.until) || until : until) - 1) : ""}</span>
           </div>
           <span aria-hidden className="absolute left-[18px] right-[18px] sm:left-[22px] sm:right-[22px] bottom-3.5 h-1.5 rounded-full bg-black/20 overflow-hidden">
             <span className="block h-full rounded-full bg-white" style={{ width: `${pct}%` }}></span>
@@ -333,16 +422,27 @@ export function HotTimeModal({ open, onClose, hot }) {
                   const past = d.ymd < today;
                   const isToday = d.ymd === today;
                   const we = weOf(d.wd);
+                  // 참여 보상이 있는 일정이면 지난 날 · 오늘을 눌러 그날 보상을 본다. 받을 것이 남은 날은 빨간 점
+                  const can = !!rewards && d.ymd <= today;
+                  const Day = can ? "button" : "div";
                   return (
-                    <div key={d.ymd} title={`${d.m}월 ${d.d}일 ×${multText(d.mult)}`} className="flex flex-col items-center tabular-nums">
-                      <span className={`w-[30px] h-[30px] sm:w-[34px] sm:h-[34px] rounded-full text-center text-[14px] sm:text-[15px] font-black leading-[30px] sm:leading-[34px] ${isToday ? "bg-[#e91e3f] text-white" : past ? "text-[#c4c4c4]" : "text-[#131313]"}`}>{d.d}</span>
+                    <Day key={d.ymd} {...(can ? { type: "button", onClick: () => setPick(d.ymd), "aria-pressed": rewardDay === d.ymd, "aria-label": `${d.m}월 ${d.d}일 참여 보상${waitOn(d.ymd) ? " 받을 것 있음" : ""}` } : {})} title={`${d.m}월 ${d.d}일 ×${multText(d.mult)}`} className="relative flex flex-col items-center tabular-nums rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40">
+                      {can && waitOn(d.ymd) && <span aria-hidden className={`absolute top-0 left-1/2 ml-2.5 w-2 h-2 rounded-full ring-2 ring-white ${isToday ? "bg-[#131313]" : "bg-[#e91e3f]"}`}></span>}
+                      <span className={`w-[30px] h-[30px] sm:w-[34px] sm:h-[34px] rounded-full text-center text-[14px] sm:text-[15px] font-black leading-[30px] sm:leading-[34px] ${isToday ? "bg-[#e91e3f] text-white" : can && rewardDay === d.ymd ? "bg-[#131313] text-white" : past ? (rewards ? "text-[#8a8a8a]" : "text-[#c4c4c4]") : "text-[#131313]"}`}>{d.d}</span>
                       <span className={`mt-[3px] text-[11px] leading-4 ${isToday ? "font-black text-[#e91e3f]" : past ? "font-extrabold text-[#d0d0d0]" : we ? "font-extrabold text-[#e91e3f]" : "font-extrabold text-[#8a8a8a]"}`}>
                         {isToday ? "오늘" : `×${multText(d.mult)}`}
                       </span>
-                    </div>
+                    </Day>
                   );
                 })}
               </div>
+
+              {rewards && (
+                <>
+                  <div className="mt-5 border-t border-[#ededed]"></div>
+                  <HotRewards rewards={rewards} ymd={rewardDay} today={today} busy={busy} onClaim={claimStep} />
+                </>
+              )}
 
               {/* 내가 더 받은 XP — 큰 숫자 · 오늘 몫, 아래 채팅 | 음성 줄(기간 전에는 셀 게 없어 뺀다) */}
               {!soon && (<>
@@ -355,7 +455,7 @@ export function HotTimeModal({ open, onClose, hot }) {
                 </p>
                 <p className="text-[12px] font-black leading-[18px] text-[#e91e3f] tabular-nums whitespace-nowrap">오늘 +{(data.xp?.today || 0).toLocaleString()}</p>
               </div>
-              <div className="mt-3.5">
+              <div className={`mt-3.5${rewards ? " hidden" : ""}`}>
                 {[
                   { l: "채팅", v: data.xp?.chat || 0 },
                   { l: "음성", v: data.xp?.voice || 0 },

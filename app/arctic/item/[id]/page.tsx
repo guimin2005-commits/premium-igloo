@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { salePrice, basePrice, isTimed, durationOptions, durationLabel, cardPick, discountPctOf, discountUntilLabel, isPointOnly, isDual, altPointOf, shownPrice, priceUnit, priceText, affordFor } from "@/lib/shopPricing";
+import { salePrice, basePrice, isTimed, durationOptions, durationLabel, cardPick, discountPctOf, discountUntilLabel, isPointOnly, isDual, altPointOf, shownPrice, priceUnit, priceText, affordFor, perkPrice } from "@/lib/shopPricing";
 import { saleEnded, saleNotStarted, saleFromLabel, saleUntilLabel } from "@/lib/saleWindow";
 import { itemTypeColor } from "@/lib/items";
 import { useAdminView } from "../../../components/AdminView";
@@ -310,7 +310,8 @@ export default function ItemDetailPage() {
   // 1개 단위는 고른 수량만큼 — 빙옥 전용은 1개 값(올림) × 수량(결제 · 장바구니와 같은 계산)
   //    값이 둘인 상품(isDual)은 섞어 내지 않는다 — XP 만으로 또는 빙옥 값만으로
   const alt = altPointOf(item, sp);
-  const affordable = myXp != null && (po ? shownPrice(item, sp) * qty <= (myPoint ?? 0) : isDual(item) ? sp * qty <= myXp || alt * qty <= (myPoint ?? 0) : affordFor(item, myXp, myPoint ?? 0)(sp * qty));
+  const shopPct = Number((meData as { perks?: { shopDiscount?: number } } | null)?.perks?.shopDiscount) || 0; // 내 ARCTIC 할인 — 결제 때 깎일 값으로 잰다
+  const affordable = myXp != null && (po ? shownPrice(item, perkPrice(item, sp, shopPct)) * qty <= (myPoint ?? 0) : isDual(item) ? affordFor(item, myXp / qty, Math.floor((myPoint ?? 0) / qty), shopPct)(sp) : affordFor(item, myXp, myPoint ?? 0, shopPct)(sp * qty));
   // 빙옥 전용인데 빙옥이 모자라면 담기 · 구매를 잠근다 (지갑을 읽은 뒤에만)
   const pointShort = isLoggedIn && po && myXp != null && !affordable;
   const cartLocked = soldOut || owned || (ended && !inCart) || (pointShort && !inCart);

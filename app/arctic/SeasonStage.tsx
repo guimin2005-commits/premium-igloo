@@ -15,9 +15,8 @@ import { toast } from "../components/Toast";
 import { playTone } from "@/lib/sfx";
 import { cardIconsOf, cardIconArtOf } from "@/lib/cardIcons";
 import { stagedSets } from "@/lib/seasonStage";
-import { pointToXp } from "@/lib/pointRate";
 import { rarityOf } from "@/lib/rarity";
-import { salePrice, shownPrice, priceUnit, priceText, isPointOnly, isDual, altPointOf, isTimed, durationPrice, durationOptions } from "@/lib/shopPricing";
+import { salePrice, shownPrice, priceUnit, priceText, isPointOnly, isDual, isTimed, durationPrice, durationOptions, affordFor } from "@/lib/shopPricing";
 import { inSaleWindow, saleNotStarted } from "@/lib/saleWindow";
 import { ProfileCardPreview, whoOf, type Who } from "./CosmeticPreview";
 import { itemShortName } from "./ProductCard";
@@ -124,24 +123,27 @@ export const setLabelOf = (it: any, all: boolean) => {
   return all ? "보유 중" : it.stock === 0 ? "품절" : early ? "판매 예정" : !inSaleWindow(it) ? "판매 종료" : BUY;
 };
 
+/** 내 ARCTIC 할인 % — /api/xp/me data 의 perks.shopDiscount(없으면 0) */
+export const shopPctOf = (me: unknown) => Number((me as { perks?: { shopDiscount?: number } } | null)?.perks?.shopDiscount) || 0;
+
 /** 세트 바로 구매 — 결제 화면으로. from: 결제 화면에서 돌아올 곳. 일반(XP) 상품은 XP 에 빙옥을 섞어 낼 수 있다 */
-export function useSetBuy({ isLoggedIn, myXp, myPoint }: { isLoggedIn: boolean; myXp: number | null; myPoint: number | null }) {
+//    shopPct: 내 ARCTIC 할인 %(아이템 효과) — 살 수 있는지를 결제 때 낼 값으로 본다
+export function useSetBuy({ isLoggedIn, myXp, myPoint, shopPct = 0 }: { isLoggedIn: boolean; myXp: number | null; myPoint: number | null; shopPct?: number }) {
   const router = useRouter();
   const { uid } = useShopUid();
   return (it: any, price: number, from: { href: string; label: string }) => {
     if (!isLoggedIn) return openLogin({ context: LOGIN_CTX.arcticBuy });
-    const point = pointToXp(myPoint ?? 0);
-    if (isDual(it)) {
-      if (myXp != null && myPoint != null && myXp < price && myPoint < altPointOf(it, price)) { toast("XP와 빙옥이 모두 부족합니다", "err"); return; }
-    } else    if (isPointOnly(it) ? myPoint != null && point < price : myXp != null && myXp + point < price) { toast(isPointOnly(it) ? "빙옥이 부족합니다" : "XP가 부족합니다", "err"); return; }
+    const dual = isDual(it), po = isPointOnly(it);
+    const known = (po || myXp != null) && (!(po || dual) || myPoint != null); // 잔액을 아직 못 읽었으면 막지 않는다(결제 화면이 다시 본다)
+    if (known && !affordFor(it, myXp ?? 0, myPoint ?? 0, shopPct)(price)) { toast(dual ? "XP와 빙옥이 모두 부족합니다" : po ? "빙옥이 부족합니다" : "XP가 부족합니다", "err"); return; }
     writeShopList(CHECKOUT_KEY, uid, [{ itemId: it._id, qty: 1, days: 0 }]);
     setCheckoutFrom(from);
     router.push("/arctic/checkout");
   };
 }
 
-function Stage({ s, items, orders, who, wished, onWish, isLoggedIn, myPoint }: {
-  s: StageSet; items: any[]; orders: any[]; who: Who; wished: boolean; onWish: () => void; isLoggedIn: boolean; myPoint: number | null;
+function Stage({ s, items, orders, who, wished, onWish, isLoggedIn, myPoint, shopPct }: {
+  s: StageSet; items: any[]; orders: any[]; who: Who; wished: boolean; onWish: () => void; isLoggedIn: boolean; myPoint: number | null; shopPct: number;
 }) {
   const { it, stage } = s;
   const parts = (it.bundleItems || []) as Part[];
@@ -164,7 +166,7 @@ function Stage({ s, items, orders, who, wished, onWish, isLoggedIn, myPoint }: {
   const label = setLabelOf(it, all);
   const locked = label !== BUY;
   const href = `/arctic/item/${it._id}`;
-  const buySet = useSetBuy({ isLoggedIn, myXp: null, myPoint });
+  const buySet = useSetBuy({ isLoggedIn, myXp: null, myPoint, shopPct });
   const buy = () => buySet(it, price, { href: "/arctic?type=season", label: "시즌" });
 
   return (
@@ -259,7 +261,7 @@ export default function SeasonStage({ list, items, orders, me, myPoint, isLogged
   return (
     <StageRail dots={dots} track={track} onScroll={onScroll}>
       {sets.map((s) => (
-        <Stage key={s.it._id} s={s} items={items} orders={orders} who={who} wished={wish.includes(s.it._id)} onWish={() => onWish(s.it)} isLoggedIn={isLoggedIn} myPoint={myPoint} />
+        <Stage key={s.it._id} s={s} items={items} orders={orders} who={who} wished={wish.includes(s.it._id)} onWish={() => onWish(s.it)} isLoggedIn={isLoggedIn} myPoint={myPoint} shopPct={shopPctOf(me)} />
       ))}
     </StageRail>
   );

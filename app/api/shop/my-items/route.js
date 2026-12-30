@@ -23,7 +23,7 @@ export async function GET() {
     const userId = session.user.id;
 
     // 역할 · 상점 접근은 DB 조회와 함께 기다린다(buildInventory 의 Promise.all) — 상점을 못 보는 유저에게는 연장 링크를 주지 않는다
-    const { synced, badges, cardSkin, cardScene, cardBar, cardBarPick, cardIcons, avatarFrame, relic, relicSaved, relicCloset, pet, items } = await buildInventory({
+    const { synced, badges, cardSkin, cardScene, cardBar, cardBarPick, cardIcons, avatarFrame, relic, relicSaved, relicCloset, pet, gear, items } = await buildInventory({
       userId,
       roleInfo: fetchMemberRoleInfo(userId),
       canRenew: getShopAccess().then((access) => !!access?.canView),
@@ -52,6 +52,8 @@ export async function GET() {
         relicCloset,
         // 낀 펫(2026-11-07 — 없으면 null, lib/pets.js petInfoOf)
         pet,
+        // 장착 { on, slots, free, nextCost } · 시즌 3 전이면 null(2026-12-27 lib/itemGear.js)
+        gear,
         items,
       },
     });

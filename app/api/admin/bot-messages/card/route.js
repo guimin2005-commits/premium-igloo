@@ -16,6 +16,7 @@ import { badgesOfUsers } from "@/lib/itemPerks";
 import { sceneLayer } from "@/lib/cardScenes/art";
 import { passCardArt } from "@/lib/passCardArt";
 import { currentSeason } from "@/lib/season";
+import { usesPassXp, passGainOf } from "@/lib/passXp";
 
 // 📌 관리자 '봇 메시지' 이미지 카드 미리보기 — 봇이 붙이는 PNG 와 같은 템플릿(lib/botCards.js)을 샘플 값으로 그린다
 //    GET ?key=levelUp|roleGrant|cmdLevel|cmdRank|cmdAttend|cmdQuest|cmdInventory|cmdPass|rankerAnnounce&tier=<0-9, 없으면 브론즈>
@@ -76,6 +77,8 @@ export async function GET(request) {
       data.season = season.number;
       data.seasonName = season.name;
     }
+    // 📌 출석 — 시즌 3부터 패스 XP 한 줄(봇과 같다)
+    if ((key === "cmdAttend" || key === "autoAttend") && usesPassXp(currentSeason())) data.passXp = passGainOf("attend");
     // 📌 /레벨 — 보는 관리자가 단 배지(등급 아래). 못 읽으면 배지 없이
     if (key === "cmdLevel" && auth.session?.user?.id) {
       const id = String(auth.session.user.id);

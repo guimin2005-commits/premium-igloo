@@ -7,7 +7,11 @@ import { authOptions } from "@/lib/authOptions";
 import XpLog from "@/models/XpLog";
 import Payout from "@/models/Payout";
 import WalletLog from "@/models/WalletLog";
+import QuestClaim from "@/models/QuestClaim";
 import { stripAdminTag } from "@/lib/admins";
+import { currentSeason } from "@/lib/season";
+import { usesPassXp, questPeriodOf } from "@/lib/passXp";
+import { isDraftMode } from "@/lib/catalogDraft";
 
 // KST 기준 오늘 00:00 / 이번 달 1일 00:00 (UTC Date로 반환) — leaderboard의 kstMonthStart와 동일 방식
 const kstDayStart = () => {
@@ -64,9 +68,11 @@ export async function GET() {
     //    한꺼번에 들어오는 보상 XP(Payout — 퀘스트 · 패스 · 부스터 · 지급) · 출석 · 레벨업 효과는 뺀다
     const paceStart = new Date(Date.now() - 7 * 86400000);
     const PACE_BUCKET_MS = 5 * 60 * 1000;
+    // 📌 2026-12-28 피드 줄의 「+N 패스 XP」 재료 — 시즌 3 부터(테스트 사이트는 다음 시즌 미리보기로 지금도)
+    const passOn = usesPassXp(currentSeason()) || isDraftMode();
 
-    const [logs, sums, pays, paySums, paceAgg, pointPays] = await Promise.all([
-      XpLog.find({ userId }, { amount: 1, reason: 1, channelName: 1, createdAt: 1 })
+    const [logs, sums, pays, paySums, paceAgg, pointPays, claims] = await Promise.all([
+      XpLog.find({ userId }, { amount: 1, reason: 1, channelName: 1, createdAt: 1, ...(passOn ? { sec: 1, passXp: 1 } : {}) })
         .sort({ createdAt: -1 })
         .limit(FEED_LIMIT)
         .lean(),
@@ -87,7 +93,7 @@ export async function GET() {
         { $addFields: { at: { $ifNull: ["$paidAt", "$createdAt"] } } },
         { $sort: { at: -1 } },
         { $limit: FEED_LIMIT },
-        { $project: { at: 1, amount: 1, reason: 1, source: 1 } },
+        { $project: { at: 1, amount: 1, reason: 1, source: 1, createdAt: 1 } },
       ]),
       // 보상 XP 이번 달 · 오늘 합
       Payout.aggregate([
@@ -117,11 +123,22 @@ export async function GET() {
       ]),
       // 📌 2026-11-14 운영자 "퀘스트 깼을 때 … 획득 피드에 올라오거나" — 퀘스트 빙옥 보상은 큐(Payout)를 타지 않고 원장(WalletLog quest-point)에만 남는다.
       //    피드 줄로만 섞는다 — 「오늘」 XP 합 · 막대에는 넣지 않는다(XP 가 아니다)
-      WalletLog.find({ userId, kind: "quest-point", currency: "point", amount: { $gt: 0 } }, { amount: 1, label: 1, createdAt: 1 })
+      WalletLog.find({ userId, kind: "quest-point", currency: "point", amount: { $gt: 0 } }, { amount: 1, label: 1, createdAt: 1, refId: 1 })
         .sort({ createdAt: -1 })
         .limit(FEED_LIMIT)
         .lean(),
+      // 퀘스트 줄의 주기 · 가속 % — 수령 기록에서(보상 줄보다 넉넉히)
+      passOn
+        ? QuestClaim.find({ userId }, { date: 1, questName: 1, amount: 1, passPct: 1, createdAt: 1 }).sort({ createdAt: -1 }).limit(FEED_LIMIT * 3).lean()
+        : [],
     ]);
+    const passQuest = (c) => (c ? { pass: { k: questPeriodOf(c.date), pct: Number(c.passPct) || 0 } } : {});
+    // XP 보상 줄의 수령 기록 — 지급 예약은 기록 바로 뒤에 만든다(같은 이름 · 1분 안)
+    const claimOfPay = (p) =>
+      p.source === "quest" ? claims.find((c) => String(p.reason || "").endsWith(`: ${c.questName}`) && Math.abs(new Date(p.createdAt) - new Date(c.createdAt)) < 60000) : null;
+    const claimById = new Map(claims.map((c) => [String(c._id), c]));
+    // XP 와 빙옥을 같이 준 퀘스트는 XP 줄에만 적는다(두 번 받은 것처럼 보이지 않게)
+    const claimOfPoint = (w) => { const c = claimById.get(w.refId); return c && !(c.amount > 0) ? c : null; };
     // 활동 속도 — { xp: 활동 XP 합, minutes: 채팅 · 음성 XP 를 받은 5분 칸 × 5 } (칸이 없으면 0 — 화면이 「—」)
     const pace = { xp: Math.max(0, paceAgg[0]?.xp || 0), minutes: (paceAgg[0]?.buckets || 0) * 5 };
 
@@ -147,6 +164,7 @@ export async function GET() {
         reason: l.reason,
         channelName: l.channelName || "",
         createdAt: l.createdAt,
+        ...(passOn && (l.reason === "voice" || l.reason === "attend") ? { pass: { k: l.reason, sec: l.sec || 0, boost: l.passXp || 0 } } : {}),
       })),
       ...pays.map((p) => ({
         amount: p.amount,
@@ -154,6 +172,7 @@ export async function GET() {
         channelName: "",
         label: stripAdminTag(String(p.reason || "").trim()) || PAYOUT_SOURCE[p.source] || "지급",
         createdAt: p.at,
+        ...passQuest(claimOfPay(p)),
       })),
       // 빙옥 보상 줄 — currency 로 화면이 단위를 「빙옥」으로 적는다
       ...pointPays.map((w) => ({
@@ -163,6 +182,7 @@ export async function GET() {
         channelName: "",
         label: String(w.label || "").trim() || "퀘스트 보상",
         createdAt: w.createdAt,
+        ...passQuest(claimOfPoint(w)),
       })),
     ]
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))

@@ -7,28 +7,27 @@
 //    강화 연출 3박자: 모으기(떨림 · 밝아짐 · 빨려 드는 불티, 서버 답까지) → 터짐(흰 실루엣 · 번쩍 · 흔들림 · 빛줄기 · 불티) → 차오름(새 장비가 아래에서 위로 · 흰 경계 줄) · 떠오르는 반짝이
 //    장비는 늘 위아래로 천천히 떠다닌다(시즌 패스 상품과 같은 박자 3.6초 · PC 10 · 폰 6), 그림자는 땅에 남아 작아졌다 커진다
 //    PC 는 1100 × 800 판을 창 크기에 맞춰 통째로 줄인다(창 안 스크롤 없음), 폰(640 미만)은 아래에서 올라오는 판. 비용은 서버와 같은 식(lib/enhance)
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { evoMap, evoSvg, evoShadow, evoTierOf, evoStage } from "@/lib/enhanceEvo";
 import { enhanceCost } from "@/lib/enhance";
 import { discountedCost } from "@/lib/itemEffects";
 import { xpToPoint } from "@/lib/pointRate";
 import { usePresence, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
 import ItemIcon from "../components/ItemIcon";
+import { useStageFit } from "../components/InventoryWindow";
+import { HubHold } from "../components/HubNav";
+import EnhanceItemPane from "./EnhanceItemPane";
 
 const KIND = {
   chat: { label: "채팅", c: "#7dd8ff", aur: ["#0f3550", "#1f6f96", "#3fb4e0", "#a8ecff"], seed: 7 },
   voice: { label: "음성", c: "#c4b0ff", aur: ["#2a1d52", "#5a3fa8", "#9a7ef0", "#e2d6ff"], seed: 11 },
+  // 📌 2026-12-27 아이템 강화(장착하는 아이템 — ./EnhanceItemPane) · 시즌 3부터
+  item: { label: "아이템", c: "#c0a6ff", aur: ["#3b2e50", "#6f5796", "#a682e0", "#bd94ff"], seed: 7 },
 };
 const fmt = (n) => (Number(n) || 0).toLocaleString();
 const clamp = (v) => Math.max(0, Math.min(1, v));
 const stepq = (p, n) => Math.floor(p * n) / n;
 const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-const subResize = (cb) => { window.addEventListener("resize", cb); return () => window.removeEventListener("resize", cb); };
-const useViewport = () => {
-  const s = useSyncExternalStore(subResize, () => `${window.innerWidth}x${window.innerHeight}`, () => "1440x900");
-  const [w, h] = s.split("x").map(Number);
-  return { w, h };
-};
 
 const XMARK = <svg aria-hidden width="20" height="20" viewBox="0 0 20 20"><path d="M4 4l12 12M16 4L4 16" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" /></svg>;
 const ARROW = <svg aria-hidden viewBox="0 0 12 12"><path d="M1.5 6h8M6.5 2.8L9.8 6 6.5 9.2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
@@ -38,7 +37,7 @@ const CHECK = <svg aria-hidden viewBox="0 0 12 12"><path d="M2 6.3l2.6 2.6L10 3.
 // ── 장면: 밤하늘(계단 디더) · 별 · 도트 오로라(고른 쪽 색) · 얼음 벌판 지평선 ──
 const BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 const hexRgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
-function drawSky(cv, { W, skyH, PX, hor, kind, pc }) {
+function drawSky(cv, { W, skyH, PX, hor, kind, pc, wide }) {
   const LW = Math.ceil(W / PX), LH = Math.ceil(skyH / PX), LHOR = Math.round(hor / PX);
   cv.width = LW;
   cv.height = LH;
@@ -60,7 +59,7 @@ function drawSky(cv, { W, skyH, PX, hor, kind, pc }) {
   const aTop = pc ? 14 : 18, aAmp = pc ? 1 : 0.6, aLen = pc ? 18 : 12;
   for (let x = 0; x < LW; x++) {
     const u = x / LW;
-    const fade = pc ? clamp((u - 0.3) / 0.2) : clamp((u - 0.46) / 0.24);
+    const fade = pc ? clamp((u - (wide ? 0.38 : 0.3)) / 0.2) : clamp((u - (wide ? 0.64 : 0.46)) / 0.24);
     if (fade <= 0) continue;
     const top = Math.round(aTop + (5 * Math.sin(x * 0.045) + 3 * Math.sin(x * 0.11 + 1.3)) * aAmp + u * (pc ? 6 : 2));
     const ray = 0.7 + 0.3 * Math.sin(x * 0.9 + Math.sin(x * 0.2) * 3);
@@ -88,7 +87,7 @@ function drawSky(cv, { W, skyH, PX, hor, kind, pc }) {
   const ridge = [];
   for (let x = 0, h = 3; x < LW; x++) { if (rnd() < 0.18) h = Math.max(1, Math.min(6, h + (rnd() < 0.5 ? -1 : 1) * (1 + Math.floor(rnd() * 2)))); ridge.push(h); }
   for (let x = 0; x < LW; x++) for (let y = LHOR - ridge[x]; y < LHOR; y++) put(x, y, y === LHOR - ridge[x] ? FARH : FAR);
-  const cliffs = pc ? [[0, 9, 9], [9, 16, 5], [226, 238, 4], [238, 256, 7], [256, 275, 10]] : [[0, 10, 7], [10, 18, 4], [108, 118, 5], [118, 130, 9]];
+  const cliffs = pc ? [[0, 9, 9], [9, 16, 5], [LW - 49, LW - 37, 4], [LW - 37, LW - 19, 7], [LW - 19, LW, 10]] : [[0, 10, 7], [10, 18, 4], [108, 118, 5], [118, 130, 9]];
   for (const [xa, xb, h] of cliffs) for (let x = xa; x < xb; x++) for (let y = LHOR - h; y < LHOR; y++) put(x, y, y === LHOR - h ? TOPL : y === LHOR - h + 1 ? TOPC : (x === xa && xa > 0) ? FARH : FACE);
   for (let y = LHOR; y < LH; y++) for (let x = 0; x < LW; x++) put(x, y, GRD);
   for (let i = 0; i < (pc ? 26 : 10); i++) {
@@ -97,9 +96,9 @@ function drawSky(cv, { W, skyH, PX, hor, kind, pc }) {
   }
   g.putImageData(img, 0, 0);
 }
-const Sky = memo(function Sky({ W, skyH, PX, hor, kind, pc }) {
+const Sky = memo(function Sky({ W, skyH, PX, hor, kind, pc, wide = false }) {
   const ref = useRef(null);
-  useEffect(() => { if (ref.current) drawSky(ref.current, { W, skyH, PX, hor, kind, pc }); }, [W, skyH, PX, hor, kind, pc]);
+  useEffect(() => { if (ref.current) drawSky(ref.current, { W, skyH, PX, hor, kind, pc, wide }); }, [W, skyH, PX, hor, kind, pc, wide]);
   return <canvas ref={ref} aria-hidden className="ew-sky" />;
 });
 
@@ -228,15 +227,19 @@ const CouponRows = ({ list, sel, used, idle, disabled, rows, onPick }) => (
   </div>
 );
 
-export default function EnhanceWindow({ open, onClose, enh, balance, busy, onEnhance, voiceMin = 5, policy, onTone, onFanfare, discount = 0, coupons }) {
+export default function EnhanceWindow({ open, onClose, nav = null, enh, balance, busy, onEnhance, voiceMin = 5, policy, onTone, onFanfare, discount = 0, coupons, items = null, itemPick = null, onEnhanceItem, onItemResult }) {
+  // items: 강화할 수 있는 아이템(인벤토리 칸 — null 이면 「아이템」 탭 없음 · 시즌 3 전) · itemPick: 인벤토리의 「강화」로 왔을 때 { id }(누를 때마다 새 값)
   const kinds = ["chat", "voice"].filter((k) => enh?.[k]?.max > 0);
+  if (items) kinds.push("item");
   const [pick, setPick] = useState("chat");
+  const [itemSel, setItemSel] = useState("");
+  const [seenPick, setSeenPick] = useState(null);
+  if (itemPick && itemPick !== seenPick) { setSeenPick(itemPick); setPick("item"); setItemSel(itemPick.id); }
   const kind = kinds.includes(pick) ? pick : kinds[0];
   const ready = !!open && !!kind;
-  const { shown, leaving } = usePresence(ready);
-  const vp = useViewport();
-  const narrow = vp.w < 640;
-  const pc = !narrow;
+  const { shown, leaving } = usePresence(ready, 180, !!nav?.swap);
+  const fit = useStageFit(!!nav);
+  const { pc, z } = fit;
 
   // 📌 보이는 단계 — 단계가 오르면 모으기를 마저 채운 뒤(최소 0.48초) 터짐과 함께 바뀐다(그 전엔 옛 장비 그대로)
   const lvChat = enh?.chat?.level || 0, lvVoice = enh?.voice?.level || 0;
@@ -315,11 +318,7 @@ export default function EnhanceWindow({ open, onClose, enh, balance, busy, onEnh
   }, [ready, onClose]);
 
   // 크기 — PC 판 배율 · 폰 판 높이(위 장면은 남는 키만큼, 진행 칸 · 카드 줄은 고정)
-  const zPc = Math.max(0.4, Math.min(1, (vp.w - 48) / 1100, (vp.h * 0.92) / 800));
-  const zM = Math.max(0.8, Math.min(1.12, vp.w / 390));
-  const z = pc ? zPc : zM;
-  const sheetH = Math.round(vp.h * 0.9);
-  const mH = Math.round(sheetH / zM);
+  const mH = Math.round(fit.winH / z);
   const cpRowsM = Math.max(1, Math.min(4, Math.floor((mH - 620) / 37))); // 폰에서 한 번에 보일 줄 수 — 장면이 너무 작아지지 않게
   const cpLift = cpMost ? Math.min(cpRowsM, cpMost) * 37 - 3 : 0;
   const M = useMemo(() => {
@@ -329,9 +328,10 @@ export default function EnhanceWindow({ open, onClose, enh, balance, busy, onEnh
   }, [mH, cpLift]);
 
   // 카드 줄 — PC 는 한 줄에 다(최대 단계 수만큼 폭을 나눔), 폰은 옆으로 밀어 보는 줄(다음 칸을 가운데로)
-  const v = kind ? enh[kind] : null;
+  const isItem = kind === "item";
+  const v = kind && !isItem ? enh[kind] : null;
   const max = v?.max || 0;
-  const lv = kind ? Math.min(max, disp[kind]) : 0;
+  const lv = v ? Math.min(max, disp[kind]) : 0;
   const cw = pc ? Math.min(94, Math.floor((1012 - (max - 1) * 8) / Math.max(1, max))) : 84;
   const gap = 8;
   const x0 = pc ? Math.max(0, Math.floor((1012 - (max * cw + (max - 1) * gap)) / 2)) : 16;
@@ -347,7 +347,7 @@ export default function EnhanceWindow({ open, onClose, enh, balance, busy, onEnh
     return () => clearTimeout(t);
   }, [pc, shown, kind, lv, max, cw, x0]);
 
-  if (!shown || !kind || !v) return null;
+  if (!shown || !kind || (!v && !isItem)) return null;
   const close = () => { if (!leaving) onClose?.(); };
   const isChat = kind === "chat";
   const kc = KIND[kind].c;
@@ -356,7 +356,7 @@ export default function EnhanceWindow({ open, onClose, enh, balance, busy, onEnh
   const next = lv + 1;
   const stepXp = (isChat ? policy?.chatEnhanceStep : policy?.voiceEnhanceStep) || 0;
   // 📌 강화는 '기본 XP'를 올리는 것 — 기본 + 강화만(등급 · 역할 · 부스트 · 아이템 효과는 빼고). 서버 단계가 보이는 단계보다 앞서 있어도(연출 대기) 보이는 단계 기준으로
-  const realLv = v.level || 0;
+  const realLv = v?.level || 0;
   const gainAt = (n) => {
     const add = (n - realLv) * stepXp;
     return isChat ? `${fmt(v.range?.[0] + add)}~${fmt(v.range?.[1] + add)}` : fmt((policy?.voiceXp || 0) + (v.bonus || 0) + add);
@@ -368,7 +368,7 @@ export default function EnhanceWindow({ open, onClose, enh, balance, busy, onEnh
   const fullCost = realLv < max ? enhanceCost(base, growth, realLv + 1) : 0;
   const fullPoint = xpToPoint(fullCost);
   // 실제로 낼 값 — 쿠폰을 끼웠으면 상시 할인과 합쳐 50% 까지(서버 lib/enhanceCoupon withCoupon 과 같은 식)
-  const cost = coupon && realLv < max ? costAt(realLv + 1) : v.nextCost || 0;
+  const cost = coupon && realLv < max ? costAt(realLv + 1) : v?.nextCost || 0;
   const pointCost = xpToPoint(cost);
   const charging = charge?.k === kind;
   const popped = boom?.k === kind;
@@ -380,13 +380,53 @@ export default function EnhanceWindow({ open, onClose, enh, balance, busy, onEnh
 
   const head = (
     <div className="ew-head">
-      <p className="ew-lb"><span>강화</span><span className="xp">{fmt(balance?.xp)} XP</span><span className="pt">빙옥 {fmt(balance?.point)}</span></p>
+      <p className="ew-lb">{nav ? null : <span>강화</span>}<span className="xp">{fmt(balance?.xp)} XP</span><span className="pt">빙옥 {fmt(balance?.point)}</span></p>
       <div className="ew-tabs" role="tablist" aria-label="강화 종류">
         {kinds.map((k) => (
           <button key={k} type="button" role="tab" aria-selected={k === kind} className={`ew-tab ${k === kind ? "on" : ""}`} onClick={() => pickKind(k)}>{KIND[k].label}</button>
         ))}
       </div>
     </div>
+  );
+  const shell = (body) => (
+    <>
+      <style dangerouslySetInnerHTML={{ __html: CSS }} />
+      <div
+        className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-6 ${leaving ? "ux-out-bg" : ""}`}
+        style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}
+        onClick={close}
+      >
+        <HubHold boxRef={dialogRef} nav={nav} id="enh" fit={fit} open={ready} leaving={leaving} label="강화" animation={leaving ? (pc ? OUT_ANIM : OUT_DOWN) : "tierIn .32s cubic-bezier(0.16,1,0.3,1)"}>
+        <div
+          data-no-fit
+          onClick={(e) => e.stopPropagation()}
+          className={`ew-win ${pc ? "pc" : "m"}${fit.full ? " full" : ""}`}
+          style={{ "--kc": kc, width: fit.winW, height: fit.winH }}
+        >
+          <div
+            className={`ew-stage ${pc ? "pc" : "m"}${nav?.swap ? " hn-in" : ""}`}
+            style={{
+              zoom: z === 1 ? undefined : String(z),
+              ...(pc ? { width: fit.SW, height: fit.SH } : { height: mH }),
+              ...(popped && !reducedMotion() ? { animation: `ewShake${boom.n % 2} .38s step-end both` } : null),
+            }}
+          >
+            {pc ? <Sky W={fit.SW} skyH={460 + fit.oy} PX={4} hor={416 + fit.oy} kind={kind} pc wide={!!items} /> : <Sky W={390} skyH={M.hor + 62} PX={3} hor={M.hor} kind={kind} pc={false} wide={!!items} />}
+            {pc ? null : <i aria-hidden className="ew-grip"></i>}
+            <button ref={closeRef} type="button" className="ew-x" aria-label="닫기" onClick={close}>{XMARK}</button>
+            {pc ? <div className="ew-mid" style={{ left: fit.ox, top: fit.oy }}>{head}{body}</div> : <>{head}{body}</>}
+            {popped ? <span key={`fl-${boom.n}`} className="ew-flash" aria-hidden></span> : null}
+          </div>
+        </div>
+        </HubHold>
+      </div>
+    </>
+  );
+  if (isItem) return shell(
+    <EnhanceItemPane pc={pc} M={M} kc={kc} list={items} sel={itemSel} onSel={setItemSel} balance={balance} discount={discount} busy={busy} Rows={CouponRows} cpRowsM={cpRowsM}
+      cp={{ coupon, list: cpList, torn, pick: setCpPick, tear: (id, list) => { setTorn({ id, list }); setTimeout(() => setTorn(null), 1200); } }}
+      onEnhance={onEnhanceItem} onResult={onItemResult} onTone={onTone}
+      onBoom={() => { boomN.current += 1; const b = { k: "item", n: boomN.current, t0: performance.now() }; setBoom(b); setTimeout(() => setBoom((x) => (x === b ? null : x)), 500); }} />
   );
   const lvNum = (
     <span className={`ew-lvW ${atMax ? "max" : ""}`}>
@@ -472,64 +512,27 @@ export default function EnhanceWindow({ open, onClose, enh, balance, busy, onEnh
     </div>
   );
 
-  return (
+  return shell(
     <>
-      <style dangerouslySetInnerHTML={{ __html: CSS }} />
-      <div
-        className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-6 ${leaving ? "ux-out-bg" : ""}`}
-        style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}
-        onClick={close}
-      >
-        <div
-          ref={dialogRef}
-          role="dialog"
-          aria-modal="true"
-          aria-label="강화"
-          data-no-fit
-          onClick={(e) => e.stopPropagation()}
-          className={`ew-win ${pc ? "pc" : "m"}`}
-          style={{
-            "--kc": kc,
-            width: pc ? Math.round(1100 * z) : "100%",
-            height: pc ? Math.round(800 * z) : sheetH,
-            animation: leaving ? (narrow ? OUT_DOWN : OUT_ANIM) : "tierIn .32s cubic-bezier(0.16,1,0.3,1)",
-          }}
-        >
-          <div
-            className={`ew-stage ${pc ? "pc" : "m"}`}
-            style={{
-              zoom: z === 1 ? undefined : String(z),
-              ...(pc ? null : { height: mH }),
-              ...(popped && !reducedMotion() ? { animation: `ewShake${boom.n % 2} .38s step-end both` } : null),
-            }}
-          >
-            {pc ? <Sky W={1100} skyH={460} PX={4} hor={416} kind={kind} pc /> : <Sky W={390} skyH={M.hor + 62} PX={3} hor={M.hor} kind={kind} pc={false} />}
-            {pc ? null : <i aria-hidden className="ew-grip"></i>}
-            <button ref={closeRef} type="button" className="ew-x" aria-label="닫기" onClick={close}>{XMARK}</button>
-            {head}
-            {show}
-            {pc ? desc : <div className="ew-descM" style={{ top: M.descTop }}>{desc}</div>}
-            {pc ? (
-              <div className="ew-info">
-                {lvNum}
-                <div className="ew-barT"><span>{perLabel}</span><b>{gainAt(lv)}<small>XP</small></b></div>
-                {seg}
-                {btns}
-                {cpRow}
-              </div>
-            ) : (
-              <div className="ew-prog" style={{ top: M.progTop }}>
-                <div className="ew-progT">{lvNum}<span className="xp">{perLabel}<b>{gainAt(lv)} XP</b></span></div>
-                {seg}
-                {btns}
-                {cpRow}
-              </div>
-            )}
-            {track}
-            {popped ? <span key={`fl-${boom.n}`} className="ew-flash" aria-hidden></span> : null}
-          </div>
+      {show}
+      {pc ? desc : <div className="ew-descM" style={{ top: M.descTop }}>{desc}</div>}
+      {pc ? (
+        <div className="ew-info">
+          {lvNum}
+          <div className="ew-barT"><span>{perLabel}</span><b>{gainAt(lv)}<small>XP</small></b></div>
+          {seg}
+          {btns}
+          {cpRow}
         </div>
-      </div>
+      ) : (
+        <div className="ew-prog" style={{ top: M.progTop }}>
+          <div className="ew-progT">{lvNum}<span className="xp">{perLabel}<b>{gainAt(lv)} XP</b></span></div>
+          {seg}
+          {btns}
+          {cpRow}
+        </div>
+      )}
+      {track}
     </>
   );
 }
@@ -542,6 +545,8 @@ const CSS = `
 .ew-win{position:relative;overflow:hidden;background:#0d1526;color:#fff4dc;box-shadow:0 40px 90px -30px rgba(0,0,0,.7);font-variant-numeric:tabular-nums}
 .ew-win.pc{border-radius:18px}
 .ew-win.m{border-radius:20px 20px 0 0}
+.ew-win.full{border-radius:0}
+.ew-mid{position:absolute;width:1100px;height:800px}
 .ew-win button{font-family:inherit}
 .ew-stage{position:relative;overflow:hidden}
 .ew-stage.pc{width:1100px;height:800px}
@@ -550,7 +555,7 @@ const CSS = `
 .ew-x{position:absolute;z-index:20;width:36px;height:36px;display:grid;place-items:center;color:#fff4dc;border:0;border-radius:10px;background:none;cursor:pointer}
 .ew-x:hover{background:rgba(255,244,220,.1)}
 .ew-x:focus-visible{outline:2px solid #fff4dc;outline-offset:1px}
-.pc .ew-x{top:14px;right:14px}
+.pc .ew-x{top:12px;right:18px}
 .m .ew-x{top:12px;right:8px}
 .ew-grip{position:absolute;left:50%;top:7px;width:40px;height:5px;margin-left:-20px;border-radius:3px;background:#34486c;z-index:20}
 .ew-flash{position:absolute;inset:0;background:#fff;z-index:30;pointer-events:none;opacity:0;animation:ewFlash .38s linear both}
@@ -567,6 +572,7 @@ const CSS = `
 .ew-tab:focus-visible{outline:2px solid #fff4dc;outline-offset:2px}
 .pc .ew-tab{font-size:48px;line-height:52px;width:124px}
 .m .ew-tab{font-size:30px;line-height:34px;width:78px;padding-bottom:7px}
+.ew-tab:nth-child(3){width:auto;white-space:nowrap}
 .ew-tab.on{color:#fff4dc;cursor:default}
 .ew-tab.on::after{content:"";position:absolute;left:2px;bottom:0;height:5px;width:44px;background:var(--kc)}
 .m .ew-tab.on::after{height:4px;width:28px}
@@ -667,9 +673,9 @@ const CSS = `
 .m .ew-vp{left:0;right:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
 .m .ew-vp::-webkit-scrollbar{display:none}
 .ew-row{position:relative;height:100%}
-.ew-t{position:absolute;top:6px;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;align-items:center;text-align:center;background:#fff4dc;color:#1a1530}
-.pc .ew-t{height:196px;padding-top:30px}
-.m .ew-t{height:150px;padding-top:18px}
+.ew-t{position:absolute;top:6px;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;align-items:center;text-align:center;--cb:#fff4dc;--cc:#1a2440;background:linear-gradient(to top,var(--cc) var(--ch),var(--cb) var(--ch));color:#1a1530}
+.pc .ew-t{--ch:30px;height:196px;padding-top:30px}
+.m .ew-t{--ch:25px;height:150px;padding-top:18px}
 .ew-t .n{font-size:28px;font-weight:900;line-height:1;letter-spacing:-.03em}
 .m .ew-t .n{font-size:22px}
 .ew-t .v{font-weight:900;margin-top:22px;line-height:1.1;white-space:nowrap}
@@ -679,21 +685,20 @@ const CSS = `
 .m .ew-t .v.rg{font-size:12.5px;letter-spacing:-.02em}
 .ew-t .u{font-size:11px;font-weight:800;margin-top:3px;color:#7a6f8f}
 .m .ew-t .u{font-size:10px}
-.ew-t .c{position:absolute;left:0;right:0;bottom:0;display:grid;place-items:center;background:#1a2440;color:#fff4dc;font-weight:900;white-space:nowrap}
-.pc .ew-t .c{height:30px;font-size:12px}
-.m .ew-t .c{height:25px;font-size:10.5px}
-.ew-t.nx{background:var(--kc);color:#0e1630}
+.ew-t .c{position:absolute;left:0;right:0;bottom:0;height:var(--ch);display:grid;place-items:center;color:#fff4dc;font-weight:900;white-space:nowrap}
+.pc .ew-t .c{font-size:12px}
+.m .ew-t .c{font-size:10.5px}
+.ew-t.nx{--cb:var(--kc);color:#0e1630}
 .ew-t.nx .u{color:rgba(14,22,48,.6)}
-.ew-t.fin{background:#ffb020;color:#2a1206}
+.ew-t.fin{--cb:#ffb020;--cc:#2a1206;color:#2a1206}
 .ew-t.fin .u{color:#6a3c06}
-.ew-t.fin .c{background:#2a1206;color:#ffd27a}
-.ew-t.got{background:#18233c;color:#71809f}
+.ew-t.fin .c{color:#ffd27a}
+.ew-t.got{--cb:#18233c;color:#71809f}
 .ew-t.got .u{color:#56637f}
 .ew-t .ck{position:absolute;right:0;top:0;width:34px;height:34px;background:#fff4dc;color:#1a2440;clip-path:polygon(0 0,100% 0,100% 100%)}
 .ew-t .ck svg{position:absolute;right:5px;top:5px;width:12px;height:12px}
 .ew-t .fl{position:absolute;inset:0;background:#fff;pointer-events:none;opacity:0;animation:ewCardFl .6s ease-out .04s both}
 .ew-t.sel{outline:3px solid #fff4dc;outline-offset:2px;overflow:visible}
-.ew-t.sel .c{border-radius:0 0 12px 12px}
 .ew-rail{position:absolute;height:6px;border-radius:3px;background:#243553}
 .pc .ew-rail{top:226px}
 .m .ew-rail{top:176px}

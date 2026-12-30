@@ -26,7 +26,7 @@ import { artOfSkin, artOfScene, artOfBar, artOfFrame } from "@/lib/cosmeticArt";
 import { useAdminView } from "./AdminView";
 import { rarityOf, rarityRank, RARITIES } from "@/lib/rarity";
 import { nickOf } from "@/lib/nick";
-import { RELIC_KEY, RELIC_NAME, RELIC_COLOR, normPick, normCloset } from "@/lib/relic/meta";
+import { RELIC_KEY, RELIC_NAME, RELIC_COLOR, normPick, normCloset, relicOut, relicIconOf } from "@/lib/relic/meta";
 import { PETS, PET_OF, PET_NONE, petArtOf, petInfoOf } from "@/lib/pets";
 import { PETS_ON, ACHIEVEMENTS_LIVE } from "@/lib/wip";
 import { CARD_ICON_KINDS, ICON_PACKS, ICON_PACK_OF, cardIconArtOf, sameCardIcons } from "@/lib/cardIcons";
@@ -37,6 +37,7 @@ import {
   MAX_BADGES, badgeSlotsOf, badgeOrderOf, firstEmptySlot, pickSlot, nextEmptySlot, putBadgeAt, takeBadgeAt,
   AUTO_SCOPE, scopeLabelOfKeys, scopeLabelOfKind, describeEffect, SKINS, SCENES, FRAMES,
 } from "@/lib/itemEffects";
+import { isOutSkin } from "@/lib/cardSkins/outKeys";
 
 // 📌 장착 판 미리보기의 카드 테두리 · 카드 배경 그림(SkinFrame → lib/cardSkins, 그림 코드가 크다) — 꾸미기 탭을 열 때만 받는다(ARCTIC 목록 화면 짐을 늘리지 않게)
 const PetRoom = () => null; // 펫은 이 창이 보이는 동안(시즌 2 본 사이트) 꺼져 있다(lib/wip PETS_ON)
@@ -49,7 +50,7 @@ const RelicIcon = dynamic(() => import("./RelicIcon"), { ssr: false, loading: ()
 
 // 📌 인벤토리 — 레벨 대시보드의 가방 팝업을 내 정보 · ARCTIC 에서도 그 자리에 띄운다 (다른 화면으로 넘기지 않는다)
 
-// 📌 인벤토리 분류 — 아이템 등록의 유형(type)이 기준이다. 레벨 보상 역할만 따로 묶는다.
+// 📌 인벤토리 분류 — 아이템 등록의 유형(type)이 기준이다.
 //    탭 순서는 이 표를 따른다 (실제로 가진 분류만 만든다 — 빈 탭을 띄우지 않는다)
 export const INV_GROUPS = [
   { id: "role", label: "역할" },
@@ -58,7 +59,6 @@ export const INV_GROUPS = [
   { id: "cosmetic", label: "꾸미기" },
   { id: "pet", label: "펫" }, // 2026-11-07 운영자 "인벤토리의 펫 착용 탭도 있어야 해" — 펫 아이템(효과 pet)은 여기서 착용한다
   { id: "physical", label: "실물" },
-  { id: "level", label: "레벨 보상" },
 ];
 export const INV_GROUP_ORDER = Object.fromEntries(INV_GROUPS.map((g, i) => [g.id, i]));
 
@@ -83,7 +83,7 @@ export const invSubLabel = (it) => {
 // 📌 자리 번호 말고 id 로 찾는다 — 분류가 늘면 번호가 밀린다
 const invGroup = (id) => INV_GROUPS.find((g) => g.id === id);
 export const invGroupOf = (it) => {
-  if (it.source === "level") return invGroup("level");
+  if (it.source === "level") return invGroup("item"); // 등급 · 레벨 보상은 「아이템」 탭 맨 앞(2026-12-28 운영자 "탭 없애" — 따로 탭을 두지 않는다)
   if (it.petKey) return invGroup("pet"); // 유형은 꾸미기여도 펫은 「펫」 탭으로
   return invGroup(it.type || it.kind) || invGroup("item");
 };
@@ -1240,11 +1240,12 @@ export function EquipCard({ w, skin, scene, bar, frame, relic = null, cardIcons 
   const k = w / CARD_W;
   const sceneBar = barStyleOfKey(bar || "");
   const pct = info ? Math.max(0, Math.min(100, Number(info.pct) || 0)) : 42;
+  const rOut = relicOut(relic), out = rOut || (!relic && isOutSkin(skin)); // 카드 밖으로 나오는 테두리 — 상자가 자르지 않고 배경 겹만 둥글게 자른다 · 유물(rOut)은 바탕 · 얇은 테도 비운다(테두리 모양이 곧 카드 모양)
   // 📌 유물(2026-11-02) — 입으면 배경 · 테두리 · 막대 · 프로필 테두리를 통째로 그린다(다른 꾸미기 겹은 감춘다)
   return (
-    <div className="relative overflow-hidden" style={{ width: w, height: Math.round(CARD_H * k), borderRadius: 24 * k, boxShadow: "0 0 0 1px rgba(255,255,255,0.12), 0 18px 40px -18px rgba(0,0,0,0.85)" }}>
-      <div className="absolute left-0 top-0 overflow-hidden" style={{ width: CARD_W, height: CARD_H, transform: `scale(${k})`, transformOrigin: "0 0", background: "linear-gradient(180deg, #1b1b1b 0%, #131313 55%)" }}>
-        {relic ? <RelicLayers pick={relic} pct={pct / 100} preview still={bare} /> : sceneMetaOf(scene) ? <SceneBack scene={scene} /> : <div aria-hidden className="absolute inset-0 lux-grid-bg-dark opacity-70 pointer-events-none"></div>}
+    <div className={`relative ${out ? "" : "overflow-hidden"}`} style={{ width: w, height: Math.round(CARD_H * k), borderRadius: 24 * k, boxShadow: `${rOut ? "" : "0 0 0 1px rgba(255,255,255,0.12), "}0 18px 40px -18px rgba(0,0,0,0.85)` }}>
+      <div className={`absolute left-0 top-0 ${out ? "" : "overflow-hidden"}`} style={{ width: CARD_W, height: CARD_H, borderRadius: 24, transform: `scale(${k})`, transformOrigin: "0 0", background: rOut ? undefined : "linear-gradient(180deg, #1b1b1b 0%, #131313 55%)" }}>
+        {relic ? <RelicLayers pick={relic} pct={pct / 100} preview still={bare} /> : sceneMetaOf(scene) ? <div aria-hidden className="absolute inset-0 overflow-hidden pointer-events-none" style={{ borderRadius: 24 }}><SceneBack scene={scene} /></div> : <div aria-hidden className="absolute inset-0 lux-grid-bg-dark opacity-70 pointer-events-none"></div>}
         {skin && !relic && <SkinFrame skin={skin} scene={scene} />}
         <div className="absolute flex items-center justify-center" style={{ left: 28, top: 28, width: 96, height: 96 }}>
           {!frame && !relic && <span aria-hidden className="absolute inset-0 rounded-full" style={{ boxShadow: "inset 0 0 0 6px rgba(255,255,255,0.12)" }}></span>}
@@ -1258,7 +1259,7 @@ export function EquipCard({ w, skin, scene, bar, frame, relic = null, cardIcons 
         </div>
         {icons && CARD_ICONS.map(([kind, x], i) => (
           <span key={kind} aria-hidden className="absolute" style={{ left: x - 12, top: CARD_ICON_Y - 12, zIndex: 5 }}>
-            {relic?.icon ? <RelicIcon kind={kind} style={relic.icon} core={relic.core} i={i} /> : !relic && cardIcons?.[kind] ? <PixIcon pack={cardIcons[kind]} kind={kind} px={24} /> : (
+            {relic?.icon ? <RelicIcon kind={kind} style={relicIconOf(relic, kind)} core={relic.core} /> : !relic && cardIcons?.[kind] ? <PixIcon pack={cardIcons[kind]} kind={kind} px={24} /> : (
               <svg viewBox="0 0 24 24" className="block w-6 h-6 text-white/45" fill="none" stroke="currentColor" strokeWidth="1.8"><path d={ICON_PATHS[kind]} strokeLinecap="round" strokeLinejoin="round" /></svg>
             )}
           </span>
@@ -2500,7 +2501,7 @@ export const BagOverlay = ({ cardInfo = null, open, onClose, groups: groupsIn, t
   if (curRelic) {
     const rs = (kind) => ({ kind, empty: false, name: RELIC_NAME, accent: RELIC_COLOR, glow: invGlowOf({ color: RELIC_COLOR }), art: (size) => <RelicThumb pick={curRelic} w={Math.round(size * 0.5)} /> });
     Object.assign(equipSlots, { scene: rs("카드 배경"), skin: rs("카드 테두리"), bar: rs("레벨바"), frame: rs("프로필 테두리") });
-    equipSlots.icon = { ...rs("아이콘"), art: (size) => <span className="relative block" style={{ transform: `scale(${(size / 52).toFixed(2)})` }}><RelicIcon kind="bag" style={curRelic.icon || 1} core={curRelic.core} /></span> };
+    equipSlots.icon = { ...rs("아이콘"), art: (size) => <span className="relative block" style={{ transform: `scale(${(size / 52).toFixed(2)})` }}><RelicIcon kind="bag" style={relicIconOf(curRelic, "bag") || 1} core={curRelic.core} /></span> };
   }
   const wornItemOf = {
     scene: wornScene, skin: wornSkin, bar: wornBar, frame: wornFrame, badge: wornBadgeItem,

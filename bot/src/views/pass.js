@@ -10,7 +10,8 @@ import { UserXp, XpLog, Payout, Item } from "../db.js";
 import { currentSeason, seasonPassKey, seasonStartMs, seasonEndMs } from "../leveling.js";
 import { rarityRank } from "../rarity.js";
 import { progressBar } from "../botMessages.js";
-import { usesPassXp, passXpLogPipeline, passXpQuestPipeline, questCountsOf, passXpOf } from "../passXp.js";
+import { usesPassXp, passXpLogPipeline, passXpQuestPipeline, questCountsOf, passXpOf, passGainOf } from "../passXp.js";
+import { perksOf } from "../itemEffects.js";
 
 // 📌 읽기 전용 모델 — 사이트 models/SeasonPass.js 와 같은 컬렉션(seasonpasses). 인덱스 · 컬렉션을 봇이 만들지 않는다
 export const SeasonPass =
@@ -172,6 +173,24 @@ export async function passXpFor(userId, doc, season, premium) {
   const attend = stamped ? (doc.attendCount || 0) - doc.passAttendBase : logs[0]?.a || 0;
   const boost = stamped ? doc.passBoostXp : logs[0]?.b;
   return passXpOf({ voiceSec, attend, boost, quests: questCountsOf(rows) }, premium);
+}
+
+// 📌 출석 카드의 「+N 패스 XP」 — 시즌 3 부터, 패스가 켜져 있을 때만(아니면 0). 출석은 이미 끝났으니 못 읽어도 던지지 않는다
+export async function attendPassXp(member) {
+  const season = currentSeason();
+  if (!usesPassXp(season)) return 0;
+  try {
+    const [cfg, u] = await Promise.all([
+      SeasonPass.findOne({ key: seasonPassKey(season) }, { enabled: 1 }).lean(),
+      UserXp.findOne({ userId: member.id }, { passSeason: 1, passUnlocked: 1, passFast: 1 }).lean(),
+    ]);
+    if (!cfg?.enabled) return 0;
+    const premium = ((u?.passSeason || 0) === season.number && (!!u.passUnlocked || !!u.passFast)) || isBoosterMember(member);
+    return passGainOf("attend", { premium, pct: perksOf(member).passBoost });
+  } catch (e) {
+    console.error("출석 패스 XP 계산 오류:", e?.message || e);
+    return 0;
+  }
 }
 
 /**

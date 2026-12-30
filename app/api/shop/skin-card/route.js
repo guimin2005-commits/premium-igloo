@@ -14,7 +14,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import UserXp from "@/models/UserXp";
 import { serverMemberCount } from "@/lib/serverMembers";
 import { rankTotalOf } from "@/lib/rankBoards";
-import { buildCard, CARD_SIZE, CARD_FONT, CARD_SKIN_KEYS, CARD_SCENE_KEYS, CARD_BAR_KEYS, sampleCardData, fontCoverage, fetchAvatarDataUri } from "@/lib/botCards";
+import { buildCard, cardSizeOf, CARD_FONT, CARD_SKIN_KEYS, CARD_SCENE_KEYS, CARD_BAR_KEYS, sampleCardData, fontCoverage, fetchAvatarDataUri } from "@/lib/botCards";
 import { getCumulativeXpByLevel } from "@/lib/leveling";
 import { COSMETIC_SAMPLE } from "@/lib/cosmeticSample";
 import { nickOf } from "@/lib/nick";
@@ -105,7 +105,7 @@ const art = (key) => itemArtSvg(key, { size: 96 });
 // 카드 값 → PNG 바이트
 async function render(data) {
   const { fonts, has } = await loadFonts();
-  const { width, height } = CARD_SIZE.cmdLevel;
+  const { width, height } = cardSizeOf("cmdLevel", data);
   const res = new ImageResponse(buildCard("cmdLevel", data, createElement, { has, art, scene: sceneLayer }), { width, height, fonts });
   return new Uint8Array(await res.arrayBuffer());
 }
@@ -163,8 +163,8 @@ function pngOf(skin, frame, scene, bar, pins) {
   if (!p) {
     p = (async () => {
       const [{ fonts, has }, avatar] = await Promise.all([loadFonts(), loadSampleAvatar()]);
-      const { width, height } = CARD_SIZE.cmdLevel;
-      const res = new ImageResponse(buildCard("cmdLevel", sampleData(skin, avatar, frame, scene, bar, pins), createElement, { has, art, scene: sceneLayer }), { width, height, fonts });
+      const data = sampleData(skin, avatar, frame, scene, bar, pins), { width, height } = cardSizeOf("cmdLevel", data);
+      const res = new ImageResponse(buildCard("cmdLevel", data, createElement, { has, art, scene: sceneLayer }), { width, height, fonts });
       return new Uint8Array(await res.arrayBuffer());
     })();
     pngCache.set(key, p);

@@ -6,12 +6,13 @@
 //  · 사이트에서 XP가 바뀐 유저 → 레벨 보상 역할 재동기화(지급·회수)
 //  · 시즌 전환으로 사이트 보유(siteOnly)가 된 구매 → 디스코드 역할 표기만 떼기
 //  · 지급 · 연장 · 만료 · 환불 DM 은 관리자 화면의 봇 메시지 디자인(buildMessage)으로 보낸다
-import { Purchase, Payout, CodeGrant, UserXp, BotSetting } from "../db.js";
+import { Purchase, Payout, CodeGrant, UserXp, BotSetting, Item, RoleConfig } from "../db.js";
 import { syncRewardRoles, announceLevelUp, grantLevelUpEffects } from "../xp.js";
 import { isLevelOpen } from "../botSettings.js";
 import { refreshRoleConfigs } from "../roleConfigs.js";
 import { perksOf } from "../itemEffects.js";
-import { getLevelByXp } from "../leveling.js";
+import { wearableRoles, wearOnGrant } from "../roleWear.js";
+import { getLevelByXp, SEASONS, seasonStartMs } from "../leveling.js";
 import { bumpActivity } from "./activityStats.js";
 import { noteXpStop, stopUntilOf } from "../xpStop.js";
 import { config } from "../config.js";
@@ -128,6 +129,46 @@ async function markError(p, bundleFilter, error) {
   await p.save();
 }
 
+// ── 역할 「착용」(2026-12-28 roleWear.js — 사이트 app/api/xp/role-wear 가 붙이고 뗀다) ──
+//    시즌 3부터: 새로 받은 역할은 착용 중인 역할이 없을 때만 바로 붙인다. 이미 다른 역할을 착용 중이면(한 번에 하나) 인벤토리에만 두고 UserXp.roleWear.off 에 적는다
+const WEAR_FROM = seasonStartMs(SEASONS.find((s) => s.number === 3));
+async function wearableOf(guild) {
+  const [items, setting, levels] = await Promise.all([
+    Item.find({ roleId: { $gt: "" } }, { type: 1, roleId: 1, visible: 1 }).lean(),
+    BotSetting.findOne({ key: "main" }, { supporterRoleId: 1, rankerRoleId: 1 }).lean(),
+    RoleConfig.find({ rewardLevel: { $ne: null } }, { roleId: 1 }).lean(),
+  ]);
+  const env = process.env;
+  const exclude = new Set([
+    env.DISCORD_AUTH_ROLE_ID, env.DISCORD_UNAUTH_ROLE_ID, env.DISCORD_SCRIM_ROLE_ID, env.DISCORD_BOOSTER_ROLE_ID, env.DISCORD_SUPPORTER_ROLE_ID,
+    setting?.supporterRoleId, setting?.rankerRoleId, ...levels.map((c) => c.roleId),
+  ].filter(Boolean).map(String));
+  const roleOf = (id) => {
+    const r = guild.roles.cache.get(id);
+    return r ? { id: r.id, managed: r.managed, permissions: r.permissions.bitfield, position: r.position } : null;
+  };
+  return wearableRoles({ items, roleOf, exclude, guildId: guild.id, botTop: guild.members.me?.roles.highest.position || 0 });
+}
+// 이 구매의 역할을 지금 붙일까 — 못 정하면(읽기 실패) 예전처럼 붙인다. 안 붙이면 「벗어 둠」으로 적어 둔다
+async function wearNow(guild, member, p) {
+  if (!p.roleId || p.itemType !== "role" || Date.now() < WEAR_FROM) return true;
+  const [wearable, doc] = await Promise.all([wearableOf(guild), UserXp.findOne({ userId: p.userId }, { "roleWear.off": 1 }).lean()]);
+  const now = wearOnGrant({ roleId: p.roleId, renew: !!p.renewOf, held: new Set(member.roles.cache.keys()), wearable, off: new Set(doc?.roleWear?.off || []) });
+  if (now) await forgetOff(p);
+  else await UserXp.updateOne({ userId: p.userId }, { $addToSet: { "roleWear.off": p.roleId } }, { upsert: true, setDefaultsOnInsert: true });
+  return now;
+}
+// 코드로 받은 역할 — 구매 기록이 없어, 붙이지 않을 때는 kept 에 적는다(이 줄이 보유 근거)
+async function wearCodeNow(guild, member, g) {
+  if (!g.roleId || Date.now() < WEAR_FROM) return true;
+  const roleId = String(g.roleId);
+  const now = wearOnGrant({ roleId, held: new Set(member.roles.cache.keys()), wearable: await wearableOf(guild), off: new Set() });
+  if (!now) await UserXp.updateOne({ userId: g.userId }, { $addToSet: { "roleWear.kept": roleId } }, { upsert: true, setDefaultsOnInsert: true });
+  return now;
+}
+// 역할이 끝나거나(만료 · 환불) 다시 붙으면 「벗어 둠」을 지운다 — 다음에 같은 역할을 받을 때 벗은 채로 시작하지 않게
+const forgetOff = (p) => UserXp.updateOne({ userId: p.userId, "roleWear.off": p.roleId }, { $pull: { "roleWear.off": p.roleId } }).catch((e) => console.error("역할 착용 기록 정리 실패:", e.message));
+
 // ── 역할 상품 구매 처리 ──────────────────────
 async function processPurchases(guild) {
   // 아이템 유형도 결국 디스코드 역할을 주는 상품이다 — 여기서 빠지면 사도 영영 지급되지 않는다
@@ -161,7 +202,8 @@ async function processPurchases(guild) {
         continue;
       }
       const hadRole = !!p.roleId && member.roles.cache.has(p.roleId);
-      if (p.roleId) await member.roles.add(p.roleId, p.itemId === "grant" ? `운영진 지급: ${p.itemName}` : `ARCTIC 구매: ${p.itemName}`);
+      const wear = await wearNow(guild, member, p).catch((e) => { console.error("역할 착용 확인 실패:", e.message); return true; });
+      if (p.roleId && wear) await member.roles.add(p.roleId, p.itemId === "grant" ? `운영진 지급: ${p.itemName}` : `ARCTIC 구매: ${p.itemName}`);
 
       // 📌 pending 일 때만 completed 로 — 역할을 붙이는 사이 관리자가 취소(환불)했으면 덮어쓰지 않는다
       //    📌 역할 기간제 새 구매는 지금(역할을 준 시각)부터 기간을 센다(grantedEnd — #127). 한 건짜리는 바뀐 만료를 돌려받아 DM 에 쓴다
@@ -185,6 +227,7 @@ async function processPurchases(guild) {
         // 그 사이 취소됨 — 방금 붙인 역할을 되돌린다 (원래 있던 역할이거나 같은 역할을 주는 다른 살아 있는 구매가 있으면 둔다)
         if (p.roleId && !hadRole) {
           const holder = await findRoleHolder(p);
+          if (!holder) await forgetOff(p);
           if (!holder) await member.roles.remove(p.roleId, `지급 중 취소됨: ${p.itemName}`).catch(() => {});
         }
         console.log(`🛒 지급 중 취소된 구매: ${p.userName} ← ${p.itemName}`);
@@ -408,7 +451,8 @@ async function processCodeGrants(guild) {
         await g.save();
         continue;
       }
-      if (g.roleId) await member.roles.add(g.roleId, `코드 사용: ${g.code}`);
+      const wear = await wearCodeNow(guild, member, g).catch((e) => { console.error("역할 착용 확인 실패:", e.message); return true; });
+      if (g.roleId && wear) await member.roles.add(g.roleId, `코드 사용: ${g.code}`);
 
       g.status = "completed";
       g.processedAt = new Date();
@@ -488,6 +532,7 @@ async function processExpiries(guild) {
         { $set: { status: "expired", revokedAt: now, error: "" } }
       );
       if (!done.modifiedCount) continue;
+      if (p.roleId && !holder) await forgetOff(p);
       console.log(`⌛ 기간제 역할 회수: ${p.userName} → ${p.itemName} (${usedDays(p)}일)`);
 
       // 📌 DM 은 expired 로 바꾼 뒤에 한 번만 — 연장분이 이어 가거나 같은 역할 · 아이템이 남아 있으면 끝난 게 아니라 보내지 않는다.
@@ -561,6 +606,7 @@ async function processRefunds(guild) {
         // 같은 역할을 정당하게 주는 다른 구매(pending 연장분 포함)가 살아 있으면 남긴다 (만료 처리와 같은 기준)
         const holder = await findRoleHolder(p);
         if (!holder) await member.roles.remove(p.roleId, `ARCTIC 환불: ${p.itemName}`);
+        if (!holder) await forgetOff(p);
       }
       // 📌 아직 처리 전인 건만 확정 — 봇이 둘 떠 있거나 저장이 겹쳐도 환불 DM 은 한 번만 간다
       const set = { $set: { roleDetached: true, error: "" } };

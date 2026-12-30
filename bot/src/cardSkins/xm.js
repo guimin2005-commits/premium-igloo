@@ -34,12 +34,12 @@ function svgOf(m, P, ox, oy) {
 
 // 칸 판 잡기 — 폰 판: 시안 규칙(카드 120칸 미만 — 1024 창의 좁은 PC 카드도) + 글자 시작(ctx.lineX0 · goalLeft — SkinFrame 이 잰다)이 27px 안쪽(폰 레벨 카드 26px)
 function boardOf(w, h, S, site, ctx) {
-  const P = site ? 3 : Math.max(3, Math.round(2.25 * S));
-  const cw = Math.floor(w / P), ch = Math.floor(h / P);
+  const P = site ? 3 : Math.max(3, Math.round(2.25 * S)), K = site && ctx.out ? 2 : 0; // K — 카드 밖으로(2026-12-27) 판을 사방 2칸 크게
+  const cw = Math.floor(w / P) + K * 2, ch = Math.floor(h / P) + K * 2;
   const ox = Math.floor((w - cw * P) / 2), oy = Math.floor((h - ch * P) / 2);
   const tx = site ? [ctx.lineX0, ctx.goalLeft].find((v) => Number.isFinite(v)) : undefined;
   // 📌 12/17 좁은 PC 카드(1024 · 1180 창 — 120칸 미만인데 글자 시작 28px · 알약 두 줄)는 pcNarrow — 가랜드를 이름 뒤에서 · 썰매를 작게
-  setCard(cw, ch, { thin: site && (cw < 120 || (Number.isFinite(tx) && tx < 27)), pcNarrow: site && cw < 120 && Number.isFinite(tx) && tx >= 27 });
+  setCard(cw, ch, { out: K > 0, thin: site && (cw - K * 2 < 120 || (Number.isFinite(tx) && tx < 27)), pcNarrow: site && cw - K * 2 < 120 && Number.isFinite(tx) && tx >= 27 });
   return { P, ox, oy };
 }
 
@@ -54,10 +54,10 @@ const skin = (key, label, draw, frame) => ({
   meta: { key, label, grid: "line", tint: "#ffffff", gridOp: 0.05 },
   deco(w, h, S = 1, site = true, ctx = {}) {
     const { P, ox, oy } = boardOf(w, h, S, site, ctx);
-    const g = site || botTopOpen(ctx) ? draw() : frameOnly(frame);
+    const g = site || botTopOpen(ctx) ? draw({ dy: ctx.dy, bare: ctx.bare }) : frameOnly(frame);
     return { defs: "", under: "", over: svgOf(g.m, P, ox, oy) };
   },
 });
 
-export const xm_bells = skin("xm_bells", "황금 종소리", () => borderBells2(), [[2, 5, "y3"], [4, 4, "y1"]]);
-export const xm_sleigh = skin("xm_sleigh", "한밤의 썰매", () => borderSleigh2(), [[2, 5, "i1"]]);
+export const xm_bells = skin("xm_bells", "황금 종소리", (o) => borderBells2(o), [[2, 5, "y3"], [4, 4, "y1"]]);
+export const xm_sleigh = skin("xm_sleigh", "한밤의 썰매", (o) => borderSleigh2(o), [[2, 5, "i1"]]);

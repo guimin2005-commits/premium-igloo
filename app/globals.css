@@ -228,6 +228,7 @@ html:has(.lv-space), body:has(.lv-space), html.lv-space-pre, html.lv-space-pre b
 .min-h-screen:has(.lv-space), html.lv-space-pre .min-h-screen { background-color: transparent; }
 
 .lv-space .text-\[\#131313\] { color: #f2f2f4; }
+.lv-space .text-\[\#7b3fe4\] { color: #a98bff; }
 .lv-space .text-\[\#5a5a5a\] { color: #c6c6cc; }
 .lv-space .text-\[\#6b6b76\] { color: #bdbdc6; }
 .lv-space .text-\[\#8a8a8a\] { color: #a9a9b2; }

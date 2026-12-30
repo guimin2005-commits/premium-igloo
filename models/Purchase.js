@@ -30,6 +30,8 @@ const PurchaseSchema = new mongoose.Schema({
   // 📌 캐시백(아이템 효과 shopCashback)으로 돌려준 XP — 결제 뒤 이 건의 몫. 장바구니 결제는 결제 전체 XP × 캐시백 %(버림)를
   //    건마다 낸 XP 비율로 나눠 적는다(여러 개를 사도 한 번에 계산한 값과 같게). 환불 · 취소 때 이만큼 회수한다
   cashbackXp: { type: Number, default: 0 },
+  // 결제 때 붙은 ARCTIC 할인 %(아이템 효과 shopDiscount) — price 는 이 할인까지 뺀 판매가(쿠폰 전). 없으면 0
+  perkPct: { type: Number, default: 0 },
   // 📌 소모형 아이템(연속 출석 보호막 · 1회 소모권)을 쓴 시각. 있으면 보유에서 빠진다(lib/ownedItems.js · 봇 사본 둘 다).
   //    { consumedAt: null } 조건부 갱신으로 한 번만 세운다 — 봇(attend · itemEffects consumeOne) · 관리자 1개 사용(lib/itemConsume.js).
   //    bot/src/db.js 의 Purchase 스키마에도 같은 칸이 있어야 한다

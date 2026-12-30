@@ -7,7 +7,9 @@
 //   코일 심 색 = 분홍(평소) · 꺼짐(과열 — BossFight 가 깜빡임) → 두 장 구워 둔다.
 
 // 포구 화면 자리(가운데에서 가로 · 세로 비율) — 굽기와 쏘기(BossFight)가 같은 값을 쓴다
+// 12/30 폰은 가로로 눕혀 그림 — 자리는 PC 와 같고(GUN(false)), 납작하고 긴 화면에서 너무 당겨 보이지 않게 세로 시야 49도를 지킴
 export const GUN = (phone) => ({ x: phone ? 0.25 : 0.224, y: phone ? 0.8 : 0.763 });
+export const landF = (w, h) => Math.min(w / 2 / Math.tan((35 * Math.PI) / 180), h / 2 / Math.tan((24.5 * Math.PI) / 180));
 export const GUN_FOV = (phone) => (phone ? 60 : 70);
 const MZ = 31.6; // 포구 깊이(카메라 앞, 포 단위)
 
@@ -85,9 +87,9 @@ const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cr = (a, b) => [a
 
 // 포 한 장 굽기 — dw · dh = 화면 기기 픽셀, heat = "pink" | "off", craft = "silver" | "shadow"
 //   돌려줌: { cv, x, y, mx, my } — cv 를 (x, y)에 그린다(오른쪽 포). (mx, my) = 포구 기기 픽셀 자리
-export function bakeGun(dw, dh, phone, heat = "pink", craft = "silver") {
+export function bakeGun(dw, dh, phone, heat = "pink", craft = "silver", land = false) {
   const SS = dw * dh > 2.2e6 ? 1 : 2; // 큰 화면(고해상 폰 · 4K)은 겹쳐 찍기 생략
-  const fov = GUN_FOV(phone), F = (dw / 2 / Math.tan((fov * Math.PI) / 360)) * SS, cx = (dw / 2) * SS, cy = (dh / 2) * SS;
+  const fov = GUN_FOV(phone), F = (land ? landF(dw, dh) : dw / 2 / Math.tan((fov * Math.PI) / 360)) * SS, cx = (dw / 2) * SS, cy = (dh / 2) * SS;
   const gp = GUN(phone), ax = (gp.x * dw * SS * MZ) / F, ay = (-(gp.y - 0.5) * dh * SS * MZ) / F;
   const parts = gunParts(ax, ay, heat, craft);
   const proj = (p) => [cx + (p[0] * F) / p[2], cy - (p[1] * F) / p[2], 1 / p[2]];

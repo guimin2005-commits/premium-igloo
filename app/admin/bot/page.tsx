@@ -1613,6 +1613,10 @@ export default function AdminBotPage() {
                 <SetRow label="사용" hint="헤드셋을 끈 사람, 여럿이 있을 때 마이크를 켠 사람, 관리자와 서포터즈 제외" changed={chg("afkCheckOn")}>
                   <Toggle on={settings.afkCheckOn !== false} onClick={() => setSettings({ ...settings, afkCheckOn: settings.afkCheckOn === false })} onLabel="사용 중" offLabel="사용 안 함" />
                 </SetRow>
+                {/* 2026-12-27 반복 이동 단축 — 값은 고정(lib/afkCheck.js REPEAT_HOURS · SANCTION_STEP_MIN · REPLY_STEP_MIN) */}
+                <SetRow label="반복 이동 단축" hint="24시간 안에 잠수 채널로 옮겨진 횟수마다 첫 확인 5분, 응답 시간 1분씩 단축">
+                  <span className="text-[13px] font-black text-[#131313]">첫 확인 10분, 응답 2분까지</span>
+                </SetRow>
                 <StatGrid cols={2} className="border-t border-[#ededed]">
                   <StatCell label="첫 확인(혼자)" hint="혼자가 된 뒤, 마이크를 켜도 꺼도 같음" changed={chg("afkCheckFirstMin")}>
                     <BigNum label="첫 확인(혼자)" value={settings.afkCheckFirstMin ?? 15} min={1} unit="분" disabled={afkOff} onChange={(v) => setSettings({ ...settings, afkCheckFirstMin: v })} />

@@ -1408,6 +1408,8 @@ const VARS_MEMBER = Symbol("member");
 const SKIN_KEYS = new Set(["levelUp", "roleGrant", "cmdLevel", "cmdRank", "cmdAttend", "autoAttend", "cmdQuest", "cmdInventory", "cmdPass"]);
 // 📌 아바타 테두리 — /레벨 · 레벨업 카드만(botCards profileCard · levelUpCard — 끼면 링 · 배지 대신 테두리). 유저가 인벤토리에서 고른 것(UserXp.avatarFramePick — pickAvatarFrame)만
 const FRAME_KEYS = new Set(["cmdLevel", "levelUp"]);
+// 유물 — /레벨 · 레벨업 · 출석 카드(botCards RELIC_GEO 와 같다)
+const RELIC_KEYS = new Set(["cmdLevel", "levelUp", "cmdAttend", "autoAttend"]);
 // 📌 레벨 막대(2026-10-31 — 카드 배경에서 떼어 따로 끼운다) — 막대를 그리는 /레벨 · 레벨업 카드만. 고른 막대(UserXp.cardBarPick — pickCardBar),
 //    안 골랐으면 입은 배경의 짝 막대 · "none" 이면 기본. data.bar 에 막대 키("" = 기본)를 넣는다(botCards cardBarStyleOf 가 모양으로)
 const BAR_KEYS = new Set(["cmdLevel", "levelUp"]);
@@ -1434,8 +1436,8 @@ function withSkin(key, vars, cardData) {
     // 📌 카드 배경(data.scene — 2026-10-15)은 카드 스킨과 같은 카드 종류(SKIN_KEYS)에 따로 고른 값으로. 배경 위에 스킨(테두리)이 그려진다
     const wantSkin = data.skin === undefined, wantScene = data.scene === undefined, wantFrame = FRAME_KEYS.has(key) && data.frame === undefined;
     const wantBar = BAR_KEYS.has(key) && data.bar === undefined;
-    // 📌 유물(2026-11-02 「사건의 지평선」) — /레벨 · 레벨업 카드만(테두리와 같은 카드). 고른 값(UserXp.relicPick) 중 가진 유물만 data.relic 으로
-    const wantRelic = FRAME_KEYS.has(key) && data.relic === undefined;
+    // 📌 유물(2026-11-02 「사건의 지평선」) — RELIC_KEYS 카드만. 고른 값(UserXp.relicPick) 중 가진 유물만 data.relic 으로
+    const wantRelic = RELIC_KEYS.has(key) && data.relic === undefined;
     const wantBadges = key === "cmdLevel" && data.badges === undefined;
     if (!wantSkin && !wantScene && !wantFrame && !wantBar && !wantRelic && !wantBadges) return data;
     const { cardSkins, cardScenes = [], cardBars = [], avatarFrames = [], relics = [], badgeIds = [] } = perksOf(member);

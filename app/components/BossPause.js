@@ -35,6 +35,7 @@ const CSS = `
 .bp-ask p+p{margin-top:6px;font-size:15px;font-weight:700;line-height:24px;color:#b9c6e8}
 @media (max-width:480px){.bp-hd,.bp-rows,.bp-act{padding-left:18px;padding-right:18px}.bp-row{grid-template-columns:62px minmax(0,1fr) 38px;column-gap:10px}}
 @media (max-height:440px){.bp-hd{padding-top:12px;padding-bottom:8px}.bp-rows{padding-top:6px;padding-bottom:0}.bp-row{height:40px}.bp-act{padding-top:6px;padding-bottom:14px}.bp-act button,.bp-act .go{height:42px;line-height:42px}}
+.bp-low .bp-frame{width:min(520px,100%)}.bp-low .bp-hd{padding-top:10px;padding-bottom:6px}.bp-low .bp-hd h2{font-size:20px;line-height:26px}.bp-low .bp-rows{padding-top:4px;padding-bottom:0}.bp-low .bp-row{height:38px}.bp-low .bp-act{padding-top:6px;padding-bottom:14px}.bp-low .bp-act button,.bp-low .bp-act .go{height:40px;line-height:40px}
 @media (prefers-reduced-motion:reduce){.bp-frame{animation:none}}
 `;
 
@@ -52,7 +53,7 @@ function Bar({ name, min, max, step, cells, value, onChange, text }) {
   );
 }
 
-export default function BossPause({ stage, bgm, setBgm, vol, setVol, sens, setSens, onResume, onSkip, onQuit }) {
+export default function BossPause({ low = false, stage, bgm, setBgm, vol, setVol, sens, setSens, onResume, onSkip, onQuit }) {
   const [ask, setAsk] = useState(false);
   useEffect(() => { if (document.hasFocus()) sfx.uiOpen(); }, []); // 다른 창으로 넘어가 저절로 멈춘 때는 소리 없이
   useEffect(() => {
@@ -61,7 +62,7 @@ export default function BossPause({ stage, bgm, setBgm, vol, setVol, sens, setSe
     window.addEventListener("keydown", esc); return () => window.removeEventListener("keydown", esc);
   }, [ask]);
   return (
-    <div className="bp-dim" role="dialog" aria-modal="true" aria-label={ask ? "도전 그만두기" : "일시정지"}>
+    <div className={low ? "bp-dim bp-low" : "bp-dim"} role="dialog" aria-modal="true" aria-label={ask ? "도전 그만두기" : "일시정지"}>
       <style>{CSS}</style>
       <div className="bp-frame"><div className="bp-panel">
         {ask ? (

@@ -8,6 +8,7 @@ import { flagMesh, FLAMES } from "./bossFlagModel";
 import { craftMesh } from "./bossCraftModel";
 import { GUN } from "./bossGun3D";
 import { makeFx } from "./boss3dFx";
+import { stationMesh, VS_STA, FS_STA, MOON_R, HANGAR, HANGAR_OUT } from "./bossStation";
 import { eyeMesh } from "./bossEyeModel";
 
 const FLAG_S = 3, EYE_R = 230, BUBBLE_R = 260;
@@ -32,6 +33,7 @@ const PAL = [
   ["#fff2c8", "#ffd27a", "#dc9e44", "#9c6029", "#56311b"], // 19 금속 금(눈 양 끝 바늘 · 깃 고리) — 칠하는 금색
 ].flatMap((t) => Array.from({ length: 5 }, (_, k) => hex(t[Math.min(k, t.length - 1)]))).flat();
 
+const HG3 = HANGAR.map((v, i) => (v + HANGAR_OUT[i] * 10).toFixed(2)).join(", "); // 격납고 안쪽 등 자리
 const VS_FLAG = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in float aMat; layout(location=3) in float aGrp; layout(location=4) in vec3 aPiv; layout(location=5) in vec3 aCen; layout(location=6) in float aFid;
@@ -95,7 +97,7 @@ const FS_FLAG = `#version 300 es
 precision highp float;
 in vec3 vQ; in vec3 vNM; in vec3 vN; in vec3 vW; flat in float vMat; flat in float vGrp; flat in float vFid; flat in float vDead; flat in float vPx;
 uniform vec3 uC, uL, uK; uniform vec3 uPal[100]; uniform float uLid, uIris, uGaze, uTear; uniform float uCraft, uNav, uFire; uniform vec4 uGunA; uniform vec2 uLook; uniform float uDecal, uCellC;
-uniform float uTime, uHot, uCore, uPort, uFlash, uStun, uBurn, uTurHot, uBossLit, uGunLit, uRingEyes; uniform mat3 uM, uVW; uniform vec4 uWarp; uniform vec3 uWarpAx;
+uniform float uTime, uHot, uCore, uPort, uFlash, uStun, uBurn, uTurHot, uBossLit, uGunLit, uRingEyes; uniform mat3 uM, uVW; uniform vec4 uWarp; uniform vec3 uWarpAx; uniform vec2 uWake;
 layout(location=0) out vec4 oC; layout(location=1) out vec4 oN; layout(location=2) out vec4 oI;
 ${FS_COMMON}
 // 12/23 깨진 조각 — 가까운 점 둘까지 거리(x 금까지 · y 조각 번호). 여덟 칸만 봄
@@ -411,6 +413,9 @@ void main(){
   }
   c = mix(c, vec3(1.), uFlash * .22);
   if (wE > 0.) { vec3 wc = uWarp.w > .5 ? vec3(1., .4, .73) : vec3(.45, .95, 1.); c = mix(c, mix(wc, vec3(1.), wE * wE * .7), min(1., wE * 1.15)); if (wE > .3) { emit = true; glow = true; } } // 11/22 빌드업 빛남
+  // 12/30 시작 애니 — 아직 불이 안 켜진 토막(모형 앞뒤 uWake.x 앞쪽)은 어둡게 · 빛남 끔
+  if (uWake.y > .5) { float on = vQ.x < uWake.x ? 1. : 0.; c *= mix(.1, 1., on); if (on < .5) { emit = false; glow = false; } else if (uWake.x > 900. && emit && c.r > c.g * 1.2) c = mix(vec3(1., .66, .24), vec3(1., .95, .8), smoothstep(.3, .8, c.g)); } 
+  if (uWake.x > 900.) { vec3 q = vec3(${HG3}) - vW; float l2 = dot(q, q); if (!emit) c = c * 1.45 + vec3(.012, .014, .03); if (!emit) c += c * vec3(1., .5, .16) * 5200. / (l2 + 2600.); } // 선발대의 작은 배 불빛은 등불색 · 하늘빛 받아 조금 밝게 · 격납고 불빛(적 함재기는 분홍 그대로)
   // 법선 판 알파 — 0 빈 곳 · .5 빛남 · 1 칠함(보스는 .4 빛남 · .9 칠함: 뒤 처리가 보라 림을 · 블룸이 보스 빛만 고르게)
   oC = vec4(c, 1.); oN = vec4(n * .5 + .5, uBossLit > .5 ? (emit || glow ? .4 : .9) : (emit ? .5 : 1.)); oI = idOut(vFid);
 }`;
@@ -524,7 +529,7 @@ void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)
 const FS_POST = `#version 300 es
 precision highp float;
 uniform sampler2D tC, tN, tI, tD; uniform float uU, uNear, uFar, uEdgeZ, uAoZ; uniform vec3 uRim, uUpW, uL, uRimV; uniform ivec2 uSize;
-out vec4 o;
+out vec4 o; // 법선 판 알파 .6 = 12/30 정거장 · 달(멀면 면 꺾임 선을 안 그림)
 const vec3 EDGE = vec3(27., 21., 56.) / 255., AO = vec3(16., 12., 40.) / 255., RIM = vec3(255., 226., 180.) / 255.; // 뒤쪽 테 = 원반 빛(따뜻한 크림)
 const vec3 RIMB = vec3(.6, .55, 1.); // 11/22 보스 림 — 뒤에서 실루엣만 보라 · 파란빛
 float lin(float d){ return 2. * uNear * uFar / (uFar + uNear - (2. * d - 1.) * (uFar - uNear)); }
@@ -540,10 +545,10 @@ void main(){
     for (int dy = -4; dy <= 4; dy++) for (int dx = -4; dx <= 4; dx++) { if (float(dx * dx + dy * dy) > Rf * Rf) continue; if (fill(p + ivec2(dx, dy)) > .25) { o = vec4(EDGE, 1.); return; } }
     o = vec4(0.); return;
   }
-  float d0 = lin(texelFetch(tD, p, 0).r), id0 = did(p); vec3 n0 = N0.xyz * 2. - 1.;
+  float d0 = lin(texelFetch(tD, p, 0).r), id0 = did(p); vec3 n0 = N0.xyz * 2. - 1.; bool sta = N0.a > .53 && N0.a < .7; float eZ = uEdgeZ * (sta ? 1. + d0 * .012 : 1.);
   ivec2 nb[4] = ivec2[4](ivec2(1, 0), ivec2(0, -1), ivec2(-1, 0), ivec2(0, 1));
   int Rj = uU > 1.5 ? 2 : 1;
-  for (int k = 0; k < 4; k++) for (int s = 1; s <= 2; s++) { if (s > Rj) break; ivec2 q = p + nb[k] * s; if (fill(q) < .25) continue; if (did(q) == id0) continue; float dq = lin(texelFetch(tD, q, 0).r); if (dq < d0 - uEdgeZ) { o = vec4(EDGE, 1.); return; } if (s == 1 && k < 2 && dot(texelFetch(tN, q, 0).xyz * 2. - 1., n0) < .94) { o = vec4(EDGE, 1.); return; } }
+  for (int k = 0; k < 4; k++) for (int s = 1; s <= 2; s++) { if (s > Rj) break; ivec2 q = p + nb[k] * s; if (fill(q) < .25) continue; if (did(q) == id0) continue; float dq = lin(texelFetch(tD, q, 0).r); if (dq < d0 - eZ) { o = vec4(EDGE, 1.); return; } if (s == 1 && k < 2 && (!sta || d0 < 330.) && dot(texelFetch(tN, q, 0).xyz * 2. - 1., n0) < .94) { o = vec4(EDGE, 1.); return; } }
   vec3 c = texelFetch(tC, p, 0).rgb;
   if (N0.a > .75) {
     int r3 = max(2, int(uU * 1.5 + .5));
@@ -587,6 +592,7 @@ uniform float uDeep; // 11/22 하늘 W — 단계가 오를수록(0 ~ 1) 조금 
 uniform sampler2D tBl; uniform float uBloom; // 11/22 약한 블룸(보스 빛나는 곳만 1/4 크기로 번짐)
 uniform vec3 uCF, uCR, uCU, uB;
 uniform vec3 uCP; uniform float uAR, uAHot;
+uniform vec4 uGl[16]; uniform vec4 uGt, uLp; uniform float uCalm, uAll; // 12/30 엔딩 — 문(방향 · 각반지름) · 등불(방향 · 세기) · 문 너머 하늘 · 온 하늘이 문 너머
 out vec4 o;
 // 11/20 하늘 다시(운영자 "그래픽이 너무 구려 · 다") — 도트 판 대신 기기 해상도 한 장: 또렷한 별 · 평평한 색 겹 성운 · 하늘을 가로지르는 큰 블랙홀(원반 띠 · 휘어 넘어온 고리 · 광자 테)
 float hs(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
@@ -752,12 +758,33 @@ vec3 skyW(vec3 d, float pa){
   infall(col, el, az, pa);
   return skyB(d, pa, col, false);
 }
+// 12/30 엔딩 — 문 너머 = 소용돌이 없는 고요한 별하늘 / 문 = 그 하늘이 비치는 둥근 구멍 + 크림 · 금 · 장미 테(하늘 고리와 같은 색 단)
+vec3 calmSky(vec3 d, float pa){ vec3 c = nebOnly(d) * vec3(.8, .95, 1.15) + vec3(.004, .008, .02); float on; vec3 s = stars(d, pa, on); return mix(c, s, on); }
+vec3 endSky(vec3 col, vec3 d, float pa){
+  if (uCalm > .5) col = calmSky(d, pa);
+  if (uGt.w > .001) {
+    vec3 g = normalize(uGt.xyz), rt = normalize(cross(vec3(0., 1., 0.), g)), up = cross(g, rt);
+    float a = acos(clamp(dot(d, g), -1., 1.)), ph = atan(dot(d, up), dot(d, rt)), w = uGt.w;
+    float str = vn(vec3(cos(ph - a * 3. + uTime * .5) * 5., sin(ph - a * 3. + uTime * .5) * 5., a * 26. - uTime * .8));
+    float x = (a - w) / (w * .2 + .012), v = .98 - x * .72 + (str - .5) * .42, fv = max(fwidth(x), 1e-4);
+    float ring = 1. - smoothstep(1. - fv, 1. + fv, x + (str - .5) * .7);
+    { float hx = max(x - 1., 0.), beam = vn(vec3(cos(ph) * 7., sin(ph) * 7., uTime * .25)) * .6 + vn(vec3(cos(ph) * 21., sin(ph) * 21., uTime * .4 + 4.)) * .4; // 문 둘레 빛 번짐 + 뻗는 빛살
+      col += (vec3(1., .5, .42) * exp(-hx * .55) * .3 + vec3(1., .74, .5) * exp(-hx * .16) * smoothstep(.5, .86, beam) * .34) * smoothstep(0., .06, w); }
+    col = mix(col, dcol(v), ring);
+    col = mix(col, calmSky(d, pa) + vec3(1., .72, .5) * exp(min(x, 0.) * 5.) * .5, 1. - smoothstep(-fv, fv, x));
+  }
+  if (uLp.w > 0.) {
+    vec3 g = normalize(uLp.xyz), rt = normalize(cross(vec3(0., 1., 0.), g)), up = cross(g, rt); vec2 q = vec2(dot(d, rt), dot(d, up)) / pa / (uRes.y / 900.) / uLp.w; float r = length(q);
+    if (dot(d, g) > 0.) { col = mix(col, vec3(.55, .3, .12), (1. - smoothstep(25., 27., r)) * .35); col = mix(col, vec3(1., .72, .3), max(1. - smoothstep(9., 10.5, r), (1. - smoothstep(1., 2.2, min(abs(q.x), abs(q.y)))) * (1. - smoothstep(20., 38., r)))); col = mix(col, vec3(1., .96, .82), 1. - smoothstep(4.5, 6., r)); }
+  }
+  return col;
+}
 void main(){
   vec2 lp = floor(gl_FragCoord.xy / uRes * uLow) + .5;
   vec2 px = gl_FragCoord.xy - uRes * .5;
   vec3 d = normalize(uCF * uFd + uCR * px.x + uCU * px.y);
   float pa = 1. / uFd;
-  vec3 col = vortexWall(skyW(d, pa), d); // 11/22 전장 끝 소용돌이 벽 · 하늘 W(예전 하늘 · 큰 블랙홀은 scratchpad old-sky-main.glsl 에 보관)
+  vec3 col = uCalm > .5 ? vec3(0.) : vortexWall(skyW(d, pa), d); if (uAll > .5) col = endSky(col, d, pa); // 11/22 전장 끝 소용돌이 벽 · 하늘 W(예전 하늘 · 큰 블랙홀은 scratchpad old-sky-main.glsl 에 보관)
   vec4 Bb = tex(tB, lp); col = mix(col, Bb.rgb, Bb.a);
   if (uBoss == 1) {
     ivec2 pp = ivec2(gl_FragCoord.xy) * uSS; vec4 P = vec4(0.);
@@ -766,6 +793,12 @@ void main(){
     col = P.rgb + col * (1. - P.a);
   }
   if (uBloom > 0.) col += texture(tBl, gl_FragCoord.xy / uRes).rgb * uBloom;
+  if (uAll > .5) for (int i = 0; i < 16; i++) { // 12/30 엔딩 빛 — 등불 · 엔진 · 격납고 · 해(가운데 심 + 번짐 + 가로 빛줄기)
+    vec4 g = uGl[i]; if (g.z <= 0.) break; int k = int(floor(g.w)); float I = fract(g.w); vec2 q = (gl_FragCoord.xy - g.xy) / g.z; float r = length(q); if (abs(q.y) > 1.2 || abs(q.x) > 3.) continue;
+    vec3 gc = k == 0 ? vec3(1., .62, .26) : k == 1 ? vec3(.32, .64, 1.) : vec3(1., .86, .62); float v = exp(-r * r * 70.) * 1.2 + exp(-r * 6.5) * .55 + exp(-r * 2.6) * .16 * (1. - smoothstep(.8, 1.2, r)), st = exp(-abs(q.y) * (k == 2 ? 70. : 110.)) * exp(-abs(q.x) * 2.4) * .5;
+    if (k == 2) { float a = atan(q.y, q.x), ry = pow(.5 + .5 * sin(a * 5. + 1. + sin(a * 2.) * .8), 14.) * .6 + pow(.5 + .5 * sin(a * 13. + 2.), 16.) * .25; v += ry * exp(-r * 5.) * .42; }
+    vec3 ad = mix(gc, vec3(1., .97, .92), clamp((v * I - .5) * 1.3, 0., 1.)) * (v + st) * I; col = 1. - (1. - min(col, 1.)) * exp(-ad * 1.4);
+  }
   // 가장자리 살짝 어둡게(움직이지 않는 화면 틀)
   vec2 vq = (gl_FragCoord.xy / uRes - .5) * vec2(uRes.x / uRes.y, 1.);
   col *= 1. - .2 * smoothstep(.62, 1.25, length(vq) * 1.3);
@@ -863,6 +896,7 @@ export function makeBoss3D(canvas, { phone = false } = {}) {
     const turA = [0, 0, 0, 0];
     let lost = false;
     canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); lost = true; });
+    let staP = null;
     const NEAR = 4, FAR = 9000, zab = [(FAR + NEAR) / (FAR - NEAR), (-2 * FAR * NEAR) / (FAR - NEAR)];
 
     const camU = (u, cam, fx, fy) => { gl.uniform3fv(u.uC, cam.C); gl.uniform3fv(u.uRt, cam.Rt); gl.uniform3fv(u.uUp, cam.Up); gl.uniform3fv(u.uF, cam.F); gl.uniform2f(u.uFxy, fx, fy); gl.uniform2f(u.uZab, zab[0], zab[1]); };
@@ -936,24 +970,24 @@ export function makeBoss3D(canvas, { phone = false } = {}) {
     // 한 장 — g(게임 상태) · R(bossFP: cam · f · iw · ih) · A/B 도트 판(캔버스)
     function render(g, R, cvA, cvB, dt = 0) {
       if (lost || !G) return false;
-      const cam = R.cam, iw = R.iw, ih = R.ih, f = R.f, fx = (2 * f) / iw, fy = (2 * f) / ih, b = g.boss, t = g.t, eye = g.bossKind === "eye";
+      const cam = R.cam, iw = R.iw, ih = R.ih, f = R.f * ((g.film && g.film.zoom) || 1), fx = (2 * f) / iw, fy = (2 * f) / ih, b = g.boss, t = g.t, eye = g.bossKind === "eye";
       upload(texA, "A", cvA); upload(texB, "B", cvB);
-      const show = !(g.won && g.deadT > 0.5), craftOn = !!g.craft3d && !g.dead && !(g.won && g.deadT > 0.4) && !((g.torpView || 0) > 0.02); // 11/22 어뢰 시점이면 내 총 · 기수 안 그림
+      const show = !!g.film || !(g.won && g.deadT > 0.5), craftOn = !!g.craft3d && !g.dead && !(g.won && g.deadT > 0.4) && !((g.torpView || 0) > 0.02) && !g.film; // 11/22 어뢰 시점이면 내 총 · 기수 안 그림
       let bossOn = false, fxAny = false, flamesW = null;
       gl.bindFramebuffer(gl.FRAMEBUFFER, G.fb); gl.viewport(0, 0, FW, FH);
       gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND);
       gl.depthMask(true); gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]); gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]); gl.clearBufferfv(gl.COLOR, 2, [0, 0, 0, 0]); gl.clearBufferfv(gl.DEPTH, 0, [1]);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.disable(gl.CULL_FACE);
       {
-        if (!show) { /* 보스 없음 */ } else if (!eye) {
+        if (!show || g.pre === "tut" || (g.film && g.film.noBoss)) { /* 보스 없음 */ } else if (!eye) {
           const sy = Math.sin(b.yaw), cy = Math.cos(b.yaw), sp2 = Math.sin(b.pitch || 0), cp = Math.cos(b.pitch || 0);
           const sr = Math.sin(b.roll || 0), cr = Math.cos(b.roll || 0), L0 = [-cy, 0, sy], U0 = [-sy * sp2, cp, -cy * sp2];
           const Fv = [sy * cp, sp2, cy * cp], Lv = [0, 1, 2].map((k) => L0[k] * cr + U0[k] * sr), Uv = [0, 1, 2].map((k) => U0[k] * cr - L0[k] * sr);
           const Mm = [...Fv, ...Lv, ...Uv].map((v) => v * FLAG_S);
           // 포탑 — 내 자리(모형 좌표)로 돌림
-          const P = g.p ? g.p.pos : cam.C, dW = sub(P, [b.x, b.y, b.z]), pq = [dot(dW, Fv) / FLAG_S, dot(dW, Lv) / FLAG_S, dot(dW, Uv) / FLAG_S];
+          const P = g.film ? g.film.aim : g.p ? g.p.pos : cam.C, dW = sub(P, [b.x, b.y, b.z]), pq = [dot(dW, Fv) / FLAG_S, dot(dW, Lv) / FLAG_S, dot(dW, Uv) / FLAG_S];
           const dead = [0, 0, 0, 0];
-          (g.turrets || []).forEach((tr, i) => { if (i > 3) return; if (tr.hp <= 0) { dead[i] = 1; return; } const want = clamp(Math.atan2(pq[1] - tr.q[1], pq[0] - tr.q[0]), -1.6, 1.6); turA[i] += clamp(want - turA[i], -dt * 1.4, dt * 1.4); });
+          (g.turrets || []).forEach((tr, i) => { if (i > 3) return; if (tr.hp <= 0) { dead[i] = 1; return; } const want = clamp(Math.atan2(pq[1] - tr.q[1], pq[0] - tr.q[0]), -1.6, 1.6); turA[i] += clamp(want - turA[i], -dt * (g.film ? 2 : 1.4), dt * (g.film ? 2 : 1.4)); });
           gl.useProgram(P_FLAG.p);
           const u = P_FLAG.u;
           camU(u, cam, fx, fy);
@@ -962,7 +996,8 @@ export function makeBoss3D(canvas, { phone = false } = {}) {
           gl.uniform4fv(u.uTur, turA); gl.uniform4fv(u.uTurDead, dead);
           gl.uniform4fv(u.uTurKick, [0, 1, 2, 3].map((i) => (g.turrets && g.turrets[i] ? g.turrets[i].kick || 0 : 0))); gl.uniform1f(u.uRing, g.stage >= 2 ? 0.4 : t * (b.ram && b.ram.ph === "go" ? 4 : 1.1));
           const hot = g.stage === 2 || !!b.ram, ramGo = b.ram && b.ram.ph === "go";
-          const flK = (b.stunT > 0 ? 0.35 : ramGo || (b.flyby && b.flyby.ph === "run") ? 2.2 : b.flyby ? 1.5 : g.stage >= 2 ? 0.75 : 1) * (0.85 + 0.15 * Math.sin(t * 40) + 0.08 * Math.sin(t * 23));
+          const flK = (b.stunT > 0 ? 0.35 : ramGo || (b.flyby && b.flyby.ph === "run") ? 2.2 : b.flyby ? 1.5 : g.stage >= 2 ? 0.75 : 1) * (0.85 + 0.15 * Math.sin(t * 40) + 0.08 * Math.sin(t * 23)) * (g.film ? g.film.flame : 1);
+          gl.uniform2f(u.uWake, g.film ? g.film.wake : 0, g.film ? 1 : 0);
           gl.uniform1f(u.uFlame, flK);
           const split = g.chain > 0 ? clamp(1 - g.chain / 2.4, 0, 1) : 0;
           gl.uniform1f(u.uSplit, split * split * (3 - 2 * split));
@@ -977,7 +1012,7 @@ export function makeBoss3D(canvas, { phone = false } = {}) {
           gl.uniform1f(u.uStun, b.stunT > 0 ? 1 : 0);
           gl.uniform1f(u.uBurn, g.clearFx ? clamp(g.clearFx.t / 1.3, 0, 1) : Math.max(split, (1 - (Number.isFinite(g.hp) ? g.hp : g.hpMax || 1) / (g.hpMax || 1)) * 0.3));
           gl.uniform1f(u.uDecal, 3);
-          gl.bindVertexArray(vaoFlag); gl.drawArrays(gl.TRIANGLES, 0, M.count); gl.uniform1f(u.uTurHot, 0);
+          gl.bindVertexArray(vaoFlag); gl.drawArrays(gl.TRIANGLES, 0, M.count); gl.uniform1f(u.uTurHot, 0); gl.uniform2f(u.uWake, 0, 0);
           gl.uniform1f(u.uDecal, 0);
           bossOn = true;
         } else if (b.open !== undefined) {
@@ -1008,6 +1043,15 @@ export function makeBoss3D(canvas, { phone = false } = {}) {
         // ── 내 기체(1인칭) — 날개 뿌리 쌍포 + 기수. 시점 공간(나 = 원점, 앞 = +z)에 놓고 같은 G 판에 그림 ──
         if (P_FLAG.u.uBossLit) { gl.useProgram(P_FLAG.p); gl.uniform1f(P_FLAG.u.uBossLit, 1); if (P_FLAG.u.uGunLit) gl.uniform1f(P_FLAG.u.uGunLit, 0); } // 적 기체 · 잔해도 보스 조명
         fxAny = show ? FX.gbuffer(g, cam, fx, fy, t) : false;
+        // 12/30 엔딩 — 달 · 초승 정거장(처음 쓸 때 한 번 만듦: 엔딩 첫 암전)
+        if (g.film && g.film.noBoss && g.film.ship3) {
+          if (!staP) { const m = stationMesh(), v = gl.createVertexArray(); gl.bindVertexArray(v); [m.pos, m.nrm, m.inf].forEach((arr, i) => { const bf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bf); gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 0, 0); }); staP = { ...prog(VS_STA, FS_STA), vao: v, n: m.count }; }
+          if (g.film.station >= 0) {
+            const u = staP.u, bt = new Float32Array(28); (g.film.boats || []).slice(0, 7).forEach((q, i) => bt.set([...q.p.map((x, k) => x - q.d[k] * 18 * q.sc), Math.min(1.6, q.burn)], i * 4));
+            gl.useProgram(staP.p); camU(u, cam, fx, fy); gl.uniform3fv(u.uS, g.film.sun); gl.uniform1f(u.uDay, g.film.day); gl.uniform1f(u.uLit, g.film.station); gl.uniform1f(u.uTime, t); gl.uniform4fv(u.uBt, bt);
+            gl.bindVertexArray(staP.vao); gl.drawArrays(gl.TRIANGLES, 0, staP.n); fxAny = true;
+          }
+        }
         if (craftOn) drawCraft(g, iw, ih, f, fx, fy, dt, cam);
         gl.disable(gl.DEPTH_TEST);
         // 뒤 처리 — 보스 둘레 + (내 기체가 있으면) 아래 띠
@@ -1055,12 +1099,18 @@ export function makeBoss3D(canvas, { phone = false } = {}) {
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texA); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texB); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, Pf.tex);
         if (u.tA) gl.uniform1i(u.tA, 0); gl.uniform1i(u.tB, 1); gl.uniform1i(u.tP, 2);
         gl.uniform2f(u.uRes, W, H); gl.uniform2f(u.uLow, iw, ih);
+        { const m = g.film && g.film.noBoss ? g.film : null; gl.uniform1f(u.uAll, m ? 1 : 0); gl.uniform1f(u.uCalm, m ? m.calm : 0); gl.uniform4fv(u.uGt, m && m.gate ? m.gate : [0, 0, 1, 0]); gl.uniform4fv(u.uLp, m && m.lamp ? m.lamp : [0, 0, 1, 0]);
+          if (m && u.uGl) { const a = new Float32Array(64), fp = f * (W / iw); let n = 0;
+            for (const q of m.glows || []) { if (n > 15) break; const d = q.dir || sub(q.p, cam.C), z = dot(d, cam.F); if (z < (q.dir ? 0.05 : 6)) continue; let I = q.i, s = q.dir ? q.px * H : Math.min(H * 0.9, (q.s * fp) / z);
+              if (!q.dir && m.station >= 0) { const L = Math.hypot(...d), e = d.map((v) => v / L), b0 = -dot(cam.C, e), c0 = Math.hypot(...cam.C.map((v, k) => v + e[k] * b0)); if (c0 < MOON_R && b0 > 0 && b0 < L) continue; }
+              if (s < 1 || I <= 0.004) continue; a.set([W / 2 + (dot(d, cam.Rt) * fp) / z, H / 2 + (dot(d, cam.Up) * fp) / z, s, q.k + Math.min(0.99, I)], n++ * 4); }
+            gl.uniform4fv(u.uGl, a); } }
         gl.uniform3fv(u.uSky, eye ? hex("#0b0516") : hex("#07051a"));
         gl.uniform3fv(u.uCF, cam.F); gl.uniform3fv(u.uCR, cam.Rt); gl.uniform3fv(u.uCU, cam.Up); gl.uniform3fv(u.uB, BH_DIR);
         gl.uniform1f(u.uFd, f * (W / iw)); gl.uniform1f(u.uBhK, eye && g.stage === 4 ? 1 + 0.7 * (g.bhNear || 0) : 1);
         gl.uniform1f(u.uTime, t); gl.uniform1f(u.uEye, eye ? 1 : 0); if (u.uCP) gl.uniform3f(u.uCP, cam.C[0], cam.C[1], cam.C[2]); if (u.uAR) gl.uniform1f(u.uAR, g.arena || 2600); if (u.uAHot) gl.uniform1f(u.uAHot, g.edgeHeat || 0); if (u.uDeep) gl.uniform1f(u.uDeep, Math.min(1, Math.max(0, (g.stage || 0) / 4)));
         gl.uniform1i(u.uSS, SS); gl.uniform1i(u.uBoss, (show && (bossOn || fxAny)) || craftOn ? 1 : 0);
-        if (u.tBl) { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, Bl ? Bl.tex[0] : texA); gl.uniform1i(u.tBl, 3); } if (u.uBloom) gl.uniform1f(u.uBloom, bloomOn ? 0.55 : 0);
+        if (u.tBl) { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, Bl ? Bl.tex[0] : texA); gl.uniform1i(u.tBl, 3); } if (u.uBloom) gl.uniform1f(u.uBloom, bloomOn ? (g.film && g.film.noBoss ? 0.6 : 0.55) : 0);
         gl.bindVertexArray(vaoFull); gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
       // 보호막(2단계)
@@ -1092,7 +1142,7 @@ export function makeBoss3D(canvas, { phone = false } = {}) {
       if (smoke.length > 220) smoke.splice(0, smoke.length - 220);
       for (const pf of gunSt.puffs) { pf.life -= dt; pf.p = [0, 1, 2].map((i) => pf.p[i] + pf.v[i] * dt); }
       gunSt.puffs = gunSt.puffs.filter((pf) => pf.life > 0).slice(-60);
-      FX.overlay(g, cam, fx, fy, t, G.tex[3], SS, NEAR, FAR, { muzzles: craftOn ? muzzles : null, puffs: gunSt.puffs, smoke, flames: flamesW });
+      FX.overlay(g, cam, fx, fy, t, G.tex[3], SS, NEAR, FAR, { muzzles: craftOn ? muzzles : null, puffs: gunSt.puffs, smoke, flames: g.film && g.film.boats ? g.film.boats.filter((q) => q.burn > 0.45).flatMap((q, i) => { const l = Math.hypot(...q.d), d = q.d.map((v) => v / l), up = q.up || [0, 1, 0], c0 = norm(cross(up, d)), u0 = cross(d, c0), cr = Math.cos(q.roll || 0), sr = Math.sin(q.roll || 0), sd = c0.map((v, k) => v * cr + u0[k] * sr), U = u0.map((v, k) => v * cr - c0[k] * sr); return [6.2, -6.2].map((y, j) => ({ p: q.p.map((v, k) => v + (-21.5 * d[k] + y * sd[k] - 2 * U[k]) * q.sc), d: d.map((v) => -v), w: 1.35 * q.sc, len: (17 + 2 * Math.sin(t * 38 + i * 2 + j)) * q.sc * q.burn, hot: false, i: i * 2 + j })); }) : flamesW });
       gl.bindVertexArray(null);
       return true;
     }
