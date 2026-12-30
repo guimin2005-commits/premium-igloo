@@ -102,6 +102,32 @@ async function settleEnded(guild) {
 const FRAME_FROM_SEASON = 2;
 const RANK_M = { UserXp, XpLog, Payout, Purchase, WalletLog, ObjectId: mongoose.Types.ObjectId };
 const HISTORY_KEEP = 20;
+// 📌 2026-12-26 그 시즌의 음성 시간 · 출석 일수(지난 시즌 창) — 누적 칸(voiceSeconds · attendCount)은 시즌이 바뀌어도 이어지므로
+//    지난 결산 때 적어 둔 누적(voiceTotal · attendTotal)을 뺀다. 앞선 기록이 없으면(시즌 2 · 그 뒤 들어온 사람) 누적 전부가 이 시즌 몫.
+//    after: 시즌이 끝난 뒤 결산까지 쌓인 몫(0시 음성 자동 출석 · 결산이 늦은 경우)
+const nn = (v) => Math.max(0, Math.floor(Number(v) || 0));
+export function seasonActivity(doc, season, after = {}) {
+  const prev = (doc.seasonHistory || []).filter((h) => h.season < season.number && h.voiceTotal != null).at(-1);
+  const voiceTotal = Math.max(0, nn(doc.voiceSeconds) - nn(after.sec));
+  const attendTotal = Math.max(0, nn(doc.attendCount) - nn(after.days));
+  const days = Math.round((seasonEndMs(season) - seasonStartMs(season)) / 86400000);
+  // 누적이 지난 결산보다 작으면 그 사이 0 부터 다시 쌓인 것 — 지금 값이 곧 이 시즌 몫
+  const since = (now, before) => (now >= before ? now - before : now);
+  return {
+    voiceSec: since(voiceTotal, nn(prev?.voiceTotal)),
+    attendDays: Math.min(days, since(attendTotal, nn(prev?.attendTotal))),
+    voiceTotal,
+    attendTotal,
+  };
+}
+// 시즌이 끝난 뒤 쌓인 음성 초 · 출석 일수 — userId → { sec, days }
+export async function activityAfter(season) {
+  const rows = await XpLog.aggregate([
+    { $match: { createdAt: { $gt: new Date(seasonEndMs(season)) }, reason: { $in: ["voice", "attend"] } } },
+    { $group: { _id: "$userId", sec: { $sum: { $cond: [{ $eq: ["$reason", "voice"] }, { $ifNull: ["$sec", 0] }, 0] } }, days: { $sum: { $cond: [{ $eq: ["$reason", "attend"] }, 1, 0] } } } },
+  ]);
+  return new Map(rows.map((r) => [r._id, r]));
+}
 async function settleFrames(guild) {
   const rows = await SeasonResult.find({ framesAt: null, season: { $gte: FRAME_FROM_SEASON } }).sort({ season: 1 }).lean();
   if (!rows.length) return;
@@ -111,7 +137,7 @@ async function settleFrames(guild) {
   for (const r of rows) {
     const s = SEASONS.find((x) => x.number === r.season);
     if (!s) continue;
-    const docs = await UserXp.find({}, { userId: 1, level: 1, xp: 1, maxLevel: 1, passSeason: 1, passBaseXp: 1, voiceSeconds: 1, attendCount: 1, passVoiceBase: 1, passAttendBase: 1, passBoostXp: 1, passUnlocked: 1, passFast: 1 }).sort({ xp: -1, userId: 1 }).lean();
+    const docs = await UserXp.find({}, { userId: 1, level: 1, xp: 1, maxLevel: 1, passSeason: 1, passBaseXp: 1, voiceSeconds: 1, attendCount: 1, passVoiceBase: 1, passAttendBase: 1, passBoostXp: 1, passUnlocked: 1, passFast: 1, seasonHistory: 1 }).sort({ xp: -1, userId: 1 }).lean();
     const at = new Date();
     const total = rankTotalOf(docs.length, humans);
     // 누적 XP · 누적 순위 — 못 읽으면 0(순위 없음)으로 두고 나머지는 그대로 적는다
@@ -123,6 +149,7 @@ async function settleFrames(guild) {
     // 📌 2026-11-07 끝난 그 시즌의 패스 문서(시즌 2 까지 "main", 시즌 3 부터 "season-3" … — 지금 시즌 문서가 아니라)
     const passCfg = await SeasonPass.findOne({ key: seasonPassKey(s) }).lean().catch(() => null);
     const passTiers = passCfg?.enabled ? normalizeTiers(passCfg.tiers, passCfg.nextTid) : [];
+    const after = await activityAfter(s).catch(() => new Map());
     let count = 0;
     const ops = [];
     for (const [i, d] of docs.entries()) {
@@ -147,6 +174,7 @@ async function settleFrames(guild) {
       const entry = {
         season: r.season, name: r.name || s.name, level, tier: key, rank: i + 1, total, at,
         seasonXp: sv?.xp || 0, seasonRank: sv?.rank || 0, maxLevel: Math.max(level, Number(d.maxLevel) || 0), passTier, passMax: passTiers.length,
+        ...seasonActivity(d, s, after.get(d.userId)),
       };
       ops.push({
         updateOne: {

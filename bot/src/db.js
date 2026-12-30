@@ -83,6 +83,17 @@ const UserXpSchema = new mongoose.Schema({
     xp: { type: Number, default: 0 },
     point: { type: Number, default: 0 },
   },
+  // 📌 2026-12-27 아이템 장착 · 강화 — { on: [장착한 아이템 id], off: [뺀 id], slots: 산 칸, lv: { id: 단계 }, fail: { id: 연속 실패 }, paid: { xp, point } }.
+  //    규칙은 lib/itemGear.js(봇 bot/src/itemGear.js 와 같은 파일). 사이트(app/api/xp/gear)가 적고 봇은 읽기만 한다. 시즌이 바뀌어도 남는다. 안 만졌으면 칸 없음
+  gear: { type: mongoose.Schema.Types.Mixed, default: undefined },
+  // 📌 2026-12-28 역할 「착용」 — off: 벗어 둔 역할(구매 기록 있음), kept: 벗어 둔 역할(기록 없이 역할로만 갖고 있던 것 — 이 줄이 유일한 보유 근거),
+  //    at: 마지막으로 바꾼 때, lock: 바꾸는 중 잠금. 규칙은 lib/roleWear.js(봇 bot/src/roleWear.js 와 같은 파일). 안 만졌으면 칸 없음
+  roleWear: {
+    off: { type: [String], default: undefined },
+    kept: { type: [String], default: undefined },
+    at: { type: Date },
+    lock: { type: Date },
+  },
 
   // 📌 시즌 패스 — 봇은 읽지 않지만 사이트와 같은 문서라 스키마를 맞춰 둔다.
   //    빠지면 봇의 upsert 가 문서를 만들 때 사이트가 기대하는 기본값이 없어진다.
@@ -116,7 +127,7 @@ const UserXpSchema = new mongoose.Schema({
   //    { season, name, level, tier(등급 키 — 아이언은 "iron"), rank, total, at } (models/UserXp.js 와 같은 칸)
   //    default: undefined — upsert 가 빈 배열을 만들지 않게
   seasonHistory: {
-    type: [new mongoose.Schema({ season: Number, name: String, level: Number, tier: String, rank: Number, total: Number, at: Date, seasonXp: Number, seasonRank: Number, maxLevel: Number, passTier: Number, passMax: Number }, { _id: false })],
+    type: [new mongoose.Schema({ season: Number, name: String, level: Number, tier: String, rank: Number, total: Number, at: Date, seasonXp: Number, seasonRank: Number, maxLevel: Number, passTier: Number, passMax: Number, voiceSec: Number, attendDays: Number, voiceTotal: Number, attendTotal: Number }, { _id: false })],
     default: undefined,
   },
   // 승급 화면을 본 가장 높은 등급 인덱스 (models/UserXp.js 와 같은 칸 — 사이트만 쓴다, 봇은 읽지도 쓰지도 않는다)
