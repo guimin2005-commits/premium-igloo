@@ -330,7 +330,7 @@ function gearOf(userId) {
     const gear = state.gearByUser.get(userId);
     const { perm } = splitOwned((state.byUser.get(userId) || []).map((r) => ({ id: r.itemId, exp: r.exp, at: atOfId(r.pid) })));
     const own = new Map([...perm].filter(([id]) => state.gearItems.has(id)));
-    g = { own, gear, on: new Set(gearStateOf({ own, gear, from: GEAR_FROM }).on) };
+    g = { own, gear, on: new Set(gearStateOf({ own, gear }).on) };
     state.gearMemo.set(userId, g);
   }
   return g;

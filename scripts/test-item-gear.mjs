@@ -51,21 +51,20 @@ t("장착 여부에 따른 효과", () => {
   assert.equal(G.gearEffects(list, null), list);
 });
 const own = (k) => new Map(Array.from({ length: k }, (_, i) => ["i" + i, 100 + i]));
-t("칸 — 처음 4칸, 시즌 3 전에 7개면 7칸, 그 뒤 얻은 건 안 센다", () => {
-  assert.equal(G.gearStateOf({ own: own(2), from: 1e9 }).slots, 4);
-  assert.equal(G.gearStateOf({ own: own(7), from: 1e9 }).slots, 7);
-  assert.equal(G.gearStateOf({ own: own(12), from: 1e9 }).slots, 9);
-  assert.equal(G.gearStateOf({ own: own(7), from: 103 }).slots, 4);
-  const s = G.gearStateOf({ own: own(7), from: 1e9, gear: { slots: 1 } });
-  assert.deepEqual([s.slots, s.nextCost], [8, 11900000]);
-  assert.equal(G.gearStateOf({ own: own(1), from: 0 }).nextCost, 790000);
-  assert.equal(G.gearStateOf({ own: own(1), from: 0, gear: { slots: 5 } }).nextCost, null);
+t("칸 — 몇 개를 갖고 있든 처음 4칸", () => {
+  assert.equal(G.gearStateOf({ own: own(2) }).slots, 4);
+  assert.equal(G.gearStateOf({ own: own(7) }).slots, 4);
+  assert.equal(G.gearStateOf({ own: own(12) }).slots, 4);
+  const s = G.gearStateOf({ own: own(7), gear: { slots: 1 } });
+  assert.deepEqual([s.slots, s.nextCost], [5, 1790000]);
+  assert.equal(G.gearStateOf({ own: own(1) }).nextCost, 790000);
+  assert.equal(G.gearStateOf({ own: own(1), gear: { slots: 5 } }).nextCost, null);
 });
 t("저절로 장착 · 고른 것 유지 · 새 아이템은 빈 칸에만", () => {
-  assert.deepEqual(G.gearStateOf({ own: own(6), from: 0 }).on, ["i0", "i1", "i2", "i3"]);
-  assert.deepEqual(G.gearStateOf({ own: own(6), from: 0, gear: { on: ["i5"], off: ["i0", "i1", "i2", "i3"] } }).on, ["i5", "i4"]);
-  assert.deepEqual(G.gearStateOf({ own: own(3), from: 0, gear: { on: [], off: ["i0", "i1", "i2"] } }).on, []);
-  assert.deepEqual(G.gearStateOf({ own: own(2), from: 0, gear: { on: ["없음", "i1", "i1"], off: [] } }).on, ["i1", "i0"]);
+  assert.deepEqual(G.gearStateOf({ own: own(6) }).on, ["i0", "i1", "i2", "i3"]);
+  assert.deepEqual(G.gearStateOf({ own: own(6), gear: { on: ["i5"], off: ["i0", "i1", "i2", "i3"] } }).on, ["i5", "i4"]);
+  assert.deepEqual(G.gearStateOf({ own: own(3), gear: { on: [], off: ["i0", "i1", "i2"] } }).on, []);
+  assert.deepEqual(G.gearStateOf({ own: own(2), gear: { on: ["없음", "i1", "i1"], off: [] } }).on, ["i1", "i0"]);
 });
 t("영구 · 기간제 나누기", () => {
   const { perm, timed } = G.splitOwned([{ id: "a", exp: 0, at: 5 }, { id: "a", exp: 0, at: 3 }, { id: "a", exp: 99, at: 1 }, { id: "b", exp: 10, at: 1 }], 50);

@@ -10,7 +10,7 @@ import { getLevelByXp } from "@/lib/leveling";
 import { logWallet } from "@/lib/wallet";
 import { xpToPoint } from "@/lib/pointRate";
 import { gearStateOf } from "@/lib/itemGear";
-import { GEAR_FROM, gearOpen, gearViewOf, loadGear } from "@/lib/itemGearServer";
+import { gearOpen, gearViewOf, loadGear } from "@/lib/itemGearServer";
 import UserXp from "@/models/UserXp";
 
 // 📌 2026-12-27 아이템 장착 — body { op: "on" | "off", id } 장착 · 해제, { op: "slot", payMethod: "xp" | "point", expectedCost(XP 값) } 다음 칸 열기(빙옥은 lib/pointRate 환율 — 운영자 12/27). 규칙은 lib/itemGear.js
@@ -37,7 +37,7 @@ export async function POST(request) {
     const userId = session.user.id;
     const doc = await UserXp.findOne({ userId }, FIELDS).lean();
     const { own, state } = await loadGear(userId, doc?.gear);
-    const viewWith = (gear) => gearViewOf(gearStateOf({ own, gear, from: GEAR_FROM }));
+    const viewWith = (gear) => gearViewOf(gearStateOf({ own, gear }));
 
     if (op === "slot") {
       const cost = state.nextCost;

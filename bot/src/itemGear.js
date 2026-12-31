@@ -13,7 +13,7 @@ export const isGearEffect = (e) => GEAR_SET.has(e?.on);
 export const isGearItem = (it) => !!it && it.type !== "role" && it.type !== "physical"
   && (Number(it.chatBuffXp) > 0 || Number(it.voiceBuffXp) > 0 || (Array.isArray(it.effects) && it.effects.some(isGearEffect)));
 
-// ── 칸 ── 처음 4칸(시즌 3 전에 이미 더 갖고 있던 사람은 그 개수만큼), 최대 9칸. 값은 그 번째 칸의 XP
+// ── 칸 ── 누구나 처음 4칸(많이 갖고 있어도 같다 — 2027-01-01 운영자 「다 닫아」), 최대 9칸. 값은 그 번째 칸의 XP
 export const SLOT_FREE = 4;
 export const SLOT_MAX = 9;
 export const SLOT_COST = { 5: 790000, 6: 1790000, 7: 3490000, 8: 6490000, 9: 11900000 };
@@ -77,11 +77,11 @@ export function splitOwned(rows, now = Date.now()) {
   return { perm, timed };
 }
 
-// 지금 장착 — own: 영구로 가진 장착 아이템 Map(id → 받은 ms) · gear: UserXp.gear · from: 시즌 3 시작 ms(그 전에 받은 개수가 4개를 넘으면 그만큼 무료 칸)
+// 지금 장착 — own: 영구로 가진 장착 아이템 Map(id → 받은 ms) · gear: UserXp.gear
 //    한 번도 안 만졌으면 받은 순서대로 칸만큼 저절로 장착. 만진 뒤에는 고른 것 그대로, 그 뒤 새로 얻은 것(on · off 어디에도 없는 것)은 빈 칸이 있을 때만 저절로 장착
-export function gearStateOf({ own, gear, from = 0 }) {
+export function gearStateOf({ own, gear }) {
   const ids = [...(own || new Map())].sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1)).map(([id]) => id);
-  const free = Math.min(SLOT_MAX, Math.max(SLOT_FREE, ids.filter((id) => own.get(id) < from).length));
+  const free = SLOT_FREE;
   const bought = int(gear?.slots, 0, SLOT_MAX - free);
   const slots = free + bought;
   const picked = Array.isArray(gear?.on);
