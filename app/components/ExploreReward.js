@@ -30,7 +30,7 @@ export const wearAll = (list, items) => {
   return { ...first, cosmetic: { ...first?.cosmetic, skin: pick("skin"), scene: pick("scene"), bar: pick("bar"), frame: pick("frame") } };
 };
 
-function Pixel({ art, size }) {
+export function Pixel({ art, size }) {
   const W = art.rows[0].length, H = art.rows.length, rects = [];
   art.rows.forEach((row, y) => {
     for (let x = 0; x < W;) {

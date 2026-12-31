@@ -12,7 +12,8 @@ import { SPIN, sheetFile } from "@/lib/exploreSheet";
 import { fitScale } from "@/lib/windowFit";
 import { SP, Cells, clamp, ease, dirOf, flameRow, shipSrc, SHIP, SHIP_BG, sheetSize, sheetAnim } from "./exploreUi";
 
-const Z = 2.5, PAD = 190, FOG = 6, FM = 480, VIO = "#b9a6ff", BG = "#07061a", SEEN_KEY = "explore-map-seen";
+// Z 행성 사이 — 📌 2027-01-01 운영자 "모바일 지도 탭 좀 더 넓혀 행성별 거리를 왜캐 좁냐" → 2.5 → 3.5. 고르거나 항행 중일 때는 두 곳이 다 보이게 카메라가 물러난다(MIN 까지)
+const Z = 3.5, MIN = 0.32, PAD = 210, FOG = 6, FM = 480, VIO = "#b9a6ff", BG = "#07061a", SEEN_KEY = "explore-map-seen";
 const SHADE = `0 0 5px ${BG}, 0 0 5px ${BG}, 0 0 8px ${BG}`;
 
 // ── 우주 자리 · 항로 ──
@@ -77,7 +78,7 @@ function fogParts(w, h) {
   g.fillRect(0, 0, w, h);
   let s = 4242;
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0, n = Math.round((w * h) / 350); i < n; i++) {
     const x = rnd() * w, y = rnd() * h, r = 10 + rnd() * rnd() * 56;
     g.globalAlpha = 0.07 + rnd() * 0.13;
     g.drawImage(B[(rnd() * 4) | 0], x - r * 1.35, y - r * 0.8, r * 2.7, r * 1.6);
@@ -152,9 +153,9 @@ const ExplorePhoneMap = forwardRef(function ExplorePhoneMap({ L, view, sel, dock
       const dig = (x, y, r) => c.drawImage(hole, (x + FM - r) / FOG, (y + FM - r) / FOG, (r * 2) / FOG, (r * 2) / FOG);
       const seen = new Set(v.nodes.filter((n) => n.seen).map((n) => n.key));
       for (const k of seen) dig(...g.pos[k], s.grow?.k === k ? s.grow.r : 250);
-      for (const e of v.edges) if (seen.has(e.a) && seen.has(e.b) && s.grow?.k !== e.a && s.grow?.k !== e.b) { const p = g.curve(e.a, e.b); for (let i = 1; i < 8; i++) dig(...p(i / 8), 120); }
+      for (const e of v.edges) if (seen.has(e.a) && seen.has(e.b) && s.grow?.k !== e.a && s.grow?.k !== e.b) { const p = g.curve(e.a, e.b); for (let i = 1; i < 11; i++) dig(...p(i / 11), 120); }
       const go = trail || (t && { a: t.from, b: t.to, t: f.shipXY().t });
-      if (go) { const p = g.curve(go.a, go.b); for (let i = 0; i <= go.t; i += 0.05) dig(...p(i), 150); dig(...p(go.t), 150); }
+      if (go) { const p = g.curve(go.a, go.b); for (let i = 0; i <= go.t; i += 0.04) dig(...p(i), 150); dig(...p(go.t), 150); }
     };
     // 화면에 놓기 — 우주 · 하늘(camRef, 칸) · 화면 밖 행성 화살표
     f.place = () => {
@@ -213,11 +214,11 @@ const ExplorePhoneMap = forwardRef(function ExplorePhoneMap({ L, view, sel, dock
       const { geo: g, at: a, view: v, L: l } = P.current, p = g.pos[k], b = f.vp();
       if (!p) return;
       if (!v.nodes.find((n) => n.key === k)?.open || k === a) return f.goTo(p[0], p[1] + 14, 620, 1);
-      const q = [g.pos[a][0] - 30, g.pos[a][1] - 24], z = clamp(Math.min((l.SW - 170) / Math.max(1, Math.abs(q[0] - p[0])), (b.y1 - b.y0 - (l.tiny ? 150 : l.H < 640 ? 100 : 190)) / Math.max(1, Math.abs(q[1] - p[1]))), 0.42, 1);
+      const q = [g.pos[a][0] - 30, g.pos[a][1] - 24], z = clamp(Math.min((l.SW - 170) / Math.max(1, Math.abs(q[0] - p[0])), (b.y1 - b.y0 - (l.tiny ? 150 : l.H < 640 ? 100 : 190)) / Math.max(1, Math.abs(q[1] - p[1]))), MIN, 1);
       f.goTo((p[0] + q[0]) / 2, (p[1] + q[1]) / 2 + (l.tiny ? 30 : 12), 760, z);
     };
     // 항행 중 — 떠난 곳과 갈 곳이 이름까지 함께 보이게(배는 그 사이). [x, y, 배율]
-    f.trip = (t) => { const { geo: g, L: l } = P.current, a = g.pos[t.from], b = g.pos[t.to], v = f.vp(); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + (l.tiny ? 24 : 12), clamp(Math.min((l.SW - 150) / Math.max(1, Math.abs(a[0] - b[0])), (v.y1 - v.y0 - (l.tiny ? 150 : l.H < 640 ? 100 : 190)) / Math.max(1, Math.abs(a[1] - b[1]))), 0.42, 1)]; };
+    f.trip = (t) => { const { geo: g, L: l } = P.current, a = g.pos[t.from], b = g.pos[t.to], v = f.vp(); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + (l.tiny ? 24 : 12), clamp(Math.min((l.SW - 150) / Math.max(1, Math.abs(a[0] - b[0])), (v.y1 - v.y0 - (l.tiny ? 150 : l.H < 640 ? 100 : 190)) / Math.max(1, Math.abs(a[1] - b[1]))), MIN, 1)]; };
     f.home = (ms = 700) => { const { tr: t, geo: g, at: a } = P.current; S.current.follow = true; if (t) { const [x, y, z] = f.trip(t); f.goTo(x, y, ms, z); } else f.goTo(...g.pos[a], ms); };
     f.kick = () => { const s = S.current; if (!s.raf) { s.last = performance.now(); s.raf = requestAnimationFrame(f.tick); } };
     f.wipe = () => { const c = lnRef.current; if (c) c.getContext("2d").clearRect(0, 0, c.width, c.height); };

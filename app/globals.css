@@ -225,6 +225,11 @@ input[type="number"] {
          카드 · 먹 판(lv-keep) · 어두운 판(bg-[#131313 · #151515 …]) 안 · 창(fixed inset-0) 안은 revert-layer 로 원래 색
       ③ 들어가기 — html[data-voyage=go|on]: 머리 줄 위로 · 카드 왼쪽으로 · 오른쪽 판 아래로 빠짐, back: 우주 머리 칸이 걷힌 뒤(0.4초) 돌아옴 */
 html:has(.lv-space), body:has(.lv-space), html.lv-space-pre, html.lv-space-pre body { background: #0a0816; }
+/* 우주 바탕 위 세로 바 — 흰 판 그대로 남던 것(2027-01-01 운영자 "우측 바 색상도 하얀색이다?") */
+body:has(.lv-space) #site-rail > div { background: rgba(23, 19, 43, .92); border-color: rgba(255, 255, 255, .14); color: #f2f2f4; }
+body:has(.lv-space) #site-rail :is(a, button, span) { color: #f2f2f4; }
+/* 항해 창이 덮은 동안 — 화면 가장자리(기기 단추 줄 · 카메라 옆 · 스크롤 자리)도 우주 색 */
+html.voy-win, html.voy-win body, html.voy-win .min-h-screen, html.voy-win .site-wrap { background: #07061a; }
 .min-h-screen:has(.lv-space), html.lv-space-pre .min-h-screen { background-color: transparent; }
 
 .lv-space .text-\[\#131313\] { color: #f2f2f4; }

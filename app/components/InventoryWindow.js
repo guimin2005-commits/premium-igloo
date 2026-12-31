@@ -103,7 +103,7 @@ function termsOf(it) {
 const subResize = (cb) => { window.addEventListener("resize", cb); return () => window.removeEventListener("resize", cb); };
 // 폭은 세로 막대를 뺀 실제 자리(꽉 찬 창 오른쪽에 틈이 생기지 않게)
 const readSize = () => `${document.documentElement.clientWidth || window.innerWidth}x${window.innerHeight}`;
-// 📌 2026-12-27 gear: 0 장착 없음 · 1 장착 창 닫힘(PC 손잡이 60 · 폰 접힌 줄 52 + 8) · 2 열림(PC 옆 292 + 12 · 폰 위 236 + 8) — 그만큼 배율 · 키를 다시 잡는다
+// 📌 2026-12-27 gear(PC 만): 0 장착 없음 · 1 장착 창 닫힘(손잡이 60) · 2 열림(옆 292 + 12) — 그만큼 배율을 다시 잡는다. 폰 · 폴드는 창 안에서 바뀌어(2027-01-01) 창 크기가 같다
 //    tight: 옆에 놓으면 너무 작아지는 화면(폴더블 등) — 배율 대신 인벤토리 폭을 줄인다(「전체」 탭 모양만 버틴다)
 // 옆 장착 창 폭 + 틈 12 — 화면이 좁으면(tight) 칸을 덜 넓힌다. 장착 칸 가로 76 → 92(운영자 12/27 "장착칸 가로로 좀만 더")
 const SIDE = 352, SIDE_S = 304, HAND = 60;
@@ -121,21 +121,18 @@ export function useInvFit(gear = 0, hub = false) {
     //    펼친 폴드(폭 600~1023)는 글자 크기를 폰 그대로 두고 자리를 두 칸으로 나눈다(wide). PC 판을 줄여 넣지 않는다
     if (hub && !full && w >= WIDE && w < 1024 && h >= 560) {
       const tab = HUB_H.m, z = Math.min(clamp(w / 673, 0.92, 1.3), (h - tab - 8) / 640);
-      const winH = Math.min(Math.round(h * 0.94), Math.floor(h - (gear === 2 ? 244 : 60) * z)) - tab - 8;
+      const winH = Math.round(h * 0.94) - tab - 8;
       return { pc: false, wide: true, low: false, full: false, tight: false, tab, z, winW: "100%", winH, W: Math.floor(w / z), H: Math.floor(winH / z) };
     }
     if (w < 640 || (!full && h > w && w < 900)) {
       let z = clamp(w / 390, 0.8, 1.4);
       const tab = hub ? HUB_H.m : 0;
-      if (gear === 2) z = Math.min(z, Math.max(0.62, h / 800));
       // 📌 2027-01-01 짧은 화면(주소 줄이 보이는 폰 · 접은 폴드 · 펼쳐서 세로로 든 폴드) — 운영자 "이상하게 나와" · "폴드 같은 화면이면 비율이 안 맞기도 해".
       //    네 창 모두 안쪽 키가 SHEET_NEED 는 돼야 그림 · 글자가 안 겹친다. 모자라면 먼저 보상 줄 · 그림 칸을 낮추고(low), 그래도 모자란 아주 짧은 화면만 조금 줄인다
-      else if (hub) z = Math.max(0.6, Math.min(z, (h - tab - 8) / (SHEET_NEED + 60), (h * 0.94 - tab - 8) / SHEET_NEED));
+      if (hub) z = Math.max(0.6, Math.min(z, (h - tab - 8) / (SHEET_NEED + 60), (h * 0.94 - tab - 8) / SHEET_NEED));
       const low = h / z < 780;
-      const winH = hub
-        ? Math.min(Math.round(h * (low ? 0.94 : 0.9)), Math.floor(h - (gear === 2 ? 244 : 60) * z)) - tab - (gear === 2 || low ? 8 : 24)
-        : Math.min(Math.round(h * (low ? 0.94 : 0.9)), gear ? Math.floor(h - (gear === 2 ? 268 : 68) * z) : h);
-      return { pc: false, wide: false, low: hub && gear !== 2 && winH / z < 600, full: false, tight: false, tab, z, winW: "100%", winH, W: Math.floor(w / z), H: Math.floor(winH / z) };
+      const winH = hub ? Math.round(h * 0.94) - tab - 8 : Math.round(h * (low ? 0.94 : 0.9));
+      return { pc: false, wide: false, low: hub && winH / z < 600, full: false, tight: false, tab, z, winW: "100%", winH, W: Math.floor(w / z), H: Math.floor(winH / z) };
     }
     const tab = !hub ? 0 : h < 560 ? HUB_H.m : HUB_H.pc;
     const ah = full ? h - tab : hub ? Math.min(h * 0.92, h - tab - 16) : h * 0.92, side = gear === 2, tight = side && (full || isTightW(w));
@@ -173,7 +170,7 @@ export function useStageFit(hub) {
 const reduced = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 // ══ 창 틀 ══ side: 옆 장착 창(PC 왼쪽 · 폰 위) · handle: 닫힌 장착 창의 손잡이(PC 바깥) · headBtn: 머리 단추(꽉 찬 화면). tabs: [{ id, label }] · avail: 탭 줄이 쓸 폭(넘치면 모든 탭 글자를 같이 줄인다 — 탭마다 다르지 않게)
-export function InvShell({ open, onClose, nav = null, fit, count, warn = "", tabs, tab, onTab, avail, side = null, handle = null, headBtn = null, sideKey = "", children }) {
+export function InvShell({ open, onClose, nav = null, fit, count, warn = "", tabs, tab, onTab, avail, side = null, handle = null, headBtn = null, sideKey = "", sub = null, children }) {
   const swap = !!nav?.swap;
   const { shown, leaving } = usePresence(open, 220, swap);
   const panelRef = useRef(null), closeRef = useRef(null), bodyRef = useRef(null), holdRef = useRef(null), heldX = useRef(null);
@@ -192,6 +189,13 @@ export function InvShell({ open, onClose, nav = null, fit, count, warn = "", tab
     seen.current = tab;
     if (open && !reduced()) bodyRef.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });
   }, [tab, open]);
+  // 폰 · 폴드 장비 화면(sub) — 들어갈 땐 오른쪽에서, 나올 땐 왼쪽에서
+  const subOn = !!sub, subWas = useRef(subOn);
+  useEffect(() => {
+    if (subWas.current === subOn) return;
+    subWas.current = subOn;
+    if (open && !reduced()) bodyRef.current?.animate?.([{ opacity: 0, transform: `translateX(${subOn ? 28 : -28}px)` }, { opacity: 1, transform: "none" }], { duration: 220, easing: "cubic-bezier(.16,1,.3,1)" });
+  }, [subOn, open]);
   // 장착 창을 여닫으면 인벤토리가 옆으로 미끄러진다(PC) — 자리는 이미 새 자리, 옛 자리에서 당겨 온다
   useLayoutEffect(() => {
     const el = holdRef.current;
@@ -209,7 +213,7 @@ export function InvShell({ open, onClose, nav = null, fit, count, warn = "", tab
       role="dialog"
       aria-modal="true"
       aria-label="인벤토리"
-      className={`fixed inset-0 z-[120] flex justify-center ${pc ? "items-center" : "items-end"}${!pc && side ? " flex-col !items-stretch !justify-end" : ""}${leaving ? " ux-out-bg out" : ""}`}
+      className={`fixed inset-0 z-[120] flex justify-center ${pc ? "items-center" : "items-end"}${leaving ? " ux-out-bg out" : ""}`}
       style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}
       onClick={leaving ? undefined : onClose}
     >
@@ -228,7 +232,11 @@ export function InvShell({ open, onClose, nav = null, fit, count, warn = "", tab
         <div className={`iv ${pc ? "pc" : "m"}${swap ? " hn-in" : ""}`} style={{ width: pc ? W : "100%", height: H, zoom: z === 1 ? undefined : String(z) }}>
           <div ref={bodyRef} className="iv-body">{children}</div>
           {!pc && <i aria-hidden className="iv-grip"></i>}
-          <div className="iv-head">
+          {/* sub { title, note, back } — 창 안의 다른 화면(폰 · 폴드 장비). 머리가 「‹ 장비 4 / 9」로 바뀐다 */}
+          {sub && (
+            <button type="button" className="iv-back" aria-label={`${sub.title} 닫고 인벤토리로`} onClick={sub.back}>{BADGE_BACK}<span>{sub.title}</span><b>{sub.note}</b></button>
+          )}
+          <div className="iv-head" style={sub ? { display: "none" } : undefined}>
             <p className="iv-ttl"><span>{nav ? "보유" : "인벤토리"}</span><b>{count}</b>{warn && <em>{warn}</em>}</p>
             <TabRow tabs={tabs} tab={tab} onTab={onTab} avail={avail} />
           </div>
@@ -615,7 +623,10 @@ export const INV_WINDOW_CSS = `
 .iv-ttl{display:flex;align-items:baseline;gap:8px;font-size:14px;line-height:17px;font-weight:900;color:#9fb0d0;white-space:nowrap}
 .iv-ttl b{color:#fff4dc;font-weight:900}
 .iv-ttl em{font-style:normal;font-size:11.5px;color:#f2b544}
-.iv.m .iv-ttl{font-size:12px;line-height:15px;gap:6px}
+.iv.m .iv-ttl{position:relative;font-size:12px;line-height:15px;gap:6px}.iv.m .iv-ttl em{position:absolute;left:0;top:15px;line-height:16px}
+.iv-back{position:absolute;z-index:20;left:8px;top:12px;height:36px;padding:0 10px 0 6px!important;display:flex;align-items:center;gap:7px;border-radius:10px;font-size:20px;line-height:28px;font-weight:900;white-space:nowrap}
+.iv-back b{margin-left:2px;font-size:14px;font-weight:900;color:#9fb0d0}
+.iv button.iv-back:hover{background:rgba(255,244,220,.08)}
 .iv-tabs{position:relative;display:flex;align-items:flex-end;--tk:1}
 .iv.pc .iv-tabs{margin-top:8px;height:43px}.iv.m .iv-tabs{margin-top:16px;height:27px}
 .iv-tab{flex:none;font-weight:900;letter-spacing:-.02em;white-space:nowrap;color:rgba(173,190,222,.55);transition:color .15s}
@@ -667,7 +678,7 @@ export const INV_WINDOW_CSS = `
 .iv-fx .tx{font-size:calc(13.5px*var(--k));line-height:calc(20px*var(--k))}
 .iv-fx .w{grid-column:1/-1}
 .iv-lv{font-style:normal;color:#ffd35a}
-/* 폰 — 장착 창을 펼친 동안 낮은 상세(그림 84 · 능력 두 칸) */
+/* 폰 · 폴드 장비 화면 — 고른 아이템 한 줄(그림 60 · 이름 · 능력) */
 .iv-mini .iv-nm{font-size:calc(18px*var(--k))!important;line-height:calc(23px*var(--k))!important}
 .iv-mini .iv-fx{margin-top:calc(5px*var(--k))!important;gap:calc(1px*var(--k)) 10px!important}
 .iv-mini .iv-fx p:not(.tx){justify-content:flex-start!important;gap:6px;white-space:nowrap}

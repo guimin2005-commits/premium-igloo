@@ -13,9 +13,10 @@ import { SHEET_F, SPIN, FRAMES, sheetFile, fmtDur } from "@/lib/exploreSheet";
 import { exploreSfx as sfx } from "@/lib/exploreSfx";
 import ExplorePhoneMap from "./ExplorePhoneMap";
 import ExploreRadio, { RADIO_W } from "./ExploreRadio";
-import RewardArt, { rewardText } from "./ExploreReward";
+import RewardArt, { rewardText, Pixel } from "./ExploreReward";
+import { CURRENCY_PIXEL } from "@/lib/currencyIcons";
 import SheetCanvas from "./SheetCanvas";
-import { SP, NUM, Cells, SegBar, SEG_OFF, TABS, TabIcon, WX_COL, clamp, clock, shipSrc, shipBigSrc, sheetSize, sheetAnim } from "./exploreUi";
+import { Hold, cutPoly, SP, NUM, Cells, SegBar, SEG_OFF, TABS, TabIcon, WX_COL, clamp, clock, shipSrc, shipBigSrc, sheetSize, sheetAnim } from "./exploreUi";
 
 const PANEL = "#0b0f26", SUB = "#9fb0d8", DIM = "#66739e", VIO = "#b9a6ff", LINE = "rgba(127,233,255,.24)", CUT = 18;
 const CTA = "polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px)";
@@ -60,8 +61,8 @@ const Line = ({ on = true, children, ...rest }) => (
 
 // ── 위 한 줄 — 기체(누르면 기체 바꾸기) · 연료 칸(누르면 얻는 법) · 음악 · 닫기. 기록에서는 왼쪽이 쪽 셋(left) ──
 export function PhoneTop({ L, view, fuel, flash = null, part = 0, bgmOff, bgmOpen, lock = false, bare = false, left, on }) {
-  const { SW, side } = L, tank = view?.tank || 12, over = fuel > tank, gap = tank > 12 ? 2 : 3, count = String(fuel).length * 9.6 + String(tank).length * 8.4 + 22;
-  const cellW = clamp(Math.floor((SW - 12 - 50 - 10 - count - (side ? 14 : 94) + gap) / tank) - gap, 3, 8);
+  const { SW, side } = L, tank = view?.tank || 12, over = fuel > tank, gap = tank > 12 ? 2 : 3, count = String(fuel).length * 9.6 + String(tank).length * 8.4 + 22, up = view?.tankUp, buy = !!up && up.max > up.base && tank < up.max && up.price > 0;
+  const cellW = clamp(Math.floor((SW - 12 - 50 - 10 - count - (side ? 14 : 94) - (buy ? 56 : 0) + gap) / tank) - gap, 3, 8);
   const btn = { ...plain, width: 44, height: 44, display: "flex", alignItems: "center", justifyContent: "center", color: SP.text };
   return (
     <>
@@ -77,6 +78,15 @@ export function PhoneTop({ L, view, fuel, flash = null, part = 0, bgmOff, bgmOpe
             <Cells n={Math.min(fuel, tank)} of={tank} w={cellW} h={13} gap={gap} flash={flash} part={fuel < tank ? part : 0} />
             <span style={{ display: "flex", alignItems: "baseline", gap: 5 }}><T s={16} w={900} c={over ? SP.amber : "#fff"}>{fuel}</T><T s={14} w={800} c={DIM}>/ {tank}</T></span>
           </button>
+          {/* 연료 탱크 업그레이드 — 누르면 연료 칸이 열리고 맨 위에 사기 단추(2027-01-01 "연료 칸 클릭해야 … 이제 알았는데") */}
+          {buy && (
+            <button type="button" data-pop="fuel" onClick={on.fuel} aria-label={`연료 탱크 ${up.step}칸 업그레이드, 빙옥 ${up.price}`} style={{ ...plain, height: 44, marginLeft: 2, display: "flex", alignItems: "center" }}>
+              <span style={{ width: 48, height: 36, boxSizing: "border-box", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2, background: "rgba(127,233,255,.16)", clipPath: cutPoly(7), color: "#fff", lineHeight: 1, whiteSpace: "nowrap" }}>
+                <span style={{ fontSize: 11, fontWeight: 900 }}>+{up.step}칸</span>
+                <span style={{ display: "flex", alignItems: "center", gap: 3, fontSize: 12, fontWeight: 900, ...NUM }}><Pixel art={CURRENCY_PIXEL.point} size={16} />{up.price}</span>
+              </span>
+            </button>
+          )}
         </div>
       )}
       <div style={{ position: "absolute", right: 6, top: 6, height: 44, display: "flex" }}>
@@ -309,9 +319,9 @@ export default function ExplorePhone({ L, view, byKey, tab, sel, mode, infoOpen,
   }
 
   if (tab === "atlas") {
-    const cur = byKey[atlasSel] || here || view.nodes[0], known = cur.seen || cur.open, isHere = cur.key === view.at, trait = known ? traitOf(cur.key, R) : null, cell = tiny ? 34 : low ? 44 : 54, sz = b.h < 250 ? 270 : b.h >= 480 && b.w >= 480 ? 540 : 405;
+    const cur = byKey[atlasSel] || here || view.nodes[0], known = cur.seen || cur.open, isHere = cur.key === view.at, cell = tiny ? 34 : low ? 44 : 54, sz = b.h < 250 ? 270 : b.h >= 480 && b.w >= 480 ? 540 : 405;
     const status = isHere ? ["현재 위치", SP.hi] : cur.seen ? ["도착 완료", SP.hi] : cur.lock ? ["미개방 지역", SUB] : cur.open ? ["도착 가능", SP.amber] : ["", ""];
-    const first = [cur.first?.xp > 0 && `XP ${cur.first.xp.toLocaleString()}`, cur.first?.point > 0 && `빙옥 ${cur.first.point.toLocaleString()}`, ...(cur.first?.items || []).map((it) => `${it.itemName || "아이템"}${it.days ? ` ${it.days}일` : ""}`)].filter(Boolean);
+    const firstOf = (n) => [n.first?.xp > 0 && `XP ${n.first.xp.toLocaleString()}`, n.first?.point > 0 && `빙옥 ${n.first.point.toLocaleString()}`, ...(n.first?.items || []).map((it) => `${it.itemName || "아이템"}${it.days ? ` ${it.days}일` : ""}`)].filter(Boolean);
     minH = low ? 292 : 336;
     sky = b.h > 90 && <Orb key={cur.key} k={cur.key} s={sz} move={!calm} filter={known ? "none" : "brightness(.45)"} style={{ position: "absolute", left: Math.round(b.cx - sz / 2), top: Math.round(b.cy - sz / 2) }} />;
     dock = (
@@ -320,10 +330,20 @@ export default function ExplorePhone({ L, view, byKey, tab, sel, mode, infoOpen,
           <T s={23} w={900}>{nameOf(cur)}</T>{status[0] && <T s={14} w={800} c={status[1]}>{status[0]}</T>}<Gap />
           {!isHere && !tr && <button type="button" onClick={() => on.showMap(cur)} style={{ ...plain, height: 36, padding: "0 13px", border: "1px solid rgba(127,233,255,.42)", color: SP.text, fontSize: 13, fontWeight: 900, whiteSpace: "nowrap" }}>지도에서 보기</button>}
         </Row>
-        {cur.seen && EXPLORE_STORY[cur.key] && <p style={{ flexShrink: 0, marginTop: 8, fontSize: 14, lineHeight: tiny ? 1.5 : 1.6, fontWeight: 600, color: "#c6d3f2", wordBreak: "keep-all" }}>{storyText(cur.key)}</p>}
-        {trait?.name && <Eff a={trait.name} b={trait.text} m={10} />}
-        {first.length > 0 && <Eff a="첫 도착" b={first.join("  ")} />}
-        {cur.event && <Eff a="주간 사건" b="발생 가능" col={VIO} />}
+        {/* 어느 지역을 골라도 판 높이가 같다 — 가장 긴 지역만큼(Hold). 판이 커졌다 줄면 위 행성까지 밀렸다(2027-01-01) */}
+        <div style={{ flexShrink: 0 }}>
+          <Hold list={view.nodes} cur={cur.key} render={(n) => {
+            const t = n.seen || n.open ? traitOf(n.key, R) : null, first = firstOf(n);
+            return (
+              <div style={{ display: "flow-root" }}>
+                {n.seen && EXPLORE_STORY[n.key] && <p style={{ marginTop: 8, fontSize: 14, lineHeight: tiny ? 1.5 : 1.6, fontWeight: 600, color: "#c6d3f2", wordBreak: "keep-all" }}>{storyText(n.key)}</p>}
+                {t?.name && <Eff a={t.name} b={t.text} m={10} />}
+                {first.length > 0 && <Eff a="첫 도착" b={first.join("  ")} />}
+                {n.event && <Eff a="주간 사건" b="발생 가능" col={VIO} />}
+              </div>
+            );
+          }} />
+        </div>
         <i style={{ flex: 1, minHeight: 12 }} />
         <div role="listbox" aria-label="행성" style={{ flexShrink: 0, display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", rowGap: 4 }}>
           {view.nodes.map((n) => {

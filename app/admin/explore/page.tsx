@@ -1061,12 +1061,11 @@ function RulesTab({ data, items, setData, toast, onDirty }: { data: AdminData; i
         <FieldRow label="음성">
           <Inline>
             <NumField label="음성 시간" value={cfg.fuel.voiceMin} width="!w-20" onChange={(n) => setFuel("voiceMin", Math.max(1, n))} />
-            <span>분 이상이면</span>
+            <span>분마다</span>
             <NumField label="음성 연료" value={cfg.fuel.voice} width="!w-20" onChange={(n) => setFuel("voice", n)} unit="칸" />
           </Inline>
         </FieldRow>
-        <FieldRow label="퀘스트"><Inline><span>1개 이상 받으면</span><NumField label="퀘스트 연료" value={cfg.fuel.quest} width="!w-20" onChange={(n) => setFuel("quest", n)} unit="칸" /></Inline></FieldRow>
-        <FieldRow label="하루 최대"><Inline><NumField label="하루 최대" value={cfg.fuel.dailyMax} width="!w-20" onChange={(n) => setFuel("dailyMax", Math.max(1, n))} unit="칸" /></Inline></FieldRow>
+        <FieldRow label="퀘스트"><Inline><span>받을 때마다</span><NumField label="퀘스트 연료" value={cfg.fuel.quest} width="!w-20" onChange={(n) => setFuel("quest", n)} unit="칸" /></Inline></FieldRow>
         <FieldRow label="시간 충전" hint="0이면 끕니다."><Inline><NumField label="시간 충전 간격" value={cfg.fuel.regenMin} width="!w-20" onChange={(n) => setFuel("regenMin", Math.min(1440, n))} /><span>분마다 1칸</span></Inline></FieldRow>
         <FieldRow label="서버 부스터"><Inline><span>매일</span><NumField label="서버 부스터 연료" value={cfg.fuel.booster} width="!w-20" onChange={(n) => setFuel("booster", Math.min(12, n))} unit="칸" /></Inline></FieldRow>
         <FieldRow label="최대 보유" hint="최대 12칸입니다."><Inline><NumField label="최대 보유" value={cfg.fuel.tank} width="!w-20" onChange={(n) => setFuel("tank", Math.min(12, Math.max(1, n)))} unit="칸" /></Inline></FieldRow>

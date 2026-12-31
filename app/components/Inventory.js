@@ -15,7 +15,7 @@ import { sceneMetaOf } from "@/lib/cardScenes";
 import { VOICE_TIERS } from "@/lib/voiceTiers";
 import { ICON_PATHS } from "./Icons";
 import { useInvFit, isTightW, InvShell, toneOf, tileSubOf, FitText, DetailText, GearLv, Facts, Actions, FavFilter, FavBtn, ClearBtn, SortWords, Drop, Tile, TilePages, PictureHalf, Bob, EquipSlot, BadgeSlots, BADGE_BACK, INV_WINDOW_CSS } from "./InventoryWindow";
-import { GearHandle, GearBar, GearPanel, GEAR_CSS } from "./GearWindow";
+import { GearHandle, GearBoard, GearPanel, GEAR_CSS } from "./GearWindow";
 import { usePresence, useFocusTrap } from "./usePresence";
 import { toast, toastKindOf } from "./Toast";
 import { artOfSkin, artOfScene, artOfBar, artOfFrame } from "@/lib/cosmeticArt";
@@ -367,7 +367,17 @@ const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
 const phoneCardH = (H) => clampN(300 - (760 - H), 220, 300); // 폰 꾸미기 카드 키
 const phoneCut = (H) => clampN(627 - H, 0, 62); // 키 작은 폰 — 위 상세를 이만큼 줄여 목록 두 줄을 지킨다
 const WIDE_L = 284; // 펼친 폴드 — 왼쪽(고른 아이템) 칸 폭
+// 폰 · 폴드 장비 화면 — 폰: 아홉 칸 + 능력 합 / 고른 아이템 / 목록. 폴드: 왼쪽 아홉 칸 + 능력 합, 오른쪽 고른 아이템 + 목록
+const gearLay = ({ wide, W, H }) => {
+  if (wide) { const h = clampN(Math.floor((H - 240) / 3), 72, 104), sum = 62 + h * 3 + 12 + 16; return { h, sum: { left: 18, width: WIDE_L - 36, top: sum }, room: H - sum - 20, grid: { left: 16, width: WIDE_L - 32, top: 62 }, x: WIDE_L + 16, pick: 62, list: 188 }; }
+  const gw = clampN(W - 50 - 168, 150, 264), h = clampN(Math.min(58 + Math.floor((H - 560) / 6), Math.round((gw - 12) / 3) + 6), 54, 84), pick = 58 + h * 3 + 12 + 14; // 오른쪽 능력 합 자리(168)는 늘 남긴다 — 「매일 음성 60분 +1,000 XP」가 들어가는 폭
+  return { h, grid: { left: 16, width: gw, top: 58 }, sum: { left: 16 + gw + 18, right: 16, top: 58 }, room: h * 3 + 12, x: 16, pick, list: pick + 122 };
+};
 function invGridOf({ pc, wide, W, H }, kind) {
+  if (kind === "gear") {
+    const g = gearLay({ wide, W, H }), left = wide ? WIDE_L : 0, w = W - left, cols = Math.max(wide ? 3 : 4, Math.floor((w - 24) / 92)), room = H - g.list - 22, rows = Math.max(wide ? 2 : 1, Math.floor(room / 82));
+    return { box: { left, top: g.list, width: w }, padX: 16, cols, rows, h: Math.min(110, Math.floor(room / rows) - 8), gap: 8, plate: 34 };
+  }
   if (wide && kind === "all") {
     const cols = Math.max(3, Math.floor((W - WIDE_L - 24) / 90)), rows = Math.max(2, Math.floor((H - 150) / 102));
     return { box: { left: WIDE_L, top: 128, width: W - WIDE_L }, padX: 16, cols, rows, h: Math.min(124, Math.floor((H - 150) / rows) - 8), gap: 8, plate: 34 };
@@ -380,13 +390,10 @@ function invGridOf({ pc, wide, W, H }, kind) {
     const rows = Math.max(4, Math.floor((H - 152) / 162));
     return { box: { left: W - 384, top: 128, width: 384 }, padX: 24, cols: 3, rows, h: Math.floor((H - 152) / rows) - 11, gap: 11, plate: 42 };
   }
-  if (kind === "mini") {
-    const cols = Math.max(4, Math.floor((W - 24) / 92)), rows = Math.max(1, Math.floor((H - 292) / 88));
-    return { box: { left: 0, top: 268, width: W }, padX: 16, cols, rows, h: Math.min(110, Math.floor((H - 292) / rows) - 8), gap: 8, plate: 34 };
-  }
+
   const top = kind === "all" ? 417 - phoneCut(H) : kind === "pet" ? 450 : phoneCardH(H) + 200;
   const cols = Math.max(4, Math.floor((W - 24) / 92));
-  const rows = kind === "all" ? Math.max(1, Math.floor((H - top - 22) / 94)) : 2;
+  const rows = kind === "all" ? Math.max(2, Math.floor((H - top - 22) / 94)) : 2; // 짧은 화면(접은 폴드 · 주소 줄 있는 폰)도 두 줄은 지킨다(2027-01-01 "인벤토리 한 줄만 나오는 건 무슨 초식이냐")
   return { box: { left: 0, top, width: W }, padX: 16, cols, rows, h: Math.min(124, Math.floor((H - top - 22) / rows) - 8), gap: 8, plate: kind === "all" ? 34 : 0 };
 }
 // 꾸미기 칸 그림 크기 — 칸 폭 w · 그림 자리 키 s 안에서 종류마다(LookArt 는 카드 0.6 · 사진 0.44 · 아이콘 0.5 배로 그린다)
@@ -858,6 +865,8 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
   const [gearBusy, setGearBusy] = useState(false);
   const [roleBusy, setRoleBusy] = useState(false); // 역할 착용 저장 중(2026-12-28)
   const fitW = useInvFit(!curGear ? 0 : gearWin ? 2 : 1, !!nav); // 창 크기 · 배율(PC 판 · 폰 판)
+  const gearFull = !!curGear && gearWin && !fitW.pc; // 폰 · 폴드 — 창 전체가 장비 화면
+  if (gearFull && !bagShown) setGearWin(false); // 닫았다 다시 열면 인벤토리부터
   const ownedKeys = useMemo(() => {
     const o = { skin: new Set(), scene: new Set(), bar: new Set(), frame: new Set(), relic: new Set(), pet: new Set(), icon: new Set() };
     for (const it of groupsIn[0]?.items || []) {
@@ -1308,9 +1317,11 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
   // 📌 「즐겨찾기」 칩이 있는 탭 — 관리자 체험(넣을 수 없음) · 로그인 안 함은 칩도 거르기도 없다
   const favChipOk = signedIn && !!active && active.id !== "trial";
   // 폰 꾸미기 · 펫 탭에는 거르기 단추가 없다 — 보이지 않는 거르기가 걸리지 않게
-  const lookTab = active?.id === "cosmetic" || active?.id === "trial";
-  const favOnlyOn = favOnly && favChipOk && active?.id !== "pet" && !(lookTab && !fitW.pc);
+  const lookTab = !gearFull && (active?.id === "cosmetic" || active?.id === "trial");
+  const favOnlyOn = !gearFull && favOnly && favChipOk && active?.id !== "pet" && !(lookTab && !fitW.pc);
+  const everyItem = groups[0]?.items;
   const rows = useMemo(() => {
+    if (gearFull) return sortInvRows((everyItem || []).filter((it) => it.gear), "default"); // 장비 화면 — 장착할 수 있는 것만
     let list = active?.items || [];
     if (subOn !== "all") list = list.filter((it) => cosmeticKindsOf(it).includes(subOn));
     // 배지 목록에는 다른 탭의 배지(SERVER BOOSTER+ 처럼 배지를 겸하는 것)도 — 배지 창이 하던 몫
@@ -1318,7 +1329,7 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
     if (favOnlyOn) list = list.filter((it) => favs.has(favKeyOf(it)) || favKeep.has(favKeyOf(it)));
     const sorted = sortInvRows(list, sort);
     return sort === "default" && (active?.id === "cosmetic" || active?.id === "trial") ? sortCosmeticByKind(sorted) : sorted;
-  }, [active, badgeItems, sort, subOn, favOnlyOn, favs, favKeep]);
+  }, [active, badgeItems, sort, subOn, favOnlyOn, favs, favKeep, gearFull, everyItem]);
   // 「펫」 탭은 착용 중인 펫부터
   const firstRow = (active?.id === "pet" && rows.find((r) => r.petKey === curPet)) || rows[0];
   // 📌 고른 칸이 목록에서 빠지면(꾸미기 칩으로 거름 · 폴링으로 사라짐) 그리는 자리에서 바로 첫 칸으로 — 상세 · 번짐이 빈 채로 남지 않게.
@@ -1335,13 +1346,12 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
   const allItems = groups[0]?.items;
   // 📌 2026-12-21 목록은 한 쪽씩 옆으로 넘긴다(창 안 스크롤 금지 · 폰은 밀기). 한 쪽 칸 수는 판 크기로 정해진다(invGridOf).
   //    탭 · 종류 · 즐겨찾기 · 정렬을 바꾸면 첫 쪽, 꾸미기에서 보기 · 장착 칸 누름은 그 칸이 든 쪽(setJump)
-  const gridKind = active?.id === "pet" ? "pet" : lookTab ? "look" : "all";
-  const gearMini = !!curGear && gearWin && !fitW.pc && !fitW.wide && gridKind === "all"; // 폰에서 장착 창을 펼친 동안 — 낮은 상세 + 목록 세 줄
+  const gridKind = gearFull ? "all" : active?.id === "pet" ? "pet" : lookTab ? "look" : "all";
   // 좁은 화면은 장착 창과 「꾸미기 · 펫」 큰 판이 같이 못 선다 — 그 탭으로 가면 접는다
   if (gearWin && fitW.tight && gridKind !== "all") setGearWin(false);
-  const grid = invGridOf(fitW, gearMini ? "mini" : gridKind);
+  const grid = invGridOf(fitW, gearFull ? "gear" : gridKind);
   const [gridPage, setGridPage] = useState(0);
-  const pageSig = `${open}|${active?.id}|${subOn}|${favOnlyOn}|${sort}`;
+  const pageSig = `${open}|${gearFull ? "gear" : active?.id}|${subOn}|${favOnlyOn}|${sort}`;
   const [pageBase, setPageBase] = useState(pageSig);
   if (pageBase !== pageSig) { setPageBase(pageSig); setGridPage(0); }
   if (jump) {
@@ -1662,7 +1672,7 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
     setGearWin(true);
     playTone(660, 0.06, "sine", 0.03);
   };
-  const closeGear = () => { setGearWin(false); playTone(523, 0.06, "sine", 0.025); };
+  const closeGear = () => { setGearWin(false); if (gearFull && sel) setJump(sel); playTone(523, 0.06, "sine", 0.025); };
   const gearArt = (it, size) => <EvenIcon it={it} size={size} />;
   const gearTone = (it) => toneOf(it, invAccentOf(it));
 
@@ -1684,7 +1694,7 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
   const pages = (
     <TilePages key={`${pageSig}|${pc}`} pc={pc} {...grid} list={rows} page={gridPage} cell={cell}
       onPage={(n) => { setGridPage(n); onTone(); }}
-      note={rows.length ? "" : loading ? "불러오는 중…" : favOnlyOn ? "즐겨찾기한 아이템이 없습니다" : error || "아직 보유한 아이템이 없습니다"} />
+      note={rows.length ? "" : loading ? "불러오는 중…" : favOnlyOn ? "즐겨찾기한 아이템이 없습니다" : error || (gearFull ? "장착할 수 있는 아이템이 없습니다" : "아직 보유한 아이템이 없습니다")} />
   );
 
   // ── 단추 — 마지막이 크림 단추 ──
@@ -1768,6 +1778,30 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
   );
   const clearBtn = <ClearBtn off={!anyWorn || wearBusy} onClick={clearAll} />;
 
+  // ── 폰 · 폴드 장비 화면 — 창 전체 ──
+  const gearBoard = { gear: curGear, items: gearItems, sel: selItem?.gear?.id || "", nameOf: invShortName, art: gearArt, tone: gearTone, onPick: pickGear, onOff: putGear, onEmpty: pickEmpty, balance, onBuy: buySlot, busy: gearBusy, onTone };
+  const bodyGear = () => {
+    const g = gearLay(fitW), list = selItem ? actionsOf(selItem).filter((a) => /^(장착|장착 해제|강화)$/.test(a.label)) : [];
+    return (
+      <>
+        <GearBoard named={fitW.wide && g.h >= 84} grid={g.grid} sum={g.sum} h={g.h} room={g.room} {...gearBoard} />
+        {selItem && (
+          <>
+            <PictureHalf round tone={tone} b={80} top="#17223b" box={{ left: g.x, top: g.pick, width: 60, height: 60 }}>{big(44)}</PictureHalf>
+            <div className="iv-col iv-mini" style={{ left: g.x + 74, right: 16, top: g.pick - 1, height: 62 }}>
+              <FitText dep={`gear|${dep}`} min={0.6}>
+                <p className="iv-nm">{invShortName(selItem)}<GearLv gear={selItem.gear} /></p>
+                {factsEl}
+              </FitText>
+            </div>
+            <div className="iv-ab" style={{ left: g.x, right: 16, top: g.pick + 72 }}><Actions list={list} /></div>
+          </>
+        )}
+        {pages}
+      </>
+    );
+  };
+
   // ── 전체 · 아이템 · 그 밖 ──
   const bodyAll = () => {
     if (pc) {
@@ -1817,25 +1851,6 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
         </>
       );
     }
-    if (gearMini) return (
-      <>
-        <PictureHalf round tone={tone} b={80} top="#17223b" box={{ left: 16, top: 90, width: 84, height: 84 }}>{big(60)}</PictureHalf>
-        {selItem && (
-          <>
-            <div className="iv-col iv-mini" style={{ left: 116, right: 16, top: 89, height: 88 }}>
-              <FitText dep={dep} min={0.6}>
-                {tone.l && <p className="iv-rar" style={{ color: tone.c }}>{tone.l}</p>}
-                <p className="iv-nm">{invShortName(selItem)}<GearLv gear={selItem.gear} /></p>
-                {factsEl}
-              </FitText>
-            </div>
-            <div className="iv-ab" style={{ left: 16, right: 16, top: 188 }}><Actions list={acts} noEnh={noEnh} {...favBtn} /></div>
-          </>
-        )}
-        <div className="iv-tools" style={{ top: 238 }}>{favTool}{sortDrop(false)}</div>
-        {pages}
-      </>
-    );
     const cut = phoneCut(H);
     return (
       <>
@@ -1921,7 +1936,7 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
     const ch = phoneCardH(H), cw = Math.round((ch * CARD_W) / CARD_H), S = 50, step = (W - 32 - S) / 5;
     return (
       <>
-        <div className="iv-ab" style={{ right: 52, top: 20 }}>{clearBtn}</div>
+        <div className="iv-ab" style={{ right: curGear ? 146 : 52, top: 20 }}>{clearBtn}</div>
         <div className="iv-ab" style={{ left: 16, top: 94 }}>{stage(cw)}</div>
         {selItem && (
           <div className={`iv-col${acts.length > 2 || ch < 280 ? " slim" : ""}`} style={{ left: 34 + cw, right: 16, top: 98, height: ch - 4, gap: 8 }}>
@@ -1975,12 +1990,11 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
       onClose={onClose}
       nav={nav}
       fit={fitW}
-      sideKey={curGear && gearWin ? "on" : ""}
-      side={!curGear ? null : gearWin
-        ? <GearPanel pc={pc} z={fitW.z} drop={fitW.tab} H={H} W={fitW.sideW} full={fitW.full} gear={curGear} items={gearItems} sel={selItem?.gear?.id || ""} nameOf={invShortName} art={gearArt} tone={gearTone} onPick={pickGear} onOff={putGear} onEmpty={pickEmpty} balance={balance} onBuy={buySlot} busy={gearBusy} onTone={onTone} onClose={closeGear} />
-        : pc ? null : <GearBar gear={curGear} items={gearItems} z={fitW.z} art={gearArt} tone={gearTone} onOpen={openGear} />}
+      sideKey={curGear && pc && gearWin ? "on" : ""}
+      side={curGear && pc && gearWin ? <GearPanel z={fitW.z} drop={fitW.tab} H={H} W={fitW.sideW} full={fitW.full} {...gearBoard} onClose={closeGear} /> : null}
+      sub={gearFull ? { title: "장비", note: `${curGear.on.length} / ${curGear.slots}`, back: closeGear } : null}
       handle={curGear && pc && !gearWin && !fitW.full ? <GearHandle gear={curGear} z={fitW.z} drop={fitW.tab} onOpen={openGear} /> : null}
-      headBtn={curGear && pc && !gearWin && fitW.full ? <GearHandle gear={curGear} inHead onOpen={openGear} /> : null}
+      headBtn={curGear && !gearWin && (!pc || fitW.full) ? <GearHandle gear={curGear} inHead onOpen={openGear} /> : null}
       count={allItems?.length ?? 0}
       // 역할 확인에 실패하면 구매 기록 기준 목록이다
       warn={synced === false ? "디스코드 역할 확인 실패" : ""}
@@ -1999,7 +2013,7 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
         onTone();
       }}
     >
-      {petTab ? bodyPet() : lookTab ? bodyLook() : bodyAll()}
+      {gearFull ? bodyGear() : petTab ? bodyPet() : lookTab ? bodyLook() : bodyAll()}
     </InvShell>
     {/* 유물 꾸미기 창 — 코어 색 · 조각 1 · 2 · 3 · 주사위 · 적용 */}
     {relicP.shown && (

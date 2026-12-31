@@ -14,12 +14,14 @@ import ExploreSky from "./ExploreSky";
 import ExploreRadio, { RADIO_W, RADIO_H } from "./ExploreRadio";
 import BossFight from "./BossFight";
 import SheetCanvas from "./SheetCanvas";
-import RewardArt, { rewardText } from "./ExploreReward";
+import RewardArt, { rewardText, Pixel } from "./ExploreReward";
+import ItemIcon from "./ItemIcon";
+import { CURRENCY_PIXEL } from "@/lib/currencyIcons";
 import { whoOf } from "../arctic/CosmeticPreview";
 import { SHEET_F, SPIN, FRAMES, rowsOf, sheetFile, fmtDur } from "@/lib/exploreSheet";
 import ExplorePhone, { PhoneTop, LogSubs, phoneLay } from "./ExplorePhone";
 import { usePresence, useHeld } from "./usePresence";
-import { ease, clamp, SHIP, SHIP_BG, SHIP_BIG, SHIP_BIG_BG, craftKey, shipSrc, shipBigSrc, CRAFT_KEYS, craftFx, flameRow, dirOf, reduced, nodeOf, sheetSize, sheetAnim, SP, cutPoly, frameOut, frameIn, NUM, Frame, mainBtn, Cells, fmtRegen, clock, TABS, TabIcon, WX_COL, WxIcon, SEG_OFF, SegBar } from "./exploreUi";
+import { Hold, ease, clamp, SHIP, SHIP_BG, SHIP_BIG, SHIP_BIG_BG, craftKey, shipSrc, shipBigSrc, CRAFT_KEYS, craftFx, flameRow, dirOf, reduced, nodeOf, sheetSize, sheetAnim, SP, cutPoly, frameOut, frameIn, NUM, Frame, mainBtn, softBtn, Cells, fmtRegen, clock, TABS, TabIcon, WX_COL, WxIcon, SEG_OFF, SegBar } from "./exploreUi";
 
 // 📌 시즌 3 항해 창(2026-11-07 운영자 시안 합격 — .claude/mockups/season3 exploregame · exploresheet). 흐름: 지도에서 고르기 → 배가 항로를 날아감(연료 줄어듦 · 화면이 따라감) → 도착(큰 행성) → 사건 글상자 + 고르기 → 상자 + 보상 → 지도.
 //    판정 · 보상은 서버(app/api/explore · lib/explore.js). 이 창은 받은 모습을 그리기만 한다.
@@ -52,6 +54,10 @@ const edgeT = (a, b) => {
 };
 const STORY_KEY = "explore-story-seen";
 const storySeen = (k) => { try { return JSON.parse(window.localStorage.getItem(STORY_KEY) || "[]").includes(k); } catch { return false; } };
+// 📌 2027-01-01 바탕(LEVEL 화면)에서 처리된 도착 — 항해에 들어가 장면을 볼 때까지 적어 둔다(새로고침해도 남게). t = 그때의 마지막 기록 시각, 그 뒤로 뭔가 더 했으면 버린다
+const ARRIVE_KEY = "explore-arrive";
+const keepArrive = (v, ar) => { try { if (ar) window.localStorage.setItem(ARRIVE_KEY, JSON.stringify({ t: v.log?.[0]?.t || 0, at: v.at, ar })); else window.localStorage.removeItem(ARRIVE_KEY); } catch {} };
+const keptArrive = (v) => { try { const k = JSON.parse(window.localStorage.getItem(ARRIVE_KEY) || "null"); return k?.ar && k.t && !v.travel && k.at === v.at && k.t === v.log?.[0]?.t ? k.ar : null; } catch { return null; } };
 const markStory = (k) => { try { const a = JSON.parse(window.localStorage.getItem(STORY_KEY) || "[]"); if (!a.includes(k)) window.localStorage.setItem(STORY_KEY, JSON.stringify([...a, k].slice(-40))); } catch {} };
 // 효과음 — lib/exploreSfx(2026-11-07 운영자 "뾱 뾱 이런 느낌이라 별로" → 부드러운 울림 · 바람 · 잔향)
 const sfx = exploreSfx;
@@ -76,15 +82,16 @@ const ATLAS_SIZES = [540, 405, 270];
 
 // 📌 맨 위 탭 — 아이콘 A 두 톤(운영자 고름). 판 하나에 칸 셋(폭 같음 — 탭 줄이 밀리지 않게), 고른 칸은 옅은 시안 + 아래 선(판 안쪽, 깎인 모서리 밖으로 안 나감 — 운영자 "선택 시에 튀어나온다")
 const TAB_W = 84;
-// 보상 아이콘 — XP · 빙옥 · 연료 · 아이템 · 도착 기록(보상 카드 · 보고 판)
-function RewardIcon({ kind, col, size = 22 }) {
-  if (kind === "xp") return <span style={{ color: col, fontSize: size > 28 ? 22 : 13, fontWeight: 900 }}>XP</span>;
-  const p = { "aria-hidden": true, viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: col, strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round" };
-  if (kind === "point") return <svg {...p}><path d="M12 3l7 4v10l-7 4-7-4V7z" /><path d="M12 3v18M5 7l7 4 7-4" /></svg>;
-  if (kind === "fuel") return <svg {...p}><rect x="7" y="5" width="10" height="16" /><path d="M10 2.5h4M7 11h10" /></svg>;
-  if (kind === "tank") return <svg {...p}><rect x="4" y="6" width="16" height="14" /><path d="M9 3h6M12 9.5v7M8.5 13h7" /></svg>;
-  if (kind === "record") return <svg {...p}><path d="M6 21V4" /><path d="M6 4h11l-2.5 4L17 12H6" /></svg>;
-  return <svg {...p}><rect x="4" y="9" width="16" height="11" /><path d="M3 9h18M12 9v11M12 9c-2-4-6-4-6-1.5S10 9 12 9c2 0 6 1 6-1.5S14 5 12 9" /></svg>;
+// 보상 그림(보상 카드 · 보고 판) — 📌 2027-01-01 운영자 "빙옥이 그냥 무슨 상자?" · "연료도 도트로 있잖아" · "xp도 그렇고": 선 그림을 걷고 전부 다른 화면과 같은 도트로. 아이템은 실제 그림(서버가 item 을 같이 준다)
+//    box 그림 칸(px) · wide 아이템이 쓸 폭(카드 · 레벨바는 옆으로 길다). 도트는 16 배수
+function RewardPic({ r, t, box, wide, who }) {
+  if (r.kind === "item") return <RewardArt r={r} item={r.item} w={r.item?.cosmetic && !r.item.cosmetic.badge ? wide : box} h={box} who={who} />;
+  const px = box >= 60 ? 48 : box >= 34 ? 32 : 16, art = CURRENCY_PIXEL[r.kind];
+  return (
+    <span aria-hidden style={{ width: box, height: box, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: t.bg }}>
+      {r.kind === "xp" ? <ItemIcon icon="art:xp-bolt" size={px} /> : art ? <Pixel art={art} size={px} /> : <ItemIcon icon="art:pioneer-flag" size={px} />}
+    </span>
+  );
 }
 const rewardSub = (r) => (r.bonus ? "탐사 지점 보너스" : r.sub ? r.sub : r.kind === "record" ? "도착 기록" : r.src === "record" ? `도착 기록 ${r.need}곳 달성` : r.src === "scan" ? "탐사 보상" : r.src === "event" ? "사건 보상" : "");
 const rewardTone = (r) => (r.bonus ? { line: SP.amber, edge: "rgba(255,195,90,.55)", bg: "rgba(255,195,90,.12)", col: SP.amber } : r.src === "record" || r.src === "extra" || r.kind === "record" ? { line: "rgba(185,166,255,.7)", edge: "rgba(185,166,255,.45)", bg: "rgba(185,166,255,.12)", col: "#b9a6ff" } : { line: SP.line, edge: "rgba(127,233,255,.2)", bg: SP.sel, col: SP.hi });
@@ -153,6 +160,9 @@ function Tape({ keys, found, hot, width, height = 26, onPick, names = {} }) {
 //    초승 정거장(바꿀 수 있을 때)이면 오른쪽에 ⇄. 누르면 정거장에선 기체 고르기 창, 다른 곳에선 「초승 정거장에서 바꿀 수 있습니다」 알림(openCraft)
 //    폭은 ⇄ 자리까지 늘 잡아 둔다(정거장을 오가도 판이 늘었다 줄었다 하지 않게)
 const CRAFT_W = 190;
+// 📌 2027-01-01 운영자 "연료 칸 클릭해야 빙옥으로 살 수 있는 걸 이제 알았는데" → 연료 탱크 업그레이드 단추를 연료 옆에 늘 보이게(PC 는 바로 사기, 폰은 위 줄 단추 → 연료 칸 맨 위)
+const HUD_W = 382, TANK_W = 88;
+const canTank = (v) => !!v?.tankUp && v.tankUp.max > v.tankUp.base && v.tank < v.tankUp.max && v.tankUp.price > 0;
 const CraftShip = ({ craft }) => <span aria-hidden style={{ width: 40, height: 40, flexShrink: 0, backgroundImage: `url(${shipSrc(craft)})`, backgroundSize: `${40 * 16}px ${40 * 4}px`, backgroundPosition: "-40px 0", imageRendering: "pixelated" }} />;
 const CraftSwap = ({ on }) => (
   <svg aria-hidden viewBox="0 0 24 24" width="18" height="18" fill="none" stroke={SP.hi} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, visibility: on ? "visible" : "hidden" }}>
@@ -375,6 +385,19 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   // stage 바탕(평소)일 때 받은 도착 — 항해에 들어오면 그때 도착 장면을 튼다
   const queued = useRef(null);
   const startArrivalRef = useRef(null);
+  const arriveOn = useRef(""); // 지금 틀고 있는 도착(행성) — 뒤늦게 온 답이 장면을 덮지 않게
+  // 📌 2027-01-01 운영자 "도착 후 내용이 나오고 갑자기 다시 도착했다고 뜸" — 들어온 순간(그리기 전) 바로 도착 장면부터. 예전엔 다음 단계 화면을 먼저 그리고 다시 읽은 뒤에야 틀었다
+  useLayoutEffect(() => {
+    if (!live) {
+      arriveOn.current = "";
+      return;
+    }
+    const ar = queued.current;
+    if (!ar || !viewRef.current || intro) return; // 시작 영상에서 넘어온 길은 아래 load 가 순서대로
+    queued.current = null;
+    startArrivalRef.current?.(ar, viewRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live]);
   // 항행 중 배 자리 — 출발지 → 목적지 항로 위 진행만큼(서버 시각 기준)
   const travelPos = (v, t = nowS()) => {
     const tr = v?.travel, a = nodeOf(v, tr?.from), b = nodeOf(v, tr?.to);
@@ -464,6 +487,16 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   const VW = Math.floor(box.W / C), VH = Math.floor(box.H / C);
   const byKey = useMemo(() => Object.fromEntries((view?.nodes || []).map((n) => [n.key, n])), [view]);
 
+  // 폰 · 폴드 항해 창 — 창 밖으로 남는 가장자리(기기 단추 줄 · 스크롤 자리)와 브라우저 줄도 우주 색으로
+  useEffect(() => {
+    if (!open || stage) return undefined;
+    const html = document.documentElement, m = document.createElement("meta");
+    m.name = "theme-color";
+    m.content = "#07061a";
+    document.head.prepend(m); // 여러 개면 맨 앞 것을 쓴다
+    html.classList.add("voy-win");
+    return () => { m.remove(); html.classList.remove("voy-win"); };
+  }, [open, stage]);
   // ── 창 크기 ──
   useEffect(() => {
     if (!open) return undefined;
@@ -522,7 +555,9 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   }, []);
 
   // ── 불러오기 ──
-  const load = useCallback(async () => {
+  //    📌 한 번에 하나만 — 들어오며 읽기와 항행 시각이 지나 읽기가 겹치면, 도착을 알리는 답은 하나뿐이라 늦게 온 쪽이 화면을 덮었다(2027-01-01)
+  const loading = useRef(null);
+  const loadNow = useCallback(async () => {
     setFailed("");
     let ok = false; // 제대로 읽어 화면을 정했나(시작 영상에서 넘어온 길의 표시를 내릴지 — 아래 finally)
     try {
@@ -548,13 +583,20 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
       }
       if (j.travel) setTab((t) => (t === "orbit" ? "map" : t));
       // 도착 — 이 조회가 처음 알린 도착(도착 시각이 지나 서버가 방금 처리)이면 도착 장면부터. 바탕(stage 평소)이면 들어올 때까지 맡아 둔다
-      if (j.arrive && !liveRef.current) queued.current = j.arrive;
-      const ar = j.arrive || (liveRef.current ? queued.current : null);
+      const ar = j.arrive || queued.current || keptArrive(j);
       if (ar && liveRef.current) {
         queued.current = null;
         startArrivalRef.current?.(ar, j);
         return;
       }
+      if (ar) {
+        queued.current = ar;
+        keepArrive(j, ar);
+        setScene(null);
+        setPhase("map");
+        return;
+      }
+      if (liveRef.current && arriveOn.current && arriveOn.current === j.at && phaseRef.current !== "map") return; // 도착 장면이 도는 중 — 값만
       // 📌 12/30 프롤로그가 떠 있는 동안 온 답(바탕에서 읽던 것과 들어오며 읽은 것이 겹침)은 값만 바꾸고 화면은 그대로 — 찍던 글이 처음으로 돌아가거나 걷히지 않게
       if (phaseRef.current === "prologue" && liveRef.current) return;
       // 프롤로그 — 아직 안 봤고 진행 중인 일이 없으면 처음 한 번(바탕일 때는 들어올 때 다시 읽으며 띄운다)
@@ -607,6 +649,10 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
       }
     }
   }, []);
+  const load = useCallback(() => {
+    if (!loading.current) loading.current = loadNow().finally(() => { loading.current = null; });
+    return loading.current;
+  }, [loadNow]);
   useEffect(() => {
     if (!open) return undefined;
     load(); // 창은 열 때마다 새로 올라온다(app/level/page.js) — 값을 비울 필요가 없다
@@ -930,6 +976,9 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   //    📌 2026-11-07 운영자 "도착하는 애니메이션이 너무 짧게 나오잖오" — 행성이 1.6초에 걸쳐 떠오르고, 이름이 뒤따라 떠오른 뒤 다음으로(첫 도착 3.6초 · 다시 온 곳 2.6초)
   const startArrival = useCallback((ar, v) => {
     carry.current = { rows: ar.rewards || [], records: ar.records || [], first: !!ar.first, name: ar.name };
+    arriveOn.current = ar.key;
+    phaseRef.current = "arrive";
+    keepArrive(v, null);
     setView(v);
     setFuelShown(v.fuel);
     setSel(null);
@@ -1532,7 +1581,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
   const padX = Math.round(W * 0.06), padY = side ? Math.max(56, Math.round(H * 0.14)) : Math.round(H * 0.14), padW = Math.min(W - padX * 2, 520);
   // stage 게임 칸이 아래 줄(연료 · 도착 기록 · 작은 지도)과 겹치지 않는 폭인지 — 좁으면 고른 곳 칸을 한 줄 위로
   //    11/15 아래 왼쪽 판에 기체 칸(CRAFT_W)이 붙으면 그만큼 넓어야 한 줄에 둔다(예전 340 판 = 1392)
-  const dockB = W >= 640 + 2 * (340 + (view?.craft ? 1 + CRAFT_W : 0) + 36) ? 20 : 96;
+  const dockB = W >= 640 + 2 * ((canTank(view) ? HUD_W : 340) + (view?.craft ? 1 + CRAFT_W : 0) + 36) ? 20 : 96;
   const fr = view?.fuelRules || {};
 
   // ── 탐구(행성 도감) — 왼쪽 열두 곳 목록 · 오른쪽 지도 그림 띠를 크게(움직임 그대로) ──
@@ -1544,92 +1593,76 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     const rightX = left + listW + 40, rightW = W - rightX - 40;
     const S = ATLAS_SIZES.find((s) => s + 360 <= rightW && s <= availH) || 270;
     const known = cur.seen || cur.open, isHere = cur.key === view.at;
-    const status = isHere ? ["현재 위치", "#00f0ff"] : cur.seen ? ["도착 완료", "#00f0ff"] : cur.lock ? ["미개방 지역", "#a79fc4"] : cur.open ? ["도착 가능", "#efb043"] : ["미확인 지역", "#6b6498"];
-    const nb = view.edges.filter((e) => e.a === cur.key || e.b === cur.key).map((e) => byKey[e.a === cur.key ? e.b : e.a]).filter(Boolean);
+    const status = isHere ? ["현재 위치", SP.hi] : cur.seen ? ["도착 완료", SP.hi] : cur.lock ? ["미개방 지역", SP.sub] : cur.open ? ["도착 가능", SP.amber] : ["미확인 지역", SP.dim];
     const pTop = top + Math.max(0, Math.round((availH - S) / 2) - 16);
-    const short = cur.open && !isHere && view.fuel < cur.cost;
     // 📌 11/7 운영자 "지도에서는 모습 다 보이면서 왜 탐구 가면 안 보여?" — 실루엣으로 가리지 않고 지도와 같게(안 가 본 곳은 어둡게만, 움직임 그대로)
     const DIM = "brightness(.36)";
     return (
-      <div style={{ position: "absolute", inset: 0, background: "rgba(7,6,20,.86)", color: "#fff", animation: calm ? "none" : "explore-in .2s ease both" }}>
+      <div style={{ position: "absolute", inset: 0, background: "rgba(7,6,20,.6)", color: "#fff", animation: calm ? "none" : "explore-in .2s ease both" }}>
         <Frame cut={14} style={{ position: "absolute", left, top, width: listW, maxHeight: availH }} inner={{ overflowY: "auto", maxHeight: availH - 2, padding: "10px 0" }}>
           {view.nodes.map((n) => {
             const on = n.key === cur.key, k2 = n.seen || n.open;
             return (
-              <button key={n.key} type="button" className="explore-row" aria-current={on ? "true" : undefined} onClick={() => { if (!on) { sfx.pick(); setAtlasSel(n.key); } }} style={{ position: "relative", width: "100%", display: "flex", alignItems: "center", gap: 12, height: 56, padding: "0 16px", background: on ? "rgba(0,240,255,.08)" : "transparent", border: 0, outline: "none", cursor: on ? "default" : "pointer", textAlign: "left" }}>
-                {on && <span aria-hidden style={{ position: "absolute", left: 0, top: 8, bottom: 8, width: 3, background: "#00f0ff" }} />}
+              <button key={n.key} type="button" className="explore-row" aria-current={on ? "true" : undefined} onClick={() => { if (!on) { sfx.pick(); setAtlasSel(n.key); } }} style={{ position: "relative", width: "100%", display: "flex", alignItems: "center", gap: 12, height: 56, padding: "0 16px", background: on ? "rgba(127,233,255,.14)" : "transparent", border: 0, outline: "none", cursor: on ? "default" : "pointer", textAlign: "left" }}>
+                {on && <span aria-hidden style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 3, background: SP.hi }} />}
                 <span aria-hidden style={{ width: 46, height: 46, flexShrink: 0, backgroundImage: `url(/explore/n/${sheetFile(n.key)}.png)`, backgroundSize: sheetSize(n.key, 46, 46), backgroundRepeat: "no-repeat", imageRendering: "pixelated", filter: k2 ? "none" : DIM }} />
-                <span style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 900, color: n.seen ? (on ? "#fff" : "#c9c2e6") : k2 ? "#a79fc4" : "#5a5578", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{k2 ? n.name : "미확인 지역"}</span>
+                <span style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 900, color: on ? "#fff" : n.seen ? SP.text : k2 ? SP.sub : SP.dim, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{k2 ? n.name : "미확인 지역"}</span>
                 {n.key === view.at ? (
-                  <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 900, color: "#00f0ff" }}>현재 위치</span>
+                  <span style={{ flexShrink: 0, fontSize: 12, fontWeight: 900, color: SP.hi }}>현재 위치</span>
                 ) : n.seen ? (
-                  <svg aria-label="도착 완료" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#00f0ff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M5 12l4 4 10-10" /></svg>
+                  <svg aria-label="도착 완료" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke={SP.hi} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M5 12l4 4 10-10" /></svg>
                 ) : null}
               </button>
             );
           })}
         </Frame>
         <span key={cur.key} aria-hidden style={{ position: "absolute", left: rightX, top: pTop, width: S, height: S, backgroundImage: `url(/explore/n/${sheetFile(cur.key)}.png)`, backgroundSize: sheetSize(cur.key, S, S), backgroundRepeat: "no-repeat", imageRendering: "pixelated", filter: known ? "none" : "brightness(.5)", animation: calm ? "none" : `${sheetAnim(cur.key, `explore-sheet-s${S}`, S, (SPIN[cur.key] || 6) * 1.25)}, explore-in .3s ease` }} />
-        <div style={{ position: "absolute", left: rightX + S + 30, right: 40, top: pTop + Math.round(S * (cur.seen && EXPLORE_STORY[cur.key] ? 0.04 : 0.2)) }}>
+        {/* 📌 2027-01-01 제목 · 이야기 · 다섯 줄 · 단추가 늘 같은 자리 — 줄은 다섯 개 고정(없으면 「-」), 길이가 다른 칸은 Hold 로 가장 긴 지역만큼 */}
+        <div style={{ position: "absolute", left: rightX + S + 30, right: 40, top, bottom: 60, display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "flex-start" }}>
           {/* 이름이 이미 「미확인 지역」이면 작은 라벨은 비운다(11/8 운영자 "미확인 두 번 뜨는 것도 수정") — 자리는 남겨 다른 곳으로 넘겨도 제목이 안 움직이게 */}
-          <p style={{ fontSize: 13, fontWeight: 900, color: status[1], letterSpacing: ".06em", visibility: !known && status[0] === "미확인 지역" ? "hidden" : "visible" }}>{status[0]}</p>
+          <p style={{ fontSize: 13, lineHeight: "20px", fontWeight: 900, color: status[1], letterSpacing: ".06em", visibility: !known && status[0] === "미확인 지역" ? "hidden" : "visible" }}>{status[0]}</p>
           <p style={{ marginTop: 8, fontSize: 40, fontWeight: 900, lineHeight: 1.1, wordBreak: "keep-all" }}>{known ? cur.name : "미확인 지역"}</p>
           {/* 행성 이야기 — 📌 11/7 운영자 "탐구에서 스토리 볼 수 있어야 할 거 같은데". 도착한 곳만(첫 도착 글상자와 같은 글), 아직이면 「기록 없음」 */}
-          {cur.seen && EXPLORE_STORY[cur.key] ? (
-            <p style={{ marginTop: 18, maxWidth: 520, paddingLeft: 14, borderLeft: `2px solid ${SP.soft}`, fontSize: 15, fontWeight: 600, lineHeight: 1.75, color: "#c6d3f2", wordBreak: "keep-all" }}>{storyText(cur.key)}</p>
-          ) : known ? (
-            <p style={{ marginTop: 14, fontSize: 13, fontWeight: 800, color: SP.dim }}>기록 없음</p>
-          ) : null}
-          {(cur.open && !isHere) || cur.first || cur.event || (known && nb.length) || (known && traitOf(cur.key, view.planetRules).name) ? (
-            <div style={{ marginTop: 28, display: "grid", gridTemplateColumns: "auto 1fr", gap: "14px 22px", alignItems: "start", fontSize: 15, fontWeight: 800 }}>
-              {/* 행성 특성 — 📌 11/8 운영자 "행성 특성은 탐구에서도 확인 가능하게 해"(목적지 칸 · 행성 화면 정보 판과 같은 글) */}
-              {known && traitOf(cur.key, view.planetRules).name && (
-                <>
-                  <span style={{ color: "#a79fc4" }}>행성 특성</span>
-                  <span style={{ display: "flex", flexWrap: "wrap", columnGap: 10, rowGap: 2 }}>
-                    <b style={{ color: SP.amber, fontWeight: 900 }}>{traitOf(cur.key, view.planetRules).name}</b>
-                    <span style={{ color: SP.text }}>{traitOf(cur.key, view.planetRules).text}</span>
-                  </span>
-                </>
-              )}
-              {cur.open && !isHere && (
-                <>
-                  <span style={{ color: "#a79fc4" }}>필요 연료</span>
-                  <span style={{ color: short ? "#ff6a8a" : "#00f0ff", fontWeight: 900 }}>{cur.cost}</span>
-                </>
-              )}
-              {cur.first && (cur.first.xp > 0 || cur.first.point > 0 || cur.first.items?.length > 0) && (
-                <>
-                  <span style={{ color: "#a79fc4" }}>보상</span>
-                  <span style={{ display: "flex", flexWrap: "wrap", columnGap: 12, color: "#efb043", fontWeight: 900 }}>
-                    {cur.first.xp > 0 && <span>XP {cur.first.xp.toLocaleString()}</span>}
-                    {cur.first.point > 0 && <span>빙옥 {cur.first.point.toLocaleString()}</span>}
-                    {(cur.first.items || []).map((it, j) => <span key={j}>{it.itemName || "아이템"}{it.days ? ` ${it.days}일` : ""}</span>)}
-                  </span>
-                </>
-              )}
-              {cur.event && (
-                <>
-                  <span style={{ color: "#a79fc4" }}>주간 사건</span>
-                  <span style={{ color: "#b9a6ff", fontWeight: 900 }}>발생 가능</span>
-                </>
-              )}
-              {known && nb.length > 0 && (
-                <>
-                  <span style={{ color: "#a79fc4", lineHeight: "28px" }}>주변 항로</span>
+          <div style={{ marginTop: 16, maxWidth: 520, fontSize: 16, fontWeight: 600, lineHeight: 1.75, color: "#c6d3f2", wordBreak: "keep-all" }}>
+            <Hold list={view.nodes} cur={cur.key} render={(n) => (n.seen && EXPLORE_STORY[n.key] ? storyText(n.key) : <span style={{ color: SP.dim, fontWeight: 800 }}>기록 없음</span>)} />
+          </div>
+          <div style={{ marginTop: 28, display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", gap: "14px 22px", alignItems: "start", fontSize: 15, lineHeight: "24px", fontWeight: 800 }}>
+            {[
+              // 행성 특성 — 📌 11/8 운영자 "행성 특성은 탐구에서도 확인 가능하게 해"(목적지 칸 · 행성 화면 정보 판과 같은 글)
+              ["행성 특성", (n) => {
+                const t = n.seen || n.open ? traitOf(n.key, view.planetRules) : null;
+                return t?.name ? <span style={{ display: "flex", flexWrap: "wrap", columnGap: 10 }}><b style={{ color: SP.amber, fontWeight: 900 }}>{t.name}</b><span style={{ color: SP.text }}>{t.text}</span></span> : null;
+              }],
+              ["필요 연료", (n) => (n.open && n.key !== view.at ? <span style={{ color: view.fuel < n.cost ? SP.red : SP.hi, fontWeight: 900, ...NUM }}>{n.cost}</span> : null)],
+              ["보상", (n) => (n.first && (n.first.xp > 0 || n.first.point > 0 || n.first.items?.length > 0) ? (
+                <span style={{ display: "flex", flexWrap: "wrap", columnGap: 12, color: SP.amber, fontWeight: 900 }}>
+                  {n.first.xp > 0 && <span>XP {n.first.xp.toLocaleString()}</span>}
+                  {n.first.point > 0 && <span>빙옥 {n.first.point.toLocaleString()}</span>}
+                  {(n.first.items || []).map((it, j) => <span key={j}>{it.itemName || "아이템"}{it.days ? ` ${it.days}일` : ""}</span>)}
+                </span>
+              ) : null)],
+              ["주간 사건", (n) => (n.event ? <span style={{ color: "#b9a6ff", fontWeight: 900 }}>발생 가능</span> : null)],
+              ["주변 항로", (n) => {
+                const ways = n.seen || n.open ? view.edges.filter((e) => e.a === n.key || e.b === n.key).map((e) => byKey[e.a === n.key ? e.b : e.a]).filter(Boolean) : [];
+                return ways.length ? (
                   <span style={{ display: "flex", flexWrap: "wrap", gap: "8px 10px" }}>
-                    {nb.map((m) => {
+                    {ways.map((m) => {
                       const mk2 = m.seen || m.open;
                       return (
-                        <button key={m.key} type="button" onClick={() => { sfx.pick(); setAtlasSel(m.key); }} style={{ height: 28, padding: "0 10px", display: "flex", alignItems: "center", background: "rgba(127,233,255,.06)", border: `1px solid ${mk2 ? "rgba(127,233,255,.32)" : "rgba(127,233,255,.16)"}`, color: mk2 ? SP.text : SP.dim, fontSize: 13, fontWeight: 800, outline: "none", cursor: "pointer" }}>{mk2 ? m.name : "미확인 지역"}</button>
+                        <button key={m.key} type="button" onClick={() => { sfx.pick(); setAtlasSel(m.key); }} style={{ height: 28, padding: "0 12px", display: "flex", alignItems: "center", background: mk2 ? "rgba(127,233,255,.16)" : "rgba(127,233,255,.07)", border: 0, clipPath: cutPoly(6), color: mk2 ? SP.text : SP.dim, fontSize: 13, fontWeight: 800, outline: "none", cursor: "pointer" }}>{mk2 ? m.name : "미확인 지역"}</button>
                       );
                     })}
                   </span>
-                </>
-              )}
-            </div>
-          ) : null}
-          <Frame as="button" type="button" cut={10} line={SP.hi} onClick={() => showOnMap(cur)} style={{ marginTop: 34, height: 46, cursor: "pointer" }} inner={{ display: "flex", alignItems: "center", padding: "0 22px", color: SP.text, fontSize: 15, fontWeight: 900 }}>지도에서 보기</Frame>
+                ) : null;
+              }, 28],
+            ].map(([label, get, lh]) => (
+              <div key={label} style={{ display: "contents" }}>
+                <span style={{ color: SP.sub, ...(lh ? { lineHeight: `${lh}px` } : null) }}>{label}</span>
+                <Hold list={view.nodes} cur={cur.key} render={(n) => get(n) || <span style={{ color: SP.dim, ...(lh ? { lineHeight: `${lh}px` } : null) }}>-</span>} />
+              </div>
+            ))}
+          </div>
+          <button type="button" className="explore-main" onClick={() => showOnMap(cur)} style={{ ...mainBtn(), marginTop: 32, width: 180, height: 50, flexShrink: 0, fontSize: 16 }}>지도에서 보기</button>
         </div>
       </div>
     );
@@ -1646,7 +1679,6 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     const total = view.total || view.nodes.length;
     const order = (Array.isArray(view.order) ? view.order : view.nodes.filter((n) => n.seen).map((n) => n.key)).slice(0, total);
     const st = view.stats || {}, firstAt = view.firstAt || {}, scanN = view.scanN || {}, log = view.log || [];
-    const daily = Number(fr.dailyMax) || 0;
     const md = (ms) => { const d = new Date(ms); return `${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`; };
     const when = (ms) => {
       const d = new Date(ms), now = new Date(), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), diff = Math.round((day(now) - day(d)) / 86400000), hm = clock(ms);
@@ -1741,7 +1773,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
             const tw = (cw - pad * 2 - px(12) * Math.max(0, list.length - 1)) / Math.max(1, list.length), artH = AH - headH - textH - px(14), mx = legs ? pts[r.need - 1][0] : 0, d = px(14);
             return (
               <div key={r.need}>
-                <Frame cut={14} line={col} fill={r.done ? "#0c1a30" : "#0b0d24"} style={{ position: "absolute", left: x, top: AY, width: cw, height: AH }} inner={{ display: "flex", flexDirection: "column" }}>
+                <Frame cut={14} fill={r.done ? "#12294a" : "#121a36"} style={{ position: "absolute", left: x, top: AY, width: cw, height: AH }} inner={{ display: "flex", flexDirection: "column" }}>
                   <div style={{ flexShrink: 0, height: headH, padding: `${px(6)}px ${pad}px 0`, display: "flex", alignItems: "center", gap: px(10) }}>
                     <b style={{ fontSize: fz(18), fontWeight: 900, color: r.done || next ? "#fff" : SP.sub, ...NUM }}>{r.need}곳</b>
                     {r.done ? <span style={{ display: "inline-block", height: fz(11) + 8, lineHeight: `${fz(11) + 8}px`, padding: "0 8px", fontSize: fz(11), fontWeight: 900, color: SP.ink, background: SP.hi }}>받음</span> : next ? <span style={{ fontSize: fz(13), fontWeight: 900, color: SP.amber, ...NUM }}>{r.need - view.count}곳 남음</span> : null}
@@ -1760,6 +1792,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                     {!list.length && <p style={{ alignSelf: "center", fontSize: fz(14), fontWeight: 800, color: SP.dim }}>보상 없음</p>}
                   </div>
                 </Frame>
+                <i aria-hidden style={{ position: "absolute", left: x + 14, top: AY, width: cw - 14, height: 2, background: col }} />
                 {legs && <i aria-hidden style={{ position: "absolute", left: mx - d / 2, top: AY - d / 2, width: d, height: d, boxSizing: "border-box", transform: "rotate(45deg)", background: r.done ? SP.hi : "#0b0a20", border: `2px solid ${col}` }} />}
               </div>
             );
@@ -1786,8 +1819,8 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
           {(() => {
             const rows = [
               fr.attend > 0 && ["출석", fr.attend],
-              fr.voice > 0 && [`음성 ${fr.voiceMin}분`, fr.voice],
-              fr.quest > 0 && ["퀘스트 보상 수령", fr.quest],
+              fr.voice > 0 && [`음성 ${fr.voiceMin}분마다`, fr.voice],
+              fr.quest > 0 && ["퀘스트 보상 받을 때마다", fr.quest],
               fr.regenMin > 0 && [`시간 충전 ${fmtRegen(fr.regenMin)}`, 1],
               fr.booster > 0 && ["서버 부스터 매일", fr.booster, true],
             ].filter(Boolean), h = Math.min(rowH, Math.floor((BH - 34) / Math.max(1, rows.length)));
@@ -1795,10 +1828,10 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
               <div style={{ position: "absolute", left: xc(2), top: BY, width: LW, height: BH }}>
                 <div style={{ height: 34, display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: fz(13), fontWeight: 900, color: SP.text, whiteSpace: "nowrap" }}>
                   연료 충전
-                  {!view.test && daily > 0 && (
+                  {!view.test && (
                     <span style={{ display: "flex", alignItems: "center", gap: 10, fontSize: fz(12), color: SP.sub }}>
                       금일 충전
-                      {daily <= 12 ? <Cells n={view.today} of={daily} w={px(11)} h={px(13)} /> : <span style={{ color: "#fff", ...NUM }}>{view.today} / {daily}</span>}
+                      <span style={{ color: "#fff", ...NUM }}>{view.today}칸</span>
                     </span>
                   )}
                 </div>
@@ -1865,7 +1898,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
               );
             })}
           </div>
-          <Frame cut={14} line="rgba(255,195,90,.5)" fill="#0b0d24" style={{ position: "absolute", left: 60, right: 60, top: BOT - RH, height: RH }} inner={{ display: "flex", alignItems: "center", padding: `0 ${Math.round(26 * u)}px` }}>
+          <Frame cut={14} fill="#121a36" style={{ position: "absolute", left: 60, right: 60, top: BOT - RH, height: RH }} inner={{ display: "flex", alignItems: "center", padding: `0 ${Math.round(26 * u)}px` }}>
             {prize("행성마다 Lv.5", each, "", false)}
             <div style={{ position: "relative", flex: 1, minWidth: 0, margin: `0 ${Math.round(34 * u)}px`, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <i aria-hidden style={{ position: "absolute", left: 0, right: 0, top: "50%", height: 2, marginTop: -1, background: SEG_OFF }} />
@@ -1942,7 +1975,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
             </div>
             {reward.length > 0 && (
               <div style={{ padding: "0 18px 4px" }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, height: 40, padding: "0 12px", border: `1px solid ${view.fragsDone ? SP.amber : "rgba(255,195,90,.4)"}`, background: view.fragsDone ? "rgba(255,195,90,.1)" : "rgba(10,8,24,.5)", boxSizing: "border-box" }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, height: 40, padding: "0 12px", clipPath: cutPoly(8), background: view.fragsDone ? "rgba(255,195,90,.2)" : "rgba(255,195,90,.1)", boxSizing: "border-box" }}>
                   <span style={{ fontSize: 12, fontWeight: 900, color: SP.amber, whiteSpace: "nowrap" }}>열두 조각 보상</span>
                   <span style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
                     <span style={{ fontSize: 13, fontWeight: 900, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", ...NUM }}>{reward.join("  ")}</span>
@@ -1957,7 +1990,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
     };
 
     return (
-      <div style={{ position: "absolute", inset: 0, background: "rgba(7,6,20,.86)", color: "#fff", animation: calm ? "none" : "explore-in .2s ease both" }}>
+      <div style={{ position: "absolute", inset: 0, background: "rgba(7,6,20,.6)", color: "#fff", animation: calm ? "none" : "explore-in .2s ease both" }}>
         <div key={logSub} style={{ position: "absolute", inset: 0, animation: calm ? "none" : "explore-in .2s ease both" }}>
           {logSub === "lv" ? lvSheet() : logSub === "ch" ? chSheet() : logSheet()}
         </div>
@@ -2013,6 +2046,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         @keyframes explore-ring { to { stroke-dashoffset: -64 } }
         ${SHEET_CSS}
         .explore-tab[aria-selected="false"]:hover, .explore-tab[aria-selected="false"]:focus-visible { background: rgba(127,233,255,.05) !important; color: #c6d3f2 !important }
+        .explore-bare:not(:disabled):hover { background: rgba(127,233,255,.12) !important }
         .explore-row:not([aria-current]):not(:disabled):hover { background: rgba(127,233,255,.06) !important }
         @keyframes explore-note-in { from { opacity: 0; translate: 0 -4px } }
         @keyframes explore-note-out { to { opacity: 0; translate: 0 -4px } }
@@ -2020,12 +2054,12 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         .explore-ui button.explore-main:not(.explore-tab):focus-visible { outline-color: rgba(6,16,30,.55) !important }
         @media (prefers-reduced-motion: reduce) { .explore-bob, .explore-shake, .explore-flow, .explore-ring, .explore-ping { animation: none !important } }
       `}</style>
-      <div ref={boxRef} style={{ position: "relative", width: W, height: H, overflow: "hidden", background: "#07061a", touchAction: "none", userSelect: "none", cursor: stage && phase === "map" && live && tab === "map" ? "grab" : "default", ...(stage ? { filter: `brightness(${live ? 1 : STAGE_DIM})`, transition: calm ? "none" : `filter .7s ease ${active ? ".15s" : "0s"}` } : null) }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onPointerLeave={onPointerUp} onClick={(e) => { if (e.target === e.currentTarget) setSel(null); }}>
+      <div ref={boxRef} style={{ position: "relative", width: W, height: H, overflow: "hidden", background: "#07061a", touchAction: "none", userSelect: "none", cursor: stage && phase === "map" && live && tab === "map" ? "grab" : "default", ...(stage ? { "--ex-line": "transparent", "--ex-fill": "rgba(18,26,54,.95)", filter: `brightness(${live ? 1 : STAGE_DIM})`, transition: calm ? "none" : `filter .7s ease ${active ? ".15s" : "0s"}` } : null) }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onPointerLeave={onPointerUp} onClick={(e) => { if (e.target === e.currentTarget) setSel(null); }}>
         {/* 먼 하늘 — 움직이는 우주(도트 아닌 그림: 성운 · 깊이가 다른 별 세 겹 · 별똥별, 카메라를 따라 느리게). 운영자 "배경도 움직이고 · 도트 말고도" */}
         <ExploreSky camRef={camRef} W={W} H={H} scale={C} fast={live && !bossOn} calm={calm || bossOn} />{/* 11/16 보스전 중엔 뒤 하늘 · 그림판을 멈춤(가려진 화면이 매 장 그려 렉) */}
         {/* 세계 — 별 · 항로 · 행성 · 배(stage) */}
         {stage && (
-        <div ref={worldRef} style={{ position: "absolute", left: 0, top: 0, width: WORLD_W, height: WORLD_H, visibility: inScene ? "hidden" : "visible" }} onClick={(e) => { if (e.target === e.currentTarget) setSel(null); }}>
+        <div ref={worldRef} style={{ position: "absolute", left: 0, top: 0, width: WORLD_W, height: WORLD_H, visibility: inScene || (live && phase === "map" && (tab === "atlas" || tab === "log")) ? "hidden" : "visible" }} onClick={(e) => { if (e.target === e.currentTarget) setSel(null); }}>
           {/* 항로 — 빛의 항로(위 routePaths). 고른 곳 둘레엔 천천히 도는 점선 고리 */}
           <svg width={WORLD_W} height={WORLD_H} aria-hidden style={{ position: "absolute", left: 0, top: 0, pointerEvents: "none", overflow: "visible", ...markFx }}>
             {routePaths.map((r) => {
@@ -2097,9 +2131,9 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
               <div style={{ position: "absolute", left: 0, right: 0, top: win ? 60 : (orbitOn ? 120 : 92) - (sc.first || orbitOn ? 24 : 0), ...(win ? { transform: `translateX(${sceneX}px)`, transition: calm ? "none" : "transform .9s cubic-bezier(.2,.7,.2,1)" } : null), display: "flex", flexDirection: "column", alignItems: "center", pointerEvents: "none", animation: calm ? "none" : orbitOn ? "explore-in .5s ease .1s both" : "explore-in .7s ease .8s both" }}>
                 {(sc.first || orbitOn) && <span data-coach={orbitOn ? "title" : undefined} style={{ color: orbitOn ? SP.hi : "#efb043", fontSize: 13, fontWeight: 900, letterSpacing: ".08em", lineHeight: "16px", marginBottom: 8 }}>{orbitOn ? "현재 위치" : "첫 도착"}</span>}
                   <div style={{ display: "flex", alignItems: "center", gap: 22 }}>
-                    <i style={{ width: phone ? 36 : 100, height: 1.5, background: "rgba(0,240,255,.55)" }} />
-                    <span style={{ color: "#fff", fontSize: phone ? 21 : 26, fontWeight: 900, lineHeight: 1.1, whiteSpace: "nowrap" }}>{sc.name}</span>
-                    <i style={{ width: phone ? 36 : 100, height: 1.5, background: "rgba(0,240,255,.55)" }} />
+                    {!orbitOn && <i style={{ width: phone ? 36 : 100, height: 1.5, background: "rgba(0,240,255,.55)" }} />}
+                    <span style={{ color: "#fff", fontSize: phone ? 21 : orbitOn ? 32 : 26, fontWeight: 900, lineHeight: orbitOn ? "32px" : 1.1, whiteSpace: "nowrap" }}>{sc.name}</span>
+                    {!orbitOn && <i style={{ width: phone ? 36 : 100, height: 1.5, background: "rgba(0,240,255,.55)" }} />}
                   </div>
                 {orbitOn && (() => {
                   // 탐사 레벨(행성마다 따로) — 막대를 누르면 레벨표: 단계마다 필요한 탐사 수 · 탐사 XP · Lv.5 보상, 다음 레벨까지 남은 탐사
@@ -2108,11 +2142,11 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                   const prev = lv ? needs[lv - 1] : 0, next = needs[lv];
                   const reward = (view.masteryReward || []).join("  ");
                   return (
-                    <div style={{ marginTop: 12, display: "flex", flexDirection: "column", alignItems: "center", pointerEvents: "auto" }}>
-                      <button type="button" data-coach="title" aria-expanded={lvOpen} onClick={() => { sfx.pick(); setLvOpen((o) => !o); }} style={{ display: "inline-flex", alignItems: "center", gap: 10, height: 26, padding: "0 4px", background: "none", border: 0, outline: "none", cursor: "pointer", fontSize: 12, fontWeight: 800, color: SP.sub }}>
+                    <div style={{ marginTop: 10, display: "flex", flexDirection: "column", alignItems: "center", pointerEvents: "auto" }}>
+                      <button type="button" data-coach="title" aria-expanded={lvOpen} onClick={() => { sfx.pick(); setLvOpen((o) => !o); }} style={{ display: "inline-flex", alignItems: "center", gap: 10, height: 26, padding: "0 4px", background: "none", border: 0, outline: "none", cursor: "pointer", fontSize: 13, fontWeight: 800, color: SP.sub }}>
                             탐사 레벨
-                            <SegBar n={lv} />
-                            <b style={{ fontSize: 14, fontWeight: 900, color: "#fff", ...NUM }}>{lv}</b>
+                            <SegBar n={lv} w={26} />
+                            <b style={{ fontSize: 16, fontWeight: 900, color: SP.hi, ...NUM }}>Lv.{lv}</b>
                             <svg aria-hidden viewBox="0 0 24 24" width="16" height="16" fill="none" stroke={lvOpen ? SP.hi : SP.sub} strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.01" /></svg>
                       </button>
                       {lvOpen && (
@@ -2424,7 +2458,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                     const t = rewardTone(r);
                     return (
                       <Frame key={i} cut={14} line={t.line} style={{ width: CW, height: CH, ...cellFx(i) }} inner={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: CH < 100 ? 4 : CH < 150 ? 6 : phone ? 8 : 12, padding: win && colN > 2 ? "8px 6px" : "16px 12px", textAlign: "center" }}>
-                        <span style={{ width: win ? ic : 64, height: win ? ic : 64, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: t.bg }}><RewardIcon kind={r.kind} col={t.col} size={win ? Math.round(ic * 0.55) : 34} /></span>
+                        <RewardPic r={r} t={t} box={win ? ic : 64} wide={CW - 20} who={who} />
                         <span style={{ fontSize: win ? (CW < 100 ? 13 : colN > 2 ? 15 : 16) : 19, lineHeight: win ? 1.25 : undefined, fontWeight: 900, color: "#fff", wordBreak: "keep-all", ...NUM }}>{r.label}</span>
                         {rewardSub(r) && <span style={{ fontSize: win && CW < 100 ? 11 : 12, lineHeight: win ? 1.25 : undefined, fontWeight: 800, color: SP.sub, wordBreak: "keep-all" }}>{win && colN > 2 ? rewardSub(r).replace("도착 기록 ", "") : rewardSub(r)}</span>}
                       </Frame>
@@ -2451,7 +2485,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                     const t = rewardTone(r);
                     return (
                       <div key={i} style={{ display: "flex", alignItems: "center", gap: 14, minHeight: 58, padding: "8px 14px", boxSizing: "border-box", border: `1px solid ${t.edge}`, background: r.bonus ? "rgba(255,195,90,.07)" : "transparent", ...cellFx(i) }}>
-                        <span style={{ width: 36, height: 36, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: t.bg }}><RewardIcon kind={r.kind} col={t.col} size={22} /></span>
+                        <RewardPic r={r} t={t} box={40} wide={72} who={who} />
                         <span style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 800, color: SP.sub }}>{rewardSub(r)}</span>
                         <span style={{ fontSize: 17, fontWeight: 900, color: "#fff", textAlign: "right", wordBreak: "keep-all", ...NUM }}>{r.label}</span>
                       </div>
@@ -2507,32 +2541,36 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         {/* ── 게임 칸 — 📌 11/7 운영자 "기본 요소랑 게임 요소는 다 다르게 배치" · "UI 좀 우주 느낌나게 · 전체 다" ──
              stage: 위 = 기본(‹ 나가기 · 탭 · 연습 모드 · 연습 도구 · 음악) / 아래 = 게임(왼쪽 연료 | 도착 기록, 오른쪽 작은 지도, 가운데 목적지 · 항행 칸) */}
         {live && view && stage && (tab === "map" || tab === "orbit") && (phase === "map" || phase === "fly" || phase === "arrive" || phase === "land") && (
-          <Frame cut={12} style={{ position: "absolute", left: 20, bottom: 20, width: 340 + (view.craft ? 1 + CRAFT_W : 0), height: 62, ...hudFx }} inner={{ display: "flex", alignItems: "center" }}>
+          <Frame cut={12} style={{ position: "absolute", left: 20, bottom: 20, width: (canTank(view) ? HUD_W : 340) + (view.craft ? 1 + CRAFT_W : 0), height: 62, ...hudFx }} inner={{ display: "flex", alignItems: "center" }}>
             <button type="button" data-coach="fuel" onClick={() => setHelp((h) => (h === "fuel" ? null : "fuel"))} aria-label={`연료 ${fuelShown ?? view.fuel}칸, 얻는 방법 보기`} style={{ flex: 1, height: "100%", display: "flex", flexDirection: "column", justifyContent: "center", gap: 8, padding: "0 16px", background: "transparent", border: 0, outline: "none", cursor: "pointer", textAlign: "left" }}>
               {/* 11/15 최대 칸을 넘으면 숫자가 호박색 · 「연료」 옆에 「+N」(칸 줄은 최대 칸 그대로) · 다음 빈 칸은 시간 충전만큼 차오름 */}
               <span style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
                 <span style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
-                  <span style={{ fontSize: 12, fontWeight: 800, color: SP.sub }}>연료</span>
+                  <span style={{ fontSize: 13, fontWeight: 800, color: SP.sub }}>연료</span>
                   {(fuelShown ?? view.fuel) > view.tank && <span style={{ fontSize: 12, fontWeight: 900, color: SP.amber, ...NUM }}>+{(fuelShown ?? view.fuel) - view.tank}</span>}
                 </span>
-                <span style={{ fontSize: 15, fontWeight: 900, color: (fuelShown ?? view.fuel) > view.tank ? SP.amber : "#fff", ...NUM }}>{fuelShown ?? view.fuel}<span style={{ color: SP.dim }}> / {view.tank}</span></span>
+                <span style={{ fontSize: 17, lineHeight: 1, fontWeight: 900, color: (fuelShown ?? view.fuel) > view.tank ? SP.amber : "#fff", ...NUM }}>{fuelShown ?? view.fuel}<span style={{ color: SP.dim }}> / {view.tank}</span></span>
               </span>
-              <Cells n={Math.min(fuelShown ?? view.fuel, view.tank)} of={view.tank} w={Math.max(6, Math.floor((213 - 3 * (view.tank - 1)) / view.tank))} h={10} flash={fuelFlash} part={(fuelShown ?? view.fuel) < view.tank ? regenPart : 0} />
+              <Cells n={Math.min(fuelShown ?? view.fuel, view.tank)} of={view.tank} w={Math.max(6, Math.floor(((canTank(view) ? HUD_W - TANK_W - 126 : 213) - 3 * (view.tank - 1)) / view.tank))} h={10} flash={fuelFlash} part={(fuelShown ?? view.fuel) < view.tank ? regenPart : 0} />
             </button>
-            <i style={{ width: 1, height: 34, background: SP.soft, flexShrink: 0 }} />
+            {canTank(view) && (
+              <button type="button" onClick={buyTank} disabled={tankBusy} aria-label={`연료 탱크 ${view.tankUp.step}칸 업그레이드, 빙옥 ${view.tankUp.price}`} style={{ width: TANK_W - 14, height: 42, marginRight: 14, flexShrink: 0, padding: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3, lineHeight: 1, border: 0, outline: "none", cursor: "pointer", clipPath: cutPoly(8), background: tankAsk ? SP.amber : "rgba(127,233,255,.16)", color: tankAsk ? "#0b0a1e" : "#fff", whiteSpace: "nowrap" }}>
+                <span style={{ fontSize: 12, fontWeight: 900 }}>{tankAsk ? "업그레이드" : `탱크 +${view.tankUp.step}칸`}</span>
+                <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 13, fontWeight: 900, ...NUM }}><Pixel art={CURRENCY_PIXEL.point} size={16} />{view.tankUp.price}</span>
+              </button>
+            )}
             <button type="button" data-coach="record" onClick={() => switchTab("log")} style={{ width: 92, height: "100%", display: "flex", flexDirection: "column", justifyContent: "center", gap: 5, padding: "0 16px", background: "transparent", border: 0, outline: "none", cursor: phase === "map" ? "pointer" : "default", textAlign: "left" }}>
-              <span style={{ fontSize: 12, fontWeight: 800, color: SP.sub }}>도착 기록</span>
-              <span style={{ fontSize: 15, fontWeight: 900, color: "#fff", ...NUM }}>{view.count}<span style={{ color: SP.dim }}> / {view.total}</span></span>
+              <span style={{ fontSize: 13, fontWeight: 800, color: SP.sub, whiteSpace: "nowrap" }}>도착 기록</span>
+              <span style={{ fontSize: 16, fontWeight: 900, color: "#fff", whiteSpace: "nowrap", ...NUM }}>{view.count}<span style={{ color: SP.dim }}> / {view.total}</span></span>
             </button>
             {/* 11/15 기체 칸 — 지금 기체가 늘 보이고, 누르면 정거장에선 바꾸기 창 · 다른 곳에선 안내 한 줄 */}
             {view.craft && (
               <>
-                <i style={{ width: 1, height: 34, background: SP.soft, flexShrink: 0 }} />
                 <button type="button" data-coach="craft" onClick={() => phase === "map" && openCraft()} aria-label={`기체 ${CRAFT_NAME[craftKey(view.craft)]}${view.craftSwitch ? ", 바꾸기" : ""}`} style={{ width: CRAFT_W, height: "100%", display: "flex", alignItems: "center", gap: 10, padding: "0 14px 0 12px", background: "transparent", border: 0, outline: "none", cursor: phase === "map" ? "pointer" : "default", textAlign: "left" }}>
                   <CraftShip craft={view.craft} />
                   <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 5 }}>
-                    <span style={{ fontSize: 12, fontWeight: 800, color: SP.sub }}>기체</span>
-                    <span style={{ fontSize: 15, fontWeight: 900, color: "#fff", whiteSpace: "nowrap" }}>{CRAFT_NAME[craftKey(view.craft)]}</span>
+                    <span style={{ fontSize: 13, fontWeight: 800, color: SP.sub }}>기체</span>
+                    <span style={{ fontSize: 16, fontWeight: 900, color: "#fff", whiteSpace: "nowrap" }}>{CRAFT_NAME[craftKey(view.craft)]}</span>
                   </span>
                   <CraftSwap on={!!view.craftSwitch} />
                 </button>
@@ -2540,13 +2578,10 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
             )}
           </Frame>
         )}
-        {/* 작은 지도 — 귀퉁이 꺾쇠 판. 누르면 그 자리로 화면이 옮겨 간다. 항행 중이면 그 길과 배 자리 */}
+        {/* 작은 지도 — 아래 왼쪽 판과 같은 판. 누르면 그 자리로 화면이 옮겨 간다. 항행 중이면 그 길과 배 자리 */}
         {stage && live && view && phase === "map" && tab === "map" && (
           <div data-coach="mini" style={{ position: "absolute", right: 20, bottom: 20, width: mw + 20, height: mh + 20, ...hudFx }}>
-            <div style={{ position: "absolute", inset: 0, background: SP.fill, border: `1px solid ${SP.line}` }} />
-            <svg aria-hidden width={mw + 20} height={mh + 20} style={{ position: "absolute", left: 0, top: 0, overflow: "visible", pointerEvents: "none" }}>
-              {[`M-4 6V-4H6`, `M${mw + 14} -4H${mw + 24}V6`, `M${mw + 24} ${mh + 14}V${mh + 24}H${mw + 14}`, `M6 ${mh + 24}H-4V${mh + 14}`].map((d) => <path key={d} d={d} stroke={SP.hi} strokeWidth="2" fill="none" />)}
-            </svg>
+            <div style={{ position: "absolute", inset: 0, background: "var(--ex-fill)", clipPath: cutPoly(12) }} />
             <svg
               width={mw}
               height={mh}
@@ -2573,17 +2608,16 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         )}
 
         {/* ── 기본 칸 ── */}
-        {/* 맨 위 탭 — 판 하나에 칸 셋(폭 같음). 고른 칸은 옅은 시안 + 아래 선(판 안쪽) */}
+        {/* 맨 위 탭 — 판 하나에 칸 넷(폭 같음). 고른 칸은 흰 글 + 아래 선 */}
         {stage && live && view && phase === "map" && (
-          <Frame cut={12} data-coach="menu" role="tablist" aria-label="항해 메뉴" style={{ position: "absolute", left: "50%", top: 14, width: TAB_W * 3 + 2, height: 60, transform: "translateX(-50%)", ...hudFx }} inner={{ display: "flex" }}>
-            {TABS.map((t, i) => {
+          <Frame cut={12} data-coach="menu" role="tablist" aria-label="항해 메뉴" style={{ position: "absolute", left: "50%", top: 14, width: TAB_W * TABS.length + 2, height: 60, transform: "translateX(-50%)", ...hudFx }} inner={{ display: "flex" }}>
+            {TABS.map((t) => {
               const on = tab === t.k;
               return (
-                <button key={t.k} type="button" role="tab" aria-selected={on} aria-label={t.l} onClick={() => switchTab(t.k)} className="explore-tab" style={{ position: "relative", width: TAB_W, height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3, background: on ? SP.sel : "transparent", color: on ? "#fff" : "#7d8cb6", border: 0, outline: "none", cursor: on ? "default" : "pointer" }}>
+                <button key={t.k} type="button" role="tab" aria-selected={on} aria-label={t.l} onClick={() => switchTab(t.k)} className="explore-tab" style={{ position: "relative", width: TAB_W, height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3, background: "transparent", color: on ? "#fff" : "#8b9ac6", border: 0, outline: "none", cursor: on ? "default" : "pointer" }}>
                   <TabIcon k={t.k} on={on} />
-                  <span style={{ fontSize: 11, fontWeight: 800, lineHeight: "14px", color: on ? SP.text : "#6a78a2" }}>{t.l}</span>
-                  {on && <i style={{ position: "absolute", left: 20, right: 20, bottom: 0, height: 2, background: SP.hi }} />}
-                  {i < 2 && <i style={{ position: "absolute", right: 0, top: 17, width: 1, height: 26, background: "rgba(127,233,255,.18)" }} />}
+                  <span style={{ fontSize: 13, fontWeight: 900, lineHeight: "16px" }}>{t.l}</span>
+                  {on && <i style={{ position: "absolute", left: 18, right: 18, bottom: 0, height: 3, background: SP.hi }} />}
                 </button>
               );
             })}
@@ -2591,19 +2625,19 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         )}
         {/* 닫기 — 왼쪽 위 「‹ 나가기」(창은 PhoneTop 의 ×) */}
         {stage && live && phase !== "prologue" && (
-          <Frame as="button" type="button" cut={10} onClick={onClose} disabled={phase === "fly" || phase === "arrive"} style={{ position: "absolute", left: 20, top: 20, width: 104, height: 40, cursor: "pointer", opacity: phase === "fly" || phase === "arrive" ? 0.4 : 1, ...hudFx }} inner={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, color: SP.text, fontSize: 14, fontWeight: 800 }}>
-            <svg aria-hidden viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
+          <button type="button" className="explore-bare" onClick={onClose} disabled={phase === "fly" || phase === "arrive"} style={{ position: "absolute", left: 14, top: 20, height: 40, padding: "0 14px 0 8px", display: "flex", alignItems: "center", gap: 6, background: "transparent", border: 0, outline: "none", clipPath: cutPoly(8), color: "#fff", fontSize: 16, fontWeight: 900, cursor: "pointer", opacity: phase === "fly" || phase === "arrive" ? 0.4 : 1, ...hudFx }}>
+            <svg aria-hidden viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
             <span>나가기</span>
-          </Frame>
+          </button>
         )}
         {/* 연습 모드 · 연습 도구 · 음악 — stage 는 오른쪽 위 한 줄. 창은 「연습 모드」 글자 단추 하나(행성 · 지도 왼쪽 위, 장면이 도는 동안은 오른쪽 위) — 음악은 PhoneTop */}
         {live && view && phase !== "reward" && phase !== "prologue" && (() => {
           const badge = view.test && <span style={{ height: 26, padding: "0 10px", display: "flex", alignItems: "center", border: "1px solid rgba(255,195,90,.6)", color: SP.amber, fontSize: 12, fontWeight: 900, background: "rgba(8,10,30,.6)" }}>연습 모드</span>;
           const iconBtn = (key, label, on, onClick, icon, extra = {}) => (
-            <Frame key={key} as="button" type="button" cut={8} data-pop={key} onClick={onClick} aria-label={label} aria-expanded={on} line={on ? SP.hi : SP.line} fill={on ? "rgba(20,40,70,.92)" : SP.fill} style={{ width: 40, height: 40, cursor: "pointer", ...extra }} inner={{ display: "flex", alignItems: "center", justifyContent: "center", color: on ? "#fff" : "#c6d3f2" }}>{icon}</Frame>
+            <button key={key} type="button" className="explore-bare" data-pop={key} onClick={onClick} aria-label={label} aria-expanded={on} style={{ width: 40, height: 40, display: "flex", alignItems: "center", justifyContent: "center", background: on ? "rgba(127,233,255,.16)" : "transparent", border: 0, outline: "none", clipPath: cutPoly(8), color: "#fff", cursor: "pointer", ...extra }}>{icon}</button>
           );
           const tools = view.test && iconBtn("tools", "연습 도구", help === "tools", () => { setWarpOpen(false); setHelp((h) => (h === "tools" ? null : "tools")); }, <svg aria-hidden viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8V20h3.2l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.4 2.4-2.5-.6-.6-2.5z" /></svg>);
-          const music = iconBtn("bgm", "배경 음악", help === "bgm", () => setHelp((h) => (h === "bgm" ? null : "bgm")), <svg aria-hidden viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: bgmOff ? SP.dim : undefined }}><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" />{bgmOff && <path d="M3 3l18 18" />}</svg>);
+          const music = iconBtn("bgm", "배경 음악", help === "bgm", () => setHelp((h) => (h === "bgm" ? null : "bgm")), <svg aria-hidden viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: bgmOff ? SP.dim : undefined }}><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" />{bgmOff && <path d="M3 3l18 18" />}</svg>);
           if (stage) return <div style={{ position: "absolute", right: 20, top: 20, display: "flex", alignItems: "center", gap: 12, ...hudFx }}>{badge}{tools}{music}</div>;
           if (!view.test || uiOff || phase === "fly" || (phase === "map" && ((tab !== "map" && tab !== "orbit") || (tab === "orbit" && infoOpen && !side)))) return null; // 정보를 펴면 판이 그 자리까지 올라온다
           return (
@@ -2701,12 +2735,12 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
             // 사건의 지평선 — 초고속 항행 없음(칸은 흐리게만)
             if (!p)
               return (
-                <div key={k} aria-disabled style={{ flex: 1, minWidth: 0, height: 74, padding: "11px 14px", boxSizing: "border-box", border: "1px solid rgba(127,233,255,.12)", opacity: 0.5 }}>
+                <div key={k} aria-disabled style={{ flex: 1, minWidth: 0, height: 74, padding: "11px 14px", boxSizing: "border-box", background: "rgba(127,233,255,.07)", clipPath: cutPoly(8), opacity: 0.5 }}>
                   <span style={{ fontSize: 13, fontWeight: 900, color: SP.dim }}>{title}</span>
                 </div>
               );
             return (
-              <button key={k} type="button" aria-pressed={on} onClick={() => { if (!on) { sfx.pick(); setMode(k); } }} style={{ flex: 1, minWidth: 0, height: 74, padding: "11px 14px", boxSizing: "border-box", border: `1px solid ${on ? (hot ? SP.amber : SP.hi) : "rgba(127,233,255,.22)"}`, background: on ? (hot ? "rgba(255,195,90,.1)" : SP.sel) : "transparent", textAlign: "left", outline: "none", cursor: "pointer" }}>
+              <button key={k} type="button" aria-pressed={on} onClick={() => { if (!on) { sfx.pick(); setMode(k); } }} style={{ flex: 1, minWidth: 0, height: 74, padding: "11px 14px", boxSizing: "border-box", border: 0, clipPath: cutPoly(8), background: on ? (hot ? "rgba(255,195,90,.22)" : "rgba(127,233,255,.2)") : "rgba(127,233,255,.07)", textAlign: "left", outline: "none", cursor: "pointer" }}>
                 <span style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                   <span style={{ fontSize: 13, fontWeight: 900, color: on ? "#fff" : "#b9c6e6" }}>{title}</span>
                   {on && <i style={{ width: 8, height: 8, background: hot ? SP.amber : SP.hi, transform: "rotate(45deg)" }} />}
@@ -2742,16 +2776,16 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                 </div>
               ) : (
                 <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 12 }}>
-                  <span style={{ height: 26, padding: "0 10px", display: "flex", alignItems: "center", border: "1px solid rgba(127,233,255,.22)", color: SP.sub, fontSize: 12, fontWeight: 800 }}>{status}</span>
+                  <span style={{ color: SP.sub, fontSize: 14, fontWeight: 800 }}>{status}</span>
                   {/* 11/15 사건의 지평선에 머물 때 — 문지기 도전 */}
                   {selNode.key === view.at && view.boss?.ready && (
                     <button type="button" className="explore-main" onClick={startBoss} disabled={bossBusy} style={{ ...mainBtn(!bossBusy), marginLeft: "auto", height: 42, padding: "0 18px", fontSize: 14 }}>문지기 도전</button>
                   )}
                   {/* 11/15 초승 정거장에 머물 때 — 기체 바꾸기 */}
                   {selNode.key === view.at && view.craftSwitch && (
-                    <Frame as="button" type="button" cut={10} line={SP.hi} onClick={openCraft} style={{ marginLeft: "auto", height: 42, cursor: "pointer" }} inner={{ display: "flex", alignItems: "center", padding: "0 18px", color: SP.text, fontSize: 14, fontWeight: 900 }}>기체 바꾸기</Frame>
+                    <button type="button" onClick={openCraft} style={{ ...softBtn(), marginLeft: "auto", height: 42, padding: "0 18px", fontSize: 14 }}>기체 바꾸기</button>
                   )}
-                  <Frame as="button" type="button" cut={10} line={SP.hi} onClick={() => { sfx.pick(); setAtlasSel(selNode.key); setSel(null); setTab("atlas"); }} style={{ marginLeft: selNode.key === view.at && (view.craftSwitch || view.boss?.ready) ? 0 : "auto", height: 42, cursor: "pointer" }} inner={{ display: "flex", alignItems: "center", padding: "0 18px", color: SP.text, fontSize: 14, fontWeight: 900 }}>탐구에서 보기</Frame>
+                  <button type="button" onClick={() => { sfx.pick(); setAtlasSel(selNode.key); setSel(null); setTab("atlas"); }} style={{ ...softBtn(), marginLeft: selNode.key === view.at && (view.craftSwitch || view.boss?.ready) ? 0 : "auto", height: 42, padding: "0 18px", fontSize: 14 }}>탐구에서 보기</button>
                 </div>
               )}
             </Frame>
@@ -2763,12 +2797,12 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
           const bossPanel = () => {
           const B = view.boss, short = (B.fuel || 0) > view.fuel;
           return (
-            <Frame cut={14} line={SP.amber} style={{ ...seat(92), animation: calm ? "none" : "explore-in .3s ease both" }} inner={{ display: "flex", alignItems: "center", gap: 16, padding: "14px 14px 14px 20px" }}>
+            <Frame cut={14} style={{ ...seat(92), animation: calm ? "none" : "explore-in .3s ease both" }} inner={{ display: "flex", alignItems: "center", gap: 16, padding: "14px 14px 14px 20px" }}>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ fontSize: 12, fontWeight: 800, color: SP.amber }}>문지기{!B.won && <span style={{ marginLeft: 8, color: SP.sub, ...NUM }}>{B.cleared} / {B.stages}</span>}</p>
-                <p style={{ marginTop: 5, fontSize: 15, fontWeight: 900, color: "#fff", whiteSpace: "nowrap", ...NUM }}>{B.won ? `${B.order}번째 격파` : `${Math.min(B.stages, B.cleared + 1)}단계부터`}</p>
+                <p style={{ fontSize: 13, fontWeight: 800, color: SP.amber }}>문지기{!B.won && <span style={{ marginLeft: 8, color: SP.sub, ...NUM }}>{B.cleared} / {B.stages}</span>}</p>
+                <p style={{ marginTop: 4, fontSize: 19, lineHeight: "24px", fontWeight: 900, color: "#fff", whiteSpace: "nowrap", ...NUM }}>{B.won ? `${B.order}번째 격파` : `${Math.min(B.stages, B.cleared + 1)}단계부터`}</p>
               </div>
-              <button type="button" className="explore-main" onClick={startBoss} disabled={bossBusy || short} style={{ ...mainBtn(!bossBusy && !short), ...(short ? {} : { background: SP.amber, color: "#2a1a00" }), width: 132, height: 52, flexShrink: 0, fontSize: 16, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2 }}>
+              <button type="button" className="explore-main" onClick={startBoss} disabled={bossBusy || short} style={{ ...mainBtn(!bossBusy && !short), ...(short ? {} : { background: SP.amber, color: "#2a1a00" }), width: 148, height: 54, flexShrink: 0, fontSize: 17, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2 }}>
                 <span>{short ? "연료 부족" : B.won ? "다시 도전" : "도전"}</span>
                 {(B.fuel || 0) > 0 && <span style={{ fontSize: 11, fontWeight: 800, opacity: 0.75, ...NUM }}>연료 {B.fuel}</span>}
               </button>
@@ -2779,15 +2813,15 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
           const scanPanel = () => (
           <Frame cut={14} data-coach="scan" style={{ ...seat(0), animation: calm ? "none" : "explore-in .3s ease both" }} inner={{ display: "flex", alignItems: "center", gap: 16, padding: "14px 14px 14px 20px" }}>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <p style={{ fontSize: 12, fontWeight: 800, color: SP.sub }}>금일 탐사{(view.scanMax || 1) > 1 && <span style={{ marginLeft: 8, color: SP.dim, ...NUM }}>{view.scanUsed || 0} / {view.scanMax}</span>}
+              <p style={{ fontSize: 13, fontWeight: 800, color: SP.sub }}>금일 탐사{(view.scanMax || 1) > 1 && <span style={{ marginLeft: 8, color: SP.dim, ...NUM }}>{view.scanUsed || 0} / {view.scanMax}</span>}
                 {/* 11/15 검은 태양 — 개기일식 시간이면 탐사마다 코로나 조각 */}
                 {view.at === "eclipse" && view.eclipse && <span style={{ marginLeft: 10, color: SP.amber, ...NUM }}>{view.eclipse.on ? `개기일식 ${clock(view.eclipse.endsAt)}까지` : `개기일식 ${String(view.eclipse.start).padStart(2, "0")}:00`}</span>}</p>
-              <p style={{ marginTop: 5, fontSize: 15, fontWeight: 900, color: view.canScan ? "#fff" : SP.sub, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              <p style={{ marginTop: 4, fontSize: 19, lineHeight: "24px", fontWeight: 900, color: view.canScan ? "#fff" : SP.sub, whiteSpace: "nowrap", ...NUM }}>
                 {view.canScan ? <>{(view.rescan || []).join("  ")}<span style={{ marginLeft: 8, color: SP.amber, fontSize: 13 }}>보너스</span></> : "완료"}
               </p>
             </div>
             {/* 📌 2026-11-14 응답을 기다리는 동안(scanWait) 흐리게 + 눌림 막기 */}
-            <button type="button" className="explore-main" onClick={scan} aria-busy={scanWait || undefined} disabled={scanWait || !view.canScan || (view.scanFuel || 0) > view.fuel} style={{ ...mainBtn(!!view.canScan && (view.scanFuel || 0) <= view.fuel), width: 132, height: 52, flexShrink: 0, fontSize: 16, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2, opacity: scanWait ? 0.5 : 1, transition: calm ? "none" : "opacity .12s ease", ...(scanWait ? { cursor: "default" } : null) }}>
+            <button type="button" className="explore-main" onClick={scan} aria-busy={scanWait || undefined} disabled={scanWait || !view.canScan || (view.scanFuel || 0) > view.fuel} style={{ ...mainBtn(!!view.canScan && (view.scanFuel || 0) <= view.fuel), width: 148, height: 54, flexShrink: 0, fontSize: 17, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2, opacity: scanWait ? 0.5 : 1, transition: calm ? "none" : "opacity .12s ease", ...(scanWait ? { cursor: "default" } : null) }}>
               <span>{!view.canScan ? "탐사 완료" : (view.scanFuel || 0) > view.fuel ? "연료 부족" : "탐사 시작"}</span>
               {view.canScan && (view.scanFuel || 0) > 0 && (view.scanFuel || 0) <= view.fuel && <span style={{ fontSize: 11, fontWeight: 800, color: "#0b3a4a", ...NUM }}>연료 {view.scanFuel}</span>}
             </button>
@@ -2806,9 +2840,9 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
               </Frame>
             );
           const row = (lab, labC, title, desc, right, first) => (
-            <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "14px 18px", borderTop: first ? 0 : "1px solid rgba(127,233,255,.14)" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "13px 18px", borderTop: first ? 0 : "1px solid rgba(127,233,255,.09)" }}>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ fontSize: 11, fontWeight: 900, color: labC, letterSpacing: ".06em" }}>{lab}</p>
+                <p style={{ fontSize: 13, lineHeight: "16px", fontWeight: 900, color: labC }}>{lab}</p>
                 {title && <p style={{ marginTop: 5, fontSize: 16, fontWeight: 900, color: "#fff", wordBreak: "keep-all" }}>{title}</p>}
                 {desc && <div style={{ marginTop: title ? 3 : 8, fontSize: 13, fontWeight: 700, color: SP.sub, wordBreak: "keep-all" }}>{desc}</div>}
               </div>
@@ -2891,7 +2925,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
               </div>
               {/* 📌 12/30 항행 중 초고속 전환 — 드는 연료 칸 · 줄어든 남은 시간. 일반 항행이고 줄일 시간이 남았을 때만 */}
               {hp && (
-                <button type="button" onClick={goHyper} disabled={poor || hyperWait} aria-label={`초고속 전환, 연료 ${hp.fuel}칸, 도착까지 ${fmtDur(hp.left)}`} style={{ marginTop: 14, width: "100%", height: 48, padding: "0 14px", boxSizing: "border-box", display: "flex", alignItems: "center", gap: 12, border: `1px solid ${poor ? "rgba(127,233,255,.22)" : SP.amber}`, background: poor ? "transparent" : "rgba(255,195,90,.1)", color: "#fff", outline: "none", cursor: poor || hyperWait ? "default" : "pointer", opacity: hyperWait ? 0.6 : 1, whiteSpace: "nowrap" }}>
+                <button type="button" onClick={goHyper} disabled={poor || hyperWait} aria-label={`초고속 전환, 연료 ${hp.fuel}칸, 도착까지 ${fmtDur(hp.left)}`} style={{ marginTop: 14, width: "100%", height: 48, padding: "0 14px", boxSizing: "border-box", display: "flex", alignItems: "center", gap: 12, border: 0, clipPath: cutPoly(8), background: poor ? "rgba(127,233,255,.07)" : "rgba(255,195,90,.2)", color: "#fff", outline: "none", cursor: poor || hyperWait ? "default" : "pointer", opacity: hyperWait ? 0.6 : 1, whiteSpace: "nowrap" }}>
                   <span style={{ fontSize: 14, fontWeight: 900, color: poor ? SP.sub : "#fff" }}>초고속 전환</span>
                   <Cells n={hp.fuel} of={hp.fuel} col={poor ? SP.red : SP.amber} w={7} h={14} />
                   <span style={{ marginLeft: "auto", fontSize: 14, fontWeight: 900, color: poor ? SP.red : SP.amber, ...NUM }}>{poor ? "연료 부족" : `도착까지 ${fmtDur(hp.left)}`}</span>
@@ -2910,17 +2944,9 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
         {/* 도움말 칸 — 연료 얻는 법(stage 는 연료 칸 위로) */}
         {live && help === "fuel" && view && (
           <Frame cut={10} data-pop="fuel" fill={win ? "rgba(8,10,30,.96)" : undefined} style={{ position: "absolute", left: stage ? 20 : 12, ...(stage ? { bottom: 92 } : { top: 54 }), width: Math.min(280, W - 24) }} inner={{ padding: "12px 16px", color: SP.text, fontSize: 14, fontWeight: 800, lineHeight: 1.9 }}>
-            {view.fuelRules.attend > 0 && <p style={{ display: "flex", justifyContent: "space-between" }}><span>출석</span><span style={{ color: SP.hi }}>+{view.fuelRules.attend}</span></p>}
-            {view.fuelRules.voice > 0 && <p style={{ display: "flex", justifyContent: "space-between" }}><span>음성 {view.fuelRules.voiceMin}분</span><span style={{ color: SP.hi }}>+{view.fuelRules.voice}</span></p>}
-            {view.fuelRules.quest > 0 && <p style={{ display: "flex", justifyContent: "space-between" }}><span>퀘스트 보상 수령</span><span style={{ color: SP.hi }}>+{view.fuelRules.quest}</span></p>}
-            {view.fuelRules.regenMin > 0 && <p style={{ display: "flex", justifyContent: "space-between" }}><span>시간 충전 {fmtRegen(view.fuelRules.regenMin)}</span><span style={{ color: SP.hi }}>+1</span></p>}
-            {/* 서버 부스터 — 부스터가 아니면 흐리게(부스팅 권하기) */}
-            {view.fuelRules.booster > 0 && <p style={{ display: "flex", justifyContent: "space-between", opacity: view.booster ? 1 : 0.45 }}><span>서버 부스터 매일</span><span style={{ color: view.booster ? SP.amber : SP.sub }}>+{view.fuelRules.booster}</span></p>}
-            <p style={{ display: "flex", justifyContent: "space-between", marginTop: 6, color: SP.sub, fontSize: 13 }}><span>금일 충전</span><span style={NUM}>{view.today} / {view.fuelRules.dailyMax}</span></p>
-            {regenLeft != null && view.fuel < view.tank && <p style={{ display: "flex", justifyContent: "space-between", color: SP.sub, fontSize: 13 }}><span>다음 충전</span><span style={{ color: "#fff", ...NUM }}>{fmtDur(regenLeft)}</span></p>}
             {/* 연료 탱크 — 지금 칸 / 최대, 빙옥 업그레이드(첫 누름 = 확인 · 3초 안에 한 번 더) */}
             {view.tankUp && view.tankUp.max > view.tankUp.base && (
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 10, paddingTop: 10, borderTop: `1px solid ${SP.soft}` }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 8, paddingBottom: 10, borderBottom: `1px solid ${SP.soft}` }}>
                 <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.35 }}>
                   <span>연료 탱크</span>
                   <span style={{ color: SP.sub, fontSize: 13, ...NUM }}>{view.tank} / {view.tankUp.max}칸</span>
@@ -2930,11 +2956,19 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                 ) : view.tankUp.price > 0 ? (
                   <button type="button" onClick={buyTank} disabled={tankBusy} aria-label={`연료 탱크 ${view.tankUp.step}칸 업그레이드, 빙옥 ${view.tankUp.price}`} style={{ ...mainBtn(!tankBusy, 8), ...(tankAsk ? { background: SP.amber } : null), height: 40, padding: "0 12px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", lineHeight: 1.15, flexShrink: 0 }}>
                     <span style={{ fontSize: 13 }}>{tankAsk ? "업그레이드" : `+${view.tankUp.step}칸`}</span>
-                    <span style={{ fontSize: 11, fontWeight: 800, ...NUM }}>빙옥 {view.tankUp.price}</span>
+                    <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 13, fontWeight: 900, ...NUM }}><Pixel art={CURRENCY_PIXEL.point} size={16} />{view.tankUp.price}</span>
                   </button>
                 ) : null}
               </div>
             )}
+            {view.fuelRules.attend > 0 && <p style={{ display: "flex", justifyContent: "space-between" }}><span>출석</span><span style={{ color: SP.hi }}>+{view.fuelRules.attend}</span></p>}
+            {view.fuelRules.voice > 0 && <p style={{ display: "flex", justifyContent: "space-between" }}><span>음성 {view.fuelRules.voiceMin}분마다</span><span style={{ color: SP.hi }}>+{view.fuelRules.voice}</span></p>}
+            {view.fuelRules.quest > 0 && <p style={{ display: "flex", justifyContent: "space-between" }}><span>퀘스트 보상 받을 때마다</span><span style={{ color: SP.hi }}>+{view.fuelRules.quest}</span></p>}
+            {view.fuelRules.regenMin > 0 && <p style={{ display: "flex", justifyContent: "space-between" }}><span>시간 충전 {fmtRegen(view.fuelRules.regenMin)}</span><span style={{ color: SP.hi }}>+1</span></p>}
+            {/* 서버 부스터 — 부스터가 아니면 흐리게(부스팅 권하기) */}
+            {view.fuelRules.booster > 0 && <p style={{ display: "flex", justifyContent: "space-between", opacity: view.booster ? 1 : 0.45 }}><span>서버 부스터 매일</span><span style={{ color: view.booster ? SP.amber : SP.sub }}>+{view.fuelRules.booster}</span></p>}
+            <p style={{ display: "flex", justifyContent: "space-between", marginTop: 6, color: SP.sub, fontSize: 13 }}><span>금일 충전</span><span style={{ color: "#fff", ...NUM }}>{view.today}칸</span></p>
+            {regenLeft != null && view.fuel < view.tank && <p style={{ display: "flex", justifyContent: "space-between", color: SP.sub, fontSize: 13 }}><span>다음 충전</span><span style={{ color: "#fff", ...NUM }}>{fmtDur(regenLeft)}</span></p>}
           </Frame>
         )}
 
@@ -2942,7 +2976,7 @@ export default function ExploreWindow({ open, onClose, onBalance, stage = false,
                처음(프롤로그 뒤)은 닫기 없음 · 행성 화면 · 지도에서 연 바꾸기는 오른쪽 위 「닫기」 ── */}
         {/* ── 보스 「문지기」 전투 · 엔딩(11/15) ── */}
         {live && view && bossRun && (
-          <div style={{ position: "absolute", inset: 0, zIndex: 40 }}>
+          <div style={{ position: "absolute", inset: 0, zIndex: 40, "--ex-line": SP.line, "--ex-fill": SP.fill }}>
             <BossFight run={bossRun} craft={view.craft} phone={box.phone} onEnd={endBoss} onClose={closeBoss} />
           </div>
         )}

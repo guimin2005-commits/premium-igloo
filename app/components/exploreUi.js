@@ -41,7 +41,8 @@ export const cutPoly = (k) => `polygon(${k}px 0, 100% 0, 100% calc(100% - ${k}px
 export const frameOut = (k = 12, line = SP.line) => ({ clipPath: cutPoly(k), background: line, padding: 1, boxSizing: "border-box", border: 0 });
 export const frameIn = (k = 12, fill = SP.fill) => ({ clipPath: cutPoly(Math.max(0, k - 0.5)), background: fill, width: "100%", height: "100%", boxSizing: "border-box" });
 export const NUM = { fontVariantNumeric: "tabular-nums" };
-export function Frame({ cut = 12, line, fill, style, inner, children, as: Tag = "div", ...rest }) {
+// 📌 2027-01-01 PC 항해는 테 없이 단단한 판(운영자 "pc도 항해 모바일처럼 ui 좀 깔쌈하게" · "ui를 다듬으라고 옮기지 말고") — 화면 뿌리에서 --ex-line · --ex-fill 로 한 번에 바꾼다. 폰 · 보스전은 예전 값
+export function Frame({ cut = 12, line = "var(--ex-line, rgba(127,233,255,.42))", fill = "var(--ex-fill, rgba(8,10,30,.84))", style, inner, children, as: Tag = "div", ...rest }) {
   return (
     <Tag {...rest} style={{ ...frameOut(cut, line), ...style }}>
       <div style={{ ...frameIn(cut, fill), ...inner }}>{children}</div>
@@ -50,6 +51,8 @@ export function Frame({ cut = 12, line, fill, style, inner, children, as: Tag = 
 }
 // 주 단추(출발 · 계속 · 확인) — 시안 칸 채움 + 진한 글자, 못 누르면 옅게
 export const mainBtn = (on = true, k = 10) => ({ clipPath: cutPoly(k), background: on ? SP.hi : "rgba(127,233,255,.14)", color: on ? SP.ink : SP.dim, border: 0, outline: "none", fontWeight: 900, cursor: on ? "pointer" : "default" });
+// 곁 단추(기체 바꾸기 · 탐구에서 보기) — 테 없이 옅은 시안 채움
+export const softBtn = (k = 10) => ({ clipPath: cutPoly(k), background: "rgba(127,233,255,.16)", color: "#fff", border: 0, outline: "none", fontWeight: 900, cursor: "pointer", whiteSpace: "nowrap" });
 // 연료 칸 줄 — part(0~1): 다음 빈 칸이 시간 충전만큼 차오른 몫(11/15 시안 — 왼쪽부터 같은 색, 경계는 딱 끊김)
 export function Cells({ n, of, col = SP.hi, w = 13, h = 10, gap = 3, flash = null, part = 0 }) {
   return (
@@ -129,5 +132,15 @@ export function SegBar({ n, w = 18, h = 4, gap = 4 }) {
     <span aria-hidden style={{ display: "inline-flex", gap, alignItems: "center" }}>
       {Array.from({ length: MASTERY_MAX }, (_, i) => <i key={i} style={{ display: "block", width: w, height: h, background: i < n ? (n >= MASTERY_MAX ? SP.amber : SP.hi) : SEG_OFF }} />)}
     </span>
+  );
+}
+
+// 📌 2027-01-01 운영자 "어떤 지역은 아래로 내려가고 어떤 지역은 위로 올라가는 현상 없애라" — 지역마다 줄 수가 달라도 자리가 안 움직이게,
+//    모든 지역의 글을 투명하게 겹쳐 깔아 가장 긴 것만큼 높이를 잡고 고른 지역만 보인다
+export function Hold({ list, cur, render }) {
+  return (
+    <div style={{ display: "grid", minWidth: 0 }}>
+      {list.map((n) => <div key={n.key} aria-hidden={n.key === cur ? undefined : true} style={{ gridArea: "1 / 1", minWidth: 0, visibility: n.key === cur ? "visible" : "hidden" }}>{render(n)}</div>)}
+    </div>
   );
 }

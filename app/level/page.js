@@ -14,7 +14,7 @@ import { SEASON, SEASONS, getSeasonProgress, getSeasonDday, isVoiceTimeTracked, 
 import { passGainOf } from "@/lib/passXp";
 import { VOICE_TIERS, TIER_COLORS, getTierIndex, getVoiceBonus, tierRangeLabel, tierPaint, tierText } from "@/lib/voiceTiers";
 import { getCumulativeXpByLevel } from "@/lib/leveling";
-import { isLgNow, isFoldNow, isWideFoldNow, isSideNow } from "@/lib/foldMedia";
+import { isLgNow, isFoldNow, isWideFoldNow, isSideNow, DESK_MQ } from "@/lib/foldMedia";
 import { itemTypeLabel, itemTypeColor } from "@/lib/items";
 import { buildEnhanceView, chatRange, enhanceCost } from "@/lib/enhance";
 import { ENH_PIXEL } from "@/lib/enhanceIcons";
@@ -345,7 +345,7 @@ const SIGNED_KEY = "lv-signed";
 const spacePreGuess = () => {
   if (!EXPLORE_ON) return false;
   try {
-    return window.localStorage.getItem("explore-on") === "1" && window.localStorage.getItem(SIGNED_KEY) === "1" && window.matchMedia("(min-width: 1024px)").matches;
+    return window.localStorage.getItem("explore-on") === "1" && window.localStorage.getItem(SIGNED_KEY) === "1" && window.matchMedia(DESK_MQ).matches;
   } catch {
     return false;
   }
@@ -4825,18 +4825,18 @@ export default function LevelPage() {
   //    폰은 창 — 입구는 카드 바로 아래 띠(12/30 운영자 「2번으로 만들어」 — ./VoyageStrip.js)
   const [isDesk, setIsDesk] = useState(false);
   useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1024px)");
+    const mq = window.matchMedia(DESK_MQ);
     const on = () => setIsDesk(mq.matches);
     on();
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
   }, []);
   const spaceOn = exploreOn && !!session?.user && isDesk;
-  const voyStrip = exploreOn && !!session?.user && !isDesk;
+  const voyStrip = exploreOn && !!session?.user; // 📌 2027-01-01 PC 카드 아래에도(운영자 "모바일에 있는 배너 pc에도 넣어도 괜찮을 듯")
   // 📌 2026-11-14 PC 항해 바탕 미리(위 SPACE_PRE) — 이 화면은 브라우저에서만 그려진다(ClientLayout RouteBody 가 마운트 뒤에 그림 — 서버 HTML 에 없다).
   //    그래서 첫 그림 전에 도는 layout effect 로 html 에 단다. 정해지면(로그아웃 · 항해 꺼짐 · 폰 폭 · lv-space 가 이어받음) 렌더 중에 떼서 바탕이 한 프레임도 비지 않게
   const [spacePre, setSpacePre] = useState(() => typeof window !== "undefined" && spacePreGuess());
-  if (spacePre && authStatus !== "loading" && (spaceOn || !session?.user || !exploreOn || !window.matchMedia("(min-width: 1024px)").matches)) setSpacePre(false);
+  if (spacePre && authStatus !== "loading" && (spaceOn || !session?.user || !exploreOn || !window.matchMedia(DESK_MQ).matches)) setSpacePre(false);
   useLayoutEffect(() => {
     document.documentElement.classList.toggle(SPACE_PRE, spacePre);
   }, [spacePre]);
@@ -4862,8 +4862,9 @@ export default function LevelPage() {
     setVoyage("back");
     exploreSfx.exit();
     loadMe();
+    peekExplore(); // 카드 아래 띠의 지금 자리
     voyageT.current = setTimeout(() => setVoyage("off"), 900);
-  }, [loadMe]);
+  }, [loadMe, peekExplore]);
   useEffect(() => () => clearTimeout(voyageT.current), []);
   // 📌 2026-12-30 관리 도구 「문지기 연습」 · 「엔딩」 — 계정 메뉴에서 누르면 항해로 들어가 바로 튼다(기록 · 보상 없음). 항해 안에선 계정 메뉴가 가려져 여기서 올린다
   const [bossAsk, setBossAsk] = useState(null);
@@ -6223,8 +6224,8 @@ export default function LevelPage() {
                     {/* 📌 2026-10-25 핫타임 띠 — 카드 바로 아래(PC 카드 폭 · 폰 전체 폭, 폰은 이벤트 단추 위). 기간 안일 때만, 누르면 진행도 창(./HotTime.js) */}
                     {/* 📌 2026-12-30 폰 항해 입구 — 카드 바로 아래(핫타임 · 이벤트보다 위, 늘 같은 자리) */}
                     <div ref={cardMoreRef} className="flow-root">
-                    {voyStrip && <VoyageStrip spot={exploreSpot} onOpen={openExplore} rest={hubOn || exploreOpen} className={`${nameRoom ? "mt-7" : skinOut ? "mt-5" : "mt-3"} block lg:hidden`} />}
-                    {!guest && hotShown(me?.hotTime) && <HotTimeStrip hot={me.hotTime} onOpen={openHot} className={`${!skinOut ? "mt-3" : voyStrip ? "mt-3 lg:mt-5" : "mt-5"} flex`} />}
+                    {voyStrip && <VoyageStrip spot={exploreSpot} onOpen={spaceOn ? startVoyage : openExplore} rest={hubOn || exploreOpen || voyage !== "off"} desk={spaceOn} className={`${nameRoom ? "mt-7" : skinOut ? "mt-5" : "mt-3"} block`} />}
+                    {!guest && hotShown(me?.hotTime) && <HotTimeStrip hot={me.hotTime} onOpen={openHot} className={`${!skinOut || voyStrip ? "mt-3" : "mt-5"} flex`} />}
                     {evItems.length > 0 && eventBtn(`${skinOut && !voyStrip && !hotShown(me?.hotTime) ? "mt-5" : "mt-3"} flex lg:hidden`)}
                     </div>
                     </div>
