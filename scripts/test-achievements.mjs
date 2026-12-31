@@ -146,17 +146,18 @@ test("이상 조건 — 목표에 닿으면 깬다", () => {
   assert.equal(isUnlocked(def("tier_gold"), S({ level: 240 })), true);
 });
 test("순위 조건 — 순위가 있고 목표 이하", () => {
-  assert.equal(isUnlocked(def("rank_10"), S({ rank: 0 })), false);
-  assert.equal(isUnlocked(def("rank_10"), S({ rank: 10 })), true);
-  assert.equal(isUnlocked(def("rank_10"), S({ rank: 11 })), false);
-  assert.equal(isUnlocked(def("hidden_1"), S({ rank: 1 })), true);
+  assert.equal(isUnlocked(def("rank_10"), S({ seasonBest: 0 })), false);
+  assert.equal(isUnlocked(def("rank_10"), S({ seasonBest: 10 })), true);
+  assert.equal(isUnlocked(def("rank_10"), S({ seasonBest: 11 })), false);
+  for (const k of ["rank_50", "rank_10", "rank_3", "rank_1"]) assert.equal(isUnlocked(def(k), S({ rank: 1 })), false); // 시즌 중 현재 순위로는 안 열린다(2027-01-01)
+  assert.equal(isUnlocked(def("hidden_1"), S({ seasonBest: 1 })), true);
   assert.equal(isUnlocked(def("hidden_2"), S({ seasonBest: 0 })), false);
   assert.equal(isUnlocked(def("hidden_2"), S({ seasonBest: 3 })), true);
 });
 test("진행 막대 — 목표에서 자르고, 순위 · 한 번짜리는 없음", () => {
   assert.deepEqual(progressOf(def("voice_10000"), S({ voiceMin: 6240 })), { goal: 10000, progress: 6240 });
   assert.deepEqual(progressOf(def("voice_100"), S({ voiceMin: 6240 })), { goal: 100, progress: 100 });
-  assert.deepEqual(progressOf(def("rank_10"), S({ rank: 40 })), { goal: null, progress: null });
+  assert.deepEqual(progressOf(def("rank_10"), S({ seasonBest: 40 })), { goal: null, progress: null });
   assert.deepEqual(progressOf(def("buy_1"), S({ buys: 0 })), { goal: null, progress: null });
   assert.deepEqual(progressOf(def("skin_on"), S()), { goal: null, progress: null });
   assert.equal(statValue(def("msg_1000"), S({ msg: 77 })), 77);
