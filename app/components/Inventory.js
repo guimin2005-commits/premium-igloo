@@ -360,13 +360,18 @@ const invDescOf = (it) => {
 // 효과 위 줄 — 레벨 · 적용 범위
 const invFactRows = (it) => {
   const scope = it.petKey ? "" : invScopeOf(it);
-  return [...(it.rewardLevel != null && it.description ? [["레벨", `Lv.${it.rewardLevel}`]] : []), ...(scope ? [["적용 범위", scope]] : [])];
+  return [...(it.rewardLevel != null && it.description ? [["레벨", `Lv.${it.rewardLevel}`]] : []), ...(scope ? [["적용 범위", scope]] : []), ...(it.use || [])];
 };
 const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
 // 목록 칸 자리 — kind: all(전체 · 아이템 …) · look(꾸미기 · 체험) · pet. 판 키가 낮으면 칸 키가 줄고, 넓으면 칸이 늘어난다
 const phoneCardH = (H) => clampN(300 - (760 - H), 220, 300); // 폰 꾸미기 카드 키
-const phoneCut = (H) => clampN(627 - H, 0, 44); // 키 작은 폰 — 위 상세를 이만큼 줄여 목록 두 줄을 지킨다
-function invGridOf({ pc, W, H }, kind) {
+const phoneCut = (H) => clampN(627 - H, 0, 62); // 키 작은 폰 — 위 상세를 이만큼 줄여 목록 두 줄을 지킨다
+const WIDE_L = 284; // 펼친 폴드 — 왼쪽(고른 아이템) 칸 폭
+function invGridOf({ pc, wide, W, H }, kind) {
+  if (wide && kind === "all") {
+    const cols = Math.max(3, Math.floor((W - WIDE_L - 24) / 90)), rows = Math.max(2, Math.floor((H - 150) / 102));
+    return { box: { left: WIDE_L, top: 128, width: W - WIDE_L }, padX: 16, cols, rows, h: Math.min(124, Math.floor((H - 150) / rows) - 8), gap: 8, plate: 34 };
+  }
   if (pc && kind === "all") {
     const rows = Math.max(5, Math.floor((H - 150) / 130)), cols = Math.max(3, Math.floor((W - 410) / 115));
     return { box: { left: 372, top: 128, width: W - 372 }, padX: 24, cols, rows, h: Math.floor((H - 150) / rows) - 10, gap: 10, plate: 38 };
@@ -1331,7 +1336,7 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
   // 📌 2026-12-21 목록은 한 쪽씩 옆으로 넘긴다(창 안 스크롤 금지 · 폰은 밀기). 한 쪽 칸 수는 판 크기로 정해진다(invGridOf).
   //    탭 · 종류 · 즐겨찾기 · 정렬을 바꾸면 첫 쪽, 꾸미기에서 보기 · 장착 칸 누름은 그 칸이 든 쪽(setJump)
   const gridKind = active?.id === "pet" ? "pet" : lookTab ? "look" : "all";
-  const gearMini = !!curGear && gearWin && !fitW.pc && gridKind === "all"; // 폰에서 장착 창을 펼친 동안 — 낮은 상세 + 목록 세 줄
+  const gearMini = !!curGear && gearWin && !fitW.pc && !fitW.wide && gridKind === "all"; // 폰에서 장착 창을 펼친 동안 — 낮은 상세 + 목록 세 줄
   // 좁은 화면은 장착 창과 「꾸미기 · 펫」 큰 판이 같이 못 선다 — 그 탭으로 가면 접는다
   if (gearWin && fitW.tight && gridKind !== "all") setGearWin(false);
   const grid = invGridOf(fitW, gearMini ? "mini" : gridKind);
@@ -1744,7 +1749,7 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
   const fav = selItem ? favOf(selItem) : null;
   const lines = selItem ? invEffectLinesOf(selItem) : [];
   const facts = selItem ? invFactRows(selItem) : [];
-  const dep = selItem ? `${selItem.uid}|${selItem.name}|${selItem.description}|${lines.join("|")}|${W}|${H}|${acts.length}` : "";
+  const dep = selItem ? `${selItem.uid}|${selItem.name}|${selItem.description}|${lines.join("|")}|${facts.length}|${W}|${H}|${acts.length}` : "";
   const text = selItem && <DetailText it={selItem} tone={tone} name={invShortName(selItem)} desc={invDescOf(selItem)} />;
   const factsEl = <Facts rows={facts} lines={lines} />;
   const favBtn = { fav, onFav: () => flipFav(selItem) };
@@ -1787,6 +1792,27 @@ export const BagOverlay = ({ cardInfo = null, nav = null, open, onClose, groups:
             {canSort && favTool && <i aria-hidden className="iv-sp"></i>}
             {favTool}
           </div>
+          {pages}
+        </>
+      );
+    }
+    // 📌 2027-01-01 펼친 폴드 — 왼쪽에 고른 아이템(그림 · 글 · 단추), 오른쪽에 목록
+    if (fitW.wide) {
+      const ph = clampN(H - 420, 96, 256), lw = WIDE_L - 32;
+      return (
+        <>
+          <PictureHalf round tone={tone} b={80} top="#17223b" box={{ left: 16, top: 92, width: lw, height: ph }}>{big(Math.min(168, ph - 28))}</PictureHalf>
+          {selItem && (
+            <div className="iv-col" style={{ left: 18, width: lw - 4, top: 108 + ph, bottom: 20 }}>
+              <FitText dep={dep}>
+                {text}
+                <div className="iv-more">{selItem.petInfo && <div className="mb-3"><PetGrowth info={selItem.petInfo} /></div>}{factsEl}</div>
+              </FitText>
+              {grades}
+              <Actions list={acts} noEnh={noEnh} {...favBtn} />
+            </div>
+          )}
+          <div className="iv-tools" style={{ left: WIDE_L + 16, top: 94 }}>{favTool}{sortDrop(false)}</div>
           {pages}
         </>
       );

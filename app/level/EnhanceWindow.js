@@ -319,13 +319,14 @@ export default function EnhanceWindow({ open, onClose, nav = null, enh, balance,
 
   // 크기 — PC 판 배율 · 폰 판 높이(위 장면은 남는 키만큼, 진행 칸 · 카드 줄은 고정)
   const mH = Math.round(fit.winH / z);
-  const cpRowsM = Math.max(1, Math.min(4, Math.floor((mH - 620) / 37))); // 폰에서 한 번에 보일 줄 수 — 장면이 너무 작아지지 않게
+  const wide = !pc && !!fit.wide, low = !pc && !!fit.low; // wide: 펼친 폴드(왼쪽 단계 · 단추, 오른쪽 그림) · low: 짧은 폰(카드 줄을 낮춘다)
+  const cpRowsM = wide ? Math.max(1, Math.min(4, Math.floor((mH - 520) / 37))) : Math.max(1, Math.min(4, Math.floor((mH - 620) / 37))); // 폰에서 한 번에 보일 줄 수 — 장면이 너무 작아지지 않게
   const cpLift = cpMost ? Math.min(cpRowsM, cpMost) * 37 - 3 : 0;
   const M = useMemo(() => {
-    const trackTop = mH - 220, progTop = trackTop - 128 - cpLift, descTop = progTop - 74, hor = descTop - 6;
+    const trackTop = mH - (low ? 196 : 220), progTop = wide ? 124 : trackTop - 128 - cpLift, descTop = wide ? trackTop - 92 : progTop - 74, hor = descTop - 6;
     const showH = hor - 64;
-    return { trackTop, progTop, descTop, hor, showH, S: Math.max(2, Math.min(4, Math.floor(showH / 52))) };
-  }, [mH, cpLift]);
+    return { trackTop, progTop, descTop, hor, showH, wide, low, S: Math.max(2, Math.min(wide ? 5 : 4, Math.floor(showH / 52))) };
+  }, [mH, cpLift, wide, low]);
 
   // 카드 줄 — PC 는 한 줄에 다(최대 단계 수만큼 폭을 나눔), 폰은 옆으로 밀어 보는 줄(다음 칸을 가운데로)
   const isItem = kind === "item";
@@ -392,7 +393,7 @@ export default function EnhanceWindow({ open, onClose, nav = null, enh, balance,
     <>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
       <div
-        className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-6 ${leaving ? "ux-out-bg" : ""}`}
+        className={`fixed inset-0 z-[120] flex justify-center ${pc ? "items-center p-6" : "items-end"} ${leaving ? "ux-out-bg" : ""}`}
         style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}
         onClick={close}
       >
@@ -400,18 +401,18 @@ export default function EnhanceWindow({ open, onClose, nav = null, enh, balance,
         <div
           data-no-fit
           onClick={(e) => e.stopPropagation()}
-          className={`ew-win ${pc ? "pc" : "m"}${fit.full ? " full" : ""}`}
+          className={`ew-win ${pc ? "pc" : "m"}${fit.full ? " full" : ""}${wide ? " w" : low ? " low" : ""}`}
           style={{ "--kc": kc, width: fit.winW, height: fit.winH }}
         >
           <div
             className={`ew-stage ${pc ? "pc" : "m"}${nav?.swap ? " hn-in" : ""}`}
             style={{
               zoom: z === 1 ? undefined : String(z),
-              ...(pc ? { width: fit.SW, height: fit.SH } : { height: mH }),
+              ...(pc ? { width: fit.SW, height: fit.SH } : { width: fit.W, height: mH, "--W": `${fit.W}px` }),
               ...(popped && !reducedMotion() ? { animation: `ewShake${boom.n % 2} .38s step-end both` } : null),
             }}
           >
-            {pc ? <Sky W={fit.SW} skyH={460 + fit.oy} PX={4} hor={416 + fit.oy} kind={kind} pc wide={!!items} /> : <Sky W={390} skyH={M.hor + 62} PX={3} hor={M.hor} kind={kind} pc={false} wide={!!items} />}
+            {pc ? <Sky W={fit.SW} skyH={460 + fit.oy} PX={4} hor={416 + fit.oy} kind={kind} pc wide={!!items} /> : <Sky W={fit.W} skyH={M.hor + 62} PX={3} hor={M.hor} kind={kind} pc={false} wide={!!items} />}
             {pc ? null : <i aria-hidden className="ew-grip"></i>}
             <button ref={closeRef} type="button" className="ew-x" aria-label="닫기" onClick={close}>{XMARK}</button>
             {pc ? <div className="ew-mid" style={{ left: fit.ox, top: fit.oy }}>{head}{body}</div> : <>{head}{body}</>}
@@ -423,7 +424,7 @@ export default function EnhanceWindow({ open, onClose, nav = null, enh, balance,
     </>
   );
   if (isItem) return shell(
-    <EnhanceItemPane pc={pc} M={M} kc={kc} list={items} sel={itemSel} onSel={setItemSel} balance={balance} discount={discount} busy={busy} Rows={CouponRows} cpRowsM={cpRowsM}
+    <EnhanceItemPane pc={pc} W={fit.W} M={M} kc={kc} list={items} sel={itemSel} onSel={setItemSel} balance={balance} discount={discount} busy={busy} Rows={CouponRows} cpRowsM={cpRowsM}
       cp={{ coupon, list: cpList, torn, pick: setCpPick, tear: (id, list) => { setTorn({ id, list }); setTimeout(() => setTorn(null), 1200); } }}
       onEnhance={onEnhanceItem} onResult={onItemResult} onTone={onTone}
       onBoom={() => { boomN.current += 1; const b = { k: "item", n: boomN.current, t0: performance.now() }; setBoom(b); setTimeout(() => setBoom((x) => (x === b ? null : x)), 500); }} />
@@ -610,8 +611,8 @@ const CSS = `
 .ew-btns .pr s{display:block;font-size:11px;line-height:13px;font-weight:800;opacity:.62;text-decoration-thickness:1px}
 .ew-go .pr{opacity:1;color:rgba(14,22,48,.8)}
 .ew-cps{display:grid;grid-auto-flow:column;grid-auto-columns:312px;gap:3px 12px;width:max-content;margin-top:10px}
-.m .ew-cps{grid-auto-columns:358px;margin-top:8px}
-.m .ew-cps.more{grid-auto-columns:322px;width:auto;margin-right:-16px;padding-right:16px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
+.m .ew-cps{grid-auto-columns:calc(var(--W) - 32px);margin-top:8px}
+.m .ew-cps.more{grid-auto-columns:calc(var(--W) - 68px);width:auto;margin-right:-16px;padding-right:16px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
 .m .ew-cps.more::-webkit-scrollbar{display:none}
 .ew-cp{display:flex;align-items:center;gap:8px;min-width:0;height:34px;padding:0 10px 0 8px;border:0;border-radius:3px;background:#16213b;color:#9fb0d0;font-size:13px;font-weight:800;text-align:left;cursor:pointer;transition:background .12s,color .12s}
 .ew-cp:enabled:hover{background:#1e2c4c}
@@ -639,7 +640,7 @@ const CSS = `
 .m .ew-maxb{height:42px}
 .ew-show{position:absolute;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;pointer-events:none}
 .pc .ew-show{left:350px;top:60px;width:400px;height:356px}
-.m .ew-show{left:40px;top:64px;width:310px}
+.m .ew-show{left:calc((var(--W) - 310px) / 2);top:64px;width:310px}
 .ew-icw{position:relative;flex:none}
 .ew-flt{position:absolute;inset:0;animation:ewBob 3.6s ease-in-out infinite}
 .m .ew-flt{animation-name:ewBobM}
@@ -706,6 +707,16 @@ const CSS = `
 .ew-nd{position:absolute;width:14px;height:14px;margin-left:-7px;transform:rotate(45deg);background:#1a2742;border:2px solid #243553;transition:background .2s .3s,border-color .2s .3s}
 .pc .ew-nd{top:222px}
 .m .ew-nd{top:172px;width:12px;height:12px;margin-left:-6px}
+.m.low .ew-track{height:196px}.m.low .ew-t{height:128px;padding-top:10px}.m.low .ew-t .v{margin-top:8px}.m.low .ew-rail{top:152px}.m.low .ew-nd{top:148px}
+.m.w .ew-head{left:20px}
+.m.w .ew-prog{left:20px;right:auto;width:240px}
+.m.w .ew-progT{flex-direction:column;align-items:flex-start;gap:10px}
+.m.w .ew-lvW{height:62px;width:180px}.m.w .ew-num{font-size:66px;line-height:60px;letter-spacing:-.03em}
+.m.w .ew-progT .xp{font-size:13px}.m.w .ew-progT .xp b{font-size:15px}
+.m.w .ew-cps{grid-auto-columns:240px}.m.w .ew-cps.more{grid-auto-columns:204px;margin-right:0;padding-right:0}
+.m.w .ew-show{left:calc(268px + (var(--W) - 284px - 390px) / 2);width:390px}
+.m.w .ew-descM{left:268px}
+.m.w .ew-desc .tl{font-size:13px}.m.w .ew-desc .nm{font-size:26px}.m.w .ew-desc .nm small{font-size:13px}.m.w .ew-desc .rr{font-size:13px}
 .ew-nd.on{background:var(--kc);border-color:var(--kc)}
 .ew-nd.cur{background:#fff4dc;border-color:#fff4dc}
 @keyframes ewBob{0%,100%{translate:0 0}50%{translate:0 -10px}}

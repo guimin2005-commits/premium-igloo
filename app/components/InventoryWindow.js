@@ -109,20 +109,33 @@ const readSize = () => `${document.documentElement.clientWidth || window.innerWi
 const SIDE = 352, SIDE_S = 304, HAND = 60;
 export const isTightW = (w) => (w - 48) / (1100 + SIDE) < 0.84;
 // hub: 창 위에 이동 탭이 서는 창(네 창이 같은 자리 · 같은 크기를 쓴다 — 탭 줄이 안 움직이게). 꽉 찬 화면은 탭이 화면 맨 위 줄
+const SHEET_NEED = 564; // 폰 판의 안쪽 최소 키(시즌 패스 · 강화가 겹치지 않는 값 — 600 아래는 low: 보상 줄 · 그림 칸이 낮아진다)
+const WIDE = 600;       // 펼쳐서 세로로 든 폴드 · 세로 태블릿 — 폰 판을 늘리지 않고 두 칸(왼쪽 고른 것 · 오른쪽 목록)
 export function useInvFit(gear = 0, hub = false) {
   const s = useSyncExternalStore(subResize, readSize, () => "1440x900");
   return useMemo(() => {
     const [w, h] = s.split("x").map(Number);
     // 펼친 폴더블 · 눕힌 폰은 화면을 꽉 채운다(글자가 덜 작아지게)
     const full = isFoldNow() || isWideFoldNow() || (w >= 640 && h < 560);
+    // 📌 2027-01-01 운영자 "지금 폴드 보니까 ㅈㄴ 비정상 배치구만" · "pc 사이트 기준으로 화면만 줄여서 만드는 거면 뒤진다" —
+    //    펼친 폴드(폭 600~1023)는 글자 크기를 폰 그대로 두고 자리를 두 칸으로 나눈다(wide). PC 판을 줄여 넣지 않는다
+    if (hub && !full && w >= WIDE && w < 1024 && h >= 560) {
+      const tab = HUB_H.m, z = Math.min(clamp(w / 673, 0.92, 1.3), (h - tab - 8) / 640);
+      const winH = Math.min(Math.round(h * 0.94), Math.floor(h - (gear === 2 ? 244 : 60) * z)) - tab - 8;
+      return { pc: false, wide: true, low: false, full: false, tight: false, tab, z, winW: "100%", winH, W: Math.floor(w / z), H: Math.floor(winH / z) };
+    }
     if (w < 640 || (!full && h > w && w < 900)) {
       let z = clamp(w / 390, 0.8, 1.4);
+      const tab = hub ? HUB_H.m : 0;
       if (gear === 2) z = Math.min(z, Math.max(0.62, h / 800));
-      const tab = hub ? HUB_H.m : 0, low = h / z < 780;
+      // 📌 2027-01-01 짧은 화면(주소 줄이 보이는 폰 · 접은 폴드 · 펼쳐서 세로로 든 폴드) — 운영자 "이상하게 나와" · "폴드 같은 화면이면 비율이 안 맞기도 해".
+      //    네 창 모두 안쪽 키가 SHEET_NEED 는 돼야 그림 · 글자가 안 겹친다. 모자라면 먼저 보상 줄 · 그림 칸을 낮추고(low), 그래도 모자란 아주 짧은 화면만 조금 줄인다
+      else if (hub) z = Math.max(0.6, Math.min(z, (h - tab - 8) / (SHEET_NEED + 60), (h * 0.94 - tab - 8) / SHEET_NEED));
+      const low = h / z < 780;
       const winH = hub
-        ? Math.min(Math.round(h * 0.9), Math.floor(h - (gear === 2 ? 244 : 60) * z) - tab - (gear === 2 || low ? 8 : 24))
+        ? Math.min(Math.round(h * (low ? 0.94 : 0.9)), Math.floor(h - (gear === 2 ? 244 : 60) * z)) - tab - (gear === 2 || low ? 8 : 24)
         : Math.min(Math.round(h * (low ? 0.94 : 0.9)), gear ? Math.floor(h - (gear === 2 ? 268 : 68) * z) : h);
-      return { pc: false, full: false, tight: false, tab, z, winW: "100%", winH, W: Math.floor(w / z), H: Math.floor(winH / z) };
+      return { pc: false, wide: false, low: hub && gear !== 2 && winH / z < 600, full: false, tight: false, tab, z, winW: "100%", winH, W: Math.floor(w / z), H: Math.floor(winH / z) };
     }
     const tab = !hub ? 0 : h < 560 ? HUB_H.m : HUB_H.pc;
     const ah = full ? h - tab : hub ? Math.min(h * 0.92, h - tab - 16) : h * 0.92, side = gear === 2, tight = side && (full || isTightW(w));
@@ -145,8 +158,9 @@ export function useStageFit(hub) {
   const s = useSyncExternalStore(subResize, readSize, () => "1440x900");
   return useMemo(() => {
     const [w, h] = s.split("x").map(Number);
-    const zM = clamp(w / 390, 0.8, 1.12);
-    if (w < 640) { const winH = hub ? f.winH : Math.round(h * 0.9); return { pc: false, full: false, tab: f.tab, push: 0, z: zM, winW: "100%", winH }; }
+    // 폰 판은 네 창이 같은 배율 · 같은 키(펼쳐서 세로로 든 폴드 · 태블릿 세로도 — 예전엔 패스 · 강화만 작은 PC 창이었다)
+    if (hub && !f.pc) return { pc: false, full: false, tab: f.tab, push: 0, z: f.z, winW: "100%", winH: f.winH, W: f.W, wide: f.wide, low: f.low };
+    if (w < 640) return { pc: false, full: false, tab: f.tab, push: 0, z: clamp(w / 390, 0.8, 1.12), winW: "100%", winH: Math.round(h * 0.9), W: 390 };
     if (hub && f.pc) {
       const z = Math.min(f.winW / 1100, f.winH / 800), SW = Math.ceil(f.winW / z), SH = Math.ceil(f.winH / z);
       return { pc: true, full: f.full, tab: f.tab, push: f.push, z, winW: f.winW, winH: f.winH, SW, SH, ox: Math.floor((SW - 1100) / 2), oy: Math.floor((SH - 800) / 2) };

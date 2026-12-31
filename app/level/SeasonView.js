@@ -12,7 +12,7 @@ import AvatarFrame from "../components/AvatarFrame";
 import { whoOf } from "../arctic/CosmeticPreview";
 import { EquipCard } from "../components/Inventory";
 import { passShortName } from "./PassPreview";
-import { MAP_ART, MapPix, isleArt } from "./seasonMapArt";
+import { MAP_BG, Pix, Ship, sunOf } from "./seasonMapArt";
 import { usePresence, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
 
 // 창 닫힘 — 폰(~639)은 아래 시트라 아래로, 그 위는 내려가며 흐려진다. 바탕막은 색만 걷힌다(판의 움직임과 따로)
@@ -53,6 +53,8 @@ const T_PC = { pad: 38, ty: 140, tile: 72, ic: 48, top: 10 };
 const T_PH = { pad: 28, ty: 124, tile: 52, ic: 32, top: 8, gap: 62 };
 // 단계가 많은 시즌(시즌 3 = 40단계) — 단계 자리에 놓으면 칸 · 이름이 겹쳐, 보상이 있는 단계(+ 내 단계 · 끝 단계)만 고르게 늘어놓는다. unit: 폰 한 칸 폭
 const T_DENSE = { from: 20, ty: 116, tile: 54, ic: 36, top: 8, unit: 72 };
+// 📌 2027-01-01 PC 는 두 줄로(운영자 "좁아 죽겠다 죽겠어") — 한 줄에 스물셋이던 것을 열두어 칸씩, 칸 · 그림 · 이름도 크게
+const T_DENSE_PC = { ty: 138, tile: 76, ic: 48, top: 8, row: 184 };
 
 // 시즌 상점 목록 — 한 번 읽어 두고(판을 다시 열 때 또 읽지 않게) 빙옥 전용만
 let shopCache = null;
@@ -88,9 +90,9 @@ export default function SeasonView({ me, guest, user, todayTotal, seasonTotal, s
 
   // 📌 항로 지도 — 물결 한 줄(y 를 x 의 식으로). 점(깃발 · 섬 · 종료 점 · 차원문)은 모두 그 선 위, 지나온 흰 점선은 같은 선을 따라 내 자리에서 멈춘다.
   //    x 는 0~1000(화면 폭에 맞춰 늘어남 — 선 굵기 · 점 간격은 vector-effect 로 그대로), y 는 px(높이 고정 260)
-  const X0 = 50, X1 = 950, MAP_H = 260;
+  const X0 = 50, X1 = 925, MAP_H = 279;
   const xOf = (ms) => X0 + Math.max(0, Math.min(1, (ms - S) / (E - S))) * (X1 - X0);
-  const yOf = (x) => 136 + 30 * Math.sin(((x - X0) / (X1 - X0)) * Math.PI * 2.2 + 0.4);
+  const yOf = (x) => 150 - 40 * Math.sin(((x - X0) / (X1 - X0)) * Math.PI * 0.8);
   const route = (xa, xb) => { const p = []; for (let x = xa; x < xb; x += 6) p.push(`${x.toFixed(1)},${yOf(x).toFixed(1)}`); p.push(`${xb.toFixed(1)},${yOf(xb).toFixed(1)}`); return p.join(" "); };
   const mapNodes = useMemo(() => {
     const n = [];
@@ -106,12 +108,21 @@ export default function SeasonView({ me, guest, user, todayTotal, seasonTotal, s
     return n.sort((p, q) => p.ms - q.ms).map((v, i) => ({ ...v, up: i % 2 === 0 }));
   }, [bands, S, E, nowMs]); // eslint-disable-line react-hooks/exhaustive-deps
   const nowX = xOf(nowMs);
-  // 이벤트 섬 차례 — 날짜 → 몇 번째 이벤트 섬(섬 그림 세 벌이 돌아가며)
-  const isleN = useMemo(() => new Map(mapNodes.filter((v) => v.k === "isle").map((v, i) => [v.d, i])), [mapNodes]);
+  // 달마다 1일 — 해가 한 단씩 가려지다가 시즌 종료에 개기일식. 지나온 달은 금빛, 앞으로 올 달은 흐린 보라
+  const suns = useMemo(() => {
+    const out = [];
+    const d = new Date(S + KST);
+    for (let y = d.getUTCFullYear(), m = d.getUTCMonth(), k = 0; k < 24; k++) {
+      const ms = Date.UTC(y, m + k, 1) - KST;
+      if (ms >= E - 10 * DAY) break;
+      if (ms >= S) out.push({ ms, on: ms <= nowMs });
+    }
+    return out.map((v, i) => ({ ...v, k: out.length > 1 ? Math.round((i / (out.length - 1)) * 5) : 0 }));
+  }, [S, E, nowMs]);
   // 폰 세로 항로 — 시작 · 이벤트 시작 · 내 자리 · 앞으로 올 종료 · 시즌 종료를 날짜 순서로
   const vrows = useMemo(() => {
     const r = [{ k: "start", ms: S, d: md(s.start), l: "시즌 시작" }];
-    for (const v of mapNodes) r.push({ k: v.k, ms: v.ms, d: v.d, l: v.l.join(" · "), tail: v.k === "fut" ? dTag(v.dd) : "" });
+    for (const v of mapNodes) r.push({ k: v.k, ms: v.ms, d: v.d, l: v.l.join(", "), tail: v.k === "fut" ? dTag(v.dd) : "" });
     r.push({ k: "me", ms: nowMs, d: todayMd, l: "" });
     r.push({ k: "end", ms: E, d: md(s.end), l: "시즌 종료", tail: dday.ended ? "" : `D-${dday.days}` });
     return r.sort((x, y) => x.ms - y.ms);
@@ -219,14 +230,24 @@ export default function SeasonView({ me, guest, user, todayTotal, seasonTotal, s
   );
   // ⑤ 단계 길 — 단계가 많은 시즌: 마디(보상이 있는 단계)를 고르게. PC 는 폭에 맞춰, 폰은 칸 폭 고정
   const denseTrack = (ph) => {
-    const g = T_DENSE, { nodes, total } = dense;
+    if (ph) return denseRow(dense.nodes, T_DENSE, { ph: true });
+    // 무게(차지하는 칸)로 반씩 — 길은 윗줄 오른쪽 끝에서 아랫줄 왼쪽 끝으로 이어진다
+    const half = dense.total / 2, cutAt = Math.max(1, dense.nodes.findIndex((n) => n.mid > half));
+    const rows = [dense.nodes.slice(0, cutAt), dense.nodes.slice(cutAt)];
+    return <>{rows.map((r, k) => <Fragment key={k}>{denseRow(r, T_DENSE_PC, { from: k > 0, to: k < rows.length - 1 })}</Fragment>)}</>;
+  };
+  // 마디 한 줄 — from: 왼쪽 끝에서 이어져 옴, to: 오른쪽 끝으로 이어짐
+  const denseRow = (row, g, { ph = false, from = false, to = false }) => {
+    const total = row.reduce((a, n) => a + n.w, 0), base = row[0].mid - row[0].w / 2;
     const pc = (v) => `${(v / total) * 100}%`;
-    const first = nodes[0].mid, last = nodes[nodes.length - 1].mid, cur = nodes.find((n) => n.tier === passCur)?.mid ?? first;
+    const midOf = (n) => n.mid - base;
+    const a = from ? 0 : midOf(row[0]), b = to ? total : midOf(row[row.length - 1]);
+    const cur = passCur < row[0].tier ? a : passCur > row[row.length - 1].tier ? b : midOf(row.find((n) => n.tier === passCur) || row[0]);
     return (
-      <div className="relative flex" style={{ width: ph ? total * g.unit : "100%", height: g.ty + 34 }}>
-        <span aria-hidden className="absolute h-1.5 rounded-full bg-[#ededed]" style={{ left: pc(first), width: pc(last - first), top: g.ty - 3 }}></span>
-        {cur > first && <span aria-hidden className="absolute h-1.5 rounded-full bg-[#131313]" style={{ left: pc(first), width: pc(cur - first), top: g.ty - 3 }}></span>}
-        {nodes.map((n) => {
+      <div className="relative flex" style={{ width: ph ? total * g.unit : "100%", height: g.row || g.ty + 34 }}>
+        <span aria-hidden className="absolute h-1.5 rounded-full bg-[#ededed]" style={{ left: pc(a), width: pc(b - a), top: g.ty - 3 }}></span>
+        {cur > a && <span aria-hidden className="absolute h-1.5 rounded-full bg-[#131313]" style={{ left: pc(a), width: pc(cur - a), top: g.ty - 3 }}></span>}
+        {row.map((n) => {
           const on = n.tier === passCur, done = n.tier < passCur;
           return (
             <div key={n.tier} className="relative flex min-w-0" style={{ flex: `${n.w} 1 0px`, paddingTop: g.top }}>
@@ -236,10 +257,10 @@ export default function SeasonView({ me, guest, user, todayTotal, seasonTotal, s
                     <ItemIcon icon={r.icon} imageUrl={r.imageUrl} type={r.itemType} size={g.ic} color={r.color || (r.itemType ? itemTypeColor(r.itemType) : undefined)} />
                     {r.got && gotMark}
                   </span>
-                  <b className="mt-1.5 px-0.5 text-[11px] xl:text-[12px] font-black leading-[15px] text-center break-keep">{passShortName(r)}</b>
+                  <b className={`mt-1.5 px-0.5 font-black text-center break-keep ${ph ? "text-[11px] leading-[15px]" : "text-[13px] leading-[17px]"}`}>{passShortName(r)}</b>
                 </div>
               ))}
-              {n.items.length > 0 && <i aria-hidden className="absolute left-1/2 -translate-x-1/2 w-0.5 h-3 bg-[#e1e1e4]" style={{ top: g.ty - 17 }}></i>}
+              {ph && n.items.length > 0 && <i aria-hidden className="absolute left-1/2 -translate-x-1/2 w-0.5 h-3 bg-[#e1e1e4]" style={{ top: g.ty - 17 }}></i>}
               <i aria-hidden className={`absolute left-1/2 rounded-full -translate-x-1/2 -translate-y-1/2 ${on ? "w-[18px] h-[18px] bg-[#e91e3f] ring-[3px] ring-white z-[1]" : `w-2.5 h-2.5 ${done ? "bg-[#131313]" : "bg-[#d4d4d8]"}`}`} style={{ top: g.ty }}></i>
               <span aria-hidden className={`absolute left-1/2 -translate-x-1/2 leading-4 tabular-nums ${on ? "text-[13px] font-black text-[#e91e3f]" : `text-[12px] font-extrabold ${done ? "text-[#131313]" : "text-[#b5b5b5]"}`}`} style={{ top: g.ty + 13 }}>{n.tier}</span>
             </div>
@@ -350,74 +371,74 @@ export default function SeasonView({ me, guest, user, todayTotal, seasonTotal, s
         <b className="text-[22px] lg:text-[18px] font-black text-[#e91e3f] tabular-nums">{dday.ended ? "종료" : `D-${dday.days}`}</b>
       </div>
 
-      {/* ② 진행 — 하늘 군도 항로 지도(단색 밤하늘 · 그라데이션 없음): 깃발 섬(시작) → 작은 섬(이벤트 시작, 세 벌이 차례로) → 돛 단 하늘 배(내 자리 — 사진은 뺐다, 운영자 "이따위로 만들었으니 빼라고") → 점(다가올 종료) → 먼 보랏빛 섬(시즌 종료).
-             📌 그림은 지도 전용 도트(./seasonMapArt — 시즌 2 배너 그림결. 아이템 아이콘 재활용 · 1차 장난감 같은 그림은 반려).
+      {/* ② 진행 — 📌 2027-01-01 시즌 3 그림(운영자 "이거도 바꿔 ; 시즌3에 맞게"): 시즌 배너 결의 밤바다 위로 해가 달마다 한 단씩 가려지다가 시즌 종료에 개기일식(./seasonMapArt · public/season/s3).
+             내 자리는 항해의 우주선, 이벤트 시작은 금빛 별, 다가올 종료는 빈 점.
              「지금」 같은 글자는 두지 않는다(운영자 "11.02 지금 개짜친다"). 아래는 진행 중 이벤트 줄(기간 · 진행 막대 · 남은 날, 3일 이하 빨강).
-             📌 「결산」 · 「끝」 대신 「종료」(운영자). 폰은 같은 그림을 위 → 아래 세로 항로로 */}
+             📌 「결산」 · 「끝」 대신 「종료」(운영자). 폰은 같은 그림을 위 → 아래 세로로 */}
       <section className="mt-9 lg:mt-12">
         <h3 className="text-[19px] lg:text-[20px] font-black tracking-tight mb-3 lg:mb-4">진행</h3>
         {/* PC — 가로 항로 */}
-        <div className="hidden lg:block relative rounded-2xl bg-[#24235c] overflow-hidden" style={{ height: MAP_H }}>
-          {[[4, 18], [11, 70], [19, 30], [27, 84], [36, 14], [44, 60], [53, 22], [61, 88], [68, 40], [76, 12], [83, 74], [90, 28], [96, 62]].map(([x, y], i) => <i key={i} aria-hidden className={`absolute ${i % 3 ? "w-[3px] h-[3px] bg-white/55" : "w-[5px] h-[5px] bg-white"}`} style={{ left: `${x}%`, top: `${y}%` }}></i>)}
+        <div className="lv-keep hidden lg:block relative rounded-2xl bg-[#100d1f] text-white overflow-hidden [image-rendering:pixelated]" style={{ height: MAP_H, ...MAP_BG }}>
           <svg aria-hidden className="absolute inset-0 w-full h-full" viewBox={`0 0 1000 ${MAP_H}`} preserveAspectRatio="none">
-            <polyline points={route(X0, X1)} fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="4" strokeDasharray="2 12" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-            <polyline points={route(X0, nowX)} fill="none" stroke="#fff" strokeWidth="4" strokeDasharray="2 12" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+            <polyline points={route(X0, X1)} fill="none" stroke="rgba(185,168,216,0.4)" strokeWidth="4" strokeDasharray="0.1 12" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+            {nowX > X0 + 1 && <polyline points={route(X0, nowX)} fill="none" stroke="#ffc46b" strokeWidth="4" strokeDasharray="0.1 12" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
           </svg>
           {(() => {
             const at = (x) => ({ left: `${x / 10}%`, top: yOf(x) });
-            const label = (cls, children, tx = "-50%") => <p style={{ transform: `translateX(${tx})` }} className={`absolute left-0 whitespace-nowrap rounded-md bg-[#24235c] px-1.5 py-px ${cls.includes("text-right") ? "" : "text-center"} text-[12px] font-extrabold leading-[1.4] text-white/75 z-[3] ${cls}`}>{children}</p>;
+            const label = (cls, children, tx = "-50%") => <p style={{ transform: `translateX(${tx})` }} className={`absolute left-0 whitespace-nowrap ${cls.includes("text-right") ? "" : "text-center"} text-[12px] font-extrabold leading-[1.4] text-[#cfc3e6] z-[3] ${cls}`}>{children}</p>;
             return (
               <>
+                {suns.map((v) => <div key={v.ms} className="absolute w-0 h-0" style={at(xOf(v.ms))}><Pix {...sunOf(v.k, v.on)} scale={2} center /></div>)}
                 <div className="absolute w-0 h-0" style={at(X0)}>
-                  <MapPix art={MAP_ART.start} anchored />
-                  {label("top-12", <><b className="block text-[13px] font-black text-white tabular-nums">{md(s.start)}</b>시즌 시작</>, "-30%")}
+                  {label("top-7", <><b className="block text-[13px] font-black text-white tabular-nums">{md(s.start)}</b>시즌 시작</>)}
                 </div>
-                {mapNodes.map((v) => (
-                  <div key={`${v.k}-${v.d}`} className="absolute w-0 h-0" style={at(xOf(v.ms))}>
-                    {v.k === "isle" ? (
-                      <MapPix art={isleArt(isleN.get(v.d) || 0)} anchored />
-                    ) : (
-                      <i aria-hidden className="absolute -left-2 -top-2 w-4 h-4 rounded-full bg-[#24235c] border-[3px] border-white/55 z-[2]"></i>
-                    )}
-                    {label(v.up ? (v.k === "isle" ? "bottom-8" : "bottom-4") : v.k === "isle" ? "top-11" : "top-6", <>
-                      <b className="block text-[13px] font-black text-white tabular-nums">{v.d}</b>
-                      {v.l.map((t) => <span key={t} className="block">{t}</span>)}
-                      {v.k === "fut" && <em className="block not-italic text-[12px] font-black text-[#ff9db0] tabular-nums">{dTag(v.dd)}</em>}
-                    </>)}
-                  </div>
-                ))}
-                <div className="absolute w-0 h-0 z-[4]" style={at(nowX)}>
-                  <MapPix art={MAP_ART.ship} anchored />
-                </div>
+                {mapNodes.map((v) => {
+                  const x = xOf(v.ms), up = v.up && Math.abs(x - nowX) > 90; // 우주선이 선 위에 떠 있으니 그 둘레 이름은 아래로
+                  const sun = suns.some((u) => Math.abs(xOf(u.ms) - x) < 12); // 해 자리와 겹치면 해가 대신
+                  return (
+                    <div key={`${v.k}-${v.d}`} className="absolute w-0 h-0" style={at(x)}>
+                      {sun ? null : v.k === "isle" ? <Pix n="star" w={17} h={17} scale={2} center /> : (
+                        <i aria-hidden className="absolute -left-2 -top-2 w-4 h-4 rounded-full bg-[#100d1f] border-[3px] border-[#b9a8d8] z-[2]"></i>
+                      )}
+                      {label(up ? (sun ? "bottom-7" : "bottom-4") : sun ? "top-7" : "top-4", <>
+                        <b className="block text-[13px] font-black text-white tabular-nums">{v.d}</b>
+                        {v.l.map((t) => <span key={t} className="block">{t}</span>)}
+                        {v.k === "fut" && <em className="block not-italic text-[12px] font-black text-[#ffc46b] tabular-nums">{dTag(v.dd)}</em>}
+                      </>)}
+                    </div>
+                  );
+                })}
+                <div className="absolute w-0 h-0 z-[4]" style={{ left: `${nowX / 10}%`, top: yOf(nowX) - 50 }}><Ship /></div>
                 <div className="absolute w-0 h-0" style={at(X1)}>
-                  <MapPix art={MAP_ART.castle} anchored />
-                  {label("-top-3 text-right", <><b className="block text-[13px] font-black text-white tabular-nums">{md(s.end)}</b>시즌 종료{!dday.ended && <em className="block not-italic text-[12px] font-black text-[#ff5c77] tabular-nums">D-{dday.days}</em>}</>, "calc(-100% - 50px)")}
+                  <Pix n="total" w={74} h={74} scale={2} center />
+                  {label("top-5 text-right", <><b className="block text-[13px] font-black text-white tabular-nums">{md(s.end)}</b>시즌 종료{!dday.ended && <em className="block not-italic text-[12px] font-black text-[#ffc46b] tabular-nums">D-{dday.days}</em>}</>, "calc(-100% - 74px)")}
                 </div>
+                <div className="absolute w-0 h-0 z-[1]" style={{ left: `${X1 / 10}%`, bottom: 0 }}><Pix n="glow" w={40} h={19} scale={3} foot /></div>
               </>
             );
           })()}
         </div>
-        {/* 폰 — 세로 항로 */}
-        <ol className="lg:hidden relative rounded-2xl bg-[#24235c] px-4 py-3 overflow-hidden">
+        {/* 폰 — 세로 */}
+        <ol className="lv-keep lg:hidden relative rounded-2xl bg-[#100d1f] text-white px-4 py-3 overflow-hidden [image-rendering:pixelated]" style={MAP_BG}>
           {(() => {
             const meAt = vrows.findIndex((r) => r.k === "me");
             return (
               <>
-                <span aria-hidden className="absolute left-[39px] top-11 bottom-11 border-l-[3px] border-dotted border-white/25"></span>
-                <span aria-hidden className="absolute left-[39px] top-11 border-l-[3px] border-dotted border-white" style={{ height: `calc(${meAt} * 64px)` }}></span>
+                <span aria-hidden className="absolute left-[39px] top-11 bottom-11 border-l-[3px] border-dotted border-[#b9a8d8]/40"></span>
+                <span aria-hidden className="absolute left-[39px] top-11 border-l-[3px] border-dotted border-[#ffc46b]" style={{ height: `calc(${meAt} * 64px)` }}></span>
                 {vrows.map((r, i) => (
-                  <li key={`${r.k}-${i}`} className="relative flex items-center gap-3 h-16">
+                  <li key={`${r.k}-${i}`} className="relative flex items-center gap-3 min-h-16 py-1.5">
                     <span className="relative z-[1] w-12 shrink-0 flex justify-center">
-                      {r.k === "me" ? <MapPix art={MAP_ART.ship} scale={1} />
-                        : r.k === "start" ? <MapPix art={MAP_ART.start} scale={1} />
-                        : r.k === "isle" ? <MapPix art={isleArt(isleN.get(r.d) || 0)} scale={1} />
-                        : r.k === "end" ? <MapPix art={MAP_ART.castle} scale={1} />
-                        : <i aria-hidden className="block w-3 h-3 rounded-full bg-[#24235c] border-[3px] border-white/45"></i>}
+                      {r.k === "me" ? <Ship small />
+                        : r.k === "start" ? <Pix {...sunOf(0, true)} scale={1.5} />
+                        : r.k === "isle" ? <Pix n="star" w={17} h={17} scale={1.5} />
+                        : r.k === "end" ? <Pix n="total-s" w={46} h={46} scale={1} />
+                        : <i aria-hidden className="block w-3 h-3 rounded-full bg-[#100d1f] border-[3px] border-[#b9a8d8]"></i>}
                     </span>
-                    <p className="min-w-0 flex-1 truncate text-[13px] font-extrabold text-white/75">
-                      <b className={`inline-block w-11 font-black tabular-nums ${r.k === "me" ? "text-[#ff5c77]" : "text-white"}`}>{r.d}</b>{r.l}
+                    <p className="min-w-0 flex-1 flex text-[13px] leading-[18px] font-extrabold text-[#cfc3e6]">
+                      <b className={`w-11 shrink-0 font-black tabular-nums ${r.k === "me" ? "text-[#ffc46b]" : "text-white"}`}>{r.d}</b><span className="min-w-0 break-keep">{r.l}</span>
                     </p>
-                    {r.tail && <em className={`shrink-0 not-italic text-[12px] font-black tabular-nums ${r.k === "end" ? "text-[#ff5c77]" : "text-white/60"}`}>{r.tail}</em>}
+                    {r.tail && <em className={`shrink-0 not-italic text-[12px] font-black tabular-nums ${r.k === "end" ? "text-[#ffc46b]" : "text-[#cfc3e6]"}`}>{r.tail}</em>}
                   </li>
                 ))}
               </>

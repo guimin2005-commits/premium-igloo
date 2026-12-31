@@ -167,7 +167,7 @@ export function HotTimeStrip({ hot, onOpen, className = "" }) {
         {claim ? "보상 받기" : live ? (
           <>
             {/* 「남은 시간」 글자 — 폭이 넉넉한 칸에서만(폰 · PC 1024~1279 좁은 카드 칸은 숫자만) */}
-            <span className="hidden sm:inline lg:hidden xl:inline mr-1.5 text-[11px] font-bold text-white/70">남은 시간</span>
+            <span className="hot-lb hidden sm:inline lg:hidden xl:inline mr-1.5 text-[11px] font-bold text-white/70">남은 시간</span>
             {hotLeft(until - now)}
           </>
         ) : (

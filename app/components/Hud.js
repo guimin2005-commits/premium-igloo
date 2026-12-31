@@ -270,8 +270,9 @@ const RankRow = ({ rank, name, level, xp, value = null, mine, badges }) => {
             )}
             {mine && <span className="shrink-0 inline-flex items-center h-5 px-2 ml-0.5 rounded-full bg-[#e91e3f] text-[9px] font-black tracking-[0.12em] uppercase text-white">You</span>}
           </span>
-          <span className="shrink-0 w-12 text-right text-[10px] font-black text-[#a3a3a3] tabular-nums uppercase tracking-[0.04em]">Lv {level}</span>
-          <span className={`shrink-0 w-[92px] text-right tabular-nums font-black ${podium ? "text-[13.5px] text-[#131313]" : "text-[13px] text-[#5a5a5a]"}`}>
+          {/* 📌 2027-01-01 음성 시간(value)이 네 자리가 되며 「1,121시간 28분」이 두 줄로 꺾였다 — 시간 칸은 114, 값은 늘 한 줄 */}
+          <span className={`shrink-0 ${value == null ? "w-12" : "w-10"} text-right text-[10px] font-black text-[#a3a3a3] tabular-nums whitespace-nowrap uppercase tracking-[0.04em]`}>Lv {level}</span>
+          <span className={`shrink-0 ${value == null ? "w-[92px]" : "w-[114px]"} text-right whitespace-nowrap tabular-nums font-black ${podium ? "text-[13.5px] text-[#131313]" : "text-[13px] text-[#5a5a5a]"}`}>
             {value ?? (xp || 0).toLocaleString()}
           </span>
       </div>

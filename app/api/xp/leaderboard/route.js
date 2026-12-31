@@ -17,6 +17,7 @@ import { fetchGuildMember } from "@/lib/discordMember";
 import { badgesOfUsers, framesOfUsers, streakShieldHolders } from "@/lib/itemPerks";
 import { monthBoard as monthBoardOf, totalBoard as totalBoardOf, attendBoard as attendBoardOf, isAttendPeriod, rankToday, rankTotalSince, rankTotalOf } from "@/lib/rankBoards";
 import { serverMemberCount } from "@/lib/serverMembers";
+import { pastBoard, pastSeasonOf, PAST_PERIODS } from "@/lib/seasonRank";
 
 // 📌 디스코드 멤버 정보 — 프로필 사진과 표시 이름을 함께 가져온다.
 //    사진은 시상대(1~3위)에만, 이름은 UserXp 에 비어 있는 사람에게만 쓴다.
@@ -193,6 +194,7 @@ async function searchRanks(period, q, pageOf, ledgerSince) {
 //   skip/limit 으로 페이지를 넘긴다. 순위는 skip 을 더해 이어진다.
 //   me=1 이면 로그인한 본인의 순위 · 값 · 쪽(me)을 함께 준다 — 목록에 없을 때 화면이 내 줄을 따로 그린다
 //   📌 2026-10-25 members = 순위의 전체 인원(서버 사람 수 포함 — rankTotalOf). 화면의 「N명」 · 「/ 전체」 · 「상위 N%」가 쓴다. total 은 목록에 오른 수(쪽 넘기기)
+//   📌 2027-01-01 season=N — 끝난 시즌의 순위(lib/seasonRank). 기준은 현재 · 누적 · 음성 시간 · 출석만(그 밖은 현재로)
 //   📌 2026-10-31 q=이름 일부 — 목록 대신 matches(맞는 사람 최대 5명의 순위 · 쪽)만(searchRanks)
 export async function GET(request) {
   try {
@@ -216,6 +218,22 @@ export async function GET(request) {
     const pageOf = (rank) => Math.floor((rank - 1) / limit);
     // 이름 검색 — 목록 대신 맞는 사람(순위 · 쪽)만 준다(위 searchRanks)
     const q = (sp.get("q") || "").trim().slice(0, 20);
+    // 끝난 시즌 — 종료 순간에 적어 둔 순위(검색 · 내 순위 · 쪽도 같은 표에서)
+    const past = pastSeasonOf(sp.get("season"));
+    if (past) {
+      const p = PAST_PERIODS.includes(period) ? period : "all";
+      const { rows: board, members } = await pastBoard(past, p);
+      const line = (r, i) => ({ ...r, name: r.name || (r.userId === myId && myName) || NO_NAME, page: pageOf(i + 1) });
+      if (q) {
+        const low = q.toLowerCase();
+        const matches = [];
+        for (let i = 0; i < board.length && matches.length < SEARCH_MAX; i++) if (board[i].name.toLowerCase().includes(low)) matches.push(line(board[i], i));
+        return NextResponse.json({ success: true, period: p, season: past, matches });
+      }
+      const myIdx = myId ? board.findIndex((r) => r.userId === myId) : -1;
+      const { data, me } = await finish(board.slice(skip, skip + limit).map((r) => ({ ...r, name: r.name || NO_NAME })), skip, myIdx >= 0 ? line(board[myIdx], myIdx) : null);
+      return NextResponse.json({ success: true, period: p, season: past, data, total: board.length, members: Math.max(members, board.length), ...(wantMe ? { me } : {}) });
+    }
     if (q) return NextResponse.json({ success: true, period, matches: await searchRanks(period, q, pageOf, gate?.ledgerSince) });
     const memberCount = serverMemberCount().catch(() => 0); // 기다리지 않고 시작 — 응답 직전에 받는다
     const membersOf = async (n) => rankTotalOf(n, await memberCount);

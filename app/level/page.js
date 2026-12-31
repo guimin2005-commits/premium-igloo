@@ -14,7 +14,7 @@ import { SEASON, SEASONS, getSeasonProgress, getSeasonDday, isVoiceTimeTracked, 
 import { passGainOf } from "@/lib/passXp";
 import { VOICE_TIERS, TIER_COLORS, getTierIndex, getVoiceBonus, tierRangeLabel, tierPaint, tierText } from "@/lib/voiceTiers";
 import { getCumulativeXpByLevel } from "@/lib/leveling";
-import { isLgNow, isFoldNow, isWideFoldNow } from "@/lib/foldMedia";
+import { isLgNow, isFoldNow, isWideFoldNow, isSideNow } from "@/lib/foldMedia";
 import { itemTypeLabel, itemTypeColor } from "@/lib/items";
 import { buildEnhanceView, chatRange, enhanceCost } from "@/lib/enhance";
 import { ENH_PIXEL } from "@/lib/enhanceIcons";
@@ -65,7 +65,7 @@ import GoedamGroupModal from "./GoedamGroupModal";
 import EventHub from "./EventTabs";
 import XmasCoinWindow, { loadCoinState } from "./XmasCoinWindow";
 import EventPopup from "./EventPopup";
-import { promosNow } from "@/lib/promos";
+import { popsNow } from "@/lib/promos";
 // 📌 크리스마스 선물 연출(2026-12-25) — 받을 선물이 있을 때만 실어 온다
 const GiftScene = dynamic(() => import("./GiftScene"), { ssr: false });
 // 📌 시즌 3 시작 영상(2026-12-30) — 틀 차례인 사람만 실어 온다
@@ -84,6 +84,15 @@ import { toLv } from "@/lib/itemGearView";
 import QuietBoundary from "../components/QuietBoundary";
 import RecordView, { GoalReach } from "./RecordView";
 import { usePresence, useHeld, useCountTo, useFocusTrap, OUT_ANIM, OUT_DOWN } from "../components/usePresence";
+
+// 시즌 3 시작 영상을 이 기기에서 본 계정인지(아래 opening)
+const openingSeenKey = (uid) => `lv-opening-s3-${uid}`;
+const openingSeenHere = (uid) => {
+  try { return !!uid && window.localStorage.getItem(openingSeenKey(uid)) === "1"; } catch { return false; }
+};
+const markOpeningSeen = (uid) => {
+  try { if (uid) window.localStorage.setItem(openingSeenKey(uid), "1"); } catch {}
+};
 // 새 시즌 패스 창을 쓰는 첫 시즌(그 전 시즌은 예전 PassModal)
 const NEW_PASS_FROM = 3;
 // 📌 2026-12-21 테스트 사이트(localhost)의 새 패스 창은 다음 시즌 패스를 미리 띄운다(운영자 "시즌3 패스 만들고 테스트로 볼 수 있게만 해").
@@ -129,6 +138,10 @@ const ATTEND_MODES = [
   { id: "streak", label: "연속" },
 ];
 const isAttendMode = (k) => k === "attend" || k === "streak";
+// 📌 2027-01-01 랭킹에서 지난 시즌 보기 — 고를 수 있는 끝난 시즌(최근 것부터). 시즌 1 은 레벨 공개 전이라 기록이 없다(lib/seasonRank)
+const PAST_RANK_SEASONS = SEASONS.filter((s) => s.number >= 2 && s.number < SEASON.number).sort((a, b) => b.number - a.number);
+const PAST_RANK_NONE = ["month", "streak"]; // 끝난 시즌에 없는 기준
+const rankSeasonDays = (s) => `${s.start.slice(2).replaceAll("-", ".")} – ${(s.start.slice(0, 4) === s.end.slice(0, 4) ? s.end.slice(5) : s.end.slice(2)).replaceAll("-", ".")}`;
 const RANK_MODES_S2 = RANK_MODES.filter((m) => !isAttendMode(m.id)); // 랭킹 「출석」은 시즌 3 부터(components/useSeason3Look)
 const LB_MODES = RANK_MODES_S2.map((m) => (m.id === "voice" ? { ...m, label: "음성" } : m));
 const RANK_PAGE_SIZE = 20;
@@ -2894,6 +2907,9 @@ export default function LevelPage() {
   // 📌 폰 LEVEL 새 판(맨 위 탭 줄 · 카드 접기) — 2026-12-31 운영자 「0시에 바뀌게」. 그 전까지는 카드 아래 아이콘 줄 그대로. 시즌 3 이 열리고 나면 예전 줄(!foldOn)은 지워도 된다
   const foldOn = look3 === true;
   const [rankMode, setRankMode] = useState("all");
+  const [rankSeason, setRankSeason] = useState(0); // 0 지금 시즌 · 끝난 시즌 번호
+  const [rankSeasonOpen, setRankSeasonOpen] = useState(false);
+  const rankKey = rankSeason ? `${rankSeason}:${rankMode}` : rankMode; // 읽어 둔 내 순위 · 검색 결과가 지금 기준의 것인지
   const [rankPage, setRankPage] = useState(0);
   const [rankRows, setRankRows] = useState([]);
   const [rankTotal, setRankTotal] = useState(0);
@@ -3999,6 +4015,7 @@ export default function LevelPage() {
       limit: String(RANK_PAGE_SIZE),
       skip: String(rankPage * RANK_PAGE_SIZE),
       me: "1",
+      ...(rankSeason ? { season: String(rankSeason) } : {}),
     });
     fetch(`/api/xp/leaderboard?${qs}`, { cache: "no-store" })
       .then((r) => r.json())
@@ -4007,29 +4024,29 @@ export default function LevelPage() {
         if (!d?.success) {
           setRankErr(true);
           setRankRows([]);
-          setRankMe({ mode: rankMode, row: null });
+          setRankMe({ mode: rankKey, row: null });
           return;
         }
         setRankErr(false);
         // 기준을 바꾼 직후 [내 순위로]를 눌렀고 내가 다른 쪽이면 — 이 쪽은 그리지 않고 읽는 중인 채로 내 쪽을 바로 읽는다
         if (rankJumpRef.current && d?.me && d.me.page !== rankPage) {
           hold = true;
-          setRankMe({ mode: rankMode, row: d.me });
+          setRankMe({ mode: rankKey, row: d.me });
           setRankPage(d.me.page);
           return;
         }
         setRankRows(Array.isArray(d?.data) ? d.data : []);
         setRankTotal(d?.total || 0);
         setRankMembers(d?.members || 0);
-        setRankMe({ mode: rankMode, row: d?.me || null });
+        setRankMe({ mode: rankKey, row: d?.me || null });
       })
-      .catch(() => { if (alive) { setRankErr(true); setRankRows([]); setRankMe({ mode: rankMode, row: null }); } })
+      .catch(() => { if (alive) { setRankErr(true); setRankRows([]); setRankMe({ mode: rankKey, row: null }); } })
       .finally(() => { if (alive && !hold) setRankLoading(false); });
     return () => { alive = false; };
-  }, [activeMainTab, rankMode, rankPage, rankRetry]);
+  }, [activeMainTab, rankMode, rankSeason, rankKey, rankPage, rankRetry]);
 
   // 📌 [내 순위로] — 내 쪽으로 넘기고(이미 그 쪽이면 그대로) 내 줄을 화면 가운데로 + 한 번 번쩍. 쪽을 넘기면 다 읽은 뒤에 움직인다
-  const myRank = rankMe.mode === rankMode ? rankMe.row : null;
+  const myRank = rankMe.mode === rankKey ? rankMe.row : null;
   const [rankFlash, setRankFlash] = useState(0);
   const flashTimerRef = useRef(0);
   const scrollToMine = useCallback(() => {
@@ -4075,7 +4092,7 @@ export default function LevelPage() {
   // 찾은 결과 — { q, mode, list }. 📌 지금 칸의 글자 · 기준과 같을 때만 보이고 고른다(findList) — 2026-10-31 운영자 "검색했던 거 지우고 다시 엔터 치면 검색했던 게 나오는데"
   //    (지운 뒤 · 새 글자를 친 직후 결과가 오기 전에는 옛 결과를 보이지도 고르지도 않는다)
   const [findHits, setFindHits] = useState(null);
-  const findList = findHits && findHits.q === findQ.trim() && findHits.mode === rankMode ? findHits.list : null;
+  const findList = findHits && findHits.q === findQ.trim() && findHits.mode === rankKey ? findHits.list : null;
   const [findSel, setFindSel] = useState(0);
   const [rankTarget, setRankTarget] = useState(""); // 고른 사람 userId
   const [hitFlash, setHitFlash] = useState(0);
@@ -4104,13 +4121,13 @@ export default function LevelPage() {
     if (!findOpen || !q) return;
     let alive = true;
     const t = setTimeout(() => {
-      fetch(`/api/xp/leaderboard?${new URLSearchParams({ period: rankMode, limit: String(RANK_PAGE_SIZE), q })}`, { cache: "no-store" })
+      fetch(`/api/xp/leaderboard?${new URLSearchParams({ period: rankMode, limit: String(RANK_PAGE_SIZE), q, ...(rankSeason ? { season: String(rankSeason) } : {}) })}`, { cache: "no-store" })
         .then((r) => r.json())
-        .then((d) => { if (alive) { setFindHits({ q, mode: rankMode, list: Array.isArray(d?.matches) ? d.matches : [] }); setFindSel(0); } })
-        .catch(() => { if (alive) setFindHits({ q, mode: rankMode, list: [] }); });
+        .then((d) => { if (alive) { setFindHits({ q, mode: rankKey, list: Array.isArray(d?.matches) ? d.matches : [] }); setFindSel(0); } })
+        .catch(() => { if (alive) setFindHits({ q, mode: rankKey, list: [] }); });
     }, 200);
     return () => { alive = false; clearTimeout(t); };
-  }, [findQ, findOpen, rankMode]);
+  }, [findQ, findOpen, rankMode, rankSeason, rankKey]);
   const scrollToHit = useCallback(() => {
     // 보이는 쪽(PC 세 칸 · 폰 슬라이드)만 — scrollToMine 과 같은 이유
     const el = [...document.querySelectorAll('[data-rank-hit="1"]')].find((e) => e.offsetParent !== null);
@@ -4209,7 +4226,7 @@ export default function LevelPage() {
       </div>
 
       {/* 값 */}
-      <span className="shrink-0 text-[13px] font-black text-[#131313] tabular-nums">
+      <span className="shrink-0 whitespace-nowrap text-[13px] font-black text-[#131313] tabular-nums">
         {rankValueOf(rankMode, r)}
       </span>
     </div>
@@ -4315,7 +4332,8 @@ export default function LevelPage() {
   // 📌 랭킹을 다시 열면 첫 쪽(1위)부터 — 운영자 "내 순위로 누르고 다른 탭으로 갔다 다시 랭킹 누르면 그 자리 그대로야. 다시 1위 화면". 기준(현재 · 누적 …)은 그대로 둔다
   const rankPrevMain = useRef(activeMainTab);
   useEffect(() => {
-    if (activeMainTab === "rank" && rankPrevMain.current !== "rank") { setRankPage(0); setRankTarget(""); }
+    if (activeMainTab === "rank" && rankPrevMain.current !== "rank") { setRankPage(0); setRankTarget(""); setRankSeason(0); }
+    if (activeMainTab !== "rank") setRankSeasonOpen(false);
     rankPrevMain.current = activeMainTab;
   }, [activeMainTab]);
   // 📌 2026-11-02 「나 / 시간」 — 섹션 줄 = 오른쪽 판의 시간: 오늘(지금 — 퀘스트 · 획득 피드 · 이벤트 글) · 기록(지난, 로그인했을 때만) · 목표(앞으로)
@@ -4425,6 +4443,8 @@ export default function LevelPage() {
       // 📌 2026-12-06 넓은 폴드(실제 폴드 8 — PC 판 + 세로 바, 상단 바 없음)도 같은 길: 카드를 화면 키에 맞춰 세운다(판 zoom 은 1)
       const fold = isFoldNow() || isWideFoldNow();
       if (!fold) { card.style.zoom = ""; deskGridRef.current?.style.removeProperty("--lv-cardw"); }
+      // 📌 2027-01-01 펼친 폴드 두 칸 — 카드가 탭 줄 아래에 서고, 화면보다 길면 아래 끝이 보일 때까지 같이 올라간 다음 선다
+      if (isSideNow()) { setFixTop(card.offsetHeight ? Math.min(124, window.innerHeight - card.offsetHeight - 96) : null); return; }
       if (!isLgNow()) { setFixTop(null); return; }
       if (!card.isConnected || !card.offsetHeight) return; // 탭을 옮겨 카드가 빠지는 순간 — 잰 값을 0 으로 덮지 않는다
       const h = card.offsetHeight, H = window.innerHeight;
@@ -4629,6 +4649,8 @@ export default function LevelPage() {
   const [giftDone, setGiftDone] = useState(false);
   const giftTest = isAdminUser && searchParams.get("gift") === "1";
   const giftOn = !giftDone && !guest && levelOpen && !!me && (!!me.gift || giftTest);
+  // 📌 2027-01-01 이벤트 팝업은 내 정보를 기다리지 않고 들어오자마자 뜬다(운영자 「바로바로」) — 그 사이 온 승급 화면 · 선물 연출은 팝업을 닫은 뒤에
+  const [popOn, setPopOn] = useState(false);
   // 📌 2026-12-30 시즌 3 시작 영상(./OpeningFilm) — 운영자 "시즌 3 딱 시작하고 system : level 들어가면 이 영상이 나오게 하고 항해로 갈 수 있게 유도 … 항해를 들어가면 딱 프롤로그 글 보이게".
   //    틀지는 서버가 정한다 — 아래 항해 입구 조회(/api/explore?peek=1)의 opening: 항해가 이 사람에게 열림 + 시즌 3 시작 뒤(테스트 사이트는 지금부터) + 아직 안 봄(계정당 한 번 · lib/explore.js exploreOpeningPeek).
   //    그래서 본 사이트는 EXPLORE_ON(lib/wip)을 켜고 항해 시작 시각이 지나야 나온다. 봤다는 건 끝 장면(끝까지 봄 · 건너뜀)에서 적는다(/api/explore/opening)
@@ -4651,6 +4673,8 @@ export default function LevelPage() {
     const t = setTimeout(() => setOpening((v) => (v === null ? false : v)), 3000);
     return () => clearTimeout(t);
   }, [openingClock]);
+  // 📌 2027-01-01 이미 본 계정은 이 기기에 적어 두고 다음 접속부터 답을 기다리지 않는다 — 기다리는 동안 이벤트 팝업이 늦던 것(운영자 「들어오면 바로바로 보이게」)
+  const openingUid = useRef("");
   const seenOpening = useCallback(() => {
     fetch("/api/explore/opening", { method: "POST", keepalive: true }).catch(() => {});
   }, []);
@@ -4754,6 +4778,7 @@ export default function LevelPage() {
         if (seq !== peekSeq.current) return;
         const on = !!j?.on;
         setExploreOn(on);
+        if (on && !j.opening) markOpeningSeen(openingUid.current); // 이미 본 계정 — 다음부터는 답을 기다리지 않는다
         const s = j?.spot || null;
         setExploreSpot(s && { ...s, travel: s.travel ? { ...s.travel, end: Date.now() + s.travel.left } : null });
         setOpening((v) => (v === null ? on && !!j?.opening : v)); // 시즌 3 시작 영상을 틀 차례인지(위 opening) — 처음 온 답만
@@ -4769,6 +4794,8 @@ export default function LevelPage() {
   }, []);
   useEffect(() => {
     if (!EXPLORE_ON || !authReady || !session?.user || !levelOpen) return undefined;
+    openingUid.current = String(session.user.id || session.user.name || "");
+    if (openingSeenHere(openingUid.current)) setOpening((v) => (v === null ? false : v));
     peekExplore();
     return () => {
       peekSeq.current++;
@@ -5019,6 +5046,16 @@ export default function LevelPage() {
       />
     </>
   );
+  // 시즌 고르기 — 끝난 시즌에 없는 기준(이번 달 · 연속 출석)을 보고 있었으면 가까운 기준으로
+  const pickRankSeason = (n) => {
+    setRankSeasonOpen(false);
+    if (n === rankSeason) return;
+    playTone(620, 0.04, "sine", 0.025);
+    if (n && PAST_RANK_NONE.includes(rankMode)) setRankMode(rankMode === "streak" ? "attend" : "all");
+    setRankSeason(n);
+    setRankPage(0);
+    setRankTarget("");
+  };
   const rankPanel = () => (
           <>
           <h2 className="sr-only">서버 랭킹</h2>
@@ -5035,15 +5072,17 @@ export default function LevelPage() {
               <div role="tablist" aria-label="랭킹 기준" className={`flex items-center gap-3.5 max-[359px]:gap-2.5 max-[343px]:gap-1.5 sm:gap-5 ${findOpen ? "max-md:hidden" : ""}`}>
                 {(look3 ? RANK_MODES : RANK_MODES_S2).map((m) => {
                   const on = rankMode === m.id || (m.id === "attend" && rankMode === "streak");
+                  const none = !!rankSeason && PAST_RANK_NONE.includes(m.id); // 끝난 시즌에 없는 기준 — 자리는 그대로 두고 흐리게
                   return (
                     <button
                       key={m.id}
                       type="button"
                       role="tab"
                       aria-selected={on}
+                      disabled={none}
                       onClick={() => { if (!(on && isAttendMode(m.id))) setRankMode(m.id); setRankPage(0); setRankTarget(""); setFindShow(!!findQ.trim()); playTone(620, 0.04, "sine", 0.025); }}
                       className={`shrink-0 whitespace-nowrap h-8 text-[15px] max-[343px]:text-[14px] sm:text-[16px] font-black leading-8 transition-colors outline-none focus-visible:underline ${
-                        on ? "text-[#131313]" : "text-[#b5b5b5] hover:text-[#5a5a5a]"
+                        none ? "text-[#b5b5b5] opacity-40 cursor-default" : on ? "text-[#131313]" : "text-[#b5b5b5] hover:text-[#5a5a5a]"
                       }`}
                     >
                       {m.label}
@@ -5157,7 +5196,57 @@ export default function LevelPage() {
 
             {/* 출석 안의 누적 · 연속 — 시상대 위 왼쪽 빈자리에 띄운다(탭 줄 · 시상대가 안 밀린다). 시상대가 없는 쪽은 그 높이만큼 목록을 내린다 */}
             <div className="relative">
-            {isAttendMode(rankMode) && (
+            {/* 📌 2027-01-01 시즌 고르기(시안 base-deco/rank-past — 운영자 "이전 시즌들 랭킹 볼 수 있으면") — 시상대 위 오른쪽 빈자리에 띄운다(탭 줄 · 시상대가 안 밀린다) */}
+            {PAST_RANK_SEASONS.length > 0 && (() => {
+              const now = SEASONS.find((s) => s.number === (rankSeason || SEASON.number)) || SEASON;
+              return (
+                <div
+                  className="absolute right-0 -top-1.5 z-20"
+                  onKeyDown={(e) => { if (e.key === "Escape" && rankSeasonOpen) { e.stopPropagation(); setRankSeasonOpen(false); } }}
+                  onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setRankSeasonOpen(false); }}
+                >
+                  <button
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded={rankSeasonOpen}
+                    aria-label={`시즌 고르기, 지금 시즌 ${now.number}`}
+                    onClick={(e) => { e.currentTarget.focus(); setRankSeasonOpen((v) => !v); playTone(620, 0.04, "sine", 0.025); }}
+                    className="h-8 inline-flex items-center gap-1.5 whitespace-nowrap text-[14px] font-black text-[#131313] outline-none rounded-md focus-visible:ring-2 focus-visible:ring-[#e91e3f]/40"
+                  >
+                    <span className="text-[#e91e3f]">S{now.number}</span>
+                    {now.name}
+                    <svg aria-hidden viewBox="0 0 24 24" className={`w-3.5 h-3.5 transition-transform ${rankSeasonOpen ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
+                  </button>
+                  {rankSeasonOpen && (
+                    <div
+                      role="listbox"
+                      aria-label="시즌"
+                      className="rank-find-anim absolute right-0 top-full mt-1.5 w-[290px] max-w-[calc(100vw-40px)] p-1.5 rounded-2xl border border-[#ededed] bg-white shadow-[0_28px_56px_-28px_rgba(0,0,0,0.25)]"
+                      style={{ animation: "rankFindIn .18s cubic-bezier(0.16,1,0.3,1)" }}
+                    >
+                      {[{ ...SEASON, live: true }, ...PAST_RANK_SEASONS].map((s) => {
+                        const on = s.number === now.number;
+                        return (
+                          <button
+                            key={s.number}
+                            type="button"
+                            role="option"
+                            aria-selected={on}
+                            onClick={() => pickRankSeason(s.live ? 0 : s.number)}
+                            className={`w-full flex items-center gap-2 h-11 px-3 rounded-[10px] text-left outline-none transition-colors hover:bg-[#f4f4f5] focus-visible:bg-[#f4f4f5] ${on ? "bg-[#f4f4f5]" : ""}`}
+                          >
+                            <span className="shrink-0 text-[14px] font-black text-[#e91e3f]">S{s.number}</span>
+                            <span className="min-w-0 flex-1 text-[14px] font-black text-[#131313] whitespace-nowrap">{s.name}</span>
+                            <span className="shrink-0 text-[12px] font-extrabold text-[#8a8a8a] tabular-nums">{s.live ? "진행 중" : rankSeasonDays(s)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+            {isAttendMode(rankMode) && !rankSeason && (
               <div role="tablist" aria-label="출석 기준" className="absolute left-0 -top-1.5 z-10 flex items-center gap-3">
                 {ATTEND_MODES.map((m) => (
                   <button
@@ -5183,7 +5272,7 @@ export default function LevelPage() {
                 ))}
               </div>
             )}
-            <div ref={rankBoxRef} className={isAttendMode(rankMode) && !(rankPage === 0 && (rankLoading || rankRows.length >= 3)) ? "pt-9" : undefined} style={rankLoading && rankBoxH ? { minHeight: rankBoxH } : undefined}>
+            <div ref={rankBoxRef} className={(isAttendMode(rankMode) || PAST_RANK_SEASONS.length > 0) && !(rankPage === 0 && (rankLoading || rankRows.length >= 3)) ? "pt-9" : undefined} style={rankLoading && rankBoxH ? { minHeight: rankBoxH } : undefined}>
             {rankLoading ? (
               // 로딩 뼈대 — 첫 쪽은 시상대까지, 다른 쪽은 순위 줄만(./LevelSkeletons.js, 2026-10-31)
               <RankListSkeleton podium={rankPage === 0} rows={7} />
@@ -5744,15 +5833,16 @@ export default function LevelPage() {
           <OpeningFilm canGo={exploreOn && !!session?.user} landed={openingLanded} onSeen={opening === true ? seenOpening : undefined} onGo={goVoyageFromFilm} onClose={() => setOpeningDone(true)} />
         </QuietBoundary>
       )}
-      {promo && !openingHold && <PromoOverlay from={promo.from} to={promo.to} onClose={closePromo} />}
-      {giftOn && !promo && !openingHold && <GiftScene gift={me.gift} preview={!me.gift} photo={session?.user?.image || ""} name={me.displayName || nickOf(session?.user)} pushToast={pushToast} onWorn={loadMe} onClose={() => setGiftDone(true)} />}
+      {promo && !openingHold && !popOn && <PromoOverlay from={promo.from} to={promo.to} onClose={closePromo} />}
+      {giftOn && !promo && !openingHold && !popOn && <GiftScene gift={me.gift} preview={!me.gift} photo={session?.user?.image || ""} name={me.displayName || nickOf(session?.user)} pushToast={pushToast} onWorn={loadMe} onClose={() => setGiftDone(true)} />}
 
       {/* 📌 2026-12-20 LEVEL 이벤트 팝업 — 승급 화면 · 이벤트 창이 닫혀 있을 때(./EventPopup 규칙) */}
       <EventPopup
-        pops={[...promosNow().map((p) => ({ key: p.key, src: p.src, alt: p.title, href: p.href })), ...(coinOn ? [{ key: "holy-night", src: "/notices/xmas-coin-2026-12.gif", alt: "크리스마스 코인 이벤트", tab: "xq" }] : [])]}
-        ready={levelOpen && coinMeta != null && (!!me || guest) && !promo && !giftOn && !evTab && !openingHold}
+        pops={[...popsNow().map((p) => ({ key: p.key, src: p.src, alt: p.title, href: p.href, open: p.open })), ...(coinOn ? [{ key: "holy-night", src: "/notices/xmas-coin-2026-12.gif", alt: "크리스마스 코인 이벤트", tab: "xq" }] : [])]}
+        ready={levelOpen && authReady && (popOn || (!promo && !giftOn)) && !evTab && !openingHold}
+        onShow={setPopOn}
         skip={evPopSkip}
-        onGo={(x) => (x.href ? router.push(x.href) : openEventKey(x.tab))}
+        onGo={(x) => (x.open === "pass" && !guest && (passEnabled || !pass) ? openPass() : x.open === "hot" && !guest && (hotShown(me?.hotTime) || !me) ? openHot() : x.href ? router.push(x.href) : openEventKey(x.tab))}
         tone={playTone}
       />
 
@@ -5782,7 +5872,7 @@ export default function LevelPage() {
                       랭킹 · XP 테이블 · 이벤트 · 1회 획득(정책 기본값)은 누구에게나 같은 공개 값이라 그대로 */}
             {authReady && (guest || (session?.user && meLoaded && me)) && (
               // 📌 2026-11-14 뼈대 → 내용 — 처음 나올 때 한 번 lv-fade(격자가 처음 붙을 때만 · 끝나면 남지 않음)
-              <div ref={deskGridRef} className="lv-fly-d lv-fade lv-grid relative grid grid-cols-1 lg:grid-cols-12 gap-x-10 gap-y-5 lg:gap-y-14 items-start">
+              <div ref={deskGridRef} className={`lv-fly-d lv-fade lv-grid ${deskWide ? "lv-wide" : ""} relative grid grid-cols-1 lg:grid-cols-12 gap-x-10 gap-y-5 lg:gap-y-14 items-start`}>
 
                 {/* 📌 폰 탭 줄 — 2026-12-31 사이트 바 바로 아래로(예전 카드 아래 아이콘 줄). 고르면 카드가 접힌다(./useCardFold.js).
                        글자 크기 · 굵기는 늘 같고 색만 바뀐다. 위 여백은 본문 위 여백(py-6 md:py-10)만큼 당겨 바에 붙인다 */}
@@ -6278,7 +6368,7 @@ export default function LevelPage() {
                             {/* 제목은 꺾이지 않게(shrink-0 · nowrap) — 폰 360px 에서 바꾸기 · 남은 시간 · 모두 받기가 같이 와도 한 줄(간격 8) */}
                             <div className="flex items-center gap-2 sm:gap-4 min-h-8 mb-3.5 sm:mb-4">
                               <h3 className="shrink-0 whitespace-nowrap mr-auto text-xl md:text-2xl font-black text-[#131313] tracking-tight">퀘스트</h3>
-                              <span className="contents sm:hidden">{meta}</span>
+                              <span className="lv-qm-top contents sm:hidden">{meta}</span>
                               {claimableAll > 0 && (
                                 <button
                                   type="button"
@@ -6326,7 +6416,7 @@ export default function LevelPage() {
                                 );
                               })}
                               <span className="flex-1"></span>
-                              <span className="hidden sm:contents">{meta}</span>
+                              <span className="lv-qm-row hidden sm:contents">{meta}</span>
                             </div>
                           </>
                         );

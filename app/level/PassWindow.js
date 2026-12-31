@@ -51,6 +51,14 @@ const skyStyle = (art, pc) => {
     ...(dim ? { filter: `brightness(${dim})` } : null),
   };
 };
+// 폰 판 폭이 390 보다 넓으면(짧은 화면 · 폴드) 하늘(540 폭)을 그만큼 밀고, 540 을 넘으면 통째로 키운다 — 시즌마다 정한 크기 · 자리가 있으면 그것을 쓴다
+const wideSkyM = (st, W, H = 0) => {
+  if (!(W > 390) || st?.backgroundSize || st?.backgroundPosition) return st;
+  // 펼친 폴드(H 를 준다) — 왼쪽 글자 뒤에 수정 그림이 오지 않게 조금 키워 오른쪽 끝에 맞춘다
+  if (H) { const k = Math.max((W / 540) * 1.3, H / 360); return { ...st, backgroundSize: `${Math.ceil(540 * k)}px ${Math.ceil(360 * k)}px`, backgroundPosition: "right bottom" }; }
+  const k = Math.max(1, W / 540);
+  return { ...st, backgroundSize: `${Math.ceil(540 * k)}px ${Math.ceil(360 * k)}px`, backgroundPosition: `${-Math.round((Math.max(0, 540 - W) * 2) / 3)}px bottom` };
+};
 // 창이 1100 보다 넓거나 800 보다 길면(네 창이 같은 크기 — useStageFit) 하늘을 그만큼 밀고, 그림 폭(1600)을 넘으면 통째로 키운다
 const wideSky = (st, { SW, ox, oy }) => {
   if (!ox && !oy) return st;
@@ -849,7 +857,9 @@ export default function PassWindow({ open, onClose, nav = null, pass: passNow, b
   const sel = selCell?.r || null;
   const selKey = selCell?.id || "none";
   const fxN = fxOf(sel).length;
-  const showH = Math.max(90, heroH - 66 - 62 - (fxN ? 8 + fxN * 18 : 0) - (sel?.relic ? 36 : 0)); // 폰 — 효과 줄만큼 상품 칸을 줄인다(설명과 안 겹치게)
+  const wide = !pc && !!fit.wide; // 펼친 폴드 — 왼쪽 단계 · 패스 XP, 오른쪽 고른 보상
+  const showW = wide ? Math.min(400, fit.W - 284) : 310;
+  const showH = Math.max(90, heroH - (wide ? 44 : 66) - 62 - (fxN ? 8 + fxN * 18 : 0) - (sel?.relic ? 36 : 0)); // 폰 — 효과 줄만큼 상품 칸을 줄인다(설명과 안 겹치게)
 
   const head = (
     <div className="pw-head">
@@ -878,7 +888,7 @@ export default function PassWindow({ open, onClose, nav = null, pass: passNow, b
     <>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
       <div
-        className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-6 ${leaving ? "ux-out-bg" : ""}`}
+        className={`fixed inset-0 z-[120] flex justify-center ${pc ? "items-center p-6" : "items-end"} ${leaving ? "ux-out-bg" : ""}`}
         style={{ background: "rgba(10,10,10,0.55)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}
         onClick={close}
       >
@@ -886,7 +896,7 @@ export default function PassWindow({ open, onClose, nav = null, pass: passNow, b
         <div
           data-no-fit
           onClick={(e) => e.stopPropagation()}
-          className={`pw-win ${pc ? "pc" : "m"}${fit.full ? " full" : ""}`}
+          className={`pw-win ${pc ? "pc" : "m"}${fit.full ? " full" : ""}${wide ? " w" : fit.low ? " low" : ""}`}
           style={{ width: fit.winW, height: fit.winH }}
         >
           {pc ? (
@@ -909,13 +919,13 @@ export default function PassWindow({ open, onClose, nav = null, pass: passNow, b
               </div>
             </div>
           ) : (
-            <div className={`pw-stage m${nav?.swap ? " hn-in" : ""}`} style={{ zoom: z === 1 ? undefined : String(z), height: fit.winH / z }}>
+            <div className={`pw-stage m${nav?.swap ? " hn-in" : ""}`} style={{ zoom: z === 1 ? undefined : String(z), width: fit.W, height: fit.winH / z }}>
               <div ref={heroRef} className="pw-top">
-                <div className="pw-sky" style={skyStyle(art, false)}></div>
+                <div className="pw-sky" style={wideSkyM(skyStyle(art, false), fit.W, wide ? heroH : 0)}></div>
                 <i aria-hidden className="pw-grip"></i>
                 {closeBtn}
                 {head}
-                {sel && <Show key={selKey} style={{ top: 66, height: showH }}><Showcase r={sel} pc={false} W={310} H={showH} who={who} logo={logo} back={art?.back} look={look} /></Show>}
+                {sel && <Show key={selKey} style={{ top: wide ? 44 : 66, left: wide ? 268 + Math.round((fit.W - 284 - showW) / 2) : Math.round((fit.W - 310) / 2), width: showW, height: showH }}><Showcase r={sel} pc={false} W={showW} H={showH} who={who} logo={logo} back={art?.back} look={look} /></Show>}
                 <Desc r={sel} look={look} onLook={pickLook} />
               </div>
               {tipOn && <i aria-hidden className="pw-dim"></i>}
@@ -935,7 +945,7 @@ export default function PassWindow({ open, onClose, nav = null, pass: passNow, b
         <BuyDialog
           boxRef={buyRef}
           pc={pc}
-          z={pc ? Math.max(0.5, Math.min(1, (vp.w - 32) / 780, (vp.h - 32) / 540)) : Math.max(0.8, Math.min(1.1, (vp.w - 24) / 354))}
+          z={pc ? Math.max(0.5, Math.min(1, (vp.w - 32) / 780, (vp.h - 32) / 540)) : Math.max(0.7, Math.min(1.1, (vp.w - 24) / 354, (vp.h - 24) / 592))}
           art={art}
           heroes={heroes}
           who={who}
@@ -1036,7 +1046,7 @@ const CSS = `
 .pw-up.done{justify-content:flex-start;cursor:default;animation:none;background:none;box-shadow:none;color:#fff4dc;text-align:left}
 .pw-up.done:hover{transform:none;background:none}
 .pw-up.done img{flex:none;image-rendering:pixelated;transform:rotate(-7deg)}
-.pw-up.done span{display:block;-webkit-text-stroke:4px #1b0f26;paint-order:stroke fill}
+.pw-up.done span{display:block}
 .pw-up.done small{display:block;font-weight:800;color:#c9b8ea}
 .pc .pw-up{margin-top:26px;height:44px;font-size:16px}
 .m .pw-up{margin-top:14px;height:42px;font-size:15px;padding:0 14px}
@@ -1180,6 +1190,12 @@ const CSS = `
 .pw-hero{position:relative;overflow:hidden;flex:none;background:#07060c}
 .pw-hsky{position:absolute;inset:0;background-color:#07060c;background-repeat:no-repeat;image-rendering:pixelated;pointer-events:none}
 .pc .pw-hero{width:340px}
+.m.low .pw-trackbox{height:204px}.m.low .pw-t{height:130px;padding-top:14px}.m.low .pw-rail{top:166px}.m.low .pw-nd{top:162px}.m.low .pw-nn{top:180px}
+.m.w .pw-head{left:20px}.m.w .pw-wm{width:190px}
+.m.w .pw-prog{position:absolute;left:20px;top:116px;width:240px;padding:0}
+.m.w .pw-lv{font-size:68px;line-height:64px;letter-spacing:-.02em}.m.w .pw-lv small{font-size:18px;margin-left:5px;letter-spacing:0}
+.m.w .pw-barB{margin-top:18px}.m.w .pw-up{margin-top:20px}.m.w .pw-up.done{margin-top:18px}
+.m.w .pw-desc{left:268px;bottom:14px}.m.w .pw-nm{font-size:22px}.m.w .pw-rr{font-size:13px}
 .m .pw-hero{height:214px}
 .pc .pw-hsky{background-size:1600px 400px;background-position:-660px bottom}
 .m .pw-hsky{background-size:1100px 275px;background-position:-430px bottom}

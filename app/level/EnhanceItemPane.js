@@ -107,7 +107,7 @@ const OddsTable = ({ lv, max }) => (
 );
 
 // list: [{ it(인벤토리 칸 — gear { id, lv, fails, max, fx }) }] 의 it 만 · cp: { coupon, list, torn, pick(id), tear(id, list) } · Rows: 쿠폰 줄 부품(EnhanceWindow)
-export default function EnhanceItemPane({ pc, M, kc, list: all, sel, onSel, balance, discount = 0, busy, cp, Rows, cpRowsM, onEnhance, onResult, onBoom, onTone }) {
+export default function EnhanceItemPane({ pc, W = 390, M, kc, list: all, sel, onSel, balance, discount = 0, busy, cp, Rows, cpRowsM, onEnhance, onResult, onBoom, onTone }) {
   const [page, setPage] = useState(0);
   const [sort, setSort] = useState("rarity");
   const list = useMemo(() => sortInvRows(all, sort), [all, sort]); // 같은 등급은 장착한 것부터(부르는 쪽 차례)
@@ -126,10 +126,10 @@ export default function EnhanceItemPane({ pc, M, kc, list: all, sel, onSel, bala
     return () => { document.removeEventListener("pointerdown", off, true); document.removeEventListener("keydown", esc, true); };
   }, [tip]);
   const it = list.find((x) => x.gear.id === sel) || list[0] || null;
-  const grid = pc ? { box: { left: 20, top: 6, width: 1060 }, padX: 24, cols: 10, rows: 2, h: 118, gap: 8 } : { box: { left: 0, top: 30, width: 390 }, padX: 16, cols: 5, rows: 2, h: 72, gap: 8 };
+  const grid = pc ? { box: { left: 20, top: 6, width: 1060 }, padX: 24, cols: 10, rows: 2, h: 118, gap: 8 } : { box: { left: 0, top: 30, width: W }, padX: 16, cols: Math.max(5, Math.floor((W - 24) / 73)), rows: 2, h: M.low ? 62 : 72, gap: 8 };
   // 고른 아이템이 든 쪽으로(인벤토리의 「강화」로 왔을 때)
   const [seen, setSeen] = useState("");
-  if (it && seen !== it.gear.id) { setSeen(it.gear.id); setPage(Math.floor(list.indexOf(it) / 20) * (pc ? 1 : 2) + (pc ? 0 : Math.floor((list.indexOf(it) % 20) / 10))); }
+  if (it && seen !== it.gear.id) { setSeen(it.gear.id); setPage(Math.floor(list.indexOf(it) / (grid.cols * grid.rows))); }
 
   const track = (
     <div className="ew-track" style={pc ? undefined : { top: M.trackTop }}>
@@ -210,7 +210,7 @@ export default function EnhanceItemPane({ pc, M, kc, list: all, sel, onSel, bala
   const coupons = rows.length ? <Rows list={rows} rows={pc ? (steps.length > 1 ? 2 : 3) : cpRowsM} sel={held ? held.id : cp.coupon?.id || ""} used={!charge && !!cp.torn} idle={atMax && !cp.torn} disabled={lock || !!cp.torn} onPick={(id) => { cp.pick(id); onTone?.("item"); }} /> : null;
   const info = <button type="button" className="ei-q" aria-label="단계별 강화 확률 보기" aria-expanded={tip} aria-controls="ei-odds" onClick={() => { setTip(!tip); onTone?.("item"); }}>{INFO}</button>;
   const oddsPop = tip ? <OddsTable lv={lv} max={max} /> : null;
-  const artSize = pc ? 216 : Math.max(64, Math.min(144, Math.floor((M.showH - 34) / 12) * 12));
+  const artSize = pc ? 216 : Math.max(64, Math.min(M.wide ? 192 : 144, Math.floor((M.showH - 34) / 12) * 12));
 
   return (
     <>
@@ -279,6 +279,7 @@ const CSS = `
 .ei-v b u{text-decoration:none;color:#9fb0d0}.ei-v b svg{margin:0 8px;flex:none;color:var(--kc)}
 .m .ei-v b svg{margin:0 5px;width:6px;height:8px}.m .ei-v b small{margin-left:3px;font-size:11px;color:#9fb0d0}
 .m .ei-v{line-height:17px;text-align:right}
+.m.w .ei-v{text-align:left}.m.w .ei-lv{flex-direction:column-reverse;align-items:flex-start;gap:2px}.m.w .ei-lv .ew-lvW{width:180px}.m.w .ei-nm{font-size:17px}
 .ei-v span{white-space:nowrap}
 .ei-many .ew-barT{margin:12px 0 -4px}.ei-many .ew-seg{margin-top:12px}.ei-many .ew-btns{margin-top:16px}
 .ei-r{position:absolute;z-index:5;right:44px;top:156px;width:300px;text-align:right;font-weight:900;color:#fff4dc}

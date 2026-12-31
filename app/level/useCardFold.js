@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import { isLgNow } from "@/lib/foldMedia";
+import { isLgNow, isSideNow } from "@/lib/foldMedia";
 
 // 📌 폰 LEVEL 카드 접기 — 2026-12-31 운영자 「만들어줘」(시안 .claude/mockups/base-deco/tab-fold.gif, 12/26 "그냥 접히는 느낌으로 만드는 게 낫겠는데 · 언제나 카드는 위에 · 카드를 누르면 나오는 걸로").
 //    탭을 고르면 카드가 사진 · 이름 · 배지 · Lv 만 남게 접히고, 접힌 카드를 누르면 보던 탭 그대로 펴진다. 펴진 카드를 누르면 다시 접힌다. PC(lg)는 접지 않는다
@@ -10,6 +10,8 @@ import { isLgNow } from "@/lib/foldMedia";
 //      data-folding 움직이는 중 — SkinFrame · RelicLayers 가 기운 자리를 재지 않게
 //    box 카드 묶음 · card 카드 / 겹 셋: move(그림자를 들고 카드 아랫변을 따라감) > clip(아래를 자름) > keep(거꾸로 밀어 카드는 제자리)
 //    low 카드에서 LEVEL 아래 전부(접히면 높이 0 — 자리는 그대로 재지게 안 보이기만: 유물이 막대 자리를 잰다) · more 카드 밑 띠들(항해 · 핫타임 · 이벤트 — 카드 뒤로 들어간다)
+// 카드가 내용 옆에 서는 화면(PC · 펼친 폴드 두 칸)은 접지 않는다
+const besideNow = () => isLgNow() || isSideNow();
 const MS = 420, EASE = "cubic-bezier(.65,0,.35,1)";
 const SPILL = 60, FOOT = 28; // 카드 밖으로 나오는 테두리 — 옆 · 위 / 아래로 남겨 둘 칸
 const Y = (n) => ({ transform: `translateY(${n}px)` });
@@ -170,7 +172,7 @@ export default function useCardFold(viewKey, boxRef, cardRef, on = true) {
 
   // 접기 — then 은 움직임이 화면에 나온 뒤에 부른다(새 탭 화면을 만드는 무거운 일이 첫 장면을 막지 않게). 이미 접혀 있으면 바로
   const fold = useCallback((then) => {
-    if (!on || isLgNow()) { then?.(); return; }
+    if (!on || besideNow()) { then?.(); return; }
     if (folded.current) {
       if (wait.current) wait.current = then || wait.current; // 첫 장면을 기다리는 동안 다른 탭을 누르면 나중 것으로
       else { then?.(); if (window.scrollY > 0) window.scrollTo({ top: 0 }); }
@@ -189,7 +191,7 @@ export default function useCardFold(viewKey, boxRef, cardRef, on = true) {
   const unfold = useCallback(() => set(false), [set]);
   // 카드를 누름 — 접힌 카드는 펴고, 편 카드는 접는다. 단추 · 링크와 [data-nofold](단추 줄)를 누른 것은 뺀다
   const tap = useCallback((e) => {
-    if (!on || isLgNow() || !cardRef.current?.contains(e.target)) return 0; // 카드 안에서 띄운 창(portal)을 누른 것도 뺀다
+    if (!on || besideNow() || !cardRef.current?.contains(e.target)) return 0; // 카드 안에서 띄운 창(portal)을 누른 것도 뺀다
     if (folded.current) { if (!e.target.closest("[data-fold-open]")) return 0; unfold(); return 1; }
     if (e.target.closest("button, a, input, textarea, select, [data-nofold]")) return 0;
     fold();
@@ -211,7 +213,7 @@ export default function useCardFold(viewKey, boxRef, cardRef, on = true) {
   });
   // 폭이 PC 로 넓어지면 편다
   useEffect(() => {
-    const wide = () => { if (!isLgNow() || (!folded.current && !run.current)) return; folded.current = false; clear(); clipRef.current?.removeAttribute("style"); rest(false); };
+    const wide = () => { if (!besideNow() || (!folded.current && !run.current)) return; folded.current = false; clear(); clipRef.current?.removeAttribute("style"); rest(false); };
     window.addEventListener("resize", wide);
     return () => window.removeEventListener("resize", wide);
   }, [clear, rest]);
